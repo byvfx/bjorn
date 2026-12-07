@@ -1,0 +1,15 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonRpcMessage",
+  "why": "frame_or_step is an integer.",
+  "data": {
+    "jsonrpc": "2.0",
+    "method": "worker.progress",
+    "params": {
+      "task_id": "tsk_000004",
+      "percent": 37.5,
+      "frame_or_step": 10.5,
+      "message": "rendering 1045/1120"
+    }
+  }
+}

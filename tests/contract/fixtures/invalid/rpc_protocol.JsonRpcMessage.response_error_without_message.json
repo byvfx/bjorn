@@ -1,0 +1,12 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonRpcMessage",
+  "why": "An error has a message.",
+  "data": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "error": {
+      "code": -32005
+    }
+  }
+}

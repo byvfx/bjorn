@@ -1,0 +1,63 @@
+{
+  "schema": "app_state.v1.json",
+  "definition": "PiDccAppState",
+  "why": "A houdini session with its own dcc_context.",
+  "data": {
+    "schema_version": "1.0",
+    "session_id": "pi_sess_houdini_sh010",
+    "dcc": "houdini",
+    "lease": {
+      "owner_id": "ws-fx-07:41822",
+      "acquired_at": "2026-12-06T08:00:00Z",
+      "heartbeat_at": "2026-12-06T08:12:40Z",
+      "ttl_sec": 60
+    },
+    "pipeline_target": {
+      "show": "TEST_SHOW",
+      "sequence": "sq010",
+      "shot": "sh010",
+      "department": "comp",
+      "workfile": "/shows/TEST_SHOW/sq010/sh010/comfy/sh010_upscale_v004.api.json",
+      "frame_range": [
+        1001,
+        1120
+      ]
+    },
+    "sidecar": {
+      "endpoint": "tcp://127.0.0.1:8765",
+      "pid": 41830,
+      "status": "warm",
+      "last_ping_at": "2026-12-06T08:12:30Z"
+    },
+    "checkpoints": [
+      {
+        "checkpoint_id": "chk_comfy_v004_seed847291",
+        "kind": "hip",
+        "ref": "/tmp/vfx-harness-scratch/sh010/chk_comfy_v004_seed847291.json",
+        "created_at": "2026-12-06T08:05:12Z",
+        "verified": true
+      }
+    ],
+    "in_flight": [],
+    "processed_keys": {
+      "sh010:comfy_lookdev:2026-12-05": {
+        "status": "completed",
+        "artifact_uri": "/shows/TEST_SHOW/sq010/sh010/publish/plates/sh010_lookdev_v003.%04d.exr",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:comfy_lookdev:2026-12-04": {
+        "status": "skipped",
+        "completed_at": "2026-12-04T03:30:00Z"
+      }
+    },
+    "dcc_context": {
+      "kind": "houdini",
+      "hip_dirty": true,
+      "active_rop_nodes": [
+        "/out/karma_fx"
+      ],
+      "manual_cook_mode": true,
+      "last_cache_uri": "/shows/TEST_SHOW/sq010/sh010/cache/fx_v014.bgeo.sc"
+    }
+  }
+}

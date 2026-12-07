@@ -1,0 +1,11 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "SceneOpenResult",
+  "why": "A SceneOpenResult.",
+  "data": {
+    "workfile": "/shows/TEST_SHOW/sq010/sh010/comp/sh010_comp_v004.nk",
+    "loaded": true,
+    "dcc": "nuke",
+    "active_checkpoint_ref": null
+  }
+}

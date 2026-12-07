@@ -1,0 +1,10 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "SceneCheckpointResult",
+  "why": "A SceneCheckpointResult.",
+  "data": {
+    "checkpoint_ref": "chk_nuke_20261206_080512",
+    "restored": true,
+    "workfile": "/shows/TEST_SHOW/sq010/sh010/comp/sh010_comp_v004.nk"
+  }
+}

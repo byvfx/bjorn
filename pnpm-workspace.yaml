@@ -1,0 +1,9 @@
+packages:
+  - "packages/*"
+
+# Copy dependencies into node_modules instead of linking them: a checkout on a network share
+# (SMB) can't hold the junctions and symlinks pnpm's default linker makes. Workspace packages
+# would still be linked, so nothing depends on one by name yet: `@vfx-harness/contracts`
+# resolves through the `paths` alias in tsconfig.json and vitest.config.ts.
+nodeLinker: hoisted
+hoistWorkspacePackages: false

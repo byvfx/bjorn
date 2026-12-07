@@ -1,0 +1,21 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonRpcMessage",
+  "why": "A scene.open request.",
+  "data": {
+    "jsonrpc": "2.0",
+    "id": "req_01",
+    "method": "scene.open",
+    "params": {
+      "meta": {
+        "trace_id": "trc_nightly_sh010_20261206",
+        "session_id": "pi_sess_nuke_sh010",
+        "idempotency_key": "sh010:comp:update_read_fx_v014",
+        "timeout_ms": 30000
+      },
+      "workfile": "/shows/TEST_SHOW/sq010/sh010/comp/sh010_comp_v004.nk",
+      "read_only": false,
+      "reset_checkpoints": false
+    }
+  }
+}

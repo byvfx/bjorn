@@ -1,0 +1,9 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "WorkerCancelResult",
+  "why": "A WorkerCancelResult.",
+  "data": {
+    "task_id": "tsk_000004",
+    "cancelled": true
+  }
+}

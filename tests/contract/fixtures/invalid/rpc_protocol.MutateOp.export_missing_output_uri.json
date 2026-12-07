@@ -1,0 +1,13 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "MutateOp",
+  "why": "export needs an output_uri.",
+  "data": {
+    "op": "export",
+    "target": "/World/Layout",
+    "frame_range": [
+      1001,
+      1120
+    ]
+  }
+}

@@ -1,0 +1,41 @@
+# Local NATS JetStream for development and the contract tests (spec 5.4, ADR-006, ADR-011).
+#
+#   pnpm bus:up      the server, healthy, then the streams (pnpm bus:down stops it)
+#
+# which is:
+#
+#   docker compose -f infra/docker-compose.yml up -d --wait nats
+#   docker compose -f infra/docker-compose.yml run --rm --build nats-init
+#
+# `nats` is the server. `nats-init` runs once, creates or updates the three streams from
+# infra/nats/streams/*.json (copied into its image, hence --build), and exits; `up --wait`
+# on the whole project would report that exit as a failure, so it is run on its own.
+# Both ports listen on loopback only.
+name: vfx-harness
+
+services:
+  nats:
+    image: nats:2.12-alpine
+    command: ["--jetstream", "--store_dir", "/data", "--http_port", "8222"]
+    ports:
+      - "127.0.0.1:${NATS_PORT:-4222}:4222"
+      - "127.0.0.1:${NATS_MONITOR_PORT:-8222}:8222"
+    volumes:
+      - nats-data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8222/healthz"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  nats-init:
+    build: ./nats
+    depends_on:
+      nats:
+        condition: service_healthy
+    environment:
+      NATS_URL: nats://nats:4222
+    restart: "no"
+
+volumes:
+  nats-data:

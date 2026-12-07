@@ -1,0 +1,22 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "SceneCheckpointResult",
+  "why": "action list returns the stack, oldest first.",
+  "data": {
+    "checkpoint_ref": "chk_b",
+    "restored": false,
+    "workfile": "/w.nk",
+    "checkpoints": [
+      {
+        "checkpoint_ref": "chk_a",
+        "created_at": "2026-12-06T08:05:12Z",
+        "verified": true
+      },
+      {
+        "checkpoint_ref": "chk_b",
+        "created_at": "2026-12-06T08:09:40Z",
+        "verified": true
+      }
+    ]
+  }
+}

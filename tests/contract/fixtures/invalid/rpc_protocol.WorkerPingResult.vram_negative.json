@@ -1,0 +1,13 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "WorkerPingResult",
+  "why": "VRAM is not negative.",
+  "data": {
+    "status": "busy",
+    "version": "0.0.0",
+    "pid": 41830,
+    "active_task_id": "tsk_000004",
+    "vram_free_mb": -1,
+    "vram_total_mb": 24576
+  }
+}

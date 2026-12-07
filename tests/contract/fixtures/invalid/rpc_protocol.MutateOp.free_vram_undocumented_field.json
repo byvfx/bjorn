@@ -1,0 +1,11 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "MutateOp",
+  "why": "No undocumented op fields.",
+  "data": {
+    "op": "free_vram",
+    "unload_models": true,
+    "free_memory": true,
+    "force": true
+  }
+}

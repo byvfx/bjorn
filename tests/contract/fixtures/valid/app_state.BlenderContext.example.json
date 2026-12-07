@@ -1,0 +1,16 @@
+{
+  "schema": "app_state.v1.json",
+  "definition": "BlenderContext",
+  "why": "The blender context on its own.",
+  "data": {
+    "kind": "blender",
+    "blend_dirty": false,
+    "active_scene": "sh010_layout",
+    "view_layer": "ViewLayer",
+    "export_collections": [
+      "LAYOUT",
+      "CAM"
+    ],
+    "camera_obj": "CAM_sh010"
+  }
+}

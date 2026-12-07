@@ -1,0 +1,588 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vfx-agent-harness.invalid/contracts/rpc_protocol.v1.json",
+  "title": "Sidecar JSON-RPC 2.0 protocol v1",
+  "description": "One JSON-RPC 2.0 object per line (NDJSON) between a specialist agent and its own sidecar (spec section 6). A wire message is a request, a response or the worker.progress notification.",
+  "$ref": "#/$defs/JsonRpcMessage",
+  "$defs": {
+    "NonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "Timestamp": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$"
+    },
+    "FrameRange": {
+      "description": "[first_frame, last_frame].",
+      "type": "array",
+      "prefixItems": [
+        { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 }
+      ],
+      "items": false,
+      "minItems": 2
+    },
+    "JsonRpcId": {
+      "type": ["string", "integer"],
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991
+    },
+    "SidecarDcc": {
+      "description": "The --dcc startup flag (section 6.1): the five DCC kinds plus the mock worker.",
+      "enum": ["houdini", "blender", "nuke", "usd", "comfyui", "mock"]
+    },
+    "Meta": {
+      "description": "The common `meta` parameter every request carries (section 6.1). `auth_token` is the bearer token of the 127.0.0.1 TCP fallback.",
+      "type": "object",
+      "properties": {
+        "trace_id": { "$ref": "#/$defs/NonEmptyString" },
+        "session_id": { "$ref": "#/$defs/NonEmptyString" },
+        "idempotency_key": { "$ref": "#/$defs/NonEmptyString" },
+        "timeout_ms": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "auth_token": { "$ref": "#/$defs/NonEmptyString" }
+      },
+      "required": ["trace_id", "session_id", "idempotency_key", "timeout_ms"],
+      "additionalProperties": false
+    },
+
+    "SetParamOp": {
+      "type": "object",
+      "properties": {
+        "op": { "const": "set_param" },
+        "target": { "$ref": "#/$defs/NonEmptyString" },
+        "param": { "$ref": "#/$defs/NonEmptyString" },
+        "value": { "description": "Any JSON value." }
+      },
+      "required": ["op", "target", "param", "value"],
+      "additionalProperties": false
+    },
+    "CreateNodeOp": {
+      "type": "object",
+      "properties": {
+        "op": { "const": "create_node" },
+        "parent": { "$ref": "#/$defs/NonEmptyString" },
+        "node_type": { "$ref": "#/$defs/NonEmptyString" },
+        "name": { "$ref": "#/$defs/NonEmptyString" },
+        "params": { "type": "object" }
+      },
+      "required": ["op", "parent", "node_type", "name"],
+      "additionalProperties": false
+    },
+    "DeleteNodeOp": {
+      "type": "object",
+      "properties": {
+        "op": { "const": "delete_node" },
+        "target": { "$ref": "#/$defs/NonEmptyString" }
+      },
+      "required": ["op", "target"],
+      "additionalProperties": false
+    },
+    "ConnectOp": {
+      "type": "object",
+      "properties": {
+        "op": { "const": "connect" },
+        "from": { "$ref": "#/$defs/NonEmptyString" },
+        "from_output": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "to": { "$ref": "#/$defs/NonEmptyString" },
+        "to_input": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+      },
+      "required": ["op", "from", "from_output", "to", "to_input"],
+      "additionalProperties": false
+    },
+    "SublayerPosition": {
+      "enum": ["strongest", "weakest"]
+    },
+    "AddSublayerOp": {
+      "type": "object",
+      "properties": {
+        "op": { "const": "add_sublayer" },
+        "layer_uri": { "$ref": "#/$defs/NonEmptyString" },
+        "position": { "$ref": "#/$defs/SublayerPosition" }
+      },
+      "required": ["op", "layer_uri", "position"],
+      "additionalProperties": false
+    },
+    "ExportOp": {
+      "type": "object",
+      "properties": {
+        "op": { "const": "export" },
+        "target": { "$ref": "#/$defs/NonEmptyString" },
+        "output_uri": { "$ref": "#/$defs/NonEmptyString" },
+        "frame_range": { "$ref": "#/$defs/FrameRange" }
+      },
+      "required": ["op", "target", "output_uri"],
+      "additionalProperties": false
+    },
+    "CookOrRenderOp": {
+      "type": "object",
+      "properties": {
+        "op": { "const": "cook_or_render" },
+        "target": { "$ref": "#/$defs/NonEmptyString" },
+        "frame_range": { "$ref": "#/$defs/FrameRange" },
+        "preview": { "type": "boolean" }
+      },
+      "required": ["op", "target"],
+      "additionalProperties": false
+    },
+    "WorkflowPatch": {
+      "type": "object",
+      "properties": {
+        "node_id": { "$ref": "#/$defs/NonEmptyString" },
+        "input": { "$ref": "#/$defs/NonEmptyString" },
+        "value": { "description": "Any JSON value." }
+      },
+      "required": ["node_id", "input", "value"],
+      "additionalProperties": false
+    },
+    "QueueWorkflowOp": {
+      "type": "object",
+      "properties": {
+        "op": { "const": "queue_workflow" },
+        "workflow_uri": { "$ref": "#/$defs/NonEmptyString" },
+        "patches": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/WorkflowPatch" }
+        },
+        "input_plates": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/NonEmptyString" }
+        }
+      },
+      "required": ["op", "workflow_uri"],
+      "additionalProperties": false
+    },
+    "FreeVramOp": {
+      "type": "object",
+      "properties": {
+        "op": { "const": "free_vram" },
+        "unload_models": { "type": "boolean" },
+        "free_memory": { "type": "boolean" }
+      },
+      "required": ["op"],
+      "additionalProperties": false
+    },
+    "MutateOp": {
+      "description": "The nine uniform scene.mutate primitives (section 6.2.1), discriminated by `op`.",
+      "oneOf": [
+        { "$ref": "#/$defs/SetParamOp" },
+        { "$ref": "#/$defs/CreateNodeOp" },
+        { "$ref": "#/$defs/DeleteNodeOp" },
+        { "$ref": "#/$defs/ConnectOp" },
+        { "$ref": "#/$defs/AddSublayerOp" },
+        { "$ref": "#/$defs/ExportOp" },
+        { "$ref": "#/$defs/CookOrRenderOp" },
+        { "$ref": "#/$defs/QueueWorkflowOp" },
+        { "$ref": "#/$defs/FreeVramOp" }
+      ]
+    },
+
+    "SceneOpenParams": {
+      "type": "object",
+      "properties": {
+        "meta": { "$ref": "#/$defs/Meta" },
+        "workfile": { "$ref": "#/$defs/NonEmptyString" },
+        "read_only": { "type": "boolean" },
+        "reset_checkpoints": { "type": "boolean" }
+      },
+      "required": ["meta", "workfile"],
+      "additionalProperties": false
+    },
+    "SceneOpenResult": {
+      "type": "object",
+      "properties": {
+        "workfile": { "$ref": "#/$defs/NonEmptyString" },
+        "loaded": { "const": true },
+        "dcc": { "$ref": "#/$defs/SidecarDcc" },
+        "active_checkpoint_ref": { "type": ["string", "null"], "minLength": 1 }
+      },
+      "required": ["workfile", "loaded", "dcc", "active_checkpoint_ref"],
+      "additionalProperties": false
+    },
+    "SceneInspectParams": {
+      "type": "object",
+      "properties": {
+        "meta": { "$ref": "#/$defs/Meta" },
+        "target": { "$ref": "#/$defs/NonEmptyString" },
+        "query": { "type": "string" },
+        "depth": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "fields": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/NonEmptyString" }
+        }
+      },
+      "required": ["meta", "target"],
+      "additionalProperties": false
+    },
+    "SceneInspectResult": {
+      "type": "object",
+      "properties": {
+        "workfile": { "$ref": "#/$defs/NonEmptyString" },
+        "dirty": { "type": "boolean" },
+        "truncated": { "type": "boolean" },
+        "total_matched": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "items": {
+          "type": "array",
+          "items": { "type": "object" }
+        }
+      },
+      "required": ["workfile", "dirty", "truncated", "total_matched", "items"],
+      "additionalProperties": false
+    },
+    "SceneMutateParams": {
+      "type": "object",
+      "properties": {
+        "meta": { "$ref": "#/$defs/Meta" },
+        "auto_checkpoint": { "type": "boolean" },
+        "dry_run": { "type": "boolean" },
+        "ops": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/MutateOp" },
+          "minItems": 1
+        }
+      },
+      "required": ["meta", "ops"],
+      "additionalProperties": false
+    },
+    "SceneMutateResult": {
+      "type": "object",
+      "properties": {
+        "applied_ops": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "checkpoint_ref": { "type": ["string", "null"], "minLength": 1 },
+        "diff_summary": { "type": "string" },
+        "outputs": {
+          "type": "array",
+          "items": { "type": "object" }
+        }
+      },
+      "required": ["applied_ops", "checkpoint_ref", "diff_summary", "outputs"],
+      "additionalProperties": false
+    },
+    "SceneValidateParams": {
+      "type": "object",
+      "properties": {
+        "meta": { "$ref": "#/$defs/Meta" },
+        "rules": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/NonEmptyString" },
+          "minItems": 1
+        },
+        "expected": { "type": "object" }
+      },
+      "required": ["meta", "rules"],
+      "additionalProperties": false
+    },
+    "ValidationIssue": {
+      "type": "object",
+      "properties": {
+        "rule": { "$ref": "#/$defs/NonEmptyString" },
+        "severity": { "$ref": "#/$defs/NonEmptyString" },
+        "target": { "type": "string" },
+        "code": { "$ref": "#/$defs/NonEmptyString" },
+        "detail": { "type": "string" }
+      },
+      "required": ["rule", "severity", "target", "code", "detail"],
+      "additionalProperties": false
+    },
+    "SceneValidateResult": {
+      "type": "object",
+      "properties": {
+        "passed": { "type": "boolean" },
+        "issues": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ValidationIssue" }
+        }
+      },
+      "required": ["passed", "issues"],
+      "additionalProperties": false
+    },
+    "CheckpointAction": {
+      "enum": ["create", "rollback", "list"]
+    },
+    "SceneCheckpointParams": {
+      "type": "object",
+      "properties": {
+        "meta": { "$ref": "#/$defs/Meta" },
+        "action": { "$ref": "#/$defs/CheckpointAction" },
+        "checkpoint_ref": { "$ref": "#/$defs/NonEmptyString" }
+      },
+      "required": ["meta", "action"],
+      "additionalProperties": false
+    },
+    "CheckpointSummary": {
+      "type": "object",
+      "properties": {
+        "checkpoint_ref": { "$ref": "#/$defs/NonEmptyString" },
+        "created_at": { "$ref": "#/$defs/Timestamp" },
+        "verified": { "type": "boolean" }
+      },
+      "required": ["checkpoint_ref", "created_at", "verified"],
+      "additionalProperties": false
+    },
+    "SceneCheckpointResult": {
+      "description": "`checkpoints` (oldest first) is present on action `list` only.",
+      "type": "object",
+      "properties": {
+        "checkpoint_ref": { "type": ["string", "null"], "minLength": 1 },
+        "restored": { "type": "boolean" },
+        "workfile": { "$ref": "#/$defs/NonEmptyString" },
+        "checkpoints": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/CheckpointSummary" }
+        }
+      },
+      "required": ["checkpoint_ref", "restored", "workfile"],
+      "additionalProperties": false
+    },
+    "WorkerPingParams": {
+      "type": "object",
+      "properties": {
+        "meta": { "$ref": "#/$defs/Meta" }
+      },
+      "required": ["meta"],
+      "additionalProperties": false
+    },
+    "WorkerStatus": {
+      "description": "What a live worker can say of itself; a subset of PiDccAppState.sidecar.status.",
+      "enum": ["warm", "busy"]
+    },
+    "WorkerPingResult": {
+      "type": "object",
+      "properties": {
+        "status": { "$ref": "#/$defs/WorkerStatus" },
+        "version": { "$ref": "#/$defs/NonEmptyString" },
+        "pid": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "active_task_id": { "type": ["string", "null"], "minLength": 1 },
+        "vram_free_mb": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "vram_total_mb": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+      },
+      "required": ["status", "version", "pid", "active_task_id"],
+      "additionalProperties": false
+    },
+    "WorkerCancelParams": {
+      "type": "object",
+      "properties": {
+        "meta": { "$ref": "#/$defs/Meta" },
+        "task_id": { "$ref": "#/$defs/NonEmptyString" }
+      },
+      "required": ["meta", "task_id"],
+      "additionalProperties": false
+    },
+    "WorkerCancelResult": {
+      "type": "object",
+      "properties": {
+        "task_id": { "$ref": "#/$defs/NonEmptyString" },
+        "cancelled": { "type": "boolean" }
+      },
+      "required": ["task_id", "cancelled"],
+      "additionalProperties": false
+    },
+    "WorkerProgressParams": {
+      "type": "object",
+      "properties": {
+        "task_id": { "$ref": "#/$defs/NonEmptyString" },
+        "percent": { "type": "number", "minimum": 0, "maximum": 100 },
+        "frame_or_step": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        "message": { "type": "string" }
+      },
+      "required": ["task_id", "percent", "frame_or_step", "message"],
+      "additionalProperties": false
+    },
+
+    "SceneOpenRequest": {
+      "type": "object",
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/JsonRpcId" },
+        "method": { "const": "scene.open" },
+        "params": { "$ref": "#/$defs/SceneOpenParams" }
+      },
+      "required": ["jsonrpc", "id", "method", "params"],
+      "additionalProperties": false
+    },
+    "SceneInspectRequest": {
+      "type": "object",
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/JsonRpcId" },
+        "method": { "const": "scene.inspect" },
+        "params": { "$ref": "#/$defs/SceneInspectParams" }
+      },
+      "required": ["jsonrpc", "id", "method", "params"],
+      "additionalProperties": false
+    },
+    "SceneMutateRequest": {
+      "type": "object",
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/JsonRpcId" },
+        "method": { "const": "scene.mutate" },
+        "params": { "$ref": "#/$defs/SceneMutateParams" }
+      },
+      "required": ["jsonrpc", "id", "method", "params"],
+      "additionalProperties": false
+    },
+    "SceneValidateRequest": {
+      "type": "object",
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/JsonRpcId" },
+        "method": { "const": "scene.validate" },
+        "params": { "$ref": "#/$defs/SceneValidateParams" }
+      },
+      "required": ["jsonrpc", "id", "method", "params"],
+      "additionalProperties": false
+    },
+    "SceneCheckpointRequest": {
+      "type": "object",
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/JsonRpcId" },
+        "method": { "const": "scene.checkpoint" },
+        "params": { "$ref": "#/$defs/SceneCheckpointParams" }
+      },
+      "required": ["jsonrpc", "id", "method", "params"],
+      "additionalProperties": false
+    },
+    "WorkerPingRequest": {
+      "type": "object",
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/JsonRpcId" },
+        "method": { "const": "worker.ping" },
+        "params": { "$ref": "#/$defs/WorkerPingParams" }
+      },
+      "required": ["jsonrpc", "id", "method", "params"],
+      "additionalProperties": false
+    },
+    "WorkerCancelRequest": {
+      "type": "object",
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/JsonRpcId" },
+        "method": { "const": "worker.cancel" },
+        "params": { "$ref": "#/$defs/WorkerCancelParams" }
+      },
+      "required": ["jsonrpc", "id", "method", "params"],
+      "additionalProperties": false
+    },
+    "JsonRpcRequest": {
+      "description": "The seven request methods, discriminated by `method`.",
+      "oneOf": [
+        { "$ref": "#/$defs/SceneOpenRequest" },
+        { "$ref": "#/$defs/SceneInspectRequest" },
+        { "$ref": "#/$defs/SceneMutateRequest" },
+        { "$ref": "#/$defs/SceneValidateRequest" },
+        { "$ref": "#/$defs/SceneCheckpointRequest" },
+        { "$ref": "#/$defs/WorkerPingRequest" },
+        { "$ref": "#/$defs/WorkerCancelRequest" }
+      ]
+    },
+    "WorkerProgressNotification": {
+      "description": "Sidecar to host, no `id` and no response.",
+      "type": "object",
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "method": { "const": "worker.progress" },
+        "params": { "$ref": "#/$defs/WorkerProgressParams" }
+      },
+      "required": ["jsonrpc", "method", "params"],
+      "additionalProperties": false
+    },
+
+    "ErrorCode": {
+      "description": "The JSON-RPC 2.0 standard codes plus the harness codes -32001 to -32008 (section 6.5). No others exist.",
+      "oneOf": [
+        { "const": -32700, "title": "PARSE_ERROR" },
+        { "const": -32600, "title": "INVALID_REQUEST" },
+        { "const": -32601, "title": "METHOD_NOT_FOUND" },
+        { "const": -32602, "title": "INVALID_PARAMS" },
+        { "const": -32603, "title": "INTERNAL_ERROR" },
+        { "const": -32001, "title": "DCC_SCENE_ERROR" },
+        { "const": -32002, "title": "VALIDATION_FAILED" },
+        { "const": -32003, "title": "COOK_TIMEOUT" },
+        { "const": -32004, "title": "ROLLBACK_FAILED" },
+        { "const": -32005, "title": "BUSY_LOCKED" },
+        { "const": -32006, "title": "IDEMPOTENCY_HIT" },
+        { "const": -32007, "title": "VRAM_OOM" },
+        { "const": -32008, "title": "DEPENDENCY_MISSING" }
+      ]
+    },
+    "IdempotencyHitData": {
+      "type": "object",
+      "properties": {
+        "idempotency_key": { "$ref": "#/$defs/NonEmptyString" },
+        "cached_result": { "type": "object" }
+      },
+      "required": ["idempotency_key", "cached_result"],
+      "additionalProperties": false
+    },
+    "RpcErrorObject": {
+      "description": "`message` is the code's name; `data.detail`, when present, is a machine-readable token (e.g. PATH_OUTSIDE_SANDBOX).",
+      "type": "object",
+      "properties": {
+        "code": { "$ref": "#/$defs/ErrorCode" },
+        "message": { "$ref": "#/$defs/NonEmptyString" },
+        "data": {
+          "type": "object",
+          "properties": {
+            "detail": { "$ref": "#/$defs/NonEmptyString" }
+          }
+        }
+      },
+      "required": ["code", "message"],
+      "additionalProperties": false,
+      "if": {
+        "properties": { "code": { "const": -32006 } },
+        "required": ["code"]
+      },
+      "then": {
+        "description": "ADR-010: the cached response rides in error.data.cached_result.",
+        "properties": {
+          "message": { "const": "IDEMPOTENCY_HIT" },
+          "data": { "$ref": "#/$defs/IdempotencyHitData" }
+        },
+        "required": ["data"]
+      }
+    },
+    "JsonRpcSuccessResponse": {
+      "type": "object",
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "$ref": "#/$defs/JsonRpcId" },
+        "result": { "description": "The method's result object." }
+      },
+      "required": ["jsonrpc", "id", "result"],
+      "additionalProperties": false
+    },
+    "JsonRpcErrorResponse": {
+      "description": "Never carries `result` (ADR-010). `id` is null only when the request's id could not be read.",
+      "type": "object",
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": {
+          "type": ["string", "integer", "null"],
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "error": { "$ref": "#/$defs/RpcErrorObject" }
+      },
+      "required": ["jsonrpc", "id", "error"],
+      "additionalProperties": false
+    },
+    "JsonRpcResponse": {
+      "oneOf": [
+        { "$ref": "#/$defs/JsonRpcSuccessResponse" },
+        { "$ref": "#/$defs/JsonRpcErrorResponse" }
+      ]
+    },
+    "JsonRpcMessage": {
+      "oneOf": [
+        { "$ref": "#/$defs/JsonRpcRequest" },
+        { "$ref": "#/$defs/WorkerProgressNotification" },
+        { "$ref": "#/$defs/JsonRpcResponse" }
+      ]
+    }
+  }
+}

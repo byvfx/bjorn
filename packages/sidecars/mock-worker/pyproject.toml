@@ -1,0 +1,19 @@
+[project]
+name = "vfx-mock-worker"
+version = "0.0.0"
+description = "Deterministic in-memory mock sidecar for CI and unit tests"
+requires-python = ">=3.11"
+dependencies = ["vfx-sidecar-common"]
+
+[project.scripts]
+mock-worker = "vfx_mock_worker.__main__:main"
+
+[tool.uv.sources]
+vfx-sidecar-common = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/vfx_mock_worker"]

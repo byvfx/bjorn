@@ -1,0 +1,13 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonRpcErrorResponse",
+  "why": "-32602 INVALID_PARAMS.",
+  "data": {
+    "jsonrpc": "2.0",
+    "id": "req_03",
+    "error": {
+      "code": -32602,
+      "message": "INVALID_PARAMS"
+    }
+  }
+}

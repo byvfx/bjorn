@@ -1,0 +1,5 @@
+{
+  "ack_policy": "explicit",
+  "ack_wait": 120000000000,
+  "max_deliver": 3
+}

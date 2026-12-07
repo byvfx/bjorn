@@ -1,0 +1,359 @@
+"""The NDJSON JSON-RPC 2.0 server every sidecar shares (spec section 6).
+
+One JSON object per line, in both directions. Each request runs as its own task, so
+``worker.ping`` and ``worker.cancel`` are answered while a cook is in flight.
+
+Three rules live here and nowhere else:
+
+- One mutating call in flight per sidecar; a second fails fast with ``-32005`` (BUSY_LOCKED).
+- A mutation already applied under an ``idempotency_key`` is not applied again: the replay
+  gets ``-32006`` (IDEMPOTENCY_HIT) with the first result in ``error.data.cached_result``, and
+  no ``result`` (ADR-010).
+- A call that outlives ``meta.timeout_ms`` is cancelled and answered ``-32003`` (COOK_TIMEOUT).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import enum
+import json
+import logging
+import os
+import stat
+from collections.abc import Coroutine
+from dataclasses import dataclass
+from typing import Any
+
+from pydantic import ValidationError
+from vfx_contracts._base import ContractModel
+from vfx_contracts.rpc_protocol import (
+    PARAMS_MODELS,
+    RESULT_MODELS,
+    WorkerCancelParams,
+    WorkerCancelResult,
+    WorkerPingResult,
+)
+
+from .config import SidecarConfig
+from .errors import ErrorCode, RpcError
+from .idempotency import IdempotencyCache
+from .worker import CallContext, Send, SidecarWorker
+
+log = logging.getLogger("vfx_sidecar")
+
+MAX_LINE_BYTES = 16 * 1024 * 1024
+"""One message may be this long: a USD prim listing or a workflow graph is one line."""
+
+_SCENE_HANDLERS = {
+    "scene.open": "scene_open",
+    "scene.inspect": "scene_inspect",
+    "scene.mutate": "scene_mutate",
+    "scene.validate": "scene_validate",
+    "scene.checkpoint": "scene_checkpoint",
+}
+_REQUEST_KEYS = frozenset({"jsonrpc", "id", "method", "params"})
+
+
+class CallMode(enum.Enum):
+    READ = "read"
+    """No lock: answered even while a mutation is in flight."""
+    EXCLUSIVE = "exclusive"
+    """Holds the mutation lock. Runs every time it is asked."""
+    IDEMPOTENT = "idempotent"
+    """Holds the mutation lock, and its result is cached by ``idempotency_key``."""
+
+
+def call_mode(method: str, params: Any) -> CallMode:
+    """How a request is run.
+
+    scene.open reloads, and a rollback restores, whenever asked: repeating either lands on the
+    same state, so neither is cached. A dry run applies nothing, so there is nothing to replay.
+    """
+    if method == "scene.open":
+        return CallMode.EXCLUSIVE
+    if method == "scene.mutate":
+        return CallMode.EXCLUSIVE if params.dry_run else CallMode.IDEMPOTENT
+    if method == "scene.checkpoint":
+        return {
+            "create": CallMode.IDEMPOTENT,
+            "rollback": CallMode.EXCLUSIVE,
+            "list": CallMode.READ,
+        }[params.action]
+    return CallMode.READ
+
+
+@dataclass
+class _ActiveTask:
+    task_id: str
+    seq: int
+    method: str
+    task: asyncio.Future[Any] | None = None
+
+
+def _is_request_id(value: Any) -> bool:
+    return isinstance(value, str) or (isinstance(value, int) and not isinstance(value, bool))
+
+
+def _params_errors(error: ValidationError) -> list[dict[str, str]]:
+    # Where and why, never the offending value: params may carry meta.auth_token.
+    return [
+        {"loc": ".".join(str(part) for part in item["loc"]), "msg": item["msg"]}
+        for item in error.errors(include_input=False, include_url=False)[:10]
+    ]
+
+
+class SidecarServer:
+    def __init__(self, worker: SidecarWorker, *, cache: IdempotencyCache | None = None) -> None:
+        self.worker = worker
+        self.cache = cache if cache is not None else IdempotencyCache()
+        self.endpoint: str | None = None
+        self._active: _ActiveTask | None = None
+        self._seq = 0
+        self._calls: set[asyncio.Task[None]] = set()
+        self._writers: set[asyncio.StreamWriter] = set()
+        self._server: asyncio.Server | None = None
+        self._socket_path: str | None = None
+
+    @property
+    def active_task_id(self) -> str | None:
+        return self._active.task_id if self._active else None
+
+    # --- lifecycle ---
+
+    async def start(self, config: SidecarConfig) -> str:
+        """Listen as the config says; returns the endpoint (``unix://...`` or ``tcp://...``)."""
+        await self.worker.startup()
+        if config.socket_path:
+            self._server = await self._listen_unix(config.socket_path)
+            self.endpoint = config.endpoint()
+        else:
+            self._server = await asyncio.start_server(
+                self._on_connection,
+                host=config.tcp_host,
+                port=config.tcp_port,
+                limit=MAX_LINE_BYTES,
+            )
+            self.endpoint = config.endpoint(self._server.sockets[0].getsockname()[1])
+        return self.endpoint
+
+    async def _listen_unix(self, path: str) -> asyncio.Server:
+        if not hasattr(asyncio, "start_unix_server"):
+            raise RuntimeError("Unix sockets are not available here: use --tcp-port")
+        with contextlib.suppress(FileNotFoundError):
+            if stat.S_ISSOCK(os.stat(path).st_mode):
+                os.unlink(path)  # a stale socket from a run that did not clean up
+        previous_umask = os.umask(0o177)  # 0600 from the moment it exists (section 6.1)
+        try:
+            server = await asyncio.start_unix_server(
+                self._on_connection, path=path, limit=MAX_LINE_BYTES
+            )
+        finally:
+            os.umask(previous_umask)
+        os.chmod(path, 0o600)
+        self._socket_path = path
+        return server
+
+    async def close(self) -> None:
+        if self._server is not None:
+            self._server.close()
+        calls = list(self._calls)
+        for call in calls:
+            call.cancel()
+        await asyncio.gather(*calls, return_exceptions=True)
+        for writer in list(self._writers):
+            writer.close()  # ends that connection's read loop
+        if self._server is not None:
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._server.wait_closed()
+            self._server = None
+        if self._socket_path:
+            with contextlib.suppress(OSError):
+                os.unlink(self._socket_path)
+            self._socket_path = None
+
+    # --- one connection ---
+
+    async def _on_connection(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        write_lock = asyncio.Lock()
+        pending: set[asyncio.Task[None]] = set()
+        self._writers.add(writer)
+
+        async def send(message: dict[str, Any]) -> None:
+            line = json.dumps(message, allow_nan=False, separators=(",", ":")).encode() + b"\n"
+            async with write_lock:
+                if writer.is_closing():
+                    return  # the host went away; the call itself still runs to its end
+                with contextlib.suppress(ConnectionError, OSError):
+                    writer.write(line)
+                    await writer.drain()
+
+        try:
+            while True:
+                try:
+                    line = await reader.readline()
+                except ValueError:  # a line over MAX_LINE_BYTES: the stream can't be resynced
+                    await send(self._error_response(None, RpcError(ErrorCode.INVALID_REQUEST)))
+                    break
+                except (ConnectionError, OSError):
+                    break
+                if not line:
+                    break
+                if not line.strip():
+                    continue
+                call = asyncio.create_task(self._handle_line(line, send))
+                for registry in (pending, self._calls):
+                    registry.add(call)
+                    call.add_done_callback(registry.discard)
+            # The host stopped sending. Answer what it already asked before hanging up.
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+        finally:
+            self._writers.discard(writer)
+            writer.close()
+            with contextlib.suppress(ConnectionError, OSError):
+                await writer.wait_closed()
+
+    # --- one request ---
+
+    @staticmethod
+    def _error_response(request_id: Any, error: RpcError) -> dict[str, Any]:
+        return {"jsonrpc": "2.0", "id": request_id, "error": error.to_error_object()}
+
+    async def _handle_line(self, line: bytes, send: Send) -> None:
+        request_id: Any = None
+        try:
+            try:
+                message = json.loads(line)
+            except ValueError:
+                raise RpcError(ErrorCode.PARSE_ERROR) from None
+            if not isinstance(message, dict):  # batches are not part of the NDJSON framing
+                raise RpcError(ErrorCode.INVALID_REQUEST)
+            if "id" not in message:
+                return  # a notification: JSON-RPC forbids answering it
+            if not _is_request_id(message["id"]):
+                raise RpcError(ErrorCode.INVALID_REQUEST)
+            request_id = message["id"]
+            if (
+                message.get("jsonrpc") != "2.0"
+                or not isinstance(message.get("method"), str)
+                or not _REQUEST_KEYS.issuperset(message)
+            ):
+                raise RpcError(ErrorCode.INVALID_REQUEST)
+            result = await self._call(message["method"], message.get("params"), send)
+        except RpcError as error:
+            await send(self._error_response(request_id, error))
+        except Exception:  # a handler bug answers the host; it does not drop the connection
+            log.exception("unhandled error in a request handler")
+            await send(self._error_response(request_id, RpcError(ErrorCode.INTERNAL_ERROR)))
+        else:
+            await send({"jsonrpc": "2.0", "id": request_id, "result": result})
+
+    async def _call(self, method: str, raw_params: Any, send: Send) -> dict[str, Any]:
+        params_model = PARAMS_MODELS.get(method)
+        if params_model is None:
+            raise RpcError(ErrorCode.METHOD_NOT_FOUND)
+        try:
+            params: Any = params_model.model_validate(raw_params)
+        except ValidationError as error:
+            raise RpcError(ErrorCode.INVALID_PARAMS, errors=_params_errors(error)) from None
+        meta = params.meta
+
+        if method == "worker.ping":
+            return self._ping().to_wire()
+        if method == "worker.cancel":
+            return self._cancel(params).to_wire()
+
+        handler = getattr(self.worker, _SCENE_HANDLERS[method])
+        mode = call_mode(method, params)
+        if mode is CallMode.READ:
+            ctx = CallContext(meta=meta, cache=self.cache)
+            return self._wire(method, await self._run(handler(params, ctx), meta.timeout_ms, None))
+
+        if mode is CallMode.IDEMPOTENT:
+            cached = self.cache.get(meta.idempotency_key)
+            if cached is not None:
+                raise RpcError(
+                    ErrorCode.IDEMPOTENCY_HIT,
+                    idempotency_key=meta.idempotency_key,
+                    cached_result=cached,
+                )
+        # No await between this check and taking the lock: the two are one step.
+        if self._active is not None:
+            raise RpcError(ErrorCode.BUSY_LOCKED)
+        self._seq += 1
+        active = _ActiveTask(task_id=f"tsk_{self._seq:06d}", seq=self._seq, method=method)
+        self._active = active
+        try:
+            ctx = CallContext(
+                meta=meta, cache=self.cache, task_id=active.task_id, seq=active.seq, send=send
+            )
+            result = self._wire(
+                method, await self._run(handler(params, ctx), meta.timeout_ms, active)
+            )
+            if method == "scene.open":
+                self.cache.clear()  # the scene was reloaded: nothing applied before is in it
+            if mode is CallMode.IDEMPOTENT:
+                self.cache.put(meta.idempotency_key, result, active.seq)
+        finally:
+            self._active = None
+        return result
+
+    @staticmethod
+    def _wire(method: str, result: Any) -> dict[str, Any]:
+        model = RESULT_MODELS[method]
+        if not isinstance(result, ContractModel):
+            result = model.model_validate(result)
+        elif not isinstance(result, model):
+            raise TypeError(f"{method} returned {type(result).__name__}, not {model.__name__}")
+        return result.to_wire()
+
+    async def _run(
+        self, handler: Coroutine[Any, Any, Any], timeout_ms: int, active: _ActiveTask | None
+    ) -> Any:
+        task = asyncio.ensure_future(handler)
+        if active is not None:
+            active.task = task
+        try:
+            done, _ = await asyncio.wait({task}, timeout=timeout_ms / 1000)
+            if not done:
+                task.cancel()
+                await asyncio.wait({task})
+                if task.cancelled() or task.exception() is not None:
+                    raise RpcError(ErrorCode.COOK_TIMEOUT, timeout_ms=timeout_ms)
+                return task.result()  # it finished while being cancelled: the work stands
+            if task.cancelled():  # worker.cancel
+                raise RpcError(ErrorCode.DCC_SCENE_ERROR, "CANCELLED")
+            return task.result()
+        finally:
+            if not task.done():
+                task.cancel()
+
+    # --- worker.* ---
+
+    def _ping(self) -> WorkerPingResult:
+        vram = self.worker.vram_mb()
+        # Left out, not None, where there is no GPU to report: the models refuse a null there.
+        gpu = {"vram_free_mb": vram[0], "vram_total_mb": vram[1]} if vram else {}
+        return WorkerPingResult(
+            status="busy" if self._active else "warm",
+            version=self.worker.version,
+            pid=os.getpid(),
+            active_task_id=self.active_task_id,
+            **gpu,
+        )
+
+    def _cancel(self, params: WorkerCancelParams) -> WorkerCancelResult:
+        """Cooperative: asks the task to stop. The cancelled call itself answers its host with
+        ``-32001`` (detail ``CANCELLED``) once it has put the scene back."""
+        active = self._active
+        cancelled = bool(
+            active
+            and active.task_id == params.task_id
+            and active.task is not None
+            and not active.task.done()
+            and active.task.cancel()
+        )
+        return WorkerCancelResult(task_id=params.task_id, cancelled=cancelled)

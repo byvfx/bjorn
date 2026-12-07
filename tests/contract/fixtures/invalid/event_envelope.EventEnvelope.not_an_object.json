@@ -1,0 +1,6 @@
+{
+  "schema": "event_envelope.v1.json",
+  "definition": "EventEnvelope",
+  "why": "An envelope is an object.",
+  "data": "comfyui.plate.upscaled"
+}

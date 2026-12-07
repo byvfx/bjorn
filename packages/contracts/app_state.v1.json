@@ -1,0 +1,308 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vfx-agent-harness.invalid/contracts/app_state.v1.json",
+  "title": "PiDccAppState v1",
+  "description": "The typed application state each specialist session commits atomically with every Pi Durable turn (spec section 4).",
+  "$ref": "#/$defs/PiDccAppState",
+  "$defs": {
+    "NonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "Timestamp": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$"
+    },
+    "FrameRange": {
+      "description": "[first_frame, last_frame].",
+      "type": "array",
+      "prefixItems": [
+        { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 }
+      ],
+      "items": false,
+      "minItems": 2
+    },
+    "DccKind": {
+      "enum": ["houdini", "blender", "nuke", "usd", "comfyui"]
+    },
+    "Lease": {
+      "description": "Single-owner lease around the Pi Durable SQLite store.",
+      "type": "object",
+      "properties": {
+        "owner_id": { "$ref": "#/$defs/NonEmptyString" },
+        "acquired_at": { "$ref": "#/$defs/Timestamp" },
+        "heartbeat_at": { "$ref": "#/$defs/Timestamp" },
+        "ttl_sec": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+      },
+      "required": ["owner_id", "acquired_at", "heartbeat_at", "ttl_sec"],
+      "additionalProperties": false
+    },
+    "PipelineTarget": {
+      "description": "Active shot scope, re-injected after compaction.",
+      "type": "object",
+      "properties": {
+        "show": { "$ref": "#/$defs/NonEmptyString" },
+        "sequence": { "$ref": "#/$defs/NonEmptyString" },
+        "shot": { "$ref": "#/$defs/NonEmptyString" },
+        "department": { "$ref": "#/$defs/NonEmptyString" },
+        "workfile": { "$ref": "#/$defs/NonEmptyString" },
+        "frame_range": { "$ref": "#/$defs/FrameRange" }
+      },
+      "required": ["show", "sequence", "shot", "department", "workfile", "frame_range"],
+      "additionalProperties": false
+    },
+    "SidecarStatus": {
+      "enum": ["warm", "busy", "crashed", "stopped"]
+    },
+    "Sidecar": {
+      "description": "Persistent DCC sidecar connection.",
+      "type": "object",
+      "properties": {
+        "endpoint": {
+          "description": "unix:///tmp/pi-{dcc}-{shot}.sock or tcp://127.0.0.1:port",
+          "type": "string",
+          "pattern": "^(unix|tcp)://.+$"
+        },
+        "pid": { "type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991 },
+        "status": { "$ref": "#/$defs/SidecarStatus" },
+        "last_ping_at": { "$ref": "#/$defs/Timestamp" }
+      },
+      "required": ["endpoint", "pid", "status", "last_ping_at"],
+      "additionalProperties": false
+    },
+    "CheckpointKind": {
+      "enum": ["hip", "blend", "nk", "usd_anon_layer", "comfy_workflow_json"]
+    },
+    "Checkpoint": {
+      "type": "object",
+      "properties": {
+        "checkpoint_id": { "$ref": "#/$defs/NonEmptyString" },
+        "kind": { "$ref": "#/$defs/CheckpointKind" },
+        "ref": { "$ref": "#/$defs/NonEmptyString" },
+        "created_at": { "$ref": "#/$defs/Timestamp" },
+        "verified": { "type": "boolean" }
+      },
+      "required": ["checkpoint_id", "kind", "ref", "created_at", "verified"],
+      "additionalProperties": false
+    },
+    "InFlightKind": {
+      "enum": ["cook", "render", "export", "generate", "a2a_delegation"]
+    },
+    "InFlightStatus": {
+      "enum": ["running", "awaiting_approval", "stalled"]
+    },
+    "InFlightTask": {
+      "type": "object",
+      "properties": {
+        "task_id": { "$ref": "#/$defs/NonEmptyString" },
+        "trace_id": { "$ref": "#/$defs/NonEmptyString" },
+        "kind": { "$ref": "#/$defs/InFlightKind" },
+        "started_at": { "$ref": "#/$defs/Timestamp" },
+        "timeout_sec": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "status": { "$ref": "#/$defs/InFlightStatus" }
+      },
+      "required": ["task_id", "trace_id", "kind", "started_at", "timeout_sec", "status"],
+      "additionalProperties": false
+    },
+    "ProcessedKeyStatus": {
+      "enum": ["completed", "failed", "skipped"]
+    },
+    "ProcessedKey": {
+      "type": "object",
+      "properties": {
+        "status": { "$ref": "#/$defs/ProcessedKeyStatus" },
+        "artifact_uri": { "$ref": "#/$defs/NonEmptyString" },
+        "completed_at": { "$ref": "#/$defs/Timestamp" }
+      },
+      "required": ["status", "completed_at"],
+      "additionalProperties": false
+    },
+    "HoudiniContext": {
+      "type": "object",
+      "properties": {
+        "kind": { "const": "houdini" },
+        "hip_dirty": { "type": "boolean" },
+        "active_rop_nodes": { "type": "array", "items": { "type": "string" } },
+        "manual_cook_mode": { "type": "boolean" },
+        "last_cache_uri": { "type": "string" }
+      },
+      "required": ["kind", "hip_dirty", "active_rop_nodes", "manual_cook_mode"],
+      "additionalProperties": false
+    },
+    "BlenderContext": {
+      "type": "object",
+      "properties": {
+        "kind": { "const": "blender" },
+        "blend_dirty": { "type": "boolean" },
+        "active_scene": { "type": "string" },
+        "view_layer": { "type": "string" },
+        "export_collections": { "type": "array", "items": { "type": "string" } },
+        "camera_obj": { "type": "string" }
+      },
+      "required": ["kind", "blend_dirty", "active_scene", "view_layer", "export_collections", "camera_obj"],
+      "additionalProperties": false
+    },
+    "NukeContext": {
+      "type": "object",
+      "properties": {
+        "kind": { "const": "nuke" },
+        "nk_dirty": { "type": "boolean" },
+        "read_node_versions": { "type": "object", "additionalProperties": { "type": "string" } },
+        "expected_aovs": { "type": "array", "items": { "type": "string" } },
+        "write_node": { "type": "string" },
+        "slapcomp_uri": { "type": "string" }
+      },
+      "required": ["kind", "nk_dirty", "read_node_versions", "expected_aovs", "write_node"],
+      "additionalProperties": false
+    },
+    "UsdContext": {
+      "type": "object",
+      "properties": {
+        "kind": { "const": "usd" },
+        "root_layer_uri": { "type": "string" },
+        "anon_edit_layer_id": { "type": "string" },
+        "sublayer_stack": { "type": "array", "items": { "type": "string" } },
+        "dirty_prims": { "type": "array", "items": { "type": "string" } },
+        "validation_report_uri": { "type": "string" }
+      },
+      "required": ["kind", "root_layer_uri", "sublayer_stack", "dirty_prims"],
+      "additionalProperties": false
+    },
+    "ComfyUiBackendMode": {
+      "enum": ["local", "remote_serverless"]
+    },
+    "ComfyUiContext": {
+      "type": "object",
+      "properties": {
+        "kind": { "const": "comfyui" },
+        "backend_mode": { "$ref": "#/$defs/ComfyUiBackendMode" },
+        "server_url": { "type": "string" },
+        "workflow_template_uri": { "type": "string" },
+        "active_prompt_id": { "type": "string" },
+        "loaded_models": { "type": "array", "items": { "type": "string" } },
+        "vram_free_mb": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "last_seed": {
+          "description": "Capped at 2^53-1: the TypeScript control plane can't carry a larger integer through JSON (open question OQ-005).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "last_output_uris": { "type": "array", "items": { "type": "string" } },
+        "ocio_config_uri": { "type": "string" },
+        "ocio_config_hash": { "type": "string" },
+        "input_colorspace": { "type": "string" },
+        "output_colorspace": { "type": "string" },
+        "auto_free_vram": { "type": "boolean" }
+      },
+      "required": [
+        "kind",
+        "backend_mode",
+        "server_url",
+        "workflow_template_uri",
+        "loaded_models",
+        "last_output_uris",
+        "auto_free_vram"
+      ],
+      "additionalProperties": false
+    },
+    "DccContext": {
+      "oneOf": [
+        { "$ref": "#/$defs/HoudiniContext" },
+        { "$ref": "#/$defs/BlenderContext" },
+        { "$ref": "#/$defs/NukeContext" },
+        { "$ref": "#/$defs/UsdContext" },
+        { "$ref": "#/$defs/ComfyUiContext" }
+      ]
+    },
+    "PiDccAppState": {
+      "type": "object",
+      "properties": {
+        "schema_version": { "const": "1.0" },
+        "session_id": { "$ref": "#/$defs/NonEmptyString" },
+        "dcc": { "$ref": "#/$defs/DccKind" },
+        "lease": { "$ref": "#/$defs/Lease" },
+        "pipeline_target": { "$ref": "#/$defs/PipelineTarget" },
+        "sidecar": { "$ref": "#/$defs/Sidecar" },
+        "checkpoints": {
+          "description": "Ordered rollback stack, newest last, capped at 10.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/Checkpoint" },
+          "maxItems": 10
+        },
+        "in_flight": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/InFlightTask" }
+        },
+        "processed_keys": {
+          "description": "Bounded replay-safety ledger, FIFO, capped at 200 entries.",
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/ProcessedKey" },
+          "maxProperties": 200
+        },
+        "dcc_context": { "$ref": "#/$defs/DccContext" }
+      },
+      "required": [
+        "schema_version",
+        "session_id",
+        "dcc",
+        "lease",
+        "pipeline_target",
+        "sidecar",
+        "checkpoints",
+        "in_flight",
+        "processed_keys",
+        "dcc_context"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "description": "The context's discriminator matches the session's DCC.",
+          "if": {
+            "properties": { "dcc": { "const": "houdini" } },
+            "required": ["dcc"]
+          },
+          "then": {
+            "properties": { "dcc_context": { "properties": { "kind": { "const": "houdini" } } } }
+          }
+        },
+        {
+          "if": {
+            "properties": { "dcc": { "const": "blender" } },
+            "required": ["dcc"]
+          },
+          "then": {
+            "properties": { "dcc_context": { "properties": { "kind": { "const": "blender" } } } }
+          }
+        },
+        {
+          "if": {
+            "properties": { "dcc": { "const": "nuke" } },
+            "required": ["dcc"]
+          },
+          "then": {
+            "properties": { "dcc_context": { "properties": { "kind": { "const": "nuke" } } } }
+          }
+        },
+        {
+          "if": {
+            "properties": { "dcc": { "const": "usd" } },
+            "required": ["dcc"]
+          },
+          "then": {
+            "properties": { "dcc_context": { "properties": { "kind": { "const": "usd" } } } }
+          }
+        },
+        {
+          "if": {
+            "properties": { "dcc": { "const": "comfyui" } },
+            "required": ["dcc"]
+          },
+          "then": {
+            "properties": { "dcc_context": { "properties": { "kind": { "const": "comfyui" } } } }
+          }
+        }
+      ]
+    }
+  }
+}

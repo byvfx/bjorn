@@ -1,0 +1,11 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "WorkerPingResult",
+  "why": "A warm worker with no task and no GPU to report.",
+  "data": {
+    "status": "warm",
+    "version": "0.0.0",
+    "pid": 41830,
+    "active_task_id": null
+  }
+}

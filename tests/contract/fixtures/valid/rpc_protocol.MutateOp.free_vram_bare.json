@@ -1,0 +1,8 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "MutateOp",
+  "why": "free_vram with nothing but its name.",
+  "data": {
+    "op": "free_vram"
+  }
+}

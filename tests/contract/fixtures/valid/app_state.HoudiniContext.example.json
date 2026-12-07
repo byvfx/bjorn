@@ -1,0 +1,14 @@
+{
+  "schema": "app_state.v1.json",
+  "definition": "HoudiniContext",
+  "why": "The houdini context on its own.",
+  "data": {
+    "kind": "houdini",
+    "hip_dirty": true,
+    "active_rop_nodes": [
+      "/out/karma_fx"
+    ],
+    "manual_cook_mode": true,
+    "last_cache_uri": "/shows/TEST_SHOW/sq010/sh010/cache/fx_v014.bgeo.sc"
+  }
+}

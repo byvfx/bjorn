@@ -1,0 +1,16 @@
+{
+  "name": "VFX_DLQ",
+  "description": "Dead-lettered events. max_age 30d, duplicate_window the server default (2m).",
+  "subjects": ["dlq.>"],
+  "retention": "limits",
+  "storage": "file",
+  "max_age": 2592000000000000,
+  "duplicate_window": 120000000000,
+  "discard": "old",
+  "num_replicas": 1,
+  "max_consumers": -1,
+  "max_msgs": -1,
+  "max_bytes": -1,
+  "max_msg_size": -1,
+  "max_msgs_per_subject": -1
+}

@@ -1,0 +1,11 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonRpcMessage",
+  "why": "Every request carries meta.",
+  "data": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "method": "worker.ping",
+    "params": {}
+  }
+}

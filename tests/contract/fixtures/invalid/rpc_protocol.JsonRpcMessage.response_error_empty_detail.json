@@ -1,0 +1,16 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonRpcMessage",
+  "why": "data.detail is a non-empty token.",
+  "data": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "error": {
+      "code": -32001,
+      "message": "DCC_SCENE_ERROR",
+      "data": {
+        "detail": ""
+      }
+    }
+  }
+}

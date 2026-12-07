@@ -1,0 +1,218 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vfx-agent-harness.invalid/contracts/event_envelope.v1.json",
+  "title": "EventEnvelope v1",
+  "description": "Every message crossing the bus: scheduled triggers, pub/sub domain events and A2A delegations (spec section 3). Only `payload` varies by `topic`.",
+  "$ref": "#/$defs/EventEnvelope",
+  "$defs": {
+    "NonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "Timestamp": {
+      "description": "ISO-8601 / RFC 3339 date-time with an explicit offset. A pattern, not `format`, so every validator applies the same rule.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$"
+    },
+    "Subject": {
+      "description": "A concrete NATS subject: dot-separated tokens, no wildcards or whitespace.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)*$"
+    },
+    "RoutingMode": {
+      "enum": ["pubsub", "a2a_task"]
+    },
+    "RoutingPolicy": {
+      "description": "ADR-017. `local_only` hard-blocks cloud LLM/VLM escalation.",
+      "enum": ["local_only", "allow_cloud_escalation"]
+    },
+    "ContentFlags": {
+      "description": "ADR-017. Any flag (e.g. nudity, gore, talent_nda) forces local-only routing and strips webhook preview media.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9_]+$"
+      }
+    },
+    "Routing": {
+      "type": "object",
+      "properties": {
+        "source_agent": { "$ref": "#/$defs/NonEmptyString" },
+        "target_agent": { "$ref": "#/$defs/NonEmptyString" },
+        "reply_to": { "$ref": "#/$defs/NonEmptyString" },
+        "mode": { "$ref": "#/$defs/RoutingMode" }
+      },
+      "required": ["source_agent", "mode"],
+      "additionalProperties": false
+    },
+    "Trace": {
+      "description": "`hop_count > max_hops` is valid here on purpose: the router has to parse such an envelope to dead-letter it.",
+      "type": "object",
+      "properties": {
+        "trace_id": { "$ref": "#/$defs/NonEmptyString" },
+        "parent_event_id": { "$ref": "#/$defs/NonEmptyString" },
+        "hop_count": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "max_hops": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+      },
+      "required": ["trace_id", "hop_count", "max_hops"],
+      "additionalProperties": false
+    },
+    "Durability": {
+      "type": "object",
+      "properties": {
+        "idempotency_key": { "$ref": "#/$defs/NonEmptyString" },
+        "session_id": { "$ref": "#/$defs/NonEmptyString" },
+        "attempt": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "max_attempts": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "backoff_ms": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "ttl_sec": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+      },
+      "required": ["idempotency_key", "session_id", "attempt", "max_attempts", "backoff_ms", "ttl_sec"],
+      "additionalProperties": false
+    },
+    "Pipeline": {
+      "type": "object",
+      "properties": {
+        "show": { "$ref": "#/$defs/NonEmptyString" },
+        "sequence": { "$ref": "#/$defs/NonEmptyString" },
+        "shot": { "$ref": "#/$defs/NonEmptyString" },
+        "department": { "$ref": "#/$defs/NonEmptyString" },
+        "workfile": { "$ref": "#/$defs/NonEmptyString" },
+        "checkpoint_ref": { "$ref": "#/$defs/NonEmptyString" }
+      },
+      "required": ["show", "sequence", "shot"],
+      "additionalProperties": false
+    },
+    "Governance": {
+      "type": "object",
+      "properties": {
+        "initiator": { "$ref": "#/$defs/NonEmptyString" },
+        "auth_scope": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/NonEmptyString" }
+        },
+        "requires_approval": { "type": "boolean" },
+        "routing_policy": { "$ref": "#/$defs/RoutingPolicy" },
+        "content_flags": { "$ref": "#/$defs/ContentFlags" }
+      },
+      "required": ["initiator", "auth_scope", "requires_approval", "routing_policy", "content_flags"],
+      "additionalProperties": false
+    },
+    "A2ATaskState": {
+      "enum": ["submitted", "working", "input_required", "completed", "failed"]
+    },
+    "A2ATaskPayload": {
+      "description": "Payload when `routing.mode` is `a2a_task` (spec section 3.1).",
+      "type": "object",
+      "properties": {
+        "task_id": { "$ref": "#/$defs/NonEmptyString" },
+        "state": { "$ref": "#/$defs/A2ATaskState" },
+        "goal": { "$ref": "#/$defs/NonEmptyString" },
+        "constraints": { "type": "object" },
+        "reply_subject": { "$ref": "#/$defs/Subject" },
+        "result_artifact_uri": { "type": ["string", "null"], "minLength": 1 }
+      },
+      "required": ["task_id", "state", "goal", "constraints", "reply_subject", "result_artifact_uri"],
+      "additionalProperties": false
+    },
+    "ApprovalGatePayload": {
+      "description": "Payload on workflow.approval_requested, workflow.approved and workflow.rejected (spec section 3.2).",
+      "type": "object",
+      "properties": {
+        "approval_id": { "$ref": "#/$defs/NonEmptyString" },
+        "trace_id": { "$ref": "#/$defs/NonEmptyString" },
+        "session_id": { "$ref": "#/$defs/NonEmptyString" },
+        "action_summary": { "$ref": "#/$defs/NonEmptyString" },
+        "preview_uri": { "type": ["string", "null"], "minLength": 1 },
+        "content_flags": { "$ref": "#/$defs/ContentFlags" },
+        "expires_at": { "$ref": "#/$defs/Timestamp" },
+        "decision_by": { "type": ["string", "null"], "minLength": 1 },
+        "reason": { "type": ["string", "null"] }
+      },
+      "required": [
+        "approval_id",
+        "trace_id",
+        "session_id",
+        "action_summary",
+        "preview_uri",
+        "content_flags",
+        "expires_at",
+        "decision_by",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "EventEnvelope": {
+      "type": "object",
+      "properties": {
+        "spec_version": { "const": "1.0" },
+        "event_id": { "$ref": "#/$defs/NonEmptyString" },
+        "topic": { "$ref": "#/$defs/Subject" },
+        "timestamp": { "$ref": "#/$defs/Timestamp" },
+        "routing": { "$ref": "#/$defs/Routing" },
+        "trace": { "$ref": "#/$defs/Trace" },
+        "durability": { "$ref": "#/$defs/Durability" },
+        "pipeline": { "$ref": "#/$defs/Pipeline" },
+        "governance": { "$ref": "#/$defs/Governance" },
+        "payload": { "type": "object" }
+      },
+      "required": [
+        "spec_version",
+        "event_id",
+        "topic",
+        "timestamp",
+        "routing",
+        "trace",
+        "durability",
+        "pipeline",
+        "governance",
+        "payload"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "routing": {
+                "properties": { "mode": { "const": "a2a_task" } },
+                "required": ["mode"]
+              }
+            },
+            "required": ["routing"]
+          },
+          "then": {
+            "properties": { "payload": { "$ref": "#/$defs/A2ATaskPayload" } }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "topic": {
+                "enum": ["workflow.approval_requested", "workflow.approved", "workflow.rejected"]
+              }
+            },
+            "required": ["topic"]
+          },
+          "then": {
+            "properties": { "payload": { "$ref": "#/$defs/ApprovalGatePayload" } }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "topic": { "enum": ["workflow.approved", "workflow.rejected"] }
+            },
+            "required": ["topic"]
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "properties": { "decision_by": { "type": "string" } }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

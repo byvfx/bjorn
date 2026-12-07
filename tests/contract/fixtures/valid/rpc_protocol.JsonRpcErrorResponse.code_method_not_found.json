@@ -1,0 +1,13 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonRpcErrorResponse",
+  "why": "-32601 METHOD_NOT_FOUND.",
+  "data": {
+    "jsonrpc": "2.0",
+    "id": "req_03",
+    "error": {
+      "code": -32601,
+      "message": "METHOD_NOT_FOUND"
+    }
+  }
+}

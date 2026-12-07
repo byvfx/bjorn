@@ -1,0 +1,12 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "Meta",
+  "why": "A token is not empty.",
+  "data": {
+    "trace_id": "trc_nightly_sh010_20261206",
+    "session_id": "pi_sess_nuke_sh010",
+    "idempotency_key": "sh010:comp:update_read_fx_v014",
+    "timeout_ms": 30000,
+    "auth_token": ""
+  }
+}

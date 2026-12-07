@@ -1,0 +1,12 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "MutateOp",
+  "why": "An input index is not negative.",
+  "data": {
+    "op": "connect",
+    "from": "Read_FX_Smoke",
+    "from_output": 0,
+    "to": "Merge1",
+    "to_input": -1
+  }
+}

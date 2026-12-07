@@ -1,0 +1,13 @@
+{
+  "schema": "event_envelope.v1.json",
+  "definition": "A2ATaskPayload",
+  "why": "constraints is an object.",
+  "data": {
+    "task_id": "a2a_01JFX9P7Q8R9S0T1U2V3W4X5Y6",
+    "state": "submitted",
+    "goal": "Add missing crypto_object AOV to Karma ROP and re-render frames 1001-1120",
+    "constraints": null,
+    "reply_subject": "a2a.reply.nuke_agent.sh010",
+    "result_artifact_uri": null
+  }
+}

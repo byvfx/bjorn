@@ -1,0 +1,11 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "MutateOp",
+  "why": "null is a JSON value a param can be set to.",
+  "data": {
+    "op": "set_param",
+    "target": "Read_FX_Smoke",
+    "param": "file",
+    "value": null
+  }
+}

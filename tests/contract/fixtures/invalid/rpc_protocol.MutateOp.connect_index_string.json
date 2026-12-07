@@ -1,0 +1,12 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "MutateOp",
+  "why": "No coercion: \"1\" is not 1.",
+  "data": {
+    "op": "connect",
+    "from": "Read_FX_Smoke",
+    "from_output": 0,
+    "to": "Merge1",
+    "to_input": "1"
+  }
+}

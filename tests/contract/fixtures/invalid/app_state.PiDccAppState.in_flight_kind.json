@@ -1,0 +1,84 @@
+{
+  "schema": "app_state.v1.json",
+  "definition": "PiDccAppState",
+  "why": "in_flight kind outside the enum.",
+  "data": {
+    "schema_version": "1.0",
+    "session_id": "pi_sess_comfyui_sh010",
+    "dcc": "comfyui",
+    "lease": {
+      "owner_id": "ws-fx-07:41822",
+      "acquired_at": "2026-12-06T08:00:00Z",
+      "heartbeat_at": "2026-12-06T08:12:40Z",
+      "ttl_sec": 60
+    },
+    "pipeline_target": {
+      "show": "TEST_SHOW",
+      "sequence": "sq010",
+      "shot": "sh010",
+      "department": "comp",
+      "workfile": "/shows/TEST_SHOW/sq010/sh010/comfy/sh010_upscale_v004.api.json",
+      "frame_range": [
+        1001,
+        1120
+      ]
+    },
+    "sidecar": {
+      "endpoint": "tcp://127.0.0.1:8765",
+      "pid": 41830,
+      "status": "warm",
+      "last_ping_at": "2026-12-06T08:12:30Z"
+    },
+    "checkpoints": [
+      {
+        "checkpoint_id": "chk_comfy_v004_seed847291",
+        "kind": "comfy_workflow_json",
+        "ref": "/tmp/vfx-harness-scratch/sh010/chk_comfy_v004_seed847291.json",
+        "created_at": "2026-12-06T08:05:12Z",
+        "verified": true
+      }
+    ],
+    "in_flight": [
+      {
+        "task_id": "tsk_000004",
+        "trace_id": "trc_nightly_sh010_20261206",
+        "kind": "simulate",
+        "started_at": "2026-12-06T08:12:00Z",
+        "timeout_sec": 900,
+        "status": "running"
+      }
+    ],
+    "processed_keys": {
+      "sh010:comfy_lookdev:2026-12-05": {
+        "status": "completed",
+        "artifact_uri": "/shows/TEST_SHOW/sq010/sh010/publish/plates/sh010_lookdev_v003.%04d.exr",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:comfy_lookdev:2026-12-04": {
+        "status": "skipped",
+        "completed_at": "2026-12-04T03:30:00Z"
+      }
+    },
+    "dcc_context": {
+      "kind": "comfyui",
+      "backend_mode": "local",
+      "server_url": "http://127.0.0.1:8188",
+      "workflow_template_uri": "/shows/TEST_SHOW/sq010/sh010/comfy/upscale.api.json",
+      "active_prompt_id": "b1f5c2c0-7c1e-4d55-9d0e-2d3c6a1f0e11",
+      "loaded_models": [
+        "flux1-dev.safetensors",
+        "4x-UltraSharp.pth"
+      ],
+      "vram_free_mb": 9216,
+      "last_seed": 847291,
+      "last_output_uris": [
+        "/shows/TEST_SHOW/sq010/sh010/publish/plates/sh010_upscale_v004.1001.exr"
+      ],
+      "ocio_config_uri": "/shows/TEST_SHOW/config/ocio/aces_1.3/config.ocio",
+      "ocio_config_hash": "sha256:9f2c1e0d",
+      "input_colorspace": "ACEScg",
+      "output_colorspace": "ACEScg",
+      "auto_free_vram": true
+    }
+  }
+}

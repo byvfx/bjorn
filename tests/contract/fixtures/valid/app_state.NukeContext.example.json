@@ -1,0 +1,20 @@
+{
+  "schema": "app_state.v1.json",
+  "definition": "NukeContext",
+  "why": "The nuke context on its own.",
+  "data": {
+    "kind": "nuke",
+    "nk_dirty": true,
+    "read_node_versions": {
+      "Read_FX_Smoke": "v014",
+      "Read_Plate": "v004"
+    },
+    "expected_aovs": [
+      "rgba",
+      "crypto_object",
+      "Z"
+    ],
+    "write_node": "Write_Slapcomp",
+    "slapcomp_uri": "/shows/TEST_SHOW/sq010/sh010/preview/sh010_slapcomp_v004.mp4"
+  }
+}

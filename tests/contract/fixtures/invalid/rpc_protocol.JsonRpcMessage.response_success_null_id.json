@@ -1,0 +1,10 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonRpcMessage",
+  "why": "Only an error response may have a null id.",
+  "data": {
+    "jsonrpc": "2.0",
+    "id": null,
+    "result": {}
+  }
+}

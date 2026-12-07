@@ -1,0 +1,104 @@
+"""What a sidecar implements: the five ``scene.*`` methods. The server owns the rest."""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any
+
+from vfx_contracts.rpc_protocol import (
+    Meta,
+    SceneCheckpointParams,
+    SceneCheckpointResult,
+    SceneInspectParams,
+    SceneInspectResult,
+    SceneMutateParams,
+    SceneMutateResult,
+    SceneOpenParams,
+    SceneOpenResult,
+    SceneValidateParams,
+    SceneValidateResult,
+    WorkerProgressParams,
+)
+
+from .config import SidecarConfig
+from .idempotency import IdempotencyCache
+
+Send = Callable[[dict[str, Any]], Awaitable[None]]
+
+
+@dataclass
+class CallContext:
+    """One request, as its handler sees it.
+
+    ``task_id`` and ``seq`` are set on a call that holds the mutation lock (scene.open, a
+    scene.mutate, a checkpoint create or rollback) and ``None`` on a read. ``seq`` numbers
+    those calls in the order they ran.
+    """
+
+    meta: Meta
+    cache: IdempotencyCache
+    task_id: str | None = None
+    seq: int | None = None
+    send: Send | None = None
+
+    async def progress(self, percent: float, frame_or_step: int, message: str = "") -> None:
+        """Emit a ``worker.progress`` notification to the host that made this call."""
+        if self.task_id is None or self.send is None:
+            return
+        params = WorkerProgressParams(
+            task_id=self.task_id, percent=percent, frame_or_step=frame_or_step, message=message
+        )
+        await self.send({"jsonrpc": "2.0", "method": "worker.progress", "params": params.to_wire()})
+
+    def forget_results_after(self, seq: int) -> int:
+        """After a rollback: forget the cached results of the mutations it undid, so replaying
+        one of their idempotency keys applies it again instead of answering ``-32006``."""
+        return self.cache.forget_after(seq)
+
+
+class SidecarWorker(ABC):
+    """A DCC adapter. One instance serves one sidecar process.
+
+    The method surface is fixed by the spec (section 6.2): the server dispatches the seven
+    request methods and nothing else, and answers ``worker.ping`` and ``worker.cancel`` itself.
+    A handler raises :class:`~vfx_sidecar_common.errors.RpcError` to return an error. A handler
+    that is cancelled (``worker.cancel``, or its ``timeout_ms`` ran out) must leave the scene as
+    it was before the call.
+    """
+
+    version = "0.0.0"
+
+    def __init__(self, config: SidecarConfig) -> None:
+        self.config = config
+
+    async def startup(self) -> None:  # noqa: B027 - an optional hook, not an abstract method
+        """Runs once before the server listens, e.g. to open ``--workfile``."""
+
+    def vram_mb(self) -> tuple[int, int] | None:
+        """``(free, total)`` VRAM in MB for ``worker.ping``, or ``None`` where it doesn't apply."""
+        return None
+
+    @abstractmethod
+    async def scene_open(self, params: SceneOpenParams, ctx: CallContext) -> SceneOpenResult: ...
+
+    @abstractmethod
+    async def scene_inspect(
+        self, params: SceneInspectParams, ctx: CallContext
+    ) -> SceneInspectResult: ...
+
+    @abstractmethod
+    async def scene_mutate(
+        self, params: SceneMutateParams, ctx: CallContext
+    ) -> SceneMutateResult: ...
+
+    @abstractmethod
+    async def scene_validate(
+        self, params: SceneValidateParams, ctx: CallContext
+    ) -> SceneValidateResult: ...
+
+    @abstractmethod
+    async def scene_checkpoint(
+        self, params: SceneCheckpointParams, ctx: CallContext
+    ) -> SceneCheckpointResult: ...

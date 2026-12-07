@@ -1,0 +1,64 @@
+"""vfx_contracts: the pydantic models and JSON Schema validators for the three v1 contracts."""
+
+from __future__ import annotations
+
+from functools import cache
+from typing import Any
+
+from pydantic import TypeAdapter, ValidationError
+
+from . import _base, app_state, event_envelope, rpc_protocol
+from .schemas import (
+    SCHEMA_FILES,
+    definition_names,
+    load_schema,
+    schema_validator,
+    validate_with_schema,
+)
+
+__all__ = [
+    "MODEL_REGISTRY",
+    "SCHEMA_FILES",
+    "app_state",
+    "definition_names",
+    "event_envelope",
+    "load_schema",
+    "model_adapter",
+    "rpc_protocol",
+    "schema_validator",
+    "validate_with_model",
+    "validate_with_schema",
+]
+
+_SHARED = ("NonEmptyString", "Timestamp", "FrameRange")
+
+
+def _models(module: Any, names: list[str]) -> dict[str, Any]:
+    return {name: getattr(_base if name in _SHARED else module, name) for name in names}
+
+
+MODEL_REGISTRY: dict[str, dict[str, Any]] = {
+    "event_envelope.v1.json": _models(event_envelope, definition_names("event_envelope.v1.json")),
+    "app_state.v1.json": _models(app_state, definition_names("app_state.v1.json")),
+    "rpc_protocol.v1.json": _models(rpc_protocol, definition_names("rpc_protocol.v1.json")),
+}
+"""The pydantic type for every definition in every schema file, under the definition's own name.
+
+Built from the schema files' own names, so a definition with no model fails at import. The one
+exception is ``ErrorCode``: the wire type is ``ErrorCodeValue``, and ``ErrorCode`` the enum."""
+
+MODEL_REGISTRY["rpc_protocol.v1.json"]["ErrorCode"] = rpc_protocol.ErrorCodeValue
+
+
+@cache
+def model_adapter(file: str, definition: str) -> TypeAdapter[Any]:
+    return TypeAdapter(MODEL_REGISTRY[file][definition])
+
+
+def validate_with_model(file: str, definition: str, data: Any) -> bool:
+    try:
+        # strict here too: a bare union or scalar has no model config to take it from
+        model_adapter(file, definition).validate_python(data, strict=True)
+    except ValidationError:
+        return False
+    return True

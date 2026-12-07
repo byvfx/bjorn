@@ -1,0 +1,19 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonRpcMessage",
+  "why": "-32006 names the idempotency_key it hit.",
+  "data": {
+    "jsonrpc": "2.0",
+    "id": "req_02",
+    "error": {
+      "code": -32006,
+      "message": "IDEMPOTENCY_HIT",
+      "data": {
+        "cached_result": {
+          "applied_ops": 2,
+          "checkpoint_ref": "chk_nuke_20261206_080512"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "VFX_EVENTS",
+  "description": "Scheduled triggers, pub/sub domain events and A2A tasks (EventEnvelope v1). max_age 7d, duplicate_window 15m.",
+  "subjects": ["schedule.>", "houdini.>", "blender.>", "nuke.>", "usd.>", "comfyui.>", "a2a.>"],
+  "retention": "limits",
+  "storage": "file",
+  "max_age": 604800000000000,
+  "duplicate_window": 900000000000,
+  "discard": "old",
+  "num_replicas": 1,
+  "max_consumers": -1,
+  "max_msgs": -1,
+  "max_bytes": -1,
+  "max_msg_size": -1,
+  "max_msgs_per_subject": -1
+}

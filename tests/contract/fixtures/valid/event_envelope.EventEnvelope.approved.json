@@ -1,0 +1,60 @@
+{
+  "schema": "event_envelope.v1.json",
+  "definition": "EventEnvelope",
+  "why": "workflow.approved: decision_by is set.",
+  "data": {
+    "spec_version": "1.0",
+    "event_id": "evt_01JFX9K2M8N7Q4R5T6V8W9X0Y1",
+    "topic": "workflow.approved",
+    "timestamp": "2026-12-06T08:12:40Z",
+    "routing": {
+      "source_agent": "comfyui_agent",
+      "target_agent": "nuke_agent",
+      "reply_to": "nuke_agent",
+      "mode": "pubsub"
+    },
+    "trace": {
+      "trace_id": "trc_nightly_sh010_20261206",
+      "parent_event_id": "evt_01JFX9A0B1C2D3E4F5G6H7J8K9",
+      "hop_count": 3,
+      "max_hops": 5
+    },
+    "durability": {
+      "idempotency_key": "sh010:comp:comfyui:v004:upscale_4k",
+      "session_id": "pi_sess_nuke_sh010",
+      "attempt": 1,
+      "max_attempts": 3,
+      "backoff_ms": 5000,
+      "ttl_sec": 3600
+    },
+    "pipeline": {
+      "show": "TEST_SHOW",
+      "sequence": "sq010",
+      "shot": "sh010",
+      "department": "comp",
+      "workfile": "/shows/TEST_SHOW/sq010/sh010/comfy/sh010_upscale_v004.api.json",
+      "checkpoint_ref": "chk_comfy_v004_seed847291"
+    },
+    "governance": {
+      "initiator": "a2a:nuke_agent",
+      "auth_scope": [
+        "nuke:read_update",
+        "nuke:preview_render"
+      ],
+      "requires_approval": false,
+      "routing_policy": "allow_cloud_escalation",
+      "content_flags": []
+    },
+    "payload": {
+      "approval_id": "apr_01JFX9T2U3V4W5X6Y7Z8A9B0C1",
+      "trace_id": "trc_nightly_sh010_20261206",
+      "session_id": "pi_sess_nuke_sh010",
+      "action_summary": "Publish dailies slapcomp v004 and submit full-res comp render (1001-1120)",
+      "preview_uri": "/shows/TEST_SHOW/sq010/sh010/preview/sh010_slapcomp_v004.mp4",
+      "content_flags": [],
+      "expires_at": "2026-12-06T16:00:00Z",
+      "decision_by": "cli:td",
+      "reason": "Looks right"
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "VFX_APPROVALS",
+  "description": "The human approval gate. max_age 7d, duplicate_window 15m.",
+  "subjects": ["workflow.approval_requested", "workflow.approved", "workflow.rejected"],
+  "retention": "limits",
+  "storage": "file",
+  "max_age": 604800000000000,
+  "duplicate_window": 900000000000,
+  "discard": "old",
+  "num_replicas": 1,
+  "max_consumers": -1,
+  "max_msgs": -1,
+  "max_bytes": -1,
+  "max_msg_size": -1,
+  "max_msgs_per_subject": -1
+}

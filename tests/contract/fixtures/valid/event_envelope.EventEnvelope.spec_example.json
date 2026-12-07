@@ -1,0 +1,59 @@
+{
+  "schema": "event_envelope.v1.json",
+  "definition": "EventEnvelope",
+  "why": "The example of spec section 3, verbatim.",
+  "data": {
+    "spec_version": "1.0",
+    "event_id": "evt_01JFX9K2M8N7Q4R5T6V8W9X0Y1",
+    "topic": "comfyui.plate.upscaled",
+    "timestamp": "2026-12-06T08:12:40Z",
+    "routing": {
+      "source_agent": "comfyui_agent",
+      "target_agent": "nuke_agent",
+      "reply_to": "nuke_agent",
+      "mode": "pubsub"
+    },
+    "trace": {
+      "trace_id": "trc_nightly_sh010_20261206",
+      "parent_event_id": "evt_01JFX9A0B1C2D3E4F5G6H7J8K9",
+      "hop_count": 3,
+      "max_hops": 5
+    },
+    "durability": {
+      "idempotency_key": "sh010:comp:comfyui:v004:upscale_4k",
+      "session_id": "pi_sess_nuke_sh010",
+      "attempt": 1,
+      "max_attempts": 3,
+      "backoff_ms": 5000,
+      "ttl_sec": 3600
+    },
+    "pipeline": {
+      "show": "TEST_SHOW",
+      "sequence": "sq010",
+      "shot": "sh010",
+      "department": "comp",
+      "workfile": "/shows/TEST_SHOW/sq010/sh010/comfy/sh010_upscale_v004.api.json",
+      "checkpoint_ref": "chk_comfy_v004_seed847291"
+    },
+    "governance": {
+      "initiator": "a2a:nuke_agent",
+      "auth_scope": [
+        "nuke:read_update",
+        "nuke:preview_render"
+      ],
+      "requires_approval": false,
+      "routing_policy": "allow_cloud_escalation",
+      "content_flags": []
+    },
+    "payload": {
+      "artifact_uri": "/shows/TEST_SHOW/sq010/sh010/publish/plates/sh010_upscale_v004.%04d.exr",
+      "frame_range": [
+        1001,
+        1120
+      ],
+      "colorspace": "ACEScg",
+      "seed": 847291,
+      "validation_passed": true
+    }
+  }
+}

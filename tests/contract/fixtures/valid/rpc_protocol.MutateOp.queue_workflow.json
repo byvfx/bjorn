@@ -1,0 +1,19 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "MutateOp",
+  "why": "The queue_workflow op of spec section 6.2.1.",
+  "data": {
+    "op": "queue_workflow",
+    "workflow_uri": "/shows/TEST_SHOW/sq010/sh010/comfy/upscale.api.json",
+    "patches": [
+      {
+        "node_id": "3",
+        "input": "seed",
+        "value": 847291
+      }
+    ],
+    "input_plates": {
+      "plate_a": "/shows/TEST_SHOW/sq010/sh010/plates/in.exr"
+    }
+  }
+}

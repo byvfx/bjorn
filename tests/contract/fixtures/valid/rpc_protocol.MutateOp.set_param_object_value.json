@@ -1,0 +1,20 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "MutateOp",
+  "why": "A param value may be any JSON value.",
+  "data": {
+    "op": "set_param",
+    "target": "Read_FX_Smoke",
+    "param": "file",
+    "value": {
+      "r": 0.18,
+      "g": 0.18,
+      "b": 0.18,
+      "channels": [
+        "r",
+        "g",
+        "b"
+      ]
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "SceneValidateResult",
+  "why": "An issue has a code.",
+  "data": {
+    "passed": false,
+    "issues": [
+      {
+        "rule": "expected_aovs",
+        "severity": "error",
+        "target": "/out",
+        "detail": "x"
+      }
+    ]
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "schema": "event_envelope.v1.json",
+  "definition": "ApprovalGatePayload",
+  "why": "The example of spec section 3.2, verbatim.",
+  "data": {
+    "approval_id": "apr_01JFX9T2U3V4W5X6Y7Z8A9B0C1",
+    "trace_id": "trc_nightly_sh010_20261206",
+    "session_id": "pi_sess_nuke_sh010",
+    "action_summary": "Publish dailies slapcomp v004 and submit full-res comp render (1001-1120)",
+    "preview_uri": "/shows/TEST_SHOW/sq010/sh010/preview/sh010_slapcomp_v004.mp4",
+    "content_flags": [],
+    "expires_at": "2026-12-06T16:00:00Z",
+    "decision_by": null,
+    "reason": null
+  }
+}

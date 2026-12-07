@@ -1,0 +1,17 @@
+{
+  "name": "@vfx-harness/contracts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "JSON Schemas (draft 2020-12) and zod models for EventEnvelope v1, PiDccAppState v1 and the JSON-RPC 2.0 sidecar protocol",
+  "exports": {
+    ".": "./src/index.ts",
+    "./event_envelope.v1.json": "./event_envelope.v1.json",
+    "./app_state.v1.json": "./app_state.v1.json",
+    "./rpc_protocol.v1.json": "./rpc_protocol.v1.json"
+  },
+  "dependencies": {
+    "ajv": "^8.20.0",
+    "zod": "^4.6.7"
+  }
+}
