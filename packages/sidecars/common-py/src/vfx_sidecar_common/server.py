@@ -25,11 +25,12 @@ from collections.abc import Coroutine
 from dataclasses import dataclass
 from typing import Any
 
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 from vfx_contracts._base import ContractModel
 from vfx_contracts.rpc_protocol import (
     PARAMS_MODELS,
     RESULT_MODELS,
+    JsonRpcId,
     WorkerCancelParams,
     WorkerCancelResult,
     WorkerPingResult,
@@ -91,8 +92,21 @@ class _ActiveTask:
     task: asyncio.Future[Any] | None = None
 
 
-def _is_request_id(value: Any) -> bool:
-    return isinstance(value, str) or (isinstance(value, int) and not isinstance(value, bool))
+_REQUEST_ID = TypeAdapter(JsonRpcId)
+
+
+def _request_id(value: Any) -> str | int:
+    """The id as the contract reads it (``1.0`` is ``1``), or INVALID_REQUEST."""
+    try:
+        return _REQUEST_ID.validate_python(value, strict=True)
+    except ValidationError:
+        raise RpcError(ErrorCode.INVALID_REQUEST) from None
+
+
+def _not_json(constant: str) -> Any:
+    # json.loads would take NaN, Infinity and -Infinity. They are not JSON: a host written in
+    # another language can't read them back, and no response holding one could be sent.
+    raise ValueError(f"{constant} is not JSON")
 
 
 def _params_errors(error: ValidationError) -> list[dict[str, str]]:
@@ -223,19 +237,28 @@ class SidecarServer:
         return {"jsonrpc": "2.0", "id": request_id, "error": error.to_error_object()}
 
     async def _handle_line(self, line: bytes, send: Send) -> None:
+        response = await self._respond(line, send)
+        if response is None:
+            return
+        try:
+            await send(response)
+        except ValueError:  # a NaN or an infinity in a result: it can't go on the wire
+            log.error("the response to request %r was not JSON", response["id"])
+            await send(self._error_response(response["id"], RpcError(ErrorCode.INTERNAL_ERROR)))
+
+    async def _respond(self, line: bytes, send: Send) -> dict[str, Any] | None:
+        """The response to one line, or ``None`` for a notification."""
         request_id: Any = None
         try:
             try:
-                message = json.loads(line)
+                message = json.loads(line, parse_constant=_not_json)
             except ValueError:
                 raise RpcError(ErrorCode.PARSE_ERROR) from None
             if not isinstance(message, dict):  # batches are not part of the NDJSON framing
                 raise RpcError(ErrorCode.INVALID_REQUEST)
             if "id" not in message:
-                return  # a notification: JSON-RPC forbids answering it
-            if not _is_request_id(message["id"]):
-                raise RpcError(ErrorCode.INVALID_REQUEST)
-            request_id = message["id"]
+                return None  # a notification: JSON-RPC forbids answering it
+            request_id = _request_id(message["id"])
             if (
                 message.get("jsonrpc") != "2.0"
                 or not isinstance(message.get("method"), str)
@@ -244,12 +267,11 @@ class SidecarServer:
                 raise RpcError(ErrorCode.INVALID_REQUEST)
             result = await self._call(message["method"], message.get("params"), send)
         except RpcError as error:
-            await send(self._error_response(request_id, error))
+            return self._error_response(request_id, error)
         except Exception:  # a handler bug answers the host; it does not drop the connection
             log.exception("unhandled error in a request handler")
-            await send(self._error_response(request_id, RpcError(ErrorCode.INTERNAL_ERROR)))
-        else:
-            await send({"jsonrpc": "2.0", "id": request_id, "result": result})
+            return self._error_response(request_id, RpcError(ErrorCode.INTERNAL_ERROR))
+        return {"jsonrpc": "2.0", "id": request_id, "result": result}
 
     async def _call(self, method: str, raw_params: Any, send: Send) -> dict[str, Any]:
         params_model = PARAMS_MODELS.get(method)
@@ -273,7 +295,7 @@ class SidecarServer:
             return self._wire(method, await self._run(handler(params, ctx), meta.timeout_ms, None))
 
         if mode is CallMode.IDEMPOTENT:
-            cached = self.cache.get(meta.idempotency_key)
+            cached = self.cache.get(method, meta.idempotency_key)
             if cached is not None:
                 raise RpcError(
                     ErrorCode.IDEMPOTENCY_HIT,
@@ -294,9 +316,11 @@ class SidecarServer:
                 method, await self._run(handler(params, ctx), meta.timeout_ms, active)
             )
             if method == "scene.open":
-                self.cache.clear()  # the scene was reloaded: nothing applied before is in it
+                # The scene was reloaded: nothing applied before is in it. A rollback to a
+                # checkpoint the worker kept brings that checkpoint's keys back with its scene.
+                self.cache.clear()
             if mode is CallMode.IDEMPOTENT:
-                self.cache.put(meta.idempotency_key, result, active.seq)
+                self.cache.put(method, meta.idempotency_key, result, active.seq)
         finally:
             self._active = None
         return result

@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 from conftest import WORKFILE, RpcClient, meta
+from vfx_sidecar_common import ErrorCode, RpcError
 
 DCC_SCENE_ERROR = -32001
 VALIDATION_FAILED = -32002
@@ -255,6 +256,14 @@ async def test_scene_open_forgets_what_was_applied_before_it(client: RpcClient) 
     assert await paths(client) == ["/", "/obj/a"]
 
 
+async def test_one_key_sent_to_two_methods_is_two_calls(client: RpcClient) -> None:
+    await client.result("scene.mutate", {"ops": [node("a")]}, key="shared")
+    # Not a replay of the mutation: the checkpoint is made, and answers as a checkpoint.
+    created = await client.result("scene.checkpoint", {"action": "create"}, key="shared")
+    assert created["checkpoint_ref"] and created["restored"] is False
+    await client.error(IDEMPOTENCY_HIT, "scene.mutate", {"ops": [node("a")]}, key="shared")
+
+
 # --- criterion 3: the single-mutation lock ---
 
 
@@ -454,6 +463,47 @@ async def test_rollback_makes_the_undone_keys_replayable(client: RpcClient) -> N
     await client.error(IDEMPOTENCY_HIT, "scene.checkpoint", {"action": "create"}, key="cp")
 
 
+async def test_rollback_after_a_reload_brings_the_checkpoints_keys_back(
+    client: RpcClient,
+) -> None:
+    await client.result("scene.mutate", {"ops": [QUEUE]}, key="queued")
+    checkpoint = await client.result("scene.checkpoint", {"action": "create"}, key="cp")
+    await client.result("scene.mutate", {"ops": [node("later")]}, key="later")
+    # A reload (what a host does after a respawn), then back to the checkpoint.
+    await client.result("scene.open", {"workfile": WORKFILE}, key="open")
+    await client.result(
+        "scene.checkpoint",
+        {"action": "rollback", "checkpoint_ref": checkpoint["checkpoint_ref"]},
+        key="rollback",
+    )
+    # The restored scene holds the queued workflow, so its key hits: it is not queued twice.
+    await client.error(IDEMPOTENCY_HIT, "scene.mutate", {"ops": [QUEUE]}, key="queued")
+    assert len((await scene(client))["/"]["workflows"]) == 1
+    # What came after the checkpoint is not in the scene, and is applied when replayed.
+    replayed = await client.result("scene.mutate", {"ops": [node("later")]}, key="later")
+    assert replayed["applied_ops"] == 1
+    assert await paths(client) == ["/", "/obj/later"]
+
+
+async def test_delete_node_takes_what_is_under_it(client: RpcClient) -> None:
+    child = {"op": "create_node", "parent": "/obj/geo", "node_type": "null", "name": "child"}
+    wire = {
+        "op": "connect",
+        "from": "/obj/geo/child",
+        "from_output": 0,
+        "to": "/obj/other",
+        "to_input": 0,
+    }
+    ops = [node("geo"), child, node("geometry"), node("other"), wire]
+    await client.result("scene.mutate", {"ops": ops}, key="build")
+    delete = {"op": "delete_node", "target": "/obj/geo"}
+    await client.result("scene.mutate", {"ops": [delete]}, key="delete")
+    state = await scene(client)
+    # /obj/geometry only shares a prefix with /obj/geo: it stays.
+    assert sorted(state) == ["/", "/obj/geometry", "/obj/other"]
+    assert state["/obj/other"]["inputs"] == {}
+
+
 async def test_rollback_to_an_unknown_checkpoint_is_32004(client: RpcClient) -> None:
     await client.result("scene.mutate", {"ops": [node("a")]}, key="m1")
     error = await client.error(
@@ -547,6 +597,20 @@ async def test_protocol_errors(client: RpcClient) -> None:
     assert (await reply(b"[1, 2]"))["error"]["code"] == -32600
     assert (await reply(json.dumps({**ping, "jsonrpc": "1.0"}).encode()))["error"]["code"] == -32600
     assert (await reply(json.dumps({**ping, "id": None}).encode()))["id"] is None
+    for bad_id in (True, 2**53, 1.5, [1]):  # an id is a string or an integer JSON can carry
+        refused = await reply(json.dumps({**ping, "id": bad_id}).encode())
+        assert (refused["id"], refused["error"]["code"]) == (None, -32600)
+    # 1.0 is the integer 1, as it is for every validator of the contract.
+    whole = await reply(json.dumps({**ping, "id": 1.0}).encode())
+    assert (whole["id"], whole["result"]["status"]) == (1, "warm")
+    # NaN and Infinity are not JSON, whatever Python's parser would make of them.
+    for constant in (b"NaN", b"Infinity", b"-Infinity"):
+        line = json.dumps({**ping, "id": "n1"}).encode().replace(b'"n1"', constant)
+        assert await reply(line) == {
+            "jsonrpc": "2.0",
+            "id": None,
+            "error": {"code": -32700, "message": "PARSE_ERROR"},
+        }
     assert (await reply(json.dumps({**ping, "extra": 1}).encode()))["error"]["code"] == -32600
 
     unknown = await reply(json.dumps({**ping, "method": "scene.save"}).encode())
@@ -559,6 +623,29 @@ async def test_protocol_errors(client: RpcClient) -> None:
     # A notification gets no answer at all; the next request is answered as usual.
     await client.send_line(json.dumps({k: v for k, v in ping.items() if k != "id"}).encode())
     assert (await reply(json.dumps(ping).encode()))["result"]["status"] == "warm"
+
+
+async def test_a_response_that_is_not_json_is_answered_as_an_internal_error(
+    start_sidecar: Callable[..., Any],
+) -> None:
+    sidecar = await start_sidecar()
+    client = await sidecar.connect()
+    await client.result("scene.open", {"workfile": WORKFILE}, key="open")
+    await client.result("scene.mutate", {"ops": [node("a")]}, key="create")
+    # A float no JSON document can hold, in a result: sent as null, as JSON.stringify would.
+    sidecar.worker._scene["nodes"]["/obj/a"]["params"]["gain"] = float("inf")
+    inspected = await client.result("scene.inspect", {"target": "/obj/a"}, key="inspect")
+    assert inspected["items"][0]["params"] == {"gain": None}
+
+    # In an error's data nothing converts it: the host still gets an answer, not silence.
+    async def broken(params: Any, ctx: Any) -> Any:
+        raise RpcError(ErrorCode.DCC_SCENE_ERROR, "BAD_GAIN", gain=float("nan"))
+
+    sidecar.worker.scene_validate = broken
+    error = await client.error(-32603, "scene.validate", {"rules": ["gain"]}, key="validate")
+    assert error == {"code": -32603, "message": "INTERNAL_ERROR"}
+    # The connection is still good.
+    assert (await client.result("worker.ping", key="ping"))["status"] == "warm"
 
 
 async def test_invalid_params_name_the_field_and_never_echo_the_value(client: RpcClient) -> None:

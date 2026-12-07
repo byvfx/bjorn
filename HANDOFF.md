@@ -23,7 +23,8 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
   can't. Section 6.7 lists every choice made; the contracts and tests already follow it. The ones
   most worth a look: a failed `scene.validate` answers `-32002` (never `passed: false`); a
   cancelled call answers `-32001` detail `CANCELLED` (OQ-008); which calls take the lock and
-  which are cached for `-32006`; rollback and `scene.open` forget cached idempotency keys.
+  which are cached for `-32006`; the idempotency cache follows the scene (a rollback restores
+  the checkpoint's keys, `scene.open` forgets them) and is lost with the process.
 - Open questions added to spec section 11: OQ-005 (64-bit ComfyUI seeds against the 2^53 − 1
   integer cap), OQ-006 (TCP `auth_token`: no env var name or error code in the spec), OQ-007 (the
   `nats` npm package is deprecated upstream), OQ-008 (a code for cancellation), OQ-009 (mock
@@ -41,7 +42,7 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
 - `packages/sidecars/mock-worker`: all nine ops on an in-memory scene, checkpoints (last 10),
   rollback, faults `validation_failed`, `cook_timeout`, `vram_oom`.
 - `infra/`: NATS 2.12 with `VFX_EVENTS`, `VFX_APPROVALS`, `VFX_DLQ`.
-- Tests: 268 in vitest, 300 in pytest (one skips on Windows: the Unix-socket test). CI runs both
+- Tests: 274 in vitest, 314 in pytest (one skips on Windows: the Unix-socket test). CI runs both
   on ubuntu (Python 3.11, with the live bus) and windows (Python 3.12, live-bus tests skipped).
 
 ## Not built yet, on purpose

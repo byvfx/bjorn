@@ -2,13 +2,14 @@
 
 from .config import DCC_CHOICES, SidecarConfig, build_arg_parser, config_from_args, parse_config
 from .errors import ErrorCode, RpcError
-from .idempotency import IdempotencyCache
+from .idempotency import CacheSnapshot, IdempotencyCache
 from .runner import run, serve
 from .server import CallMode, SidecarServer, call_mode
 from .worker import CallContext, SidecarWorker
 
 __all__ = [
     "DCC_CHOICES",
+    "CacheSnapshot",
     "CallContext",
     "CallMode",
     "ErrorCode",

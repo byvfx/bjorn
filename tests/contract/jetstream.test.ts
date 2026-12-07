@@ -1,8 +1,9 @@
 // Acceptance criterion 5: a live NATS JetStream carries the topology of spec section 5.4
 // (ADR-011), and a second publish with the same Nats-Msg-Id is dropped as a duplicate.
 //
-// Needs the local bus: `pnpm bus:up`. NATS_URL points elsewhere; SKIP_NATS_TESTS=1 skips the
-// file where no Linux containers can run (the Windows CI runner).
+// Needs the local bus: `pnpm bus:up`. NATS_URL points elsewhere (NATS_PORT, as Compose reads it,
+// is enough for another local port); SKIP_NATS_TESTS=1 skips the live half where no Linux
+// containers can run (the Windows CI runner).
 import { randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -18,7 +19,7 @@ import {
 } from "nats";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
-const url = process.env.NATS_URL ?? "nats://127.0.0.1:4222";
+const url = process.env.NATS_URL ?? `nats://127.0.0.1:${process.env.NATS_PORT || "4222"}`;
 const topology = new URL("../../infra/nats/", import.meta.url);
 const readJson = (path: string) => JSON.parse(readFileSync(new URL(path, topology), "utf8"));
 

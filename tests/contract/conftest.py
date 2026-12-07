@@ -74,7 +74,9 @@ class RpcClient:
             reader, writer = await asyncio.open_unix_connection(address, limit=MAX_LINE_BYTES)
         else:
             host, _, port = address.rpartition(":")
-            reader, writer = await asyncio.open_connection(host, int(port), limit=MAX_LINE_BYTES)
+            reader, writer = await asyncio.open_connection(
+                host.strip("[]"), int(port), limit=MAX_LINE_BYTES
+            )
         return cls(reader, writer)
 
     async def _read(self) -> None:

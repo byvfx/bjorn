@@ -11,7 +11,8 @@ from typing import get_args
 from vfx_contracts.rpc_protocol import SidecarDcc
 
 DCC_CHOICES: tuple[str, ...] = get_args(SidecarDcc)
-LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")
+LOOPBACK_HOSTS = ("127.0.0.1", "::1")
+"""Addresses, not names: ``localhost`` binds both, and with port 0 each gets its own port."""
 
 
 @dataclass(frozen=True)
@@ -28,7 +29,8 @@ class SidecarConfig:
         """``unix://<path>`` or ``tcp://<host>:<port>``, as PiDccAppState.sidecar.endpoint."""
         if self.socket_path:
             return f"unix://{self.socket_path}"
-        return f"tcp://{self.tcp_host}:{bound_port if bound_port is not None else self.tcp_port}"
+        host = f"[{self.tcp_host}]" if ":" in self.tcp_host else self.tcp_host
+        return f"tcp://{host}:{bound_port if bound_port is not None else self.tcp_port}"
 
 
 def build_arg_parser(prog: str, description: str | None = None) -> argparse.ArgumentParser:

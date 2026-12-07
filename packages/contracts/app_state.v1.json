@@ -62,7 +62,7 @@
         "endpoint": {
           "description": "unix:///tmp/pi-{dcc}-{shot}.sock or tcp://127.0.0.1:port",
           "type": "string",
-          "pattern": "^(unix|tcp)://.+$"
+          "pattern": "^(unix|tcp)://[^\\n\\r\\u2028\\u2029]+$"
         },
         "pid": { "type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991 },
         "status": { "$ref": "#/$defs/SidecarStatus" },

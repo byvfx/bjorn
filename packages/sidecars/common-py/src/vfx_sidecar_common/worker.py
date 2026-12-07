@@ -23,7 +23,7 @@ from vfx_contracts.rpc_protocol import (
 )
 
 from .config import SidecarConfig
-from .idempotency import IdempotencyCache
+from .idempotency import CacheSnapshot, IdempotencyCache
 
 Send = Callable[[dict[str, Any]], Awaitable[None]]
 
@@ -52,10 +52,16 @@ class CallContext:
         )
         await self.send({"jsonrpc": "2.0", "method": "worker.progress", "params": params.to_wire()})
 
-    def forget_results_after(self, seq: int) -> int:
-        """After a rollback: forget the cached results of the mutations it undid, so replaying
-        one of their idempotency keys applies it again instead of answering ``-32006``."""
-        return self.cache.forget_after(seq)
+    def results_snapshot(self) -> CacheSnapshot:
+        """The idempotency results as they stand: keep it with the checkpoint being made."""
+        return self.cache.snapshot()
+
+    def restore_results(self, snapshot: CacheSnapshot, *, keep_seq: int | None = None) -> None:
+        """After a rollback, with the restored checkpoint's snapshot: the keys that scene
+        holds answer ``-32006`` again, and the keys of what was undone are forgotten, so
+        replaying one applies it again. ``keep_seq`` is the ``seq`` of the call that made the
+        checkpoint, when the snapshot was taken inside that call (an explicit ``create``)."""
+        self.cache.restore(snapshot, keep_seq=keep_seq)
 
 
 class SidecarWorker(ABC):

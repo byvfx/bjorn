@@ -55,7 +55,9 @@ JsonObject = dict[str, JsonValue]
 
 
 class ContractModel(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid")
+    # hide_input_in_errors: a ValidationError that reaches a log must not carry the values it
+    # refused (params may hold meta.auth_token).
+    model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
 
     nullable: ClassVar[frozenset[str]] = frozenset()
     """The fields whose value may be ``null`` on the wire."""

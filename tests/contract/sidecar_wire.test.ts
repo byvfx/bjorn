@@ -3,7 +3,7 @@
 // so the two sets of models are held to each other and not only to the fixtures.
 import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { type Socket, createConnection, createServer } from "node:net";
+import { type Socket, createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -26,31 +26,28 @@ const python =
   (process.platform === "win32" ? ".venv/Scripts/python.exe" : ".venv/bin/python");
 const WORKFILE = "/shows/TEST_SHOW/sq010/sh010/mock/sh010_v001.mock";
 
-function freePort(): Promise<number> {
+/**
+ * The port the worker logs once it listens. It is started with `--tcp-port 0`, so that line is
+ * the only place the port is known, and no free port has to be guessed beforehand.
+ */
+function listeningPort(worker: ChildProcess): Promise<number> {
   return new Promise((resolve, reject) => {
-    const probe = createServer();
-    probe.once("error", reject);
-    probe.listen(0, "127.0.0.1", () => {
-      const { port } = probe.address() as { port: number };
-      probe.close(() => resolve(port));
+    const log = createInterface({ input: worker.stderr! });
+    log.on("line", (line) => {
+      const port = / listening on tcp:\/\/127\.0\.0\.1:([0-9]+)$/.exec(line)?.[1];
+      if (port) resolve(Number(port));
+      else process.stderr.write(`${line}\n`);
     });
+    worker.once("error", reject);
+    worker.once("exit", () => reject(new Error("the worker exited before it listened")));
   });
 }
 
-function connectWhenListening(port: number, worker: ChildProcess): Promise<Socket> {
+function connect(port: number): Promise<Socket> {
   return new Promise((resolve, reject) => {
-    let attempts = 0;
-    const attempt = () => {
-      const socket = createConnection({ host: "127.0.0.1", port });
-      socket.once("connect", () => resolve(socket));
-      socket.once("error", () => {
-        socket.destroy();
-        if (worker.exitCode !== null) reject(new Error("the worker exited before it listened"));
-        else if (++attempts > 300) reject(new Error(`nothing listening on 127.0.0.1:${port}`));
-        else setTimeout(attempt, 50);
-      });
-    };
-    attempt();
+    const socket = createConnection({ host: "127.0.0.1", port });
+    socket.once("connect", () => resolve(socket));
+    socket.once("error", reject);
   });
 }
 
@@ -117,14 +114,13 @@ describe("the mock worker, read with the zod models", () => {
       throw new Error(`no Python environment at ${python}: run \`uv sync\` (or set VFX_PYTHON)`);
     }
     scratch = mkdtempSync(join(tmpdir(), "vfx-wire-"));
-    const port = await freePort();
     worker = spawn(
       python,
-      ["-m", "vfx_mock_worker", "--tcp-port", String(port), "--dcc", "mock", "--shot", "sh010"]
+      ["-m", "vfx_mock_worker", "--tcp-port", "0", "--dcc", "mock", "--shot", "sh010"]
         .concat(["--scratch-dir", scratch, "--step-delay-ms", "150"]),
-      { stdio: ["ignore", "ignore", "inherit"] },
+      { stdio: ["ignore", "ignore", "pipe"] },
     );
-    socket = await connectWhenListening(port, worker);
+    socket = await connect(await listeningPort(worker));
     client = new WireClient(socket);
   }, 60_000);
 

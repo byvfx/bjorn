@@ -38,7 +38,14 @@ from vfx_contracts.rpc_protocol import (
     SetParamOp,
     ValidationIssue,
 )
-from vfx_sidecar_common import CallContext, ErrorCode, RpcError, SidecarConfig, SidecarWorker
+from vfx_sidecar_common import (
+    CacheSnapshot,
+    CallContext,
+    ErrorCode,
+    RpcError,
+    SidecarConfig,
+    SidecarWorker,
+)
 
 from .faults import Fault, FaultPlan
 
@@ -64,8 +71,11 @@ class _Checkpoint:
     ref: str
     snapshot: Scene
     created_at: str
-    seq: int
-    """The last mutating call whose effect the snapshot holds."""
+    results: CacheSnapshot
+    """The idempotency results of the mutations the snapshot holds."""
+    made_by: int | None
+    """The ``seq`` of the explicit ``create`` call that made it; ``None`` for an automatic one,
+    which is taken before its mutation and so must not keep that mutation's result."""
 
 
 class MockWorker(SidecarWorker):
@@ -222,7 +232,7 @@ class MockWorker(SidecarWorker):
         if auto_checkpoint:
             # The snapshot is the scene before this call, so this call's own result is among
             # those a rollback to it forgets.
-            self._push_checkpoint(self._scene, seq=(ctx.seq or 0) - 1)
+            self._push_checkpoint(self._scene, ctx, made_by=None)
         self._scene = work
         return SceneMutateResult(
             applied_ops=len(params.ops),
@@ -256,12 +266,15 @@ class MockWorker(SidecarWorker):
             }
         elif isinstance(op, DeleteNodeOp):
             node(op.target)
-            del nodes[op.target]
+            below = op.target.rstrip("/") + "/"
+            gone = {key for key in nodes if key == op.target or key.startswith(below)}
+            for key in gone:  # a node goes with everything under it
+                del nodes[key]
             for other in nodes.values():
                 other["inputs"] = {
                     slot: source
                     for slot, source in other["inputs"].items()
-                    if source["from"] != op.target
+                    if source["from"] not in gone
                 }
         elif isinstance(op, ConnectOp):
             node(op.from_)
@@ -383,13 +396,16 @@ class MockWorker(SidecarWorker):
 
     # --- scene.checkpoint ---
 
-    def _push_checkpoint(self, scene: Scene, *, seq: int) -> _Checkpoint:
+    def _push_checkpoint(
+        self, scene: Scene, ctx: CallContext, *, made_by: int | None
+    ) -> _Checkpoint:
         self._checkpoint_count += 1
         checkpoint = _Checkpoint(
             ref=f"chk_{self.config.dcc}_{self.config.shot}_{self._checkpoint_count:06d}",
             snapshot=copy.deepcopy(scene),
             created_at=self._clock(),
-            seq=seq,
+            results=ctx.results_snapshot(),
+            made_by=made_by,
         )
         self._checkpoints.append(checkpoint)
         del self._checkpoints[:-MAX_CHECKPOINTS]
@@ -414,7 +430,7 @@ class MockWorker(SidecarWorker):
                 ],
             )
         if params.action == "create":
-            checkpoint = self._push_checkpoint(self._scene, seq=ctx.seq or 0)
+            checkpoint = self._push_checkpoint(self._scene, ctx, made_by=ctx.seq)
             return SceneCheckpointResult(
                 checkpoint_ref=checkpoint.ref, restored=False, workfile=workfile
             )
@@ -429,7 +445,7 @@ class MockWorker(SidecarWorker):
         checkpoint = self._checkpoints[position]
         self._scene = copy.deepcopy(checkpoint.snapshot)
         del self._checkpoints[position + 1 :]  # what came after it is undone with the scene
-        ctx.forget_results_after(checkpoint.seq)
+        ctx.restore_results(checkpoint.results, keep_seq=checkpoint.made_by)
         return SceneCheckpointResult(
             checkpoint_ref=checkpoint.ref, restored=True, workfile=workfile
         )
