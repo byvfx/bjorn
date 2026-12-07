@@ -1,0 +1,24 @@
+# environments and caches
+node_modules/
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.tsbuildinfo
+dist/
+coverage/
+
+# run state and logs: never in git (the audit log arrives in Phase 1)
+logs/
+*.log
+*.sock
+
+# machine-specific config and secrets: env vars or the OS keychain only (spec 6.6)
+.env
+.env.*
+!.env.example
+secrets/
+
+# Claude Code: its worktrees and this machine's own settings
+.claude/worktrees/
+.claude/settings.local.json

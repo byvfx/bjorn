@@ -1,0 +1,868 @@
+# **VFX AI Agent Harness — Living Architecture & Coding Spec**
+
+# **Document Metadata**
+
+* **Spec Version:** 1.0-draft  
+* **Status:** Living Architecture & Implementation Blueprint  
+* **Last Updated:** 2026-12-06  
+* **Supported DCC Workers (5):** Houdini, Blender, Nuke, OpenUSD, ComfyUI  
+* **Core Runtime:** Pi Durable (per-DCC persistent sessions \+ SQLite/JSONL atomic state)  
+* **Control Plane:** Stateless Cron-to-Bus Bridge (TypeScript) \+ NATS JetStream Event Bus \+ JSON-RPC 2.0 Sidecars \+ A2A Inter-Agent Delegation \+ Goose-Style YAML Recipes & Unified harness CLI (run/schedule/workers/approve \+ Webhook Adapters)
+
+# **1\. Coding Agent Operating Instructions**
+
+Any coding agent working from this specification MUST follow these rules:
+
+1. **Treat this document as the single source of truth.** Never invent undocumented RPC methods, event envelope fields, or error codes without first adding them to the relevant section and logging an entry in Section 10 (Architecture Decision Log).  
+2. **Preserve core invariants across all phases:**  
+   * Single-owner session locking per `session_id` (Pi Durable SQLite has no cross-process locking).  
+   * Every mutating RPC and bus event MUST be idempotent via `idempotency_key`.  
+   * Every agent-to-agent dispatch MUST increment `trace.hop_count` and halt if `hop_count > max_hops`.  
+   * Every DCC mutation MUST be backed by a verifiable rollback checkpoint (`checkpoint_ref`) before touching scene or workflow state.  
+   * No DCC agent may directly touch another DCC's sidecar socket; cross-DCC collaboration happens strictly through the Event Bus (pub/sub) or A2A tasks.  
+   * Filesystem & secret safety: enforce `allowed_roots` path jailing, write-once `/publish/` immutability, 0600 Unix socket permissions (or bearer token on 127.0.0.1 TCP fallback), and never serialize API keys or secrets into `PiDccAppState`, NATS envelopes, or checkpoints.  
+   * Observability: every RPC call, rollback, approval decision, and dead-lettered event MUST append a structured JSONL record to the audit log.  
+   * Content-restricted & NDA shot routing: any event carrying non-empty `governance.content_flags` (e.g., `"nudity"`, `"gore"`, `"talent_nda"`) or `governance.routing_policy === "local_only"` MUST hard-block cloud LLM/VLM escalation (staying strictly on local/private open-weight models or pausing at the human approval gate) and MUST strip preview media attachments from external webhooks (e.g., Discord).  
+3. **Update living sections on every completed milestone:** Check off completed items in Section 9 (Phased Build Plan), record deviations in Section 10 (ADR Log), and close resolved items in Section 11 (Open Questions).  
+4. **Build contract-first:** Implement shared schemas/validators and mock sidecars in Phase 0 before wiring real DCC binaries.
+
+# **2\. System Topology & Two-Tier Communication**
+
+The harness separates **vertical DCC control** from **horizontal agent coordination** so each specialist agent stays small, deterministic, and isolated to a single tool's schema and memory.
+
+## **2.1 Architectural Layers**
+
+* **Stateless Cron-to-Bus Bridge:** Evaluates `schedules.json` using scheduled `fire_time` (never wall-clock `now()`), wraps targets in `EventEnvelope v1`, and publishes to the bus with deterministic deduplication IDs.  
+* **Event Bus & Governance Router (NATS JetStream):** Durable pub/sub transport enforcing native `Nats-Msg-Id` publish-side deduplication, hierarchical subject routing (`schedule.>`, `blender.layout.*`, `comfyui.plate.*`), schema validation, retry backoff, dead-lettering, and `hop_count <= max_hops` circuit breaking.  
+* **Pi Durable Host & Session Dispatcher:** Single-process host managing five dedicated specialist agent sessions per shot (`houdini_agent`, `blender_agent`, `nuke_agent`, `usd_agent`, `comfyui_agent`). Enforces per-session in-process mutexes and commits typed `PiDccAppState` atomically alongside conversation turns.  
+* **Persistent DCC Sidecar Workers:** Long-lived local or remote workers exposing a uniform JSON-RPC 2.0 contract (`scene.inspect`, `scene.mutate`, `scene.validate`, `scene.checkpoint`, `worker.ping`, `worker.cancel`, `worker.progress`).  
+* **Human Review & Publish Gate:** Pausable workflow state governed by a bus-backed approval contract (`workflow.approval_requested` \-\> `workflow.approved` or `workflow.rejected`), surfaced via a local CLI/TUI first and optional Discord/Kitsu webhook adapters second whenever `governance.requires_approval === true` or an escalated validation/A2A failure occurs.
+
+## **2.2 Communication Patterns**
+
+| Plane | Direction | Protocol | Use Case |
+| :---- | :---- | :---- | :---- |
+| **Vertical** | Specialist Agent \<-\> Own Sidecar | JSON-RPC 2.0 over NDJSON (Unix socket / TCP) | Bounded scene reads, atomic batch mutations, rule validation, checkpoint/rollback. |
+| **Horizontal (Async)** | Agent \-\> Bus \-\> Subscriber Agents | Event Envelope v1 over NATS JetStream | Pipeline handoffs (e.g., `blender.layout.published` \-\> `usd_agent`; `comfyui.plate.ready` \-\> `nuke_agent`). |
+| **Horizontal (Stateful)** | Agent \<-\> Agent | A2A Task Envelope (`mode: "a2a_task"`) | Targeted negotiation (e.g., Nuke Agent requesting a missing AOV from Houdini Agent, or requesting an inpaint/upscale pass from ComfyUI Agent). |
+
+# **3\. Event Envelope v1 & Loop-Prevention Guardrails**
+
+Every message crossing the bus—scheduled triggers, pub/sub domain events, and A2A delegations—MUST conform to this envelope. Only `payload` varies by `topic`.
+
+```
+{
+  "spec_version": "1.0",
+  "event_id": "evt_01JFX9K2M8N7Q4R5T6V8W9X0Y1",
+  "topic": "comfyui.plate.upscaled",
+  "timestamp": "2026-12-06T08:12:40Z",
+
+  "routing": {
+    "source_agent": "comfyui_agent",
+    "target_agent": "nuke_agent",
+    "reply_to": "nuke_agent",
+    "mode": "pubsub"
+  },
+
+  "trace": {
+    "trace_id": "trc_nightly_sh010_20261206",
+    "parent_event_id": "evt_01JFX9A0B1C2D3E4F5G6H7J8K9",
+    "hop_count": 3,
+    "max_hops": 5
+  },
+
+  "durability": {
+    "idempotency_key": "sh010:comp:comfyui:v004:upscale_4k",
+    "session_id": "pi_sess_nuke_sh010",
+    "attempt": 1,
+    "max_attempts": 3,
+    "backoff_ms": 5000,
+    "ttl_sec": 3600
+  },
+
+  "pipeline": {
+    "show": "TEST_SHOW",
+    "sequence": "sq010",
+    "shot": "sh010",
+    "department": "comp",
+    "workfile": "/shows/TEST_SHOW/sq010/sh010/comfy/sh010_upscale_v004.api.json",
+    "checkpoint_ref": "chk_comfy_v004_seed847291"
+  },
+
+  "governance": {
+    "initiator": "a2a:nuke_agent",
+    "auth_scope": ["nuke:read_update", "nuke:preview_render"],
+    "requires_approval": false,
+    "routing_policy": "allow_cloud_escalation",
+    "content_flags": []
+  },
+
+  "payload": {
+    "artifact_uri": "/shows/TEST_SHOW/sq010/sh010/publish/plates/sh010_upscale_v004.%04d.exr",
+    "frame_range": [1001, 1120],
+    "colorspace": "ACEScg",
+    "seed": 847291,
+    "validation_passed": true
+  }
+}
+```
+
+## **3.1 A2A Task Payload Schema (mode: "a2a\_task")**
+
+```
+{
+  "task_id": "a2a_01JFX9P7Q8R9S0T1U2V3W4X5Y6",
+  "state": "submitted",
+  "goal": "Add missing crypto_object AOV to Karma ROP and re-render frames 1001-1120",
+  "constraints": {
+    "frame_range": [1001, 1120],
+    "required_aovs": ["rgba", "crypto_object", "Z"],
+    "max_vram_mb": 12000
+  },
+  "reply_subject": "a2a.reply.nuke_agent.sh010",
+  "result_artifact_uri": null
+}
+```
+
+Valid `state` enum values: `"submitted" | "working" | "input_required" | "completed" | "failed"`.
+
+## **3.2 Approval Gate Payload Schemas**
+
+Used on `workflow.approval_requested`, `workflow.approved`, and `workflow.rejected`:
+
+```
+{
+  "approval_id": "apr_01JFX9T2U3V4W5X6Y7Z8A9B0C1",
+  "trace_id": "trc_nightly_sh010_20261206",
+  "session_id": "pi_sess_nuke_sh010",
+  "action_summary": "Publish dailies slapcomp v004 and submit full-res comp render (1001-1120)",
+  "preview_uri": "/shows/TEST_SHOW/sq010/sh010/preview/sh010_slapcomp_v004.mp4",
+  "content_flags": [],
+  "expires_at": "2026-12-06T16:00:00Z",
+  "decision_by": null,
+  "reason": null
+}
+```
+
+On `workflow.approved` or `workflow.rejected`, `decision_by` (e.g., `"cli:brandon"` or `"discord:user_id"`) and optional `reason` MUST be populated.  
+When `content_flags` is non-empty, external webhook adapters (e.g., Discord) MUST suppress `preview_uri` media uploads and post text metadata \+ local/private review paths only (e.g., "Content-restricted shot: review locally in Nuke/RV/Kitsu").
+
+## **Mandatory Guardrail Rules**
+
+1. **Hop Ceiling:** Router MUST increment `trace.hop_count` on every agent-to-agent dispatch and route to dead-letter \+ alert TD if `hop_count > max_hops` (default 5).  
+2. **Idempotency:** Format `idempotency_key` deterministically as `{shot}:{department}:{dcc}:{version_or_fire_bucket}:{action}`. Replays MUST no-op and return cached results.  
+3. **Scoped Permissions:** Downstream delegated tasks MUST inherit the intersection of the caller's `auth_scope` and the target agent's allowed capabilities—never privilege-escalate.  
+4. **Human Approval Gate:** Any event with `governance.requires_approval === true` MUST pause before final publish, farm submission, or high-cost remote GPU batch runs until an explicit `workflow.approved` event resumes the session.  
+5. **Content-Restricted & Local-Only Routing:** Any shot or event carrying non-empty `governance.content_flags` (such as "nudity", "gore", or "talent\_nda") automatically forces `governance.routing_policy = "local_only"`. The orchestrator MUST never transmit prompts, scene descriptions, or frames for these shots to third-party cloud APIs (e.g., OpenRouter), routing exclusively to local/private open-weight models and suppressing external webhook media previews.
+
+# **4\. Pi Durable Typed Application-State Schema (v1)**
+
+Each specialist session commits one `PiDccAppState` JSON object atomically with every Pi Durable turn. This separates durable pipeline truth from conversational history.
+
+```
+export type DccKind = "houdini" | "blender" | "nuke" | "usd" | "comfyui";
+
+export interface PiDccAppState {
+  schema_version: "1.0";
+  session_id: string;                 // e.g. "pi_sess_comfyui_sh010"
+  dcc: DccKind;
+
+  // Single-owner lease around Pi Durable SQLite store
+  lease: {
+    owner_id: string;                 // hostname:pid of active harness worker
+    acquired_at: string;              // ISO-8601
+    heartbeat_at: string;
+    ttl_sec: number;
+  };
+
+  // Active shot scope (re-injected after compaction)
+  pipeline_target: {
+    show: string;
+    sequence: string;
+    shot: string;
+    department: string;
+    workfile: string;
+    frame_range: [number, number];
+  };
+
+  // Persistent DCC sidecar connection
+  sidecar: {
+    endpoint: string;                 // unix:///tmp/pi-{dcc}-{shot}.sock or tcp://127.0.0.1:port
+    pid: number | null;
+    status: "warm" | "busy" | "crashed" | "stopped";
+    last_ping_at: string;
+  };
+
+  // Ordered rollback stack (newest last, capped at 10)
+  checkpoints: Array<{
+    checkpoint_id: string;            // matches event envelope checkpoint_ref
+    kind: "hip" | "blend" | "nk" | "usd_anon_layer" | "comfy_workflow_json";
+    ref: string;                      // file path or in-memory layer identifier
+    created_at: string;
+    verified: boolean;
+  }>;
+
+  // Long-running cooks, renders, generations, or A2A tasks tracked across compaction
+  in_flight: Array<{
+    task_id: string;
+    trace_id: string;
+    kind: "cook" | "render" | "export" | "generate" | "a2a_delegation";
+    started_at: string;
+    timeout_sec: number;
+    status: "running" | "awaiting_approval" | "stalled";
+  }>;
+
+  // Bounded replay-safety ledger (FIFO cap: 200 entries)
+  processed_keys: Record<
+    string,
+    {
+      status: "completed" | "failed" | "skipped";
+      artifact_uri?: string;
+      completed_at: string;
+    }
+  >;
+
+  dcc_context:
+    | HoudiniContext
+    | BlenderContext
+    | NukeContext
+    | UsdContext
+    | ComfyUiContext;
+}
+
+export interface HoudiniContext {
+  kind: "houdini";
+  hip_dirty: boolean;
+  active_rop_nodes: string[];
+  manual_cook_mode: boolean;
+  last_cache_uri?: string;
+}
+
+export interface BlenderContext {
+  kind: "blender";
+  blend_dirty: boolean;
+  active_scene: string;
+  view_layer: string;
+  export_collections: string[];
+  camera_obj: string;
+}
+
+export interface NukeContext {
+  kind: "nuke";
+  nk_dirty: boolean;
+  read_node_versions: Record<string, string>;
+  expected_aovs: string[];
+  write_node: string;
+  slapcomp_uri?: string;
+}
+
+export interface UsdContext {
+  kind: "usd";
+  root_layer_uri: string;
+  anon_edit_layer_id?: string;
+  sublayer_stack: string[];
+  dirty_prims: string[];
+  validation_report_uri?: string;
+}
+
+export interface ComfyUiContext {
+  kind: "comfyui";
+  backend_mode: "local" | "remote_serverless"; // local 127.0.0.1:8188 or remote endpoint (e.g. Modal)
+  server_url: string;
+  workflow_template_uri: string;
+  active_prompt_id?: string;
+  loaded_models: string[];
+  vram_free_mb?: number;
+  last_seed?: number;
+  last_output_uris: string[];
+
+  ocio_config_uri?: string;
+  ocio_config_hash?: string;
+  input_colorspace?: string;
+  output_colorspace?: string;
+  auto_free_vram: boolean; // call POST /free after job if sharing local GPU with Houdini/Blender/Nuke
+}
+```
+
+# **5\. Cron-to-Bus Bridge & Session Dispatcher**
+
+## **5.1 Declarative Schedule Registry (`schedules.json`)**
+
+```
+{
+  "schedules": [
+    {
+      "id": "nightly_blender_layout_check",
+      "cron": "0 1 * * *",
+      "timezone": "America/Los_Angeles",
+      "overlap_policy": "skip",
+      "topic": "schedule.blender.layout_sweep",
+      "target_agent": "blender_agent",
+      "session_template": "pi_sess_blender_{{shot}}",
+      "idempotency_template": "{{shot}}:layout_sweep:{{fire_iso_hour}}",
+      "auth_scope": ["blender:read", "usd:export"],
+      "requires_approval": false,
+      "targets": [{ "show": "TEST_SHOW", "sequence": "sq010", "shot": "sh010" }]
+    },
+    {
+      "id": "nightly_houdini_fx_cache",
+      "cron": "0 2 * * *",
+      "timezone": "America/Los_Angeles",
+      "overlap_policy": "skip",
+      "topic": "schedule.houdini.fx_cook",
+      "target_agent": "houdini_agent",
+      "session_template": "pi_sess_houdini_{{shot}}",
+      "idempotency_template": "{{shot}}:fx_cook:{{fire_iso_day}}",
+      "auth_scope": ["houdini:cook", "usd:cache_publish"],
+      "requires_approval": false,
+      "targets": [{ "show": "TEST_SHOW", "sequence": "sq010", "shot": "sh010" }]
+    },
+    {
+      "id": "hourly_usd_compliance",
+      "cron": "15 * * * *",
+      "timezone": "America/Los_Angeles",
+      "overlap_policy": "skip",
+      "topic": "schedule.usd.asset_validate",
+      "target_agent": "usd_agent",
+      "session_template": "pi_sess_usd_{{shot}}",
+      "idempotency_template": "{{shot}}:usd_validate:{{fire_iso_hour}}",
+      "auth_scope": ["usd:stage_read", "usd:validate"],
+      "requires_approval": false,
+      "targets": [{ "show": "TEST_SHOW", "sequence": "sq010", "shot": "sh010" }]
+    },
+    {
+      "id": "nightly_comfyui_lookdev_plates",
+      "cron": "30 3 * * *",
+      "timezone": "America/Los_Angeles",
+      "overlap_policy": "queue",
+      "topic": "schedule.comfyui.batch_generate",
+      "target_agent": "comfyui_agent",
+      "session_template": "pi_sess_comfyui_{{shot}}",
+      "idempotency_template": "{{shot}}:comfy_lookdev:{{fire_iso_day}}",
+      "auth_scope": ["comfyui:queue", "comfyui:free_vram", "plates:write"],
+      "requires_approval": false,
+      "targets": [{ "show": "TEST_SHOW", "sequence": "sq010", "shot": "sh010" }]
+    },
+    {
+      "id": "morning_nuke_slapcomp",
+      "cron": "30 7 * * 1-5",
+      "timezone": "America/Los_Angeles",
+      "overlap_policy": "queue",
+      "topic": "schedule.nuke.dailies_slapcomp",
+      "target_agent": "nuke_agent",
+      "session_template": "pi_sess_nuke_{{shot}}",
+      "idempotency_template": "{{shot}}:slapcomp:{{fire_iso_day}}",
+      "auth_scope": ["nuke:read_update", "nuke:preview_render"],
+      "requires_approval": true,
+      "targets": [{ "show": "TEST_SHOW", "sequence": "sq010", "shot": "sh010" }]
+    }
+  ]
+}
+```
+
+Note: Individual entries in `targets[]` may optionally specify `"routing_policy": "local_only"` and `"content_flags": ["nudity" | "gore" | "talent_nda"]` to override defaults at the shot level.
+
+## **5.2 Dispatcher Execution Algorithm**
+
+1. Reject and dead-letter any envelope where `trace.hop_count > trace.max_hops`.  
+2. Acquire in-process mutex for `durability.session_id`. If locked, `nakWithDelay(backoff_ms)` so other DCC sessions are never blocked.  
+3. Load Pi Durable session and `PiDccAppState`. If `idempotency_key` exists in `state.processed_keys`, `ack()` immediately (no-op).  
+4. If `topic` starts with `schedule.` and `state.in_flight.length > 0`, apply `overlap_policy` (`skip` records a skipped key and `ack`s; `queue` calls `nakWithDelay(15000)`).  
+5. Refresh `lease.heartbeat_at`, execute agent turn via Pi Durable, commit updated `PiDccAppState`, and `ack()`. During active turns, incoming `worker.progress` RPC notifications MUST call `msg.working()` on the JetStream message to extend `ack_wait`.  
+6. On failure, `nakWithDelay(backoff_ms * attempt)` until `attempt >= max_attempts`, then route to dead-letter queue.
+
+## **5.3 Crash Recovery Matrix**
+
+| Failure Mode | Recovery Behavior |
+| :---- | :---- |
+| **Cron bridge restarts** | Evaluates missed ticks within a 5-minute lookback window using `fire_time`; bus dedup header \+ `processed_keys` silently drop duplicates. |
+| **Pi Durable host crashes mid-turn** | Unacked bus message redelivers after ack timeout; host detects expired `lease`, calls `scene.inspect` / `worker.ping` to reconcile `in_flight` work, and either resumes or rolls back to latest verified `checkpoint_ref`. |
+| **DCC sidecar hangs or crashes** | RPC timeout triggers `worker.cancel`; if unresponsive, supervisor kills/respawns sidecar, reloads latest verified `checkpoint_ref`, and lets bus retry with backoff. |
+| **ComfyUI GPU OOM (`-32007`)** | Sidecar calls `POST /free` to flush VRAM, logs OOM details, and either retries with reduced batch/tile size or escalates to remote serverless endpoint / TD. |
+
+## **5.4 NATS JetStream Stream & Consumer Configuration**
+
+* **Streams:**  
+  * **`VFX_EVENTS`** — subjects: `["schedule.>", "houdini.>", "blender.>", "nuke.>", "usd.>", "comfyui.>", "a2a.>"]`, retention: `limits`, `max_age: "7d"`, storage: `file`, **`duplicate_window: "15m"`** (MUST exceed the 5-minute cron lookback window; overrides JetStream's 2-minute default).  
+  * **`VFX_APPROVALS`** — subjects: `["workflow.approval_requested", "workflow.approved", "workflow.rejected"]`, retention: `limits`, `max_age: "7d"`, storage: `file`, `duplicate_window: "15m"`.  
+  * **`VFX_DLQ`** — subjects: `["dlq.>"]`, retention: `limits`, `max_age: "30d"`, storage: `file`.  
+* **Durable Pull Consumers:** `ack_policy: "explicit"`, `ack_wait: "120s"`, `max_deliver: 3`.  
+* **In-Flight Heartbeat Rule:** Whenever a sidecar emits `worker.progress`, the dispatcher MUST invoke `msg.working()` so long Houdini cooks, Nuke renders, or ComfyUI generations never trigger premature redelivery.
+
+## **5.5 Sidecar Supervisor Lifecycle (SidecarSupervisor)**
+
+Owned by `packages/orchestrator`, `SidecarSupervisor` manages all persistent sidecar child processes:
+
+* **Spawning & Registration:** Launches each sidecar using the Section 6.1 CLI flags, records `sidecar.pid` and `sidecar.endpoint` in `PiDccAppState`, and runs an initial `worker.ping` \+ `scene.open` handshake before marking `sidecar.status = "warm"`.  
+* **Health Watchdog:** Polls `worker.ping` every 15s (configurable) when idle; active tasks rely on `worker.progress` heartbeats. Marks `sidecar.status = "crashed"` on process exit or 3 consecutive missed pings.  
+* **Crash-Backoff & Reload:** Respawns crashed sidecars with exponential backoff (1s, 2s, 4s, 8s, capped at 30s). After respawn, calls `scene.open` and restores the latest verified `checkpoint_ref` before releasing the session lock. Circuit-breaks after 5 crashes within 10 minutes, halting the session and alerting a TD.  
+* **Graceful Shutdown & Orphan Reaping:** Traps `SIGINT` and `SIGTERM` on the orchestrator, issues `worker.cancel` to any active task, sends `SIGTERM` (followed by `SIGKILL` after 5s) to all managed child PIDs, and removes stale Unix socket files so no orphaned headless DCC processes survive exit.
+
+## **5.6 Multi-Tier LLM Routing (agents.json) & Worker Extensibility**
+
+Define per-department model routing, cost/turn ceilings, and worker launch commands in `packages/orchestrator/config/agents.json` so routine checks run on fast local models (e.g., Ollama SLMs) while complex failure recovery or A2A negotiation escalates to higher-capability providers (e.g., OpenRouter):
+
+* 
+
+```
+{
+  "agents": {
+    "usd_agent": {
+      "dcc": "usd",
+      "primary_llm": { "provider": "ollama", "model": "qwen2.5-coder:14b" },
+      "local_fallback_llm": { "provider": "ollama", "model": "qwen2.5-coder:32b" },
+      "escalation_llm": { "provider": "openrouter", "model": "anthropic/claude-sonnet-4" },
+      "escalate_on": ["validation_retry_exceeded", "a2a_negotiation"],
+      "max_tokens_per_turn": 8192,
+      "max_turns_per_event": 8,
+      "sidecar_cmd": ["uv", "run", "usd-worker"]
+    },
+    "houdini_agent": {
+      "dcc": "houdini",
+      "primary_llm": { "provider": "ollama", "model": "qwen2.5-coder:14b" },
+      "local_fallback_llm": { "provider": "ollama", "model": "qwen2.5-coder:32b" },
+      "escalation_llm": { "provider": "openrouter", "model": "anthropic/claude-sonnet-4" },
+      "escalate_on": ["dcc_scene_error_twice", "a2a_negotiation"],
+      "max_tokens_per_turn": 8192,
+      "max_turns_per_event": 10,
+      "sidecar_cmd": ["hython", "packages/sidecars/houdini-worker/worker.py"]
+    },
+    "blender_agent": {
+      "dcc": "blender",
+      "primary_llm": { "provider": "ollama", "model": "qwen2.5-coder:14b" },
+      "local_fallback_llm": { "provider": "ollama", "model": "qwen2.5-coder:32b" },
+      "escalation_llm": { "provider": "openrouter", "model": "anthropic/claude-sonnet-4" },
+      "escalate_on": ["dcc_scene_error_twice", "a2a_negotiation"],
+      "max_tokens_per_turn": 8192,
+      "max_turns_per_event": 10,
+      "sidecar_cmd": ["blender", "--background", "--python", "packages/sidecars/blender-worker/worker.py", "--"]
+    },
+    "nuke_agent": {
+      "dcc": "nuke",
+      "primary_llm": { "provider": "ollama", "model": "qwen2.5-coder:14b" },
+      "local_fallback_llm": { "provider": "ollama", "model": "qwen2.5-coder:32b" },
+      "local_vlm": { "provider": "ollama", "model": "qwen2.5-vl:7b" },
+      "escalation_llm": { "provider": "openrouter", "model": "anthropic/claude-sonnet-4" },
+      "escalate_on": ["missing_aov_a2a", "dcc_scene_error_twice"],
+      "max_tokens_per_turn": 8192,
+      "max_turns_per_event": 10,
+      "sidecar_cmd": ["nuke", "-t", "packages/sidecars/nuke-worker/worker.py"]
+    },
+    "comfyui_agent": {
+      "dcc": "comfyui",
+      "primary_llm": { "provider": "ollama", "model": "qwen2.5-coder:14b" },
+      "local_fallback_llm": { "provider": "ollama", "model": "qwen2.5-coder:32b" },
+      "local_vlm": { "provider": "ollama", "model": "qwen2.5-vl:7b" },
+      "escalation_llm": { "provider": "openrouter", "model": "anthropic/claude-sonnet-4" },
+      "escalate_on": ["vram_oom", "dependency_missing"],
+      "max_tokens_per_turn": 8192,
+      "max_turns_per_event": 8,
+      "sidecar_cmd": ["uv", "run", "comfyui-worker"]
+    }
+  }
+}
+```
+
+* **local\_only Routing Lock & Local VLM Rule:** When `governance.routing_policy === "local_only"` or `governance.content_flags.length > 0`, `orchestrator` MUST hard-block `escalation_llm` (cloud providers such as OpenRouter), log a `cloud_escalation_blocked` audit event, and fall back to `local_fallback_llm`—or pause at the human approval gate if local retries exhaust. All visual frame checks (slapcomp QC, artifact detection) on flagged shots MUST run exclusively on `local_vlm` (local/private open-weight vision model) and NEVER on hosted cloud APIs.  
+* **Worker Extensibility Rule:** Adding a custom 6th+ worker (such as a custom OpenUSD/Vulkan assembly tool like BIF) requires only: (1) adding its `dcc` discriminator and context schema in `packages/contracts`, (2) registering an entry in `agents.json`, and (3) implementing the Section 6 JSON-RPC contract. No changes to the dispatcher, JetStream streams, or approval gate are required.
+
+## **5.7 Structured Audit Log & Observability**
+
+`packages/orchestrator` writes an append-only JSONL audit log (`logs/audit.jsonl`, rotated daily) so multi-agent runs are debuggable without parsing SQLite session transcripts. Every RPC dispatch, checkpoint/rollback, approval decision, escalation, and DLQ event emits one JSON line:
+
+```
+{
+  "ts": "2026-12-06T08:12:41Z",
+  "level": "info",
+  "kind": "rpc_call",
+  "trace_id": "trc_nightly_sh010_20261206",
+  "session_id": "pi_sess_nuke_sh010",
+  "event_id": "evt_01JFX9K2M8N7Q4R5T6V8W9X0Y1",
+  "dcc": "nuke",
+  "method": "scene.mutate",
+  "idempotency_key": "sh010:comp:update_read_fx_v014",
+  "checkpoint_ref": "chk_nuke_20261206_080512",
+  "duration_ms": 418,
+  "outcome": "ok",
+  "error_code": null
+}
+```
+
+Valid `kind` values: `"event_received" | "rpc_call" | "checkpoint_rollback" | "llm_escalation" | "approval_decision" | "sidecar_respawn" | "dlq_routed" | "cloud_escalation_blocked"`.
+
+## **5.8 Declarative Workflow Recipes (recipes/\*.yaml) & Task-First CLI (harness)**
+
+To keep daily VFX operation workflow-first rather than Git/PR-centric, repeatable department tasks are stored as versioned YAML recipes in `recipes/*.yaml` and driven through a single `harness` CLI (`packages/cli`). Both ad-hoc CLI runs and `schedules.json` entries execute the exact same recipe definitions by compiling them into `EventEnvelope v1` messages on `VFX_EVENTS`.  
+Example `recipes/nightly_slapcomp.yaml` (`recipe.v1`):
+
+```
+schema_version: "1.0"
+name: "nightly_slapcomp"
+description: "Update Nuke Read nodes from latest published FX/ComfyUI plates, validate AOVs, and queue dailies slapcomp."
+target_agent: "nuke_agent"
+topic: "schedule.nuke.dailies_slapcomp"
+parameters:
+  show: { type: "string", required: true }
+  sequence: { type: "string", required: true }
+  shot: { type: "string", required: true }
+  frame_range: { type: "int_pair", default: [1001, 1120] }
+instructions: |
+  Inspect current Read nodes for {{show}}/{{sequence}}/{{shot}}, update paths to the latest published plates without overwriting /publish/, validate expected AOVs, and render a preview slapcomp.
+validation_rules:
+  - "expected_aovs"
+  - "missing_frames"
+  - "frame_range_match"
+governance:
+  auth_scope: ["nuke:read_update", "nuke:preview_render"]
+  requires_approval: true
+  routing_policy: "allow_cloud_escalation"
+  content_flags: []
+```
+
+**Unified `harness` CLI Surface (`packages/cli`):**
+
+* `harness run --recipe <path> [--param key=value ...]`: Validates recipe parameters, compiles `EventEnvelope v1`, and publishes to `VFX_EVENTS`.  
+* `harness schedule list | add <recipe> --cron "<expr>" | run-now <schedule_id>`: Manages and triggers `schedules.json` entries cleanly.  
+* `harness workers status | ping | restart <dcc>`: Inspects or restarts supervised DCC sidecars via `SidecarSupervisor`.  
+* `harness sessions list | inspect <session_id>`: Displays active `PiDccAppState` (`pipeline_target`, `in_flight`, latest `checkpoint_ref`).  
+* `harness approve <trace_id> [--reason "..."]` / `harness reject <trace_id> --reason "..."`: Consumes `workflow.approval_requested` from `VFX_APPROVALS` and emits `workflow.approved` or `workflow.rejected`. External webhook adapters (Discord/Kitsu) remain decoupled and MUST redact `preview_uri` media uploads whenever `content_flags` is non-empty.
+
+# **6\. Uniform JSON-RPC 2.0 Sidecar Protocol**
+
+## **6.1 Transport & Framing**
+
+* **Transport:** Unix domain sockets created with 0600 permissions (`unix:///tmp/pi-{dcc}-{shot}.sock`) on Linux/macOS; `127.0.0.1` TCP fallback on Windows requiring a per-process bearer auth\_token passed in `meta.auth_token` (loaded from env var).  
+* **Framing:** NDJSON (one JSON-RPC 2.0 object per newline).  
+* **Concurrency:** Single mutating call in flight per sidecar; concurrent mutation calls fail fast with `-32005` (`BUSY_LOCKED`).  
+* **Common `meta` Parameter:** Every request includes `{ "trace_id", "session_id", "idempotency_key", "timeout_ms" }`.  
+* **Startup CLI Flags:** Every sidecar binary/script MUST support `--socket <path>` (or `--tcp-host 127.0.0.1 --tcp-port <port>` on Windows), `--dcc <houdini|blender|nuke|usd|comfyui|mock>`, `--shot <shot_id>`, `--scratch-dir <path>`, and optional `--workfile <path>`.
+
+## **6.2 Method Surface**
+
+1. **`scene.open`**: Opens or reloads a workfile, USD stage, or ComfyUI workflow template (`{ workfile, read_only?, reset_checkpoints? }`) returning `{ workfile, loaded: true, dcc, active_checkpoint_ref }`. Used on initial session attach and after sidecar crash/respawn.  
+2. **`scene.inspect`**: Read-only bounded query (`target`, `query`, `depth`, `limit`, `fields`) returning `{ workfile, dirty, truncated, total_matched, items }`.  
+3. **`scene.mutate`**: Atomic batch edit (`auto_checkpoint`, `dry_run`, `ops[]`) supporting uniform primitives: `set_param`, `create_node`, `delete_node`, `connect`, `add_sublayer`, `export`, `cook_or_render`, `queue_workflow`, `free_vram`. Returns `{ applied_ops, checkpoint_ref, diff_summary, outputs }`.  
+4. **`scene.validate`**: Deterministic rule evaluation (`rules[]`, `expected{}`) returning `{ passed, issues: [{ rule, severity, target, code, detail }] }`.  
+5. **`scene.checkpoint`**: Explicit snapshot management (`action: "create" | "rollback" | "list"`, `checkpoint_ref`) returning `{ checkpoint_ref, restored, workfile }`.  
+6. **`worker.ping`**: Health, version, PID, active task ID, and (for ComfyUI) free/total VRAM MB.  
+7. **`worker.cancel`**: Cooperative abort by `task_id` (or `POST /interrupt` \+ queue delete in ComfyUI).  
+8. **`worker.progress` (Notification, no `id`)**: Streams `{ task_id, percent, frame_or_step, message }` so the Pi Durable host extends `in_flight` heartbeats during long cooks, renders, or diffusion steps.
+
+## **6.2.1 Standardized scene.mutate Operation Schemas (ops\[\])**
+
+```
+[
+  { "op": "set_param", "target": "Read_FX_Smoke", "param": "file", "value": "/shows/.../fx_v014.%04d.exr" },
+  { "op": "create_node", "parent": "/obj/geo1", "node_type": "usdexport", "name": "export_fx", "params": {} },
+  { "op": "delete_node", "target": "/obj/geo1/temp_null" },
+  { "op": "connect", "from": "Read_FX_Smoke", "from_output": 0, "to": "Merge1", "to_input": 1 },
+  { "op": "add_sublayer", "layer_uri": "/shows/.../sh010_layout_v004.usd", "position": "strongest" },
+  { "op": "export", "target": "/World/Layout", "output_uri": "/shows/.../sh010_layout_v004.usd", "frame_range": [1001, 1120] },
+  { "op": "cook_or_render", "target": "/out/karma_fx", "frame_range": [1001, 1120], "preview": true },
+  { "op": "queue_workflow", "workflow_uri": "/shows/.../upscale.api.json", "patches": [{ "node_id": "3", "input": "seed", "value": 847291 }], "input_plates": { "plate_a": "/shows/.../in.exr" } },
+  { "op": "free_vram", "unload_models": true, "free_memory": true }
+]
+```
+
+## **6.3 Five-DCC Adapter Mapping**
+
+| Method | Houdini (hython / hou) | Blender (blender \-b / bpy) | Nuke (nuke \-t / nuke) | OpenUSD (pxr.Usd / Sdf) | ComfyUI (HTTP/WS Adapter Daemon) |
+| :---- | :---- | :---- | :---- | :---- | :---- |
+| **`inspect`** | `hou.node()`, `parms()`, `children()`, ROP dependencies | `bpy.data.objects`, collections, scene range, camera | `nuke.allNodes()`, `knobs()`, `channels()` for AOVs | `stage.Traverse()`, `prim.GetMetadata()`, `GetLayerStack()` | `GET /system_stats`, `/queue`, `/object_info/{class}`, plus loaded API workflow JSON node/param query |
+| **`mutate`** | `with hou.undos.group():` edits, `rop.render()` | `bpy.ops.ed.undo_push()`, edits, `wm.usd_export()` | `nuke.Undo.begin()/end()`, knob edits, `nuke.execute()` | Edits isolated on anonymous `Sdf.Layer` sublayered over root | Patch API workflow JSON inputs/seed/ControlNet plates, `POST /upload/image`, `POST /prompt`, stream `/ws` progress, optional `POST /free` |
+| **`validate`** | Cook errors, missing `$HIP` caches, Karma AOV list | Unapplied transforms, missing textures, camera/range | Offline `Read` nodes, missing EXR AOVs, range mismatch | `UsdUtils.ComplianceChecker`, unresolved asset paths, broken arcs | Verify required custom nodes & models via `/object_info`, check VRAM headroom via `/system_stats`, verify input/output resolution, colorspace, and non-blank pixels |
+| **`checkpoint`** | Temp `.hip` save/load in scratch dir | Incremental `.blend` copy (`save_as_mainfile(copy=True)`) | Temp `.nk` snapshot (`scriptSaveAs` / `scriptOpen`) | In-memory `Sdf.Layer.ExportToString()`; disk flush only on commit | Immutable JSON snapshot of exact API workflow graph \+ seed \+ resolved model/LoRA hashes \+ input plate URIs \+ ocio\_config\_hash \+ input/output colorspaces (`comfy_workflow_json`) |
+| **`cancel`** | `InterruptableOperation` flag or kill/respawn | Abort modal/subprocess kill & reload checkpoint | Abort render thread or kill/respawn | Cancel async stage export | `POST /interrupt` \+ `POST /queue` delete for `active_prompt_id` |
+
+## **6.4 ComfyUI-Specific Operational Notes**
+
+* **Adapter Architecture:** Unlike Houdini, Blender, and Nuke (which embed Python inside the DCC process), the ComfyUI sidecar is a standalone Python/Go/Rust JSON-RPC daemon bridging to ComfyUI's native HTTP REST (`:8188`) and WebSocket (`/ws?clientId=...`) APIs. This allows transparent switching between a local GPU instance and remote serverless GPUs (such as Modal) purely via `ComfyUiContext.server_url`.  
+* **Shared GPU Arbitration:** On workstations sharing a single GPU across Houdini/Blender/Nuke and ComfyUI, the ComfyUI sidecar MUST call `POST /free` (`{"unload_models": true, "free_memory": true}`) when `auto_free_vram` is enabled immediately after artifact validation so VRAM is released cleanly for downstream DCC renders.  
+* **Boundary OCIO & Deterministic Plate Handoff:** Run boundary OCIO color transforms inside `comfyui-worker` (using PyOpenColorIO with OpenEXR enabled or float-preserving OCIO nodes) so scene-linear ACEScg EXRs convert cleanly to model input space and write back as float32 EXRs without clamping HDR headroom or out-of-gamut values. Keep `nuke-worker` as the final comp color authority. Pass plates via shared storage URIs or `/upload/image`, record `ocio_config_hash`, `input_colorspace`, and `output_colorspace` inside every `comfy_workflow_json` checkpoint, and verify bit depth, dimensions, and non-blank pixels in `scene.validate` before emitting `comfyui.plate.ready`.  
+* **NSFW / Mature VFX Workflow Hygiene & Black-Frame Guard:** Because TV and film VFX routinely involve mature content (blood/gore simulations, practical wound extensions, modesty patches, nudity cleanup), `comfyui-worker` MUST use pinned open-weight checkpoints and clean `comfy_workflow_json` templates free of hidden upstream NSFW safety-checker nodes. `scene.validate` MUST run non-blank and near-zero-variance pixel checks on every generated frame and fail with `-32002` (`VALIDATION_FAILED`, detail: `SOLID_BLACK_OR_CENSORED_FRAME`) before any plate ever reaches Nuke.
+
+## **6.5 Structured JSON-RPC Error Codes**
+
+| Code | Name | Meaning | Harness Action |
+| :---- | :---- | :---- | :---- |
+| **`-32001`** | `DCC_SCENE_ERROR` | Invalid node/prim path, bad param type, or native DCC exception | Return error to agent to self-correct |
+| **`-32002`** | `VALIDATION_FAILED` | Pre-publish or post-mutation rule failed | Roll back to `checkpoint_ref` or open A2A task |
+| **`-32003`** | `COOK_TIMEOUT` | Cook, export, render, or generation exceeded `timeout_ms` | Send `worker.cancel`; if hung, respawn sidecar |
+| **`-32004`** | `ROLLBACK_FAILED` | Checkpoint missing or corrupt during restore | Mark `sidecar.status = "crashed"`, halt session, alert TD |
+| **`-32005`** | `BUSY_LOCKED` | Sidecar busy with another mutating call | Back off and retry without incrementing failure count |
+| **`-32006`** | `IDEMPOTENCY_HIT` | `idempotency_key` already applied on worker (JSON-RPC 2.0 compliant: returns error object only, never both result and error) | Treat as idempotent no-op and read cached response from `error.data.cached_result` |
+| **`-32007`** | `VRAM_OOM` | GPU out-of-memory during ComfyUI generation or GPU render | Trigger `POST /free` (ComfyUI), retry lower batch/tile or route remote |
+| **`-32008`** | `DEPENDENCY_MISSING` | Missing ComfyUI custom node/model/LoRA, Houdini HDA, or Nuke gizmo | Halt retries (non-transient); escalate to TD or fallback workflow |
+
+Exact wire shape for `-32006` (`IDEMPOTENCY_HIT`):
+
+```
+{
+  "jsonrpc": "2.0",
+  "id": "req_02",
+  "error": {
+    "code": -32006,
+    "message": "IDEMPOTENCY_HIT",
+    "data": {
+      "idempotency_key": "sh010:comp:update_read_fx_v014",
+      "cached_result": { "applied_ops": 2, "checkpoint_ref": "chk_nuke_20261206_080512" }
+    }
+  }
+}
+```
+
+## **6.6 Security, Path Sandboxing & Cross-OS Path Mapping**
+
+* **Path Jail (allowed\_roots):** Every sidecar MUST canonicalize (`realpath`) file paths on `scene.open`, `scene.mutate`, and `export` and reject any path outside configured `allowed_roots` (show root \+ scratch dir) with `-32001` (`DCC_SCENE_ERROR`, detail: `PATH_OUTSIDE_SANDBOX`).  
+* **Write-Once Publish Protection:** Paths matching configured immutable publish prefixes (default `*/publish/*`) MUST reject in-place overwrites of existing files or version folders. Agents must write to a new versioned path (`v005` instead of overwriting `v004`).  
+* **Secret Hygiene:** Provider API keys (OpenRouter, Modal, Discord/Kitsu webhooks, TCP auth tokens) MUST load exclusively from environment variables or OS keychain and MUST be redacted before writing to `PiDccAppState`, NATS event envelopes, `comfy_workflow_json` checkpoints, or `logs/audit.jsonl`.  
+* **Cross-OS & Remote Path Translation (path\_map.json):** Store logical root-prefixed URIs (e.g., `shows://TEST_SHOW/sq010/sh010/...` or canonical POSIX roots) and resolve host-specific mounts via `packages/orchestrator/config/path_map.json` when crossing Windows, WSL2, Docker, and remote serverless ComfyUI workers:
+
+```
+{
+  "roots": {
+    "shows": {
+      "linux": "/shows",
+      "wsl2": "/mnt/z/shows",
+      "win32": "Z:/shows",
+      "remote_serverless": "/mnt/shows"
+    },
+    "scratch": {
+      "linux": "/tmp/vfx-harness-scratch",
+      "wsl2": "/tmp/vfx-harness-scratch",
+      "win32": "C:/Temp/vfx-harness-scratch",
+      "remote_serverless": "/tmp/scratch"
+    }
+  }
+}
+```
+
+# **7\. Context Compaction & Invariant Preservation Rules**
+
+Long-running VFX sessions quickly fill token budgets with node trees, USD prim listings, and ComfyUI `/object_info` dumps. Implement three-tier compaction inside the Pi Durable host:
+
+1. **Tier 1 (Tool Output Pruning — First to Drop):** Replace resolved `scene.inspect` and `scene.validate` payloads older than 3 turns with a one-line digest (e.g., `scene.inspect(/World/FX) -> 12 items, dirty=false`).  
+2. **Tier 2 (Turn Summarization):** Summarize completed event cycles into concise structured records (`event_id`, `action`, `checkpoint_ref`, `emitted_topic`, `artifact_uri`).  
+3. **Tier 3 (Pinned Invariant Re-Injection — Never Dropped):** On every compaction boundary, synthesize a read-only system block directly from `PiDccAppState` containing:  
+   * `pipeline_target` (show, sequence, shot, workfile, frame range)  
+   * Active `in_flight` tasks and `trace_id`  
+   * Latest verified `checkpoint_ref`  
+   * Current `governance.auth_scope` and studio guardrails (e.g., never overwrite published versions in place; always validate before emitting publish events).
+
+# **8\. Recommended Monorepo Structure**
+
+```
+vfx-agent-harness/
+├── docs/
+│   └── ARCHITECTURE_SPEC.md          # Synced copy of this living spec
+├── infra/
+│   └── docker-compose.yml            # Local NATS JetStream server with dedup window
+├── recipes/                        # Declarative YAML workflow recipes (shot & department tasks)
+├── packages/
+│   ├── contracts/                    # JSON Schemas + TypeScript/Pydantic models
+│   │   ├── event_envelope.v1.json
+│   │   ├── app_state.v1.json
+│   │   └── rpc_protocol.v1.json
+│   ├── cron-bridge/                  # TypeScript (Phase 0-1, swappable to Go) schedule evaluator -> NATS publisher
+│   │   ├── schedules.json
+│   │   └── src/
+│   ├── orchestrator/                 # TypeScript Pi Durable host, dispatcher, SidecarSupervisor, compaction, A2A router
+│   │   ├── config/
+│   │   │   ├── agents.json           # Per-DCC multi-tier LLM routing & sidecar launch commands
+│   │   │   └── path_map.json         # Cross-OS & remote serverless root path mapping + allowed_roots
+│   │   └── src/
+│   ├── cli/                            # Unified task-first harness CLI (run, schedule, workers, sessions, approve) + optional Discord/Kitsu webhook adapter
+│   └── sidecars/
+│       ├── common-py/                # Shared NDJSON Unix/TCP JSON-RPC server + error codes + idempotency cache
+│       ├── mock-worker/              # Deterministic in-memory mock for CI & unit tests
+│       ├── usd-worker/               # pxr.Usd + anonymous Sdf.Layer rollback adapter
+│       ├── blender-worker/           # blender -b --python worker.py
+│       ├── comfyui-worker/           # HTTP/WS adapter daemon for local or remote ComfyUI
+│       ├── houdini-worker/           # hython persistent worker
+│       └── nuke-worker/              # nuke -t persistent worker
+└── tests/
+    ├── contract/                     # Schema validation & idempotency replay tests
+    └── e2e/                          # Multi-agent pub/sub + A2A + crash recovery integration tests
+```
+
+## **8.1 Pinned Toolchain**
+
+* **Control Plane & Contracts (TypeScript):** Node.js 22 LTS, `pnpm` workspaces, TypeScript 5.x (strict), `zod` (runtime models), `ajv` (JSON Schema draft 2020-12 validation), `vitest` (test runner), `nats` (NATS JetStream client).  
+* **Sidecars & Contracts (Python):** Python 3.11+, `uv` (workspace & venv management), `pydantic` v2, `jsonschema` (draft 2020-12 validation), `pytest` \+ `pytest-asyncio`.
+
+# **9\. Phased Build Plan & Implementation Checklist**
+
+Use this checklist to track build progress. Do not advance phases until acceptance criteria pass.
+
+## **Phase 0: Contracts, Mock Sidecar & Local Bus**
+
+- [ ] Define JSON Schemas (draft 2020-12) \+ TypeScript (`zod`) and Python (`pydantic` v2) models in `packages/contracts` covering `EventEnvelope v1` (including `pubsub`, A2A Task, and Approval Gate payloads, with `governance.routing_policy` and `governance.content_flags` on the envelope and `content_flags` on approval payloads), `PiDccAppState v1`, and JSON-RPC 2.0 sidecar methods (`scene.open`, `scene.inspect`, `scene.mutate` with all 9 `ops[]` schemas, `scene.validate`, `scene.checkpoint`, `worker.ping`, `worker.cancel`, `worker.progress`) and error codes `-32001` through `-32008`.  
+- [ ] Spin up local NATS JetStream via `infra/docker-compose.yml` and bootstrap streams (`VFX_EVENTS`, `VFX_APPROVALS`, `VFX_DLQ`) with `duplicate_window: 15m` and `ack_wait: 120s`.  
+- [ ] Build `packages/sidecars/common-py` NDJSON JSON-RPC server supporting standard CLI flags (`--socket`, `--tcp-host`/`--tcp-port`, `--dcc`, `--shot`, `--scratch-dir`, `--workfile`), `worker.ping`, `worker.cancel`, `worker.progress`, single-mutation lock (`-32005`), and JSON-RPC 2.0 compliant `-32006` (`error.data.cached_result`).  
+- [ ] Build `mock-worker` implementing `scene.open` and all 4 `scene.*` methods plus injectable fault modes (`-32002`, `-32003`, `-32007`).  
+- [ ] **Acceptance Criteria:** Verify TypeScript (`vitest`) and Python (`pytest`) schema parity, `scene.open` initialization, `-32006` returning `error.data.cached_result` without a top-level `result` key, `-32005` on concurrent mutations, and JetStream deduplication within `duplicate_window: 15m`.
+
+## **Phase 1: Pi Durable Host, Dispatcher & Cron Bridge**
+
+- [ ] Implement `orchestrator` in TypeScript (sharing `packages/contracts`) hosting 5 isolated Pi Durable sessions (`houdini`, `blender`, `nuke`, `usd`, `comfyui`) backed by SQLite.  
+- [ ] Implement per-session mutex, lease heartbeats, `processed_keys` FIFO ledger, and `hop_count > max_hops` dead-lettering.  
+- [ ] Implement Tier 1–3 context compaction hook reading pinned invariants from `PiDccAppState`.  
+- [ ] Implement `cron-bridge` in TypeScript (sharing `packages/contracts`) reading `schedules.json` and emitting deterministic `fire_time` idempotency keys.  
+- [ ] Implement unified task-first harness CLI (`packages/cli`) supporting `recipes/*.yaml` execution (`harness run --recipe`), schedule/worker/session inspection, and bus-backed approvals (`workflow.approval_requested` \-\> `workflow.approved` / `workflow.rejected` via `harness approve/reject`), ensuring external webhook adapters redact `preview_uri` media uploads whenever `content_flags` is non-empty.  
+- [ ] Define JSON Schemas & typed models in `packages/contracts` for `agents_config.v1`, `path_map.v1`, `audit_entry.v1`, and `recipe.v1`.  
+- [ ] Implement `SidecarSupervisor` inside `packages/orchestrator` (spawn with Section 6.1 CLI flags, 15s `worker.ping` watchdog, crash-backoff respawn \+ `scene.open`/checkpoint reload, `SIGINT`/`SIGTERM` orphan reaping).  
+- [ ] Implement multi-tier LLM routing loader (`config/agents.json`) supporting primary local Ollama models, `local_fallback_llm` / `local_vlm`, OpenRouter escalation triggers, per-turn token/turn ceilings, and hard-blocking cloud `escalation_llm` calls whenever `routing_policy === "local_only"` or `content_flags` is non-empty (emitting `cloud_escalation_blocked` to `logs/audit.jsonl`).  
+- [ ] Implement security & path boundary layer: `path_map.json` URI translation, `allowed_roots` path jail, write-once `/publish/` immutability check, 0600 Unix socket / TCP `auth_token` enforcement, and secret redaction across state and logs.  
+- [ ] Implement append-only JSONL audit logger (`logs/audit.jsonl`) recording all RPC calls, rollbacks, LLM escalations, approval decisions, sidecar respawns, DLQ events, and `cloud_escalation_blocked` events.  
+- [ ] **Acceptance Criteria:** Killing the orchestrator mid-turn recovers cleanly on restart without duplicating mock mutations; simulated 6-hop loop halts at hop 5; `SidecarSupervisor` auto-respawns a killed mock worker, reloads its checkpoint, and reaps all child PIDs on `SIGTERM`; path jail rejects writes outside `allowed_roots` and blocks overwriting an existing `/publish/` file; `harness run --recipe` dispatches a validated `EventEnvelope v1`; `harness approve` resumes a paused `requires_approval: true` workflow; `logs/audit.jsonl` captures the full `trace_id` lifecycle with zero leaked env secrets; an event tagged with `content_flags` (e.g., `["gore"]`) hard-blocks cloud `escalation_llm` calls, routes to `local_fallback_llm` (or pauses for approval), logs `cloud_escalation_blocked`, and strips `preview_uri` media attachments from webhook payloads.
+
+## **Phase 2: OpenUSD & Blender Reference Sidecars**
+
+- [ ] Implement `usd-worker` using anonymous `Sdf.Layer` staging, `UsdUtils.ComplianceChecker` validation, and atomic commit/rollback.  
+- [ ] Implement `blender-worker` (`blender --background --python`) supporting scene inspect, camera/transform validation, incremental `.blend` checkpoints, and USD export.  
+- [ ] **Acceptance Criteria:** Scheduled Blender sweep exports a `.usd` layout layer \-\> bus routes `blender.layout.published` \-\> USD Agent stages, validates, and rolls back cleanly when an injected broken asset path fails validation.
+
+## **Phase 3: ComfyUI Sidecar Adapter**
+
+- [ ] Implement `comfyui-worker` wrapping `/object_info`, `/system_stats`, `/prompt`, `/history`, `/interrupt`, `/free`, `/upload/image`, and `/ws`.  
+- [ ] Implement deterministic `comfy_workflow_json` checkpointing (workflow graph \+ seed \+ model/LoRA hashes \+ input plate refs \+ `ocio_config_hash` \+ `input_colorspace` \+ `output_colorspace`).  
+- [ ] Implement `-32007` (`VRAM_OOM`) and `-32008` (`DEPENDENCY_MISSING`) detection plus `auto_free_vram` cleanup.  
+- [ ] Implement boundary OCIO transforms (PyOpenColorIO \+ float32 OpenEXR I/O) inside `comfyui-worker` so ACEScg plates round-trip cleanly without Nuke dependency.  
+- [ ] **Acceptance Criteria:** Agent patches seed/prompt/plate on a test API workflow JSON, streams `worker.progress` notifications during execution, validates output dimensions, float32 EXR output, and OCIO metadata logged in the checkpoint, releases VRAM via `/free`, and emits `comfyui.plate.ready`; an injected solid-black / safety-checker frame fails `scene.validate` with `-32002` (`SOLID_BLACK_OR_CENSORED_FRAME`) before emitting `comfyui.plate.ready`.
+
+## **Phase 4: Houdini & Nuke Sidecars**
+
+- [ ] Implement `houdini-worker` (`hython`) with `hou.undos.group()`, temp `.hip` checkpoints, Karma AOV inspection, and cache export.  
+- [ ] Implement `nuke-worker` (`nuke -t`) with temp `.nk` checkpoints, Read node version patching, EXR channel/AOV validation, and slapcomp preview render.  
+- [ ] **Acceptance Criteria:** Nuke Agent detects a missing AOV (`MISSING_AOV`), opens an A2A task to Houdini Agent, and pauses at Human Review Gate (`requires_approval: true`) before final publish.
+
+## **Phase 5: End-to-End 5-Worker Pipeline Smoke Test**
+
+- [ ] Run full nightly chain: Blender layout \-\> USD assembly \-\> Houdini FX cache \-\> ComfyUI neural lookdev/upscale pass \-\> Nuke slapcomp \-\> Human Review Gate.  
+- [ ] Run chaos tests: crash sidecar mid-cook, inject duplicate cron fires, inject ComfyUI OOM, verify zero corrupt workfiles and zero duplicate publishes.  
+- [ ] (Optional) Connect Discord/Kitsu webhook adapter to `workflow.approval_requested` / `workflow.approved` NATS subjects for remote dailies sign-off, enforcing mandatory `preview_uri` media redaction (text metadata \+ local/private review path only) on any `content_flags`\-tagged shot.
+
+# **10\. Architecture Decision Record (ADR) Log**
+
+| ID | Date | Decision | Rationale |
+| :---- | :---- | :---- | :---- |
+| **ADR-001** | 2026-12-06 | Dedicated specialist agent per DCC (5 agents total) | Prevents context/schema bloat and isolates permissions and model selection per department. |
+| **ADR-002** | 2026-12-06 | Pi Durable for crash-resumable agent state \+ external stateless cron bridge | Pi Durable provides atomic turn \+ typed JSON state persistence but does not perform wall-clock scheduling; externalizing cron keeps timing simple and testable. |
+| **ADR-003** | 2026-12-06 | Uniform JSON-RPC 2.0 over NDJSON across all 5 sidecars | Keeps the orchestrator DCC-agnostic; ComfyUI wraps its native HTTP/WS API behind the exact same 4-method surface. |
+| **ADR-004** | 2026-12-06 | Anonymous USD layers \+ temp workfile/workflow JSON checkpoints | UI undo stacks are brittle in headless crashes; native snapshots guarantee deterministic rollback. |
+| **ADR-005** | 2026-12-06 | Explicit `auto_free_vram` (`POST /free`) on ComfyUI worker | Prevents VRAM starvation when ComfyUI shares a local GPU with Houdini, Blender, or Nuke. |
+| **ADR-006** | 2026-12-06 | Standardize on NATS JetStream for Event Bus | Single lightweight Apache 2.0 binary with native `Nats-Msg-Id` publish-side deduplication and hierarchical subject routing (`schedule.>`, `blender.layout.*`, `comfyui.plate.*`). |
+| **ADR-007** | 2026-12-06 | TypeScript control plane (`orchestrator` \+ `cron-bridge`) in Phase 0–1 | Pi Durable is TypeScript-only; sharing `packages/contracts` avoids 3-language schema drift early, while `cron-bridge` remains trivially swappable to a static Go binary later. |
+| **ADR-008** | 2026-12-06 | Bus-backed human approval gate: CLI/TUI first, Discord/Kitsu webhook adapter second | Modeling approvals as NATS events (`workflow.approval_requested` \-\> `workflow.approved`/`workflow.rejected`) keeps the orchestrator UI-agnostic and locally testable in Phase 1\. |
+| **ADR-009** | 2026-12-06 | Boundary OCIO transforms in `comfyui-worker`; `nuke-worker` as final comp color authority | Decouples local and remote serverless ComfyUI jobs from Nuke licenses while preserving float32 ACEScg fidelity and logging `ocio_config_hash` \+ colorspaces per checkpoint. |
+| **ADR-010** | 2026-12-06 | Strict JSON-RPC 2.0 `-32006` (`error.data.cached_result`) \+ explicit `scene.open` RPC & CLI flags | Prevents invalid dual `result`\+`error` JSON-RPC frames and provides a deterministic initialization/respawn contract for all sidecars. |
+| **ADR-011** | 2026-12-06 | NATS JetStream stream topology (`VFX_EVENTS`, `VFX_APPROVALS`, `VFX_DLQ`), `duplicate_window: 15m`, `ack_wait: 120s`, and `msg.working()` heartbeats | Ensures bus deduplication exceeds the 5-minute cron lookback window (overriding JetStream's 2-minute default) and prevents premature redeliveries during long cooks/renders. |
+| **ADR-012** | 2026-12-06 | Pin monorepo toolchain to `pnpm`/Node 22/`zod`/`vitest` (TS) and `uv`/Python 3.11+/`pydantic v2`/`pytest` (Python) | Eliminates tooling guesswork for coding agents and enforces strict cross-language schema parity in CI. |
+| **ADR-013** | 2026-12-06 | `SidecarSupervisor` inside `packages/orchestrator` owns sidecar process lifecycle | Centralizes spawning, 15s `worker.ping` health probes, crash-backoff respawn \+ `scene.open`/checkpoint restore, and `SIGTERM`/`SIGINT` orphan reaping so headless DCC workers never leak. |
+| **ADR-014** | 2026-12-06 | Provider-agnostic multi-tier LLM routing via `agents.json` \+ pluggable worker registration | Routes routine pipeline checks to local Ollama models while escalating complex failures/A2A negotiation to OpenRouter, and allows adding custom 6th+ tools (e.g., BIF) via config \+ contract without touching core orchestration. |
+| **ADR-015** | 2026-12-06 | Enforce `allowed_roots` path jail, write-once `/publish/`, 0600 sockets/TCP bearer auth, secret redaction, and `path_map.json` | Prevents headless DCC workers from touching arbitrary disk locations or clobbering published versions, keeps credentials out of durable SQLite/NATS state, and bridges Windows/WSL2/Linux/remote serverless paths cleanly. |
+| **ADR-016** | 2026-12-06 | Append-only JSONL audit log (`logs/audit.jsonl`) keyed by `trace_id`, `session_id`, `event_id`, and `checkpoint_ref` | Provides lightweight, grep-friendly observability across multi-agent runs without digging into Pi Durable SQLite transcripts. |
+| **ADR-017** | 2026-12-06 | `local_only` routing lock, `content_flags`, ComfyUI black-frame validation, and webhook media redaction for mature/NDA VFX shots | TV/film VFX routinely involves nudity, gore, and strict talent NDAs; hard-blocking cloud LLM/VLM escalation, validating against silent upstream safety-checker black frames, and redacting external webhook previews prevents mid-run API refusals, MPA/NDA leaks, and Discord ToS takedowns. |
+| **ADR-018** | 2026-12-06 | Build standalone harness (no Goose fork) adopting Goose-style `recipes/*.yaml` and unified task-first `harness` CLI (`packages/cli`) | Avoids upstream merge tax and subagent/approval-mode conflicts in `block/goose` while preserving its clean workflow-first UX (declarative YAML recipes \+ `run`/`schedule`/`workers`/`sessions`/`approve` CLI verbs) on top of our VFX-native Pi Durable \+ NATS JetStream \+ JSON-RPC sidecar core. |
+
+# **11\. Open Questions / TBD**
+
+| ID | Topic | Question | Owner | Status |
+| :---- | :---- | :---- | :---- | :---- |
+| **OQ-001** | Event Bus Choice | Standardize on NATS JetStream vs. Redis Streams? \-\> **Locked: NATS JetStream** | Architecture | Resolved (ADR-006) |
+| **OQ-002** | Orchestrator Language | TypeScript vs. Go/Rust split for control plane? \-\> **Locked: TypeScript for orchestrator \+ cron-bridge (Phase 0–1; optional Go swap for cron-bridge later)** | Architecture | Resolved (ADR-007) |
+| **OQ-003** | Human Approval UI | CLI/TUI vs. Discord/Kitsu vs. web dashboard? \-\> **Locked: Bus-backed CLI/TUI first, Discord/Kitsu webhook adapter second** | Pipeline | Resolved (ADR-008) |
+| **OQ-004** | ComfyUI Color Pipeline | OCIO in comfyui-worker vs. nuke-worker? \-\> **Locked: Boundary OCIO in comfyui-worker (float32 EXR \+ checkpoint hash); Nuke as final comp authority** | Lookdev/Comp | Resolved (ADR-009) |
+
+# **12\. Coding Agent Bootstrap Prompts**
+
+## **12.1 Phase 0 Kickoff Prompt (Contracts, Local Bus & Mock Sidecar)**
+
+Copy and paste the prompt below into a clean coding agent session alongside this specification (saved as `docs/ARCHITECTURE_SPEC.md` in your repo) to kick off Phase 0:
+
+```
+You are implementing the VFX AI Agent Harness. Read `docs/ARCHITECTURE_SPEC.md` in full before writing any code and treat Sections 1–11 as the single source of truth.
+
+### Rules & Locked Architecture
+- Do NOT invent undocumented RPC methods, event envelope fields, or error codes. If a deviation is required, stop and propose an ADR entry for Section 10 first.
+- Honor all locked ADRs:
+  - Event Bus: NATS JetStream with `Nats-Msg-Id` deduplication (ADR-006)
+  - Control Plane: TypeScript for `orchestrator` and `cron-bridge` sharing `packages/contracts` (ADR-007)
+  - Approvals: Bus-backed NATS contract, CLI/TUI first (ADR-008)
+  - ComfyUI Color: Boundary OCIO transforms + float32 EXR in `comfyui-worker` with OCIO metadata logged in checkpoints (ADR-009)
+  - Strict JSON-RPC 2.0: Error `-32006` returns `error.data.cached_result` without top-level `result`; explicit `scene.open` and standard CLI flags (ADR-010)
+  - JetStream Topology: `VFX_EVENTS`, `VFX_APPROVALS`, `VFX_DLQ` with `duplicate_window: 15m`, `ack_wait: 120s`, and `msg.working()` on `worker.progress` (ADR-011)
+  - Pinned Toolchain: `pnpm`/Node 22/`zod`/`vitest` (TS) and `uv`/Python 3.11+/`pydantic v2`/`pytest` (Python) (ADR-012)
+  - Mature/NDA Shot Governance: governance.routing_policy ("local_only" | "allow_cloud_escalation") and governance.content_flags on EventEnvelope v1 & Approval Gate payloads (ADR-017)
+- Preserve all core invariants from Section 1: single-owner session locking, deterministic `idempotency_key` replay safety, `hop_count <= max_hops`, checkpoint-before-mutate, and strict DCC sidecar isolation.
+
+### Current Scope: Execute Phase 0 ONLY
+Do not start Phase 1 until every Phase 0 acceptance criterion passes.
+
+1. **Scaffold Monorepo (Section 8):** Initialize the workspace structure (`docs/`, `infra/`, `packages/contracts`, `packages/sidecars/common-py`, `packages/sidecars/mock-worker`, `tests/contract`).
+2. **Contracts (`packages/contracts`):** Author JSON Schemas plus typed TypeScript models and Python Pydantic models for:
+   - `EventEnvelope v1` (Section 3, including `governance.routing_policy` and `governance.content_flags`), A2A Task payloads (Section 3.1), and Approval Gate payloads (Section 3.2, including `content_flags`)
+   - `PiDccAppState v1` including all 5 discriminated `dcc_context` types (`houdini`, `blender`, `nuke`, `usd`, `comfyui` with OCIO fields) (Section 4)
+   - JSON-RPC 2.0 sidecar protocol methods (`scene.open`, `scene.inspect`, `scene.mutate` with all 9 `ops[]` schemas in Section 6.2.1, `scene.validate`, `scene.checkpoint`, `worker.ping`, `worker.cancel`, `worker.progress`) and error codes `-32001` through `-32008` (Section 6)
+3. **Local Event Bus (`infra/docker-compose.yml`):** Configure a local NATS JetStream service with JetStream enabled, and bootstrap streams (`VFX_EVENTS`, `VFX_APPROVALS`, `VFX_DLQ`) with `duplicate_window: 15m` and `ack_wait: 120s`.
+4. **Shared Python Sidecar Base (`packages/sidecars/common-py`):** Implement an NDJSON JSON-RPC 2.0 server supporting standard CLI flags (`--socket`, `--tcp-host`/`--tcp-port`, `--dcc`, `--shot`, `--scratch-dir`, `--workfile`), `worker.ping`, `worker.cancel`, `worker.progress` notifications, a single-mutation lock returning `-32005` (`BUSY_LOCKED`), and an `idempotency_key` result cache returning strict JSON-RPC 2.0 `-32006` (`error.data.cached_result`).
+5. **Deterministic Mock Worker (`packages/sidecars/mock-worker`):** Implement `scene.open` and all four `scene.*` methods in memory with checkpoint/rollback support and injectable fault flags for `-32002` (`VALIDATION_FAILED`), `-32003` (`COOK_TIMEOUT`), and `-32007` (`VRAM_OOM`).
+
+### Required Verification & Handoff
+- Write and run automated contract tests (`tests/contract`) proving:
+  1. Valid and invalid fixture validation passes identically across TypeScript and Pydantic models.
+  2. Replaying a mutating RPC with the same `idempotency_key` hits `-32006` without re-applying mutations.
+  3. Sending concurrent mutating RPCs returns `-32005` (`BUSY_LOCKED`).
+  4. Injectable fault modes return exact error codes `-32002`, `-32003`, and `-32007`, and `scene.checkpoint` rollback restores prior mock state.
+  5. NATS JetStream smoke test confirms duplicate publishes with the same `Nats-Msg-Id` are deduplicated.
+- Once all tests pass, check off the completed Phase 0 items in Section 9 of `docs/ARCHITECTURE_SPEC.md`, summarize files created and test output, and stop for review before starting Phase 1.
+```
+
+## **12.2 Phase 1 Handoff Prompt (Orchestrator, Cron Bridge, Supervisor & Security)**
+
+Once Phase 0 is verified and checked off in Section 9, paste the prompt below into a clean coding agent session alongside `docs/ARCHITECTURE_SPEC.md` to execute Phase 1:
+
+```
+You are continuing implementation of the VFX AI Agent Harness. Read `docs/ARCHITECTURE_SPEC.md` in full before writing any code, verify that all Phase 0 checkboxes in Section 9 are checked off and passing, and treat Sections 1–11 as the single source of truth.
+
+### Rules & Locked Architecture
+- Do NOT invent undocumented RPC methods, event envelope fields, config schemas, or error codes. If a deviation is required, stop and propose an ADR entry for Section 10 first.
+- Honor all locked ADRs (`ADR-001` through `ADR-018`), especially for Phase 1:
+  - Control Plane in TypeScript sharing `packages/contracts` (`ADR-007`, `ADR-012`)
+  - NATS JetStream streams `VFX_EVENTS`, `VFX_APPROVALS`, `VFX_DLQ` with `duplicate_window: 15m`, `ack_wait: 120s`, and `msg.working()` on `worker.progress` (`ADR-006`, `ADR-011`)
+  - Bus-backed human approval gate via CLI/TUI first (`ADR-008`)
+  - `SidecarSupervisor` process lifecycle ownership inside `packages/orchestrator` (`ADR-013`)
+  - Provider-agnostic multi-tier LLM routing via `config/agents.json` (`ADR-014`)
+  - Security & path boundary layer (`allowed_roots`, write-once `/publish/`, `0600` sockets / TCP `auth_token`, secret redaction, `config/path_map.json`) (`ADR-015`)
+  - Append-only JSONL audit log `logs/audit.jsonl` (`ADR-016`)
+  - Mature/NDA Shot Governance: local_only routing lock, local_fallback_llm/local_vlm, cloud_escalation_blocked audit event, and webhook preview redaction (ADR-017)
+  - Standalone Build with Goose-Style Workflow UX: declarative recipes/*.yaml + unified harness CLI in packages/cli (ADR-018)
+- Preserve all Section 1 invariants: single-owner session locking per `session_id`, deterministic `idempotency_key` replay safety, `hop_count <= max_hops`, checkpoint-before-mutate, strict sidecar isolation, path jailing, secret hygiene, and audit logging.
+
+### Current Scope: Execute Phase 1 ONLY
+Do not start Phase 2 (real OpenUSD/Blender sidecars) until every Phase 1 acceptance criterion passes against `mock-worker`.
+
+1. **Additional Contracts (`packages/contracts`):** Add JSON Schemas (draft 2020-12) plus `zod` (TypeScript) and `pydantic v2` (Python) models for `agents_config.v1` (Section 5.6), `path_map.v1` (Section 6.6), `audit_entry.v1` (Section 5.7), and `recipe.v1` (Section 5.8).
+2. **Pi Durable Host & Session Dispatcher (`packages/orchestrator`):**
+   - Host 5 isolated Pi Durable sessions (`houdini`, `blender`, `nuke`, `usd`, `comfyui`) backed by SQLite, committing `PiDccAppState v1` atomically on every turn.
+   - Implement the Section 5.2 dispatcher algorithm: `hop_count > max_hops` dead-lettering to `VFX_DLQ`, per-session in-process mutex (`nakWithDelay` on contention), lease heartbeats, `processed_keys` FIFO ledger (cap 200), `overlap_policy` (`skip` / `queue`), and `worker.progress` -> `msg.working()` heartbeat extension.
+   - Implement Tier 1–3 context compaction (Section 7): prune resolved `scene.inspect`/`scene.validate` outputs older than 3 turns, summarize completed cycles, and re-inject pinned invariants (`pipeline_target`, `in_flight`, latest verified `checkpoint_ref`, `auth_scope`, studio guardrails) from `PiDccAppState`.
+3. **Sidecar Supervisor (`packages/orchestrator`):** Implement `SidecarSupervisor` (Section 5.5) with Section 6.1 CLI flag spawning, `15s` `worker.ping` watchdog, exponential crash-backoff (`1s`–`30s`, circuit-breaking after 5 crashes in 10 min), automatic `scene.open` + latest verified checkpoint reload on respawn, and `SIGINT`/`SIGTERM` graceful `worker.cancel`, child PID reaping, and stale socket cleanup.
+4. **Multi-Tier LLM Routing (`packages/orchestrator/config/agents.json`):** Implement provider-agnostic config loading (Section 5.6) supporting local Ollama primary models, local_fallback_llm / local_vlm, OpenRouter escalation triggers, per-turn token/turn ceilings, and hard-blocking cloud escalation when routing_policy === "local_only" or content_flags is non-empty.
+5. **Security, Sandboxing & Cross-OS Path Mapping (`packages/orchestrator` & `packages/sidecars/common-py`):** Implement `config/path_map.json` URI translation, `realpath` `allowed_roots` path jailing (`-32001` `PATH_OUTSIDE_SANDBOX`), write-once `/publish/` immutability enforcement, `0600` Unix socket permissions / `127.0.0.1` TCP bearer `auth_token`, and env-only secret loading with redaction across `PiDccAppState`, NATS envelopes, checkpoints, and logs (Section 6.1 & 6.6).
+6. **Structured Audit Logger (`packages/orchestrator`):** Implement append-only daily-rotated `logs/audit.jsonl` (Section 5.7) recording `event_received`, `rpc_call`, `checkpoint_rollback`, `llm_escalation`, `approval_decision`, `sidecar_respawn`, `dlq_routed`, and `cloud_escalation_blocked`.
+7. **Stateless Cron-to-Bus Bridge (`packages/cron-bridge`):** Implement `schedules.json` evaluator (Section 5.1 & 5.3) computing deterministic `idempotency_key` values strictly from scheduled `fire_time` (never `Date.now()`), supporting a 5-minute restart lookback window, and publishing `EventEnvelope v1` to `VFX_EVENTS` with `Nats-Msg-Id` deduplication.
+8. **Unified Task-First CLI & Recipes (`packages/cli` & `recipes/`):** Implement `recipes/*.yaml` loading (`recipe.v1`, Section 5.8) and the unified `harness` CLI supporting `run --recipe`, `schedule`, `workers`, `sessions`, and bus-backed `approve`/`reject` on `VFX_APPROVALS`, stripping `preview_uri` media uploads on external webhook payloads whenever `content_flags` is non-empty.
+
+### Required Verification & Handoff
+- Write and run automated integration tests (`tests/e2e`) against NATS JetStream and `mock-worker` proving:
+  1. Killing `orchestrator` mid-turn recovers cleanly on restart without duplicating mock mutations (`processed_keys` + `-32006`).
+  2. A simulated 6-hop agent loop halts at hop 5 and routes to `VFX_DLQ`.
+  3. Killing a supervised `mock-worker` triggers `SidecarSupervisor` auto-respawn + `scene.open`/checkpoint reload, and sending `SIGTERM` to `orchestrator` reaps all managed child PIDs and stale sockets.
+  4. Path jail rejects writes outside `allowed_roots` (`-32001`), write-once `/publish/` blocks overwriting an existing published file, and `path_map.json` resolves logical URIs cleanly.
+  5. Running `harness run --recipe` dispatches a validated `EventEnvelope v1`, and an event with `requires_approval: true` pauses until `harness approve` emits `workflow.approved`, then resumes cleanly.
+  6. `logs/audit.jsonl` records the full `trace_id` lifecycle with zero leaked environment secrets.
+  7. An event tagged with `content_flags` (e.g., `["nudity", "gore"]`) hard-blocks cloud `escalation_llm` calls, falls back to `local_fallback_llm` (or pauses at approval gate), logs `cloud_escalation_blocked` in `logs/audit.jsonl`, and strips `preview_uri` media attachments from webhook payloads.
+- Once all tests pass, check off the completed Phase 1 items in Section 9 of `docs/ARCHITECTURE_SPEC.md`, summarize files created and test output, and stop for review before starting Phase 2.
+```
+
