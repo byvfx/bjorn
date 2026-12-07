@@ -13,7 +13,9 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
 ## Where the build is
 
 - **Phase 0 (contracts, mock sidecar, local bus): built, waiting on the user's review.** Branch
-  `phase-0/contracts-mock-bus`. Its five items are checked off in spec section 9.
+  `phase-0/contracts-mock-bus`, PR https://github.com/byvfx/bjorn/pull/1 (Copilot's review
+  requested; the local high-effort review's 10 findings are fixed in its second commit). Its
+  five items are checked off in spec section 9.
 - **Phase 1 has not started and must not start until the user has reviewed Phase 0.** Its
   kickoff prompt is spec section 12.2.
 
