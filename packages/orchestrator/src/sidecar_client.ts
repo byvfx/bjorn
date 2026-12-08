@@ -73,6 +73,12 @@ interface Pending {
   onProgress: ((progress: WorkerProgressParams) => void) | undefined;
 }
 
+/** Whether the sidecar runs this call under its mutation lock (the server's `call_mode`). */
+export function holdsLock(method: RequestMethod, params: unknown): boolean {
+  if (method === "scene.open" || method === "scene.mutate") return true;
+  return method === "scene.checkpoint" && (params as { action?: string }).action !== "list";
+}
+
 /** `unix:///tmp/pi-nuke-sh010.sock` or `tcp://127.0.0.1:9400` (`tcp://[::1]:9400`). */
 export function parseEndpoint(endpoint: string): { path: string } | { host: string; port: number } {
   if (endpoint.startsWith("unix://")) return { path: endpoint.slice("unix://".length) };
@@ -176,7 +182,9 @@ export class SidecarClient {
       }, options.timeoutMs + (options.graceMs ?? this.#options.graceMs ?? 5_000));
       this.#pending.set(id, {
         method,
-        onProgress: options.onProgress,
+        // worker.progress carries only a task_id: it is the locked call's, and at most one
+        // call holds the lock. A read answered beside it (a ping, an inspect) gets none.
+        onProgress: holdsLock(method, params) ? options.onProgress : undefined,
         resolve: (value) => {
           clearTimeout(timer);
           resolve(value);

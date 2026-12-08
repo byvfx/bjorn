@@ -189,7 +189,11 @@ export class SidecarSupervisor {
   async restart(dcc: DccKind): Promise<void> {
     const sidecar = this.#sidecars.get(dcc);
     if (!sidecar) throw new SupervisorError(`no ${dcc} sidecar is supervised`);
+    const stopping = new SupervisorError("the supervisor is shutting down");
+    if (this.#stopping) throw stopping;
     await this.#stop(sidecar);
+    // A shutdown that began meanwhile reaps what exists now: spawn nothing after it.
+    if (this.#stopping) throw stopping;
     sidecar.halted = false;
     sidecar.crashes = [];
     await this.#launch(sidecar, { respawn: true });

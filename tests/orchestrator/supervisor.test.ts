@@ -11,6 +11,7 @@ import {
   type RpcCallError,
   SidecarSupervisor,
   type SupervisorOptions,
+  holdsLock,
   isAlive,
   killTree,
 } from "../../packages/orchestrator/src/index.ts";
@@ -305,6 +306,47 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
     // One that fails before it spawns anything leaves nothing registered either.
     await expect(run.supervisor.start({ dcc: "houdini", command: [] })).rejects.toThrow(/sidecar_cmd is empty/);
     expect(run.supervisor.get("houdini")).toBeUndefined();
+  });
+
+  test("worker.progress goes to the call that holds the lock, not to a read beside it", async () => {
+    const run = setup();
+    await run.supervisor.start({ dcc: "usd", command: [...MOCK, "--step-delay-ms", "200"], workfile: run.workfile });
+    const client = run.supervisor.client("usd");
+    await client.call("scene.mutate", { ops: [{ op: "create_node", parent: "/out", node_type: "rop", name: "r" }] }, call("rop"));
+    const cooked: number[] = [];
+    const inspected: number[] = [];
+    const cook = client.call(
+      "scene.mutate",
+      { ops: [{ op: "cook_or_render", target: "/out/r" }] },
+      { ...call("cook"), onProgress: (progress) => cooked.push(progress.percent) },
+    );
+    cook.catch(() => {});
+    await vi.waitFor(() => expect(cooked.length).toBeGreaterThan(0), { timeout: 10_000 });
+    const before = cooked.length;
+    // An inspect answered while the cook runs: progress keeps coming, none of it to the inspect.
+    const inspect = client.call(
+      "scene.inspect",
+      { target: "/" },
+      { ...call("inspect"), onProgress: (progress) => inspected.push(progress.percent) },
+    );
+    await vi.waitFor(() => expect(cooked.length).toBeGreaterThan(before + 1), { timeout: 10_000 });
+    await inspect;
+    expect(inspected).toEqual([]);
+    // The rule itself, since an inspect is answered in less time than progress takes to come.
+    expect(holdsLock("scene.mutate", { ops: [] })).toBe(true);
+    expect(holdsLock("scene.checkpoint", { action: "rollback" })).toBe(true);
+    expect(holdsLock("scene.checkpoint", { action: "list" })).toBe(false);
+    expect(holdsLock("scene.inspect", { target: "/" })).toBe(false);
+    expect(holdsLock("worker.ping", {})).toBe(false);
+  });
+
+  test("restart after shutdown is refused and spawns nothing", async () => {
+    const run = setup();
+    const usd = await run.supervisor.start({ dcc: "usd", command: MOCK });
+    await run.supervisor.shutdown();
+    await expect(run.supervisor.restart("usd")).rejects.toThrow(/shutting down/);
+    expect(usd.child).toBeNull();
+    expect(usd.status).toBe("stopped");
   });
 
   test("a respawn that fails before it spawns is another crash, up to the circuit", async () => {

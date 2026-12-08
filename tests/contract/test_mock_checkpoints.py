@@ -7,6 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import pytest
 from conftest import WORKFILE
 from vfx_mock_worker.worker import CHECKPOINT_FILE
 
@@ -87,11 +88,32 @@ async def test_a_checkpoint_file_that_cannot_be_written_does_not_fail_the_mutati
     assert not (tmp_path / "scratch" / CHECKPOINT_FILE).exists()
 
 
+def _stored(ref: Any = "ckpt_000001", snapshot: Any = None) -> str:
+    item = {
+        "ref": ref,
+        "created_at": "2026-12-07T10:00:00Z",
+        "snapshot": {"nodes": {}, "sublayers": [], "workflows": []}
+        if snapshot is None
+        else snapshot,
+        "results": [],
+    }
+    return json.dumps({"workfile": WORKFILE, "count": 1, "checkpoints": [item]})
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "{not json",
+        _stored(ref=5),  # JSON that parses, with a ref no answer may carry
+        _stored(snapshot=[]),  # a snapshot that is not a scene
+    ],
+    ids=["not-json", "integer-ref", "list-snapshot"],
+)
 async def test_a_corrupt_checkpoint_file_means_no_checkpoints(
-    start_sidecar: Callable[..., Any], tmp_path: Path
+    start_sidecar: Callable[..., Any], tmp_path: Path, content: str
 ) -> None:
     (tmp_path / "scratch").mkdir()
-    (tmp_path / "scratch" / CHECKPOINT_FILE).write_text("{not json", encoding="utf-8")
+    (tmp_path / "scratch" / CHECKPOINT_FILE).write_text(content, encoding="utf-8")
     client = await (await start_sidecar()).connect()
     opened = await client.result("scene.open", {"workfile": WORKFILE}, key="open")
     assert opened["active_checkpoint_ref"] is None

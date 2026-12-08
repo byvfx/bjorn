@@ -79,6 +79,20 @@ def _empty_scene() -> Scene:
     return {"nodes": {}, "sublayers": [], "workflows": []}
 
 
+def _scene_from_json(data: Any) -> Scene:
+    """A scene read back from the checkpoint file, refused unless it has the shape
+    ``_empty_scene`` gives (a rollback to anything else would break every later call)."""
+    if not (
+        isinstance(data, dict)
+        and set(data) == {"nodes", "sublayers", "workflows"}
+        and isinstance(data["nodes"], dict)
+        and isinstance(data["sublayers"], list)
+        and isinstance(data["workflows"], list)
+    ):
+        raise TypeError("a checkpoint snapshot is not a scene")
+    return data
+
+
 def _utc_now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -192,13 +206,20 @@ class MockWorker(SidecarWorker):
             checkpoints = [
                 _Checkpoint(
                     ref=item["ref"],
-                    snapshot=item["snapshot"],
+                    snapshot=_scene_from_json(item["snapshot"]),
                     created_at=item["created_at"],
                     results=CacheSnapshot.from_json(item["results"]),
                 )
                 for item in document["checkpoints"]
             ]
+            for checkpoint in checkpoints:
+                # What the list answer will say about it must be valid, or none of it is used.
+                CheckpointSummary(
+                    checkpoint_ref=checkpoint.ref, created_at=checkpoint.created_at, verified=True
+                )
             workfile, count = document["workfile"], int(document["count"])
+            if workfile is not None and not isinstance(workfile, str):
+                raise TypeError("workfile")
         except FileNotFoundError:
             return
         except (OSError, ValueError, KeyError, TypeError):
