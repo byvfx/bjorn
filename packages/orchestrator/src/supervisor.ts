@@ -282,7 +282,10 @@ export class SidecarSupervisor {
         this.#killAll(sidecar, "SIGKILL");
         const child = sidecar.child as ChildProcess | null;
         if (child === null) void this.#crashed(sidecar, `launch failed: ${(error as Error).message}`);
-        else if (child.exitCode !== null || child.signalCode !== null) void this.#crashed(sidecar, "handshake failed");
+        else if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) {
+          // No pid: the spawn itself failed (ENOENT, EACCES), and an exit may never be emitted.
+          void this.#crashed(sidecar, "handshake failed");
+        }
       }
       throw error;
     }

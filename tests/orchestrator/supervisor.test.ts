@@ -349,6 +349,15 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
     expect(holdsLock("worker.ping", {})).toBe(false);
   });
 
+  test("a respawn whose command is gone is another crash, up to the circuit", async () => {
+    const run = setup({ maxCrashes: 3, backoffBaseMs: 50 });
+    const sidecar = await run.supervisor.start({ dcc: "usd", command: MOCK });
+    (sidecar.spec as { command: readonly string[] }).command = [join(run.root, "no-such-sidecar")];
+    killTree(sidecar.workerPid!, "SIGKILL");
+    await vi.waitFor(() => expect(run.halted).toHaveLength(1), { timeout: 30_000, interval: 100 });
+    expect(sidecar.halted).toBe(true);
+  });
+
   test("restart after shutdown is refused and spawns nothing", async () => {
     const run = setup();
     const usd = await run.supervisor.start({ dcc: "usd", command: MOCK });
