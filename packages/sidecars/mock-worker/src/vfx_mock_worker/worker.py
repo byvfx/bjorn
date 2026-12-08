@@ -20,6 +20,7 @@ import asyncio
 import copy
 import json
 import logging
+import math
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -28,6 +29,8 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any
 
+from pydantic import TypeAdapter
+from vfx_contracts._base import JsonObject
 from vfx_contracts.rpc_protocol import (
     AddSublayerOp,
     CheckpointSummary,
@@ -79,13 +82,36 @@ def _empty_scene() -> Scene:
     return {"nodes": {}, "sublayers": [], "workflows": []}
 
 
+# Params and workflows are open JSON objects: each number within ±(2^53 − 1), as on the wire.
+_JSON_OBJECT: TypeAdapter[dict[str, Any]] = TypeAdapter(JsonObject)
+
+
+def _is_json_object(value: Any) -> bool:
+    try:
+        _JSON_OBJECT.validate_python(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _refuse_constant(name: str) -> Any:
+    raise ValueError(f"{name} is not JSON")
+
+
+def _finite_float(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):  # 1e999
+        raise ValueError("a number too large for a float")
+    return value
+
+
 def _is_node(node: Any) -> bool:
     """The shape ``create_node`` gives a node."""
     return (
         isinstance(node, dict)
         and set(node) == {"node_type", "params", "inputs"}
         and isinstance(node["node_type"], str)
-        and isinstance(node["params"], dict)
+        and _is_json_object(node["params"])
         and isinstance(node["inputs"], dict)
         and all(_is_input(source) for source in node["inputs"].values())
     )
@@ -112,7 +138,7 @@ def _scene_from_json(data: Any) -> Scene:
         and isinstance(data["sublayers"], list)
         and all(isinstance(layer, str) for layer in data["sublayers"])
         and isinstance(data["workflows"], list)
-        and all(isinstance(workflow, dict) for workflow in data["workflows"])
+        and all(_is_json_object(workflow) for workflow in data["workflows"])
     ):
         raise TypeError("a checkpoint snapshot is not a scene")
     return data
@@ -248,7 +274,12 @@ class MockWorker(SidecarWorker):
 
     def _load_checkpoints(self) -> None:
         try:
-            document = json.loads(self._store.read_text(encoding="utf-8"))
+            # Only JSON: NaN, Infinity and numbers past a float's range are refused here.
+            document = json.loads(
+                self._store.read_text(encoding="utf-8"),
+                parse_constant=_refuse_constant,
+                parse_float=_finite_float,
+            )
             checkpoints = [
                 _Checkpoint(
                     ref=item["ref"],
