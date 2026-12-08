@@ -9,6 +9,12 @@ export default defineConfig({
       "@vfx-harness/contracts": fileURLToPath(
         new URL("./packages/contracts/src/index.ts", import.meta.url),
       ),
+      "@vfx-harness/cron-bridge": fileURLToPath(
+        new URL("./packages/cron-bridge/src/index.ts", import.meta.url),
+      ),
+      "@vfx-harness/orchestrator": fileURLToPath(
+        new URL("./packages/orchestrator/src/index.ts", import.meta.url),
+      ),
     },
   },
   test: {

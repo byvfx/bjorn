@@ -370,7 +370,7 @@ describe("a tick as an envelope", () => {
       trace: { trace_id: "trc_nightly_blender_layout_check_TEST_SHOW_sq010_sh010_20261207T0900Z", hop_count: 0, max_hops: 5 },
       durability: {
         idempotency_key: "sh010:layout_sweep:2026-12-07T01", // the local hour, not 09 UTC
-        session_id: "pi_sess_blender_sh010",
+        session_id: "pi_sess_blender_TEST_SHOW_sq010_sh010",
         attempt: 1,
         max_attempts: 3,
         backoff_ms: 5000,

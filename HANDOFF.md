@@ -30,7 +30,13 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
   PR 4 after #9 had been merged into an already-merged base). PR 5, the cron bridge, is **#11**
   (branch `phase-1/cron-bridge`) against main, with my review, Qwen and DeepSeek done and
   their findings fixed and logged; it waits on the user's word. PR 6, the `harness` CLI,
-  recipes and approvals, is under way (user, 12-08: "merged 10, keep going").
+  recipes and the approval gate (ADR-025, decided by the user 12-08), is on
+  `phase-1/cli-recipes-approvals`, stacked on #11. Still to come: PR 6b (`harness workers`
+  over request/reply, the `harness_control.v1` contract, the orchestrator entry point) and
+  PR 7 (e2e acceptance, section 9 check-offs).
+- **For the user (PR 6):** the default session id `pi_sess_<dcc>_<shot>` leaves out show and
+  sequence, so sh010 of two shows would share a session. It is spec 3's convention and the
+  shipped schedules', so it was kept; changing it is a convention change.
 - **Decided for Phase 1 (user, 12-07):** ADR-020 (the NATS client is `@nats-io/transport-node`
   + `@nats-io/jetstream`; OQ-007 closed), ADR-021 (TCP token in `VFX_SIDECAR_AUTH_TOKEN`,
   missing or wrong answers `-32600` detail `UNAUTHORIZED`; OQ-006 closed), ADR-022 (new
@@ -103,6 +109,10 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
 - `packages/cron-bridge` (PR 5, #11): `schedules.json` (5.1's example), its own cron matcher
   in each schedule's timezone, the deterministic envelope per fire, the 5-minute lookback (a
   fire whose publish failed is retried for 10);
+- PR 6 (not on main yet): `packages/cli` (`pnpm harness run|schedule|sessions|approve|reject`),
+  `recipes/*.yaml` with a `recipe` key in schedules.json, and the approval gate in `PiHost`
+  (section 5.10). The workspace packages resolve by name through `tsconfig.json` paths, the
+  vitest alias and `tools/workspace-packages.mjs`: add a new package to all three.
   `pnpm cron-bridge [--once]` runs it.
 - Tests on #11: 510 in vitest (one skipped), 491 in pytest (four skipped). CI runs both on
   ubuntu (Python 3.11, with the live bus) and windows (Python 3.12, live-bus tests skipped).

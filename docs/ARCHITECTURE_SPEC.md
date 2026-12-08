@@ -298,7 +298,7 @@ export interface ComfyUiContext {
       "overlap_policy": "skip",
       "topic": "schedule.blender.layout_sweep",
       "target_agent": "blender_agent",
-      "session_template": "pi_sess_blender_{{shot}}",
+      "session_template": "pi_sess_blender_{{show}}_{{sequence}}_{{shot}}",
       "idempotency_template": "{{shot}}:layout_sweep:{{fire_iso_hour}}",
       "auth_scope": ["blender:read", "usd:export"],
       "requires_approval": false,
@@ -311,7 +311,7 @@ export interface ComfyUiContext {
       "overlap_policy": "skip",
       "topic": "schedule.houdini.fx_cook",
       "target_agent": "houdini_agent",
-      "session_template": "pi_sess_houdini_{{shot}}",
+      "session_template": "pi_sess_houdini_{{show}}_{{sequence}}_{{shot}}",
       "idempotency_template": "{{shot}}:fx_cook:{{fire_iso_day}}",
       "auth_scope": ["houdini:cook", "usd:cache_publish"],
       "requires_approval": false,
@@ -324,7 +324,7 @@ export interface ComfyUiContext {
       "overlap_policy": "skip",
       "topic": "schedule.usd.asset_validate",
       "target_agent": "usd_agent",
-      "session_template": "pi_sess_usd_{{shot}}",
+      "session_template": "pi_sess_usd_{{show}}_{{sequence}}_{{shot}}",
       "idempotency_template": "{{shot}}:usd_validate:{{fire_iso_hour}}",
       "auth_scope": ["usd:stage_read", "usd:validate"],
       "requires_approval": false,
@@ -337,7 +337,7 @@ export interface ComfyUiContext {
       "overlap_policy": "queue",
       "topic": "schedule.comfyui.batch_generate",
       "target_agent": "comfyui_agent",
-      "session_template": "pi_sess_comfyui_{{shot}}",
+      "session_template": "pi_sess_comfyui_{{show}}_{{sequence}}_{{shot}}",
       "idempotency_template": "{{shot}}:comfy_lookdev:{{fire_iso_day}}",
       "auth_scope": ["comfyui:queue", "comfyui:free_vram", "plates:write"],
       "requires_approval": false,
@@ -350,7 +350,7 @@ export interface ComfyUiContext {
       "overlap_policy": "queue",
       "topic": "schedule.nuke.dailies_slapcomp",
       "target_agent": "nuke_agent",
-      "session_template": "pi_sess_nuke_{{shot}}",
+      "session_template": "pi_sess_nuke_{{show}}_{{sequence}}_{{shot}}",
       "idempotency_template": "{{shot}}:slapcomp:{{fire_iso_day}}",
       "auth_scope": ["nuke:read_update", "nuke:preview_render"],
       "requires_approval": true,
@@ -535,6 +535,19 @@ Sections 5.6–5.8 and 6.6 show one example of each file. The Phase 1 contracts 
 * **`audit_entry.v1` (5.7):** `ts`, `level` (`info` \| `warn` \| `error`), and `kind` are required. Every other field is optional and is left out when it does not apply, never `null` (so a successful call has no `error_code`); a line with an `error_code` has `outcome: "error"`. `kind: "rpc_call"` requires `trace_id`, `session_id`, `dcc`, `method`, `idempotency_key`, `duration_ms`, and `outcome` (`ok` \| `error`). What is specific to one kind (the model a blocked escalation asked for, who decided an approval, a respawn's attempt and backoff, why an event was dead-lettered) goes in one open `data` object, redacted like the rest of the line.  
 * **`recipe.v1` (5.8):** Every top-level key of the example is required. `name` is a lowercase token (`^[a-z0-9_]+$`). A parameter is `{ type, required?, default? }` with `type` `string` \| `int_pair`, a `default` must be of its `type`, and a parameter with a default is not `required: true`. `governance` holds the four fields a recipe can set; `initiator` is set by whoever runs it (`cli:<user>`, `schedule:<id>`).  
 * **`schedules.json` (5.1)** gets no contract of its own: only the cron bridge reads it, and its model lives in `packages/cron-bridge`.
+
+## **5.10 The Approval Gate, the `harness` CLI, and Scheduled Recipes (ADR-025)**
+
+Sections 3.2, 5.2 (guardrail 4), and 5.8 name the approval subjects and the CLI commands but not where a run stops, how the CLI reaches the orchestrator, or how a schedule runs a recipe. The user decided these on 2026-12-08. No method, envelope field, or error code is added.
+
+* **Where the gate holds.** An event with `governance.requires_approval: true` runs as any other until the agent calls a gated mutation: a `scene.mutate` whose ops include `export`, `queue_workflow`, or a `cook_or_render` without `preview: true` (a `dry_run` holds nothing). The Pi host does not send that call. It stores the call in the session with an `in_flight` entry of status `awaiting_approval`, then publishes `workflow.approval_requested` to `VFX_APPROVALS` (3.2's payload; `approval_id` is `apr_` and 26 hex digits of a hash of the call's idempotency key and task id, so a replayed turn asks once; `expires_at` is 24 hours on). Stored first, a decision always finds its call; a request that cannot be sent is taken back, and a replayed turn that finds its call stored sends the request again (a duplicate on the bus if it went out). The model gets "held for approval" as the call's result. A host with no approval publisher refuses a gated call as a tool error rather than run it.  
+* **Approved.** A `workflow.approved` for the held call (consumed from `VFX_APPROVALS`, `workflow.approved` and `workflow.rejected` only) runs it once, with the idempotency key it would have had, and the session resumes with a turn that tells the model which approval was given, by whom, and what the call returned. **Rejected**, or decided after `expires_at` (by the decision's `timestamp`, so a timely decision that reaches a busy host late still counts): the call is dropped unrun and its `in_flight` entry goes. A decision whose payload has no `decision_by` fails the envelope contract (3.2) and is dead-lettered as `invalid_envelope` before it reaches the session, so its key stays free for the real one. A request nobody decides is dropped at the session's next event after `expires_at`. Each step is an `approval_decision` audit line (`requested`, `approved`, `rejected`, `expired`).  
+* **`harness approve` / `reject`.** The CLI reads `VFX_APPROVALS` (an ordered consumer, gone when it is done), finds the trace's open request (not decided, not expired), and publishes the decision with `decision_by: "cli:<user>"` and the reason; a rejection needs `--reason`. A trace with several open requests needs `--approval <id>`. `harness approve` with no trace lists the open requests. The decision's `Nats-Msg-Id` is `<approval_id>:<decision>`, so a second approve of one request is a duplicate on the bus.  
+* **Webhook redaction.** A message built for an external adapter carries `preview_uri` only when `content_flags` is empty and the envelope's `routing_policy` is not `local_only` (Section 1); otherwise it has none, and its text names the flags (or says the shot is local-only) and says to review locally (3.2).  
+* **`harness run`.** The recipe's parameters are checked (`int_pair` as `1001-1120`, `1001,1120`, or two integers, not running backwards), `show`, `sequence`, and `shot` must be among them, and the run is one envelope on `VFX_EVENTS`: `source_agent` `harness_cli`, `initiator` `cli:<user>`, the recipe's governance, `session_id` `pi_sess_<dcc>_<show>_<sequence>_<shot>` unless `--session` names one (the session the shipped schedules' and `schedule add`'s template gives the same shot, so sh010 of two shows are two sessions; an id with anything but letters, digits, `_`, `.` and `-` cannot name the session's files and is refused, here and by the schedules loader), and `idempotency_key` `<shot>:<recipe>:<dcc>:<run id>:run` with a random run id, so running a recipe again runs it again. The payload is `{recipe, instructions, parameters, validation_rules}`, the instructions with each `{{parameter}}` filled in. Recipes are read as YAML's core schema (no custom tags, aliases capped).  
+* **Scheduled recipes.** A `schedules.json` entry may carry `recipe: {path, parameters?}`, the path relative to the file. The loader reads the recipe and refuses the entry when its `topic`, `target_agent`, `requires_approval`, or `auth_scope` disagree with the recipe's, or when a target's parameters do not resolve; `show`, `sequence`, and `shot` come from each target, never from `parameters`. Each tick carries the same payload `harness run` would. A target's routing and flags join the recipe's: `local_only` from either wins, and the flags are the two lists together. `harness schedule add` writes such an entry (session `pi_sess_<dcc>_{{show}}_{{sequence}}_{{shot}}`, a key per shot, schedule and minute, `{{shot}}:{{show}}_{{sequence}}:{{schedule_id}}:{{fire_iso_minute}}`), checking the whole file as the bridge loads it before one atomic rename, and puts it into the file's own text so the other entries keep their layout; `run-now` publishes the current minute's envelopes, the same keys as the bridge's own tick of that minute.  
+* **`harness sessions`** opens the orchestrator's Pi Durable stores read-only from disk and shows `pipeline_target`, `in_flight`, and the latest checkpoint; it needs no running orchestrator.  
+* **`harness workers` (built with the orchestrator's entry point).** NATS request/reply (core NATS, no stream) on `harness.control.workers.<verb>`, `<verb>` being `status`, `ping`, or `restart`, answered by the orchestrator that owns the `SidecarSupervisor`. Its request and reply get a contract of their own (`harness_control.v1`) when they are built.
 
 # **6\. Uniform JSON-RPC 2.0 Sidecar Protocol**
 
@@ -831,6 +844,7 @@ Use this checklist to track build progress. Do not advance phases until acceptan
 | **ADR-022** | 2026-12-07 | Two more standard sidecar flags, both repeatable and optional: `--allowed-root <path>` and `--publish-prefix <glob>` (amends Section 6.1) | The path jail runs inside the sidecar (6.6), but 6.1 gave it only the scratch dir. Flags show in the process list, hold nothing secret, and jail a sidecar started by hand the same way as a supervised one. The jail refuses a path with a scheme, a relative path, or one holding a NUL byte as `PATH_OUTSIDE_SANDBOX` (logical URIs are the orchestrator's to translate), and a write-once refusal is `-32001` with detail `PUBLISH_IMMUTABLE` (Section 6.6): detail tokens, not new codes. |
 | **ADR-023** | 2026-12-07 | **Proposed (awaiting review):** fix the config and log shapes Sections 5.6–5.8 and 6.6 leave open, as listed in Section 5.9 (required and optional keys of `agents.json`, platforms and the two optional jail keys of `path_map.json`, the audit line's required fields and its open `data`, recipe parameter types, no contract for `schedules.json`) | Four schemas with zod and pydantic models cannot be written from one example each. Recording the choices keeps them reviewable; rejecting an item means changing the schema, both models, and their fixtures. |
 | **ADR-024** | 2026-12-08 | **Proposed (awaiting review):** the harness also orchestrates the user's own tools, as described in Section 6.8: BIF (the USD scene assembler, with its renderer Ivar) as a sixth worker kind `bif` beside `usd`; Floki (the EXR review player) first as a review surface on the approval subjects, later as a worker kind `floki` for image checks; each behind a Python adapter on `vfx_sidecar_common` that talks to the app's own control port (the 6.4 pattern); and the agent-first rule an app follows to be drivable. Nothing is built before Phase 5, and this row adds no method, envelope field, error code, or `dcc` value (amends the Worker Extensibility Rule of 5.6; opens OQ-010) | The three tools are one suite (Bjorn, Ivar, Floki), and ADR-014 already names BIF as the example sixth worker. Writing the shape down now lets BIF and Floki grow a command surface as their features land instead of having one retrofitted, and keeps the lock, cache, jail, and token check in the one reviewed server. It also corrects 5.6: as built, a new kind touches the `VFX_EVENTS` subject list and four schema enums. |
+| **ADR-025** | 2026-12-08 | The approval gate holds at the gated mutation (an `export`, a `queue_workflow`, a final `cook_or_render`), not at the event: the call is stored with an `in_flight` entry `awaiting_approval` and runs once on `workflow.approved`, or is dropped on a rejection or expiry (24 h). The `harness` CLI talks to the orchestrator by NATS request/reply on `harness.control.workers.<verb>` and reads sessions from disk; a `schedules.json` entry may name a recipe and carries the payload `harness run` would (Section 5.10; decided by the user) | Holding at the mutation lets the agent do the read and preview work an approver needs to judge, and asks only for what cannot be undone. Request/reply needs no stream and no new port, and the sessions are already on disk. One payload for scheduled and ad-hoc runs keeps 5.8's "the exact same recipe definitions". |
 
 # **11\. Open Questions / TBD**
 

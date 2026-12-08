@@ -22,13 +22,16 @@ import {
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import {
+  ApprovalGatePayload,
   type Checkpoint,
   type DccKind,
   type EventEnvelope,
   type InFlightKind,
   type JsonObject,
   MAX_CHECKPOINTS,
+  type MutateOp,
   type PiDccAppState,
+  type Pipeline,
   type ProcessedKey,
   type ProcessedKeyStatus,
   type RequestMethod,
@@ -43,6 +46,14 @@ import {
 } from "@vfx-harness/contracts";
 import type { z } from "zod";
 import type { Agents, NamedAgent } from "./agents.ts";
+import {
+  APPROVAL_TTL_SEC,
+  type ApprovalPublisher,
+  actionSummary,
+  approvalId,
+  approvalRequest,
+  gatedOps,
+} from "./approvals.ts";
 import {
   checkpointKind,
   latestVerifiedCheckpoint,
@@ -90,6 +101,34 @@ export type PendingEvent = {
   /** A redo prompt is owed or out: its number, so a crash before it settles sends the same one. */
   redo?: number;
   artifact_uri?: string;
+  /** Set for an event with `requires_approval`: what a request for one of its calls is built from. */
+  gate?: GateContext;
+};
+
+/** The parts of an event's envelope an approval request repeats (ADR-025). */
+type GateContext = {
+  initiator: string;
+  pipeline: Pipeline;
+  hop_count: number;
+  max_hops: number;
+  max_attempts: number;
+  backoff_ms: number;
+  ttl_sec: number;
+};
+
+/** A scene.mutate held for approval (guardrail 4): it runs on `workflow.approved`, or never. */
+export type HeldCall = {
+  approval_id: string;
+  /** The event that made the call, and the call's task id: its idempotency key is `<key>:<task_id>`. */
+  key: string;
+  task_id: string;
+  /** The scene.mutate params, as the model gave them. */
+  params: JsonObject;
+  trace_id: string;
+  action_summary: string;
+  expires_at: string;
+  /** Once approved and run: what the sidecar answered, told to the model when the session resumes. */
+  ran?: string;
 };
 
 type TurnState = {
@@ -101,6 +140,8 @@ type TurnState = {
   cycles: CycleRecord[];
   /** A takeover's recovery (5.3) is still owed: the owner whose in_flight work it reconciles. */
   recover_from?: string;
+  /** Calls waiting for a decision, by approval id. */
+  held?: Record<string, HeldCall>;
 };
 
 /** The event the session's run goes on for now. */
@@ -147,6 +188,13 @@ export interface PiHostOptions {
   rpcTimeoutMs?: number;
   settings?: HarnessSettings;
   now?: () => Date;
+  /**
+   * Where `workflow.approval_requested` goes (VFX_APPROVALS). Without it, a call an event with
+   * `requires_approval` makes that needs approval is refused, never run.
+   */
+  approvals?: ApprovalPublisher;
+  /** How long a request stays open: `expires_at`. Default 24 hours. */
+  approvalTtlSec?: number;
 }
 
 interface OpenSession {
@@ -178,6 +226,15 @@ const RESTART_NOTICE = [
   "The DCC sidecar restarted during this event, and its scene was rolled back to the latest verified checkpoint.",
   "The changes you made earlier in this event are gone. Inspect the scene, make them again, then answer with what you did.",
 ].join(" ");
+
+/** The in_flight work a sidecar was given: a call held for approval never reached one. */
+const sent = (tasks: PiDccAppState["in_flight"]) => tasks.filter((task) => task.status !== "awaiting_approval");
+/** The approval id a `workflow.approved` or `workflow.rejected` answers, or undefined. */
+const decidedCall = (envelope: EventEnvelope): string | undefined => {
+  if (envelope.topic !== "workflow.approved" && envelope.topic !== "workflow.rejected") return undefined;
+  const parsed = ApprovalGatePayload.safeParse(envelope.payload);
+  return parsed.success ? parsed.data.approval_id : undefined;
+};
 
 const LONG_OPS: Readonly<Record<string, InFlightKind>> = {
   cook_or_render: "cook",
@@ -272,17 +329,49 @@ export class PiHost implements SessionHost {
         const next = acquire(doc.state as PiDccAppState | null);
         if (next !== doc.state) doc.state = next;
         // Owed in the same commit as the lease, so a recovery that fails is tried again on the next event.
-        if (takeover && previous.in_flight.length > 0) (await tx.doc(TurnDoc)).recover_from = previous.lease.owner_id;
+        if (takeover && sent(previous.in_flight).length > 0) (await tx.doc(TurnDoc)).recover_from = previous.lease.owner_id;
         return JSON.parse(JSON.stringify(next)) as PiDccAppState;
       }, context);
     } catch (error) {
       if (error instanceof LeaseHeldError) await this.#evict(session);
       throw error;
     }
-    const owed = (await session.harness.snapshot(TurnDoc, context))?.recover_from;
+    const turns = await session.harness.snapshot(TurnDoc, context);
+    // The decision being handled is left for #runDecision, which judges it by when it was made.
+    const deciding = decidedCall(envelope);
+    const due = (held: HeldCall) => Date.parse(held.expires_at) <= now.getTime() && held.approval_id !== deciding;
+    if (Object.values(turns?.held ?? {}).some(due)) {
+      await this.#dropExpired(session, due);
+      state = (await session.harness.snapshot(AppStateDoc, context))?.state ?? state;
+    }
+    const owed = turns?.recover_from;
     if (owed === undefined) return state;
     await this.#recover(session, state, envelope, owed);
     return (await session.harness.snapshot(AppStateDoc, context))?.state ?? null;
+  }
+
+  /** Requests nobody decided in time: the call never runs, and its in_flight entry goes. */
+  async #dropExpired(session: OpenSession, due: (held: HeldCall) => boolean): Promise<void> {
+    const dropped = await session.root.commit(async (tx) => {
+      const turns = await tx.doc(TurnDoc);
+      const expired = Object.values(turns.held ?? {}).filter(due);
+      const copies = JSON.parse(JSON.stringify(expired)) as HeldCall[];
+      for (const held of expired) delete turns.held?.[held.approval_id];
+      const doc = await tx.doc(AppStateDoc);
+      const tasks = new Set(copies.map((held) => held.task_id));
+      if (doc.state !== null) doc.state.in_flight = doc.state.in_flight.filter((task) => !tasks.has(task.task_id));
+      return copies;
+    }, context);
+    for (const held of dropped) {
+      // A call that was approved and ran (its resume turn never finished, dead-lettered) is
+      // cleared, not expired: its approval line already says it ran.
+      if (held.ran !== undefined) continue;
+      this.#write(session, held.trace_id, {
+        level: "warn",
+        kind: "approval_decision",
+        data: { approval_id: held.approval_id, decision: "expired", action: held.action_summary, expires_at: held.expires_at },
+      });
+    }
   }
 
   async recordKey(envelope: EventEnvelope, status: ProcessedKeyStatus): Promise<void> {
@@ -302,7 +391,14 @@ export class PiHost implements SessionHost {
     session.working = signals.working;
     try {
       await this.#drainOthers(session, envelope.durability.idempotency_key);
-      await this.#runEvent(session, envelope);
+      if (envelope.topic === "workflow.approved" || envelope.topic === "workflow.rejected") {
+        await this.#runDecision(session, envelope);
+      } else if (envelope.topic === "workflow.approval_requested") {
+        // A request is for a person, not an agent: nothing to run.
+        await this.recordKey(envelope, "skipped");
+      } else {
+        await this.#runEvent(session, envelope);
+      }
     } finally {
       session.working = null;
     }
@@ -332,9 +428,10 @@ export class PiHost implements SessionHost {
 
   // --- one event ---
 
-  async #runEvent(session: OpenSession, envelope: EventEnvelope): Promise<void> {
+  /** The event's pending record, made current; created on its first run. */
+  async #admit(session: OpenSession, envelope: EventEnvelope): Promise<PendingEvent> {
     const key = envelope.durability.idempotency_key;
-    const pending = await session.root.commit(async (tx) => {
+    return session.root.commit(async (tx) => {
       const turns = await tx.doc(TurnDoc);
       turns.current = key;
       const known = turns.pending[key];
@@ -351,9 +448,29 @@ export class PiHost implements SessionHost {
         content_flags: [...envelope.governance.content_flags],
         tries: 1,
       };
+      if (envelope.governance.requires_approval) {
+        fresh.gate = {
+          initiator: envelope.governance.initiator,
+          pipeline: envelope.pipeline,
+          hop_count: envelope.trace.hop_count,
+          max_hops: envelope.trace.max_hops,
+          max_attempts: envelope.durability.max_attempts,
+          backoff_ms: envelope.durability.backoff_ms,
+          ttl_sec: envelope.durability.ttl_sec,
+        };
+      }
       turns.pending[key] = structuredClone(fresh);
       return fresh;
     }, context);
+  }
+
+  /**
+   * Run the event's turn to its end. `content` replaces the event's own prompt (a resumed
+   * session is told what was approved).
+   */
+  async #runEvent(session: OpenSession, envelope: EventEnvelope, resume?: { content: string }): Promise<void> {
+    const key = envelope.durability.idempotency_key;
+    const pending = await this.#admit(session, envelope);
     session.triggers = new TriggerCounter();
     const triggers = envelope.routing.mode === "a2a_task" ? ["a2a_negotiation"] : [];
     session.route = this.#router.start(this.#routeContext(session, pending), triggers);
@@ -366,7 +483,7 @@ export class PiHost implements SessionHost {
     const submission =
       pending.placed === true
         ? await session.root.submit({ type: "continue", requestId }, context)
-        : await session.root.submit({ type: "input", content: prompt(envelope), requestId }, context);
+        : await session.root.submit({ type: "input", content: resume?.content ?? prompt(envelope), requestId }, context);
     const settled = await this.#redoAfterRestarts(session, key, await submission.wait(context));
     if (settled.status === "done") {
       await this.#finish(session, key, "completed");
@@ -381,6 +498,88 @@ export class PiHost implements SessionHost {
       if (placed) entry.placed = true;
     }, context);
     throw new TurnFailedError(`the turn for ${key} ended unanswered: ${settled.reason ?? "unknown"}`);
+  }
+
+  /**
+   * `workflow.approved` or `workflow.rejected` for a held call (ADR-025). Approved: the call runs
+   * with the idempotency key it would have had, then the session resumes with a turn that tells
+   * the model what ran. Rejected, or decided after it expired: the call is dropped, unrun.
+   * A decision with nothing held (decided already, expired, or never asked here) only records its key.
+   */
+  async #runDecision(session: OpenSession, envelope: EventEnvelope): Promise<void> {
+    const payload = ApprovalGatePayload.parse(envelope.payload);
+    const decision = envelope.topic === "workflow.approved" ? "approved" : "rejected";
+    const id = payload.approval_id;
+    const held = (await session.harness.snapshot(TurnDoc, context))?.held?.[id];
+    const audit = (level: "info" | "warn", extra: JsonObject) =>
+      this.#write(session, envelope.trace.trace_id, {
+        level,
+        kind: "approval_decision",
+        event_id: envelope.event_id,
+        idempotency_key: envelope.durability.idempotency_key,
+        data: {
+          approval_id: id,
+          decision,
+          decision_by: payload.decision_by ?? "",
+          ...(payload.reason === null ? {} : { reason: payload.reason }),
+          ...extra,
+        },
+      });
+    // Expired if decided after it ran out (5.10), by the decision's own time: a timely decision
+    // that reaches a busy host late still counts.
+    const expired = held !== undefined && Date.parse(held.expires_at) <= Date.parse(envelope.timestamp);
+    if (held === undefined || decision === "rejected" || expired) {
+      audit(held === undefined || expired ? "warn" : "info", held === undefined ? { held: false } : { action: held.action_summary, ran: false, ...(expired ? { expired: true } : {}) });
+      await this.#settleDecision(session, envelope, held);
+      return;
+    }
+    let ran = held.ran;
+    if (ran === undefined) {
+      const pending = await this.#admit(session, envelope);
+      const answer = await this.#execute(
+        session,
+        pending,
+        "scene.mutate",
+        held.params as unknown as ParamsOf<"scene.mutate">,
+        held.task_id,
+        undefined,
+        `${held.key}:${held.task_id}`,
+      );
+      const text = answer.output.map((part) => part.text).join("");
+      const failed = "isError" in answer && answer.isError === true;
+      ran = failed ? `it failed: ${text}` : text;
+      // Written once the call has answered, so a failed call is not recorded as run.
+      audit(failed ? "warn" : "info", { action: held.action_summary, ran: !failed });
+      const result = ran;
+      await session.root.commit(async (tx) => {
+        const entry = (await tx.doc(TurnDoc)).held?.[id];
+        if (entry !== undefined) entry.ran = result;
+      }, context);
+    }
+    const by = `${payload.decision_by ?? "someone"}${payload.reason ? ` (${payload.reason})` : ""}`;
+    const content = [
+      `Approval ${id} was given by ${by}. The scene.mutate held for it (${held.action_summary}) has now run, with this result:`,
+      ran,
+      `Carry on with event ${held.key} from there: finish what it still needs, then answer with what you did.`,
+    ].join("\n");
+    await this.#runEvent(session, envelope, { content });
+  }
+
+  /** A decision that runs nothing: drop the held call and its in_flight entry, record the key. */
+  async #settleDecision(session: OpenSession, envelope: EventEnvelope, held: HeldCall | undefined): Promise<void> {
+    const key = envelope.durability.idempotency_key;
+    const now = this.#now();
+    await session.root.commit(async (tx) => {
+      const turns = await tx.doc(TurnDoc);
+      if (held !== undefined) delete turns.held?.[held.approval_id];
+      delete turns.pending[key];
+      pushCycle(turns, { event_id: envelope.event_id, action: actionOf(key), status: "completed" });
+      const doc = await tx.doc(AppStateDoc);
+      if (doc.state !== null) {
+        if (held !== undefined) doc.state.in_flight = doc.state.in_flight.filter((task) => task.task_id !== held.task_id);
+        recordProcessedKey(doc.state, key, { status: "completed", completed_at: utcTimestamp(now) });
+      }
+    }, context);
   }
 
   /** Events of an earlier process still pending (a crash): let each settle first, in order. */
@@ -475,6 +674,11 @@ export class PiHost implements SessionHost {
     await session.root.commit(async (tx) => {
       const turns = await tx.doc(TurnDoc);
       delete turns.pending[key];
+      // An approval's resume turn done, however it got finished (its own run, or another event
+      // draining it after a crash): its held call goes in the commit that records the key.
+      for (const held of Object.values(turns.held ?? {})) {
+        if (`${held.approval_id}:approved` === key) delete turns.held?.[held.approval_id];
+      }
       const doc = await tx.doc(AppStateDoc);
       if (doc.state !== null) {
         const entry: ProcessedKey = { status, completed_at: utcTimestamp(now) };
@@ -569,7 +773,8 @@ export class PiHost implements SessionHost {
       session.root.commit(async (tx) => {
         delete (await tx.doc(TurnDoc)).recover_from;
       }, context);
-    if (state.in_flight.length === 0) return settle(); // Pi Durable resumes the interrupted turn itself
+    const running = sent(state.in_flight);
+    if (running.length === 0) return settle(); // Pi Durable resumes the interrupted turn itself
     const dcc = session.agent.dcc;
     const options = (key: string) => ({
       traceId: envelope.trace.trace_id,
@@ -592,7 +797,7 @@ export class PiHost implements SessionHost {
       data: {
         reason: "lease_expired",
         previous_owner: previousOwner,
-        in_flight: state.in_flight.map((task) => task.task_id),
+        in_flight: running.map((task) => task.task_id),
         rolled_back: checkpoint !== undefined,
       },
     });
@@ -600,7 +805,8 @@ export class PiHost implements SessionHost {
     await session.root.commit(async (tx) => {
       const doc = await tx.doc(AppStateDoc);
       if (doc.state !== null) {
-        doc.state.in_flight = [];
+        // A call held for approval was never sent, so there is nothing of it to reconcile: it stays.
+        doc.state.in_flight = doc.state.in_flight.filter((task) => task.status === "awaiting_approval");
         if (checkpoints !== undefined) doc.state.checkpoints = checkpoints;
       }
       delete (await tx.doc(TurnDoc)).recover_from;
@@ -725,6 +931,147 @@ export class PiHost implements SessionHost {
     const found = currentEvent(await session.harness.snapshot(TurnDoc, context));
     if (found === undefined) return errorResult(`${method}: no event is being handled`);
     const event = JSON.parse(JSON.stringify(found)) as PendingEvent;
+    if (method === "scene.mutate" && event.gate !== undefined) {
+      const mutate = params as unknown as ParamsOf<"scene.mutate">;
+      const held = gatedOps(mutate);
+      if (held.length > 0) return this.#hold(session, event, event.gate, mutate, held, taskId);
+    }
+    // Stable when a crashed turn replays the call, so the sidecar answers -32006 instead of applying
+    // it twice; SidecarClient.request turns that answer into the cached result, never an error.
+    return this.#execute(session, event, method, params, taskId, signal, `${event.idempotency_key}:${taskId}`);
+  }
+
+  /**
+   * Guardrail 4: hold the call, ask for approval on VFX_APPROVALS, and tell the model it waits.
+   * The call never reaches the sidecar here; `#runDecision` runs it once approved.
+   */
+  async #hold(
+    session: OpenSession,
+    event: PendingEvent,
+    gate: GateContext,
+    params: ParamsOf<"scene.mutate">,
+    held: MutateOp[],
+    taskId: string,
+  ) {
+    const id = approvalId(event.idempotency_key, taskId);
+    const summary = actionSummary(held);
+    const answer = () => ({
+      output: [
+        {
+          type: "text" as const,
+          text: [
+            `Held for approval ${id}: ${summary}. This event needs a person's approval before it publishes, renders or queues;`,
+            "the call runs only once it is approved, so do not try it again. Finish the rest of the event,",
+            "then answer with what you did and what waits for approval.",
+          ].join(" "),
+        },
+      ],
+    });
+    // A replayed turn finds its call held already: the same request again (the bus drops it as a
+    // duplicate if it was sent; if the host died before sending it, this is its first send).
+    const stored = (await session.harness.snapshot(TurnDoc, context))?.held?.[id];
+    const publisher = this.#options.approvals;
+    if (publisher === undefined) {
+      if (stored !== undefined) return answer();
+      return errorResult(`scene.mutate needs approval (${summary}), and this host has no approval gate: it was not run`);
+    }
+    const now = this.#now();
+    const ttl = this.#options.approvalTtlSec ?? APPROVAL_TTL_SEC;
+    const expiresAt = stored?.expires_at ?? utcTimestamp(new Date(now.getTime() + ttl * 1000));
+    const request = approvalRequest(
+      {
+        approval_id: id,
+        agent: session.agent.name,
+        parent_event_id: event.event_id,
+        trace_id: event.trace_id,
+        hop_count: gate.hop_count,
+        max_hops: gate.max_hops,
+        session_id: session.sessionId,
+        max_attempts: gate.max_attempts,
+        backoff_ms: gate.backoff_ms,
+        ttl_sec: gate.ttl_sec,
+        pipeline: gate.pipeline,
+        governance: {
+          initiator: gate.initiator,
+          auth_scope: event.auth_scope,
+          requires_approval: true,
+          routing_policy: event.routing_policy,
+          content_flags: event.content_flags,
+        },
+        action_summary: summary,
+        // What the event rendered as a preview before the hold, if anything (held ops wrote nothing).
+        preview_uri: event.artifact_uri ?? null,
+        expires_at: expiresAt,
+      },
+      now,
+    );
+    if (stored !== undefined) {
+      try {
+        await publisher.publish(request);
+      } catch (error) {
+        // It may have been sent before the replay: the call stays held, as asked.
+        process.emitWarning(`the approval request ${id} could not be sent again: ${(error as Error).message}`);
+      }
+      return answer();
+    }
+    // Stored first, then published: a decision can only ever find its call held. A request
+    // that could not be sent is taken back, since nobody could approve it.
+    const kind = LONG_OPS[held[0]!.op] ?? "export";
+    const call: HeldCall = {
+      approval_id: id,
+      key: event.idempotency_key,
+      task_id: taskId,
+      params: JSON.parse(JSON.stringify(params)) as JsonObject,
+      trace_id: event.trace_id,
+      action_summary: summary,
+      expires_at: expiresAt,
+    };
+    await session.root.commit(async (tx) => {
+      const turns = await tx.doc(TurnDoc);
+      turns.held = { ...(turns.held ?? {}), [id]: call };
+      const doc = await tx.doc(AppStateDoc);
+      if (doc.state !== null) {
+        doc.state.in_flight = doc.state.in_flight.filter((task) => task.task_id !== taskId);
+        doc.state.in_flight.push({
+          task_id: taskId,
+          trace_id: event.trace_id,
+          kind,
+          started_at: utcTimestamp(now),
+          timeout_sec: ttl,
+          status: "awaiting_approval",
+        });
+      }
+    }, context);
+    try {
+      await publisher.publish(request);
+    } catch (error) {
+      await session.root.commit(async (tx) => {
+        delete (await tx.doc(TurnDoc)).held?.[id];
+        const doc = await tx.doc(AppStateDoc);
+        if (doc.state !== null) doc.state.in_flight = doc.state.in_flight.filter((task) => task.task_id !== taskId);
+      }, context);
+      return errorResult(`scene.mutate needs approval (${summary}), and the request could not be sent: ${(error as Error).message}`);
+    }
+    this.#write(session, event.trace_id, {
+      level: "info",
+      kind: "approval_decision",
+      event_id: event.event_id,
+      idempotency_key: event.idempotency_key,
+      data: { approval_id: id, decision: "requested", action: summary, expires_at: expiresAt },
+    });
+    return answer();
+  }
+
+  /** The call itself: in_flight for a long op, the sidecar, then the bookkeeping. */
+  async #execute<M extends RequestMethod>(
+    session: OpenSession,
+    event: PendingEvent,
+    method: M,
+    params: ParamsOf<M>,
+    taskId: string,
+    signal: AbortSignal | undefined,
+    idempotencyKey: string,
+  ) {
     const longOp =
       method === "scene.mutate"
         ? (params as unknown as ParamsOf<"scene.mutate">).ops.map((op) => LONG_OPS[op.op]).find((kind) => kind !== undefined)
@@ -750,9 +1097,7 @@ export class PiHost implements SessionHost {
     try {
       answer = await this.#request(session, method, params, {
         traceId: event.trace_id,
-        // Stable when a crashed turn replays the call, so the sidecar answers -32006 instead of applying
-        // it twice; SidecarClient.request turns that answer into the cached result, never an error.
-        idempotencyKey: `${event.idempotency_key}:${taskId}`,
+        idempotencyKey,
         timeoutMs,
         signal,
       });

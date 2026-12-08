@@ -1,0 +1,457 @@
+// The harness CLI without a bus (spec 5.8, 5.10, ADR-025): recipes read and resolved, the
+// envelope `harness run` publishes, schedules.json entries that run a recipe, and the choice of
+// approval request a decision answers.
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { EventEnvelope, type Recipe } from "@vfx-harness/contracts";
+import { afterEach, describe, expect, test } from "vitest";
+import { ApprovalError, chooseRequest, describeRequest, openRequests } from "../../packages/cli/src/approve.ts";
+import { type Io, harness } from "../../packages/cli/src/cli.ts";
+import { parseParams, recipeEnvelope } from "../../packages/cli/src/run.ts";
+import { addSchedule, entryFor, fireNow, nextFire, scheduleLine } from "../../packages/cli/src/schedule.ts";
+import {
+  RecipeError,
+  ScheduleConfigError,
+  type ScheduleEntry,
+  checkRecipe,
+  compileSchedules,
+  envelopeFor,
+  loadRecipe,
+  loadSchedules,
+  recipePayload,
+  resolveParameters,
+} from "../../packages/cron-bridge/src/index.ts";
+import { type ApprovalSource, approvalDecision, approvalRequest } from "../../packages/orchestrator/src/approvals.ts";
+
+const REPO = fileURLToPath(new URL("../../", import.meta.url));
+const SLAPCOMP = join(REPO, "recipes", "nightly_slapcomp.yaml");
+const NOW = new Date("2026-12-08T20:15:42Z");
+
+const temporary: string[] = [];
+const scratch = () => {
+  const dir = mkdtempSync(join(tmpdir(), "harness-cli-"));
+  temporary.push(dir);
+  return dir;
+};
+afterEach(() => {
+  for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const recipeError = (run: () => unknown): string => {
+  try {
+    run();
+  } catch (error) {
+    if (error instanceof RecipeError) return error.message;
+    throw error;
+  }
+  throw new Error("no RecipeError");
+};
+
+function writeRecipe(dir: string, text: string, name = "r.yaml"): string {
+  const path = join(dir, name);
+  writeFileSync(path, text);
+  return path;
+}
+
+describe("recipes (recipe.v1)", () => {
+  test("the shipped recipe loads, and its parameters resolve with the frame range's default", () => {
+    const recipe = loadRecipe(SLAPCOMP);
+    expect(recipe).toMatchObject({ name: "nightly_slapcomp", target_agent: "nuke_agent", topic: "schedule.nuke.dailies_slapcomp" });
+    expect(resolveParameters(recipe, { show: "TEST_SHOW", sequence: "sq010", shot: "sh010" })).toEqual({
+      show: "TEST_SHOW",
+      sequence: "sq010",
+      shot: "sh010",
+      frame_range: [1001, 1120],
+    });
+  });
+
+  test("an int_pair is first-last, first,last or two integers, and never runs backwards", () => {
+    const recipe = loadRecipe(SLAPCOMP);
+    const base = { show: "S", sequence: "q", shot: "s" };
+    expect(resolveParameters(recipe, { ...base, frame_range: "1001-1050" }).frame_range).toEqual([1001, 1050]);
+    expect(resolveParameters(recipe, { ...base, frame_range: " 1, 24 " }).frame_range).toEqual([1, 24]);
+    expect(resolveParameters(recipe, { ...base, frame_range: "-10--1" }).frame_range).toEqual([-10, -1]);
+    expect(resolveParameters(recipe, { ...base, frame_range: [5, 5] }).frame_range).toEqual([5, 5]);
+    expect(recipeError(() => resolveParameters(recipe, { ...base, frame_range: "1120-1001" }))).toContain("runs backwards");
+    expect(recipeError(() => resolveParameters(recipe, { ...base, frame_range: "1001" }))).toContain("first-last");
+    expect(recipeError(() => resolveParameters(recipe, { ...base, frame_range: [1, 2.5] }))).toContain("two integers");
+    expect(recipeError(() => resolveParameters(recipe, { ...base, frame_range: [1, 2 ** 53] }))).toContain("two integers");
+  });
+
+  test("a required parameter, an unknown one and an empty string are refused, all at once", () => {
+    const recipe = loadRecipe(SLAPCOMP);
+    const message = recipeError(() => resolveParameters(recipe, { show: "", sequence: "q", colour: "red" }));
+    expect(message).toContain("colour is not a parameter of nightly_slapcomp");
+    expect(message).toContain("shot is required");
+    expect(message).toContain("show is a string");
+  });
+
+  test("the payload is the recipe's name, its filled instructions, its parameters and rules", () => {
+    const recipe = loadRecipe(SLAPCOMP);
+    const values = resolveParameters(recipe, { show: "TEST_SHOW", sequence: "sq010", shot: "sh010" });
+    const payload = recipePayload(recipe, values);
+    expect(payload).toMatchObject({
+      recipe: "nightly_slapcomp",
+      parameters: { show: "TEST_SHOW", sequence: "sq010", shot: "sh010", frame_range: [1001, 1120] },
+      validation_rules: ["expected_aovs", "missing_frames", "frame_range_match"],
+    });
+    expect(payload.instructions).toContain("Read nodes for TEST_SHOW/sq010/sh010,");
+    expect(payload.instructions).not.toContain("{{");
+  });
+
+  test("instructions may name only the recipe's own parameters", () => {
+    const document = { ...loadRecipe(SLAPCOMP), instructions: "Render {{shot}} at {{resolution}}." };
+    expect(recipeError(() => checkRecipe(document, "x.yaml"))).toBe("x.yaml: instructions use {{resolution}}, which are not parameters");
+  });
+
+  test("YAML that is not plain data is refused: a tag, a key given twice, an alias bomb, a bad shape", () => {
+    const dir = scratch();
+    const good = readFileSync(SLAPCOMP, "utf8");
+    const tagged = good.replace('description: "', 'description: !!js/function "');
+    expect(recipeError(() => loadRecipe(writeRecipe(dir, tagged)))).toMatch(/not a plain YAML recipe: .*tag/i);
+    expect(recipeError(() => loadRecipe(writeRecipe(dir, `${good}name: "again"\n`)))).toMatch(/not a plain YAML recipe: .*unique/i);
+    let bomb = 'a: &a ["x","x","x","x","x","x","x","x","x","x"]\n';
+    for (let level = 0, previous = "a"; level < 8; level++) {
+      bomb += `b${level}: &b${level} [${Array(10).fill(`*${previous}`).join(",")}]\n`;
+      previous = `b${level}`;
+    }
+    expect(recipeError(() => loadRecipe(writeRecipe(dir, bomb)))).toMatch(/not a plain YAML recipe: .*alias/i);
+    expect(recipeError(() => loadRecipe(writeRecipe(dir, good.replace('target_agent: "nuke_agent"', 'target_agent: "Nuke Agent"'))))).toContain(
+      "target_agent",
+    );
+    expect(recipeError(() => loadRecipe(join(dir, "missing.yaml")))).toContain("missing.yaml");
+  });
+});
+
+describe("harness run", () => {
+  const recipe = (): Recipe => loadRecipe(SLAPCOMP);
+  const values = () => resolveParameters(recipe(), { show: "TEST_SHOW", sequence: "sq010", shot: "sh010" });
+
+  test("the run is one envelope: the CLI as source, cli:<user> as initiator, the recipe's governance", () => {
+    const envelope = recipeEnvelope(recipe(), values(), { dcc: "nuke", user: "brandon", now: NOW, runId: "0123456789abcdef0123456789" });
+    expect(EventEnvelope.safeParse(envelope).success).toBe(true);
+    expect(envelope).toMatchObject({
+      event_id: "evt_0123456789abcdef0123456789",
+      topic: "schedule.nuke.dailies_slapcomp",
+      timestamp: "2026-12-08T20:15:42Z",
+      routing: { source_agent: "harness_cli", target_agent: "nuke_agent", mode: "pubsub" },
+      trace: { trace_id: "trc_nightly_slapcomp_TEST_SHOW_sq010_sh010_20261208T201542Z_012345", hop_count: 0 },
+      durability: {
+        idempotency_key: "sh010:nightly_slapcomp:nuke:0123456789abcdef0123456789:run",
+        session_id: "pi_sess_nuke_TEST_SHOW_sq010_sh010",
+        attempt: 1,
+      },
+      pipeline: { show: "TEST_SHOW", sequence: "sq010", shot: "sh010" },
+      governance: {
+        initiator: "cli:brandon",
+        auth_scope: ["nuke:read_update", "nuke:preview_render"],
+        requires_approval: true,
+        routing_policy: "allow_cloud_escalation",
+        content_flags: [],
+      },
+      payload: { recipe: "nightly_slapcomp", parameters: { frame_range: [1001, 1120] } },
+    });
+  });
+
+  test("two runs are two events; --session names another session", () => {
+    const a = recipeEnvelope(recipe(), values(), { dcc: "nuke", user: "u", now: NOW });
+    const b = recipeEnvelope(recipe(), values(), { dcc: "nuke", user: "u", now: NOW, session: "pi_sess_nuke_sh010_lookdev" });
+    expect(a.event_id).not.toBe(b.event_id);
+    expect(a.durability.idempotency_key).not.toBe(b.durability.idempotency_key);
+    expect(a.trace.trace_id).not.toBe(b.trace.trace_id);
+    expect(b.durability.session_id).toBe("pi_sess_nuke_sh010_lookdev");
+    // A session id the orchestrator could not store is refused here, in one line.
+    const spaced = resolveParameters(recipe(), { show: "TEST SHOW", sequence: "sq010", shot: "sh010" });
+    expect(recipeError(() => recipeEnvelope(recipe(), spaced, { dcc: "nuke", user: "u", now: NOW }))).toContain('session id "pi_sess_nuke_TEST SHOW_sq010_sh010"');
+    expect(recipeEnvelope(recipe(), spaced, { dcc: "nuke", user: "u", now: NOW, session: "pi_sess_nuke_test_show" }).durability.session_id).toBe("pi_sess_nuke_test_show");
+    // sh010 of another show is another session.
+    const other = recipeEnvelope(recipe(), resolveParameters(recipe(), { show: "OTHER", sequence: "sq020", shot: "sh010" }), { dcc: "nuke", user: "u", now: NOW });
+    expect(other.durability.session_id).toBe("pi_sess_nuke_OTHER_sq020_sh010");
+    expect(other.durability.session_id).not.toBe(a.durability.session_id);
+  });
+
+  test("a recipe that does not declare show, sequence and shot cannot be run", () => {
+    const narrow = { ...recipe(), parameters: { shot: { type: "string" as const, required: true } }, instructions: "Check {{shot}}." };
+    expect(recipeError(() => recipeEnvelope(narrow, { shot: "sh010" }, { dcc: "nuke", user: "u", now: NOW }))).toContain(
+      "a run needs show, sequence",
+    );
+  });
+
+  test("--param pairs: name=value, the value may hold '=', a name only once", () => {
+    expect(parseParams(["shot=sh010", "note=a=b"])).toEqual({ shot: "sh010", note: "a=b" });
+    expect(recipeError(() => parseParams(["shot"]))).toContain("name=value");
+    expect(recipeError(() => parseParams(["=x"]))).toContain("name=value");
+    expect(recipeError(() => parseParams(["shot=a", "shot=b"]))).toContain("given twice");
+  });
+});
+
+describe("scheduled recipes (schedules.json `recipe`)", () => {
+  function scheduleEntry(overrides: Partial<ScheduleEntry> = {}): ScheduleEntry {
+    return {
+      id: "slapcomp",
+      cron: "0 2 * * *",
+      timezone: "America/Los_Angeles",
+      overlap_policy: "skip",
+      topic: "schedule.nuke.dailies_slapcomp",
+      target_agent: "nuke_agent",
+      session_template: "pi_sess_nuke_{{shot}}",
+      idempotency_template: "{{shot}}:{{schedule_id}}:{{fire_iso_day}}",
+      auth_scope: ["nuke:preview_render", "nuke:read_update"],
+      requires_approval: true,
+      targets: [{ show: "TEST_SHOW", sequence: "sq010", shot: "sh010" }],
+      recipe: { path: "recipes/nightly_slapcomp.yaml", parameters: { frame_range: "1001-1060" } },
+      ...overrides,
+    };
+  }
+  const problems = (entry: ScheduleEntry): string[] => {
+    try {
+      compileSchedules({ schedules: [entry] }, "schedules.json", REPO);
+    } catch (error) {
+      if (error instanceof ScheduleConfigError) return [...error.problems];
+      throw error;
+    }
+    return [];
+  };
+
+  test("a tick carries what `harness run` would, for each target's shot", () => {
+    const [schedule] = compileSchedules({ schedules: [scheduleEntry()] }, "schedules.json", REPO);
+    expect(schedule?.definition?.name).toBe("nightly_slapcomp");
+    const envelope = envelopeFor({ schedule: schedule!, target: schedule!.targets[0]!, fireTimeMs: Date.parse("2026-12-08T10:00:00Z") });
+    const recipe = loadRecipe(SLAPCOMP);
+    const values = resolveParameters(recipe, { show: "TEST_SHOW", sequence: "sq010", shot: "sh010", frame_range: "1001-1060" });
+    expect(envelope.payload).toEqual(recipePayload(recipe, values));
+    expect(envelope.governance.initiator).toBe("schedule:slapcomp");
+  });
+
+  test("the entry must agree with its recipe, and show, sequence and shot come from the target", () => {
+    expect(problems(scheduleEntry({ topic: "schedule.nuke.other" }))).toEqual([
+      "schedules.0 (slapcomp).topic: the recipe's topic is schedule.nuke.dailies_slapcomp",
+    ]);
+    expect(problems(scheduleEntry({ target_agent: "usd_agent" }))[0]).toContain("the recipe's agent is nuke_agent");
+    expect(problems(scheduleEntry({ requires_approval: false }))[0]).toContain("the recipe says true");
+    expect(problems(scheduleEntry({ auth_scope: ["nuke:read_update"] }))[0]).toContain("auth_scope");
+    // A target whose session id could not name the session's files: refused when loaded.
+    const spaced = scheduleEntry({ session_template: "pi_sess_nuke_{{show}}_{{shot}}", targets: [{ show: "TEST SHOW", sequence: "sq010", shot: "sh010" }] });
+    expect(problems(spaced)).toEqual([
+      'slapcomp (nuke_agent on TEST SHOW/sq010/sh010) renders the session id "pi_sess_nuke_TEST SHOW_sh010": use only letters, digits, _ . -',
+    ]);
+    expect(problems(scheduleEntry({ recipe: { path: "recipes/nightly_slapcomp.yaml", parameters: { shot: "sh020" } } }))[0]).toContain(
+      "shot come from each target",
+    );
+    expect(problems(scheduleEntry({ recipe: { path: "recipes/nightly_slapcomp.yaml", parameters: { frame_range: "9-1" } } }))[0]).toContain(
+      "runs backwards",
+    );
+    expect(problems(scheduleEntry({ recipe: { path: "recipes/none.yaml" } }))[0]).toContain("schedules.0 (slapcomp).recipe:");
+  });
+
+  test("a target's routing and flags join the recipe's: local_only wins, flags add up", () => {
+    const dir = scratch();
+    const text = readFileSync(SLAPCOMP, "utf8").replace("content_flags: []", 'content_flags: ["client_nda"]');
+    writeRecipe(dir, text, "flagged.yaml");
+    const [schedule] = compileSchedules(
+      {
+        schedules: [
+          scheduleEntry({
+            recipe: { path: "flagged.yaml" },
+            targets: [{ show: "S", sequence: "q", shot: "a", routing_policy: "local_only", content_flags: ["unreleased_ip", "client_nda"] }],
+          }),
+        ],
+      },
+      "schedules.json",
+      dir,
+    );
+    const envelope = envelopeFor({ schedule: schedule!, target: schedule!.targets[0]!, fireTimeMs: Date.parse("2026-12-08T10:00:00Z") });
+    expect(envelope.governance.routing_policy).toBe("local_only");
+    expect(envelope.governance.content_flags).toEqual(["client_nda", "unreleased_ip"]);
+  });
+
+  test("schedule add writes an entry the bridge loads, and refuses one it would not", () => {
+    const dir = scratch();
+    const schedulesPath = join(dir, "schedules.json");
+    // The shipped file in its own layout, its recipe path made absolute so it still resolves from the copy.
+    const shipped = readFileSync(join(REPO, "packages", "cron-bridge", "schedules.json"), "utf8");
+    const recipePath = join(REPO, "recipes", "nightly_slapcomp.yaml").replaceAll("\\", "/");
+    writeFileSync(schedulesPath, shipped.replace('"../../recipes/nightly_slapcomp.yaml"', JSON.stringify(recipePath)));
+    const before = readFileSync(schedulesPath, "utf8");
+    const options = {
+      recipe: loadRecipe(SLAPCOMP),
+      recipePath: SLAPCOMP,
+      dcc: "nuke" as const,
+      cron: "30 22 * * 1-5",
+      timezone: "Europe/London",
+      overlap: "skip" as const,
+      // sh010 of a second show beside the first: its own session and key, not a collision.
+      targets: ["TEST_SHOW/sq010/sh010", "TEST_SHOW/sq010/sh020", "OTHER/sq020/sh010"],
+      parameters: { frame_range: "1001-1100" },
+    };
+    const entry = entryFor(options, schedulesPath);
+    // Relative to the schedules file with forward slashes (absolute when they are on two drives).
+    expect(entry.recipe?.path).toMatch(/recipes\/nightly_slapcomp\.yaml$/);
+    expect(entry.recipe?.path).not.toContain("\\");
+    const schedules = addSchedule(schedulesPath, entry);
+    // The other entries keep their layout: the file is the old text up to its last entry, then the new one.
+    const written = readFileSync(schedulesPath, "utf8");
+    const lastEntryEnd = before.lastIndexOf("}", before.lastIndexOf("]")) + 1;
+    expect(written.slice(0, lastEntryEnd)).toBe(before.slice(0, lastEntryEnd));
+    expect(written.slice(lastEntryEnd)).toMatch(/^,\n {4}\{\n {6}"id": "nightly_slapcomp",/);
+    expect(written.endsWith("    }\n  ]\n}\n")).toBe(true);
+    const added = loadSchedules(schedulesPath).find((schedule) => schedule.id === "nightly_slapcomp");
+    expect(added?.definition?.name).toBe("nightly_slapcomp");
+    expect(schedules).toHaveLength(loadSchedules(schedulesPath).length);
+    expect(scheduleLine(added!, NOW)).toContain("recipe ");
+    expect(new Date(nextFire(added!, NOW)!).toISOString()).toBe("2026-12-08T22:30:00.000Z");
+
+    // run-now: the current minute's envelopes, one per target, the bridge's own keys.
+    const envelopes = fireNow(added!, NOW);
+    expect(envelopes.map((envelope) => envelope.durability.idempotency_key)).toEqual([
+      "sh010:TEST_SHOW_sq010:nightly_slapcomp:2026-12-08T20:15",
+      "sh020:TEST_SHOW_sq010:nightly_slapcomp:2026-12-08T20:15",
+      "sh010:OTHER_sq020:nightly_slapcomp:2026-12-08T20:15",
+    ]);
+    expect(envelopes.map((envelope) => envelope.durability.session_id)).toEqual([
+      "pi_sess_nuke_TEST_SHOW_sq010_sh010",
+      "pi_sess_nuke_TEST_SHOW_sq010_sh020",
+      "pi_sess_nuke_OTHER_sq020_sh010",
+    ]);
+    expect(envelopes[1]?.payload.instructions).toContain("TEST_SHOW/sq010/sh020");
+
+    // The same id again, or show as a --param: nothing written.
+    const after = readFileSync(schedulesPath, "utf8");
+    expect(() => addSchedule(schedulesPath, entry)).toThrow(/the id is used twice/);
+    expect(() => entryFor({ ...options, parameters: { shot: "x" } }, schedulesPath)).toThrow(/come from --target/);
+    expect(() => entryFor({ ...options, targets: ["TEST_SHOW/sh010"] }, schedulesPath)).toThrow(/show\/sequence\/shot/);
+    expect(readFileSync(schedulesPath, "utf8")).toBe(after);
+    expect(after).not.toBe(before);
+
+    // A file that is missing or not JSON is a ScheduleConfigError (one line, exit 2), not a stack.
+    expect(() => addSchedule(join(dir, "none.json"), entry)).toThrow(ScheduleConfigError);
+    writeFileSync(join(dir, "broken.json"), "{ not json");
+    expect(() => addSchedule(join(dir, "broken.json"), entry)).toThrow(ScheduleConfigError);
+    writeFileSync(join(dir, "null.json"), "null");
+    expect(() => addSchedule(join(dir, "null.json"), entry)).toThrow(/schedules: not a list/);
+  });
+});
+
+describe("harness approve / reject: which request a decision answers", () => {
+  const source = (approval: string, trace: string, expires = "2026-12-09T20:00:00Z", flags: string[] = []): ApprovalSource => ({
+    approval_id: approval,
+    agent: "nuke_agent",
+    parent_event_id: "evt_1",
+    trace_id: trace,
+    hop_count: 0,
+    max_hops: 5,
+    session_id: "pi_sess_nuke_sh010",
+    max_attempts: 3,
+    backoff_ms: 5000,
+    ttl_sec: 3600,
+    pipeline: { show: "TEST_SHOW", sequence: "sq010", shot: "sh010" },
+    governance: {
+      initiator: "cli:u",
+      auth_scope: ["nuke:preview_render"],
+      requires_approval: true,
+      routing_policy: "allow_cloud_escalation",
+      content_flags: flags,
+    },
+    action_summary: "render /Write1 (1001-1120)",
+    preview_uri: null,
+    expires_at: expires,
+  });
+  const request = (approval: string, trace: string, expires?: string, flags?: string[]) =>
+    approvalRequest(source(approval, trace, expires, flags), NOW);
+
+  test("the trace's one open request; decided, expired and other traces' are passed over", () => {
+    const decided = request("apr_decided", "trc_a");
+    const envelopes = [
+      decided,
+      request("apr_open", "trc_a"),
+      request("apr_old", "trc_a", "2026-12-08T20:00:00Z"),
+      request("apr_other", "trc_b"),
+      approvalDecision(decided, "approved", "cli:u", null, NOW),
+      request("apr_open", "trc_a"), // asked again on a replay: still one request
+    ];
+    expect(openRequests(envelopes, NOW).map((r) => r.payload.approval_id)).toEqual(["apr_open", "apr_other"]);
+    expect(chooseRequest(envelopes, "trc_a", NOW).payload.approval_id).toBe("apr_open");
+    expect(() => chooseRequest(envelopes, "trc_a", NOW, "apr_decided")).toThrow("apr_decided is decided already or has expired");
+    expect(() => chooseRequest(envelopes, "trc_a", NOW, "apr_nope")).toThrow("no approval request apr_nope for trace trc_a");
+    expect(() => chooseRequest(envelopes, "trc_c", NOW)).toThrow("no approval request for trace trc_c");
+    expect(() => chooseRequest([decided, envelopes[4]!], "trc_a", NOW)).toThrow("decided already, or expired");
+  });
+
+  test("a trace with two open requests needs --approval", () => {
+    const envelopes = [request("apr_1", "trc_a"), request("apr_2", "trc_a", undefined, ["client_nda"])];
+    expect(() => chooseRequest(envelopes, "trc_a", NOW)).toThrow(ApprovalError);
+    expect(() => chooseRequest(envelopes, "trc_a", NOW)).toThrow(/2 open requests; name one with --approval/);
+    expect(chooseRequest(envelopes, "trc_a", NOW, "apr_2").payload.approval_id).toBe("apr_2");
+    expect(describeRequest(envelopes[1]!)).toBe(
+      "apr_2  trc_a  nuke_agent on TEST_SHOW/sq010/sh010: render /Write1 (1001-1120) (expires 2026-12-09T20:00:00Z) [content: client_nda]",
+    );
+  });
+});
+
+describe("the harness command", () => {
+  function io(env: Record<string, string> = {}) {
+    const out: string[] = [];
+    const err: string[] = [];
+    const value: Io = { out: (line) => out.push(line), err: (line) => err.push(line), env, now: () => NOW };
+    return { io: value, out, err };
+  }
+
+  test("no command, an unknown one, or an unknown flag: the usage and exit 2", async () => {
+    for (const argv of [[], ["frobnicate"], ["run", "--nope"], ["schedule", "teleport"], ["run"]]) {
+      const { io: streams, err } = io();
+      expect(await harness(argv, streams)).toBe(2);
+      expect(err.join("\n")).toContain("usage:");
+    }
+    const { io: streams, out } = io();
+    expect(await harness(["--help"], streams)).toBe(0);
+    expect(out.join("\n")).toContain("harness approve");
+  });
+
+  test("schedule list reads schedules.json; a recipe it cannot read is one line and exit 2", async () => {
+    const { io: streams, out } = io();
+    expect(await harness(["schedule", "list"], streams)).toBe(0);
+    expect(out.length).toBeGreaterThan(0);
+    expect(out.every((line) => /next /.test(line))).toBe(true);
+    const bad = io();
+    expect(await harness(["run", "--recipe", join(REPO, "recipes", "none.yaml")], bad.io)).toBe(2);
+    expect(bad.err).toHaveLength(1);
+    expect(bad.err[0]).toMatch(/^harness: .*none\.yaml/);
+  });
+
+  test("a bus it cannot reach is one line, exit 2, with the password hidden", async () => {
+    const { io: streams, err } = io({ NATS_URL: "nats://user:s3cret@127.0.0.1:1", HARNESS_USER: "tester" });
+    const argv = ["run", "--recipe", SLAPCOMP, "--param", "show=TEST_SHOW", "--param", "sequence=sq010", "--param", "shot=sh010"];
+    expect(await harness(argv, streams)).toBe(2);
+    expect(err.join("\n")).toContain("NATS is not reachable at nats://***@127.0.0.1:1");
+    expect(err.join("\n")).not.toContain("s3cret");
+  });
+
+  test("a relative path means the folder the command was typed in (pnpm's INIT_CWD), not the repo root", async () => {
+    // A missing recipe names the path it looked for: resolved from INIT_CWD.
+    const dir = scratch();
+    const { io: streams, err } = io({ INIT_CWD: dir });
+    expect(await harness(["run", "--recipe", "mine.yaml"], streams)).toBe(2);
+    expect(err[0]).toContain(join(dir, "mine.yaml"));
+    const listed = io({ INIT_CWD: join(REPO, "packages", "cron-bridge") });
+    expect(await harness(["schedule", "list", "--schedules", "schedules.json"], listed.io)).toBe(0);
+    expect(listed.out.some((line) => line.startsWith("morning_nuke_slapcomp"))).toBe(true);
+  });
+
+  test("--approval without a trace id is refused, not taken as a list", async () => {
+    const { io: streams, err } = io();
+    expect(await harness(["approve", "--approval", "apr_x"], streams)).toBe(2);
+    expect(err[0]).toBe("harness: --approval goes with a trace id");
+  });
+
+  test("sessions list in an empty folder says so", async () => {
+    const dir = scratch();
+    const { io: streams, out } = io();
+    expect(await harness(["sessions", "list", "--sessions", dir], streams)).toBe(0);
+    expect(out).toEqual([`no sessions in ${dir}`]);
+    const missing = io();
+    expect(await harness(["sessions", "inspect", "pi_sess_nuke_sh010", "--sessions", dir], missing.io)).toBe(2);
+    expect(missing.err[0]).toContain("no session pi_sess_nuke_sh010");
+  });
+});
