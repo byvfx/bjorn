@@ -115,6 +115,8 @@ def _stored(ref: Any = "ckpt_000001", snapshot: Any = None, results: Any = None)
         _stored().replace('"count": 1', '"count": 1e999'),  # a count that parses as inf
         _stored().replace('"count": 1', '"count": 0'),  # below the stored ref: it would repeat
         _stored(snapshot={"nodes": {"a": {"node_type": "null", "params": {}, "inputs": {"0": 5}}}, "sublayers": [], "workflows": []}),
+        _stored(snapshot={"nodes": {"a": {"node_type": "null", "params": {"x": 2**60}, "inputs": {}}}, "sublayers": [], "workflows": []}),
+        _stored(snapshot={"nodes": {"a": {"node_type": "null", "params": {"x": 1.5}, "inputs": {}}}, "sublayers": [], "workflows": []}).replace("1.5", "NaN"),
     ],
     ids=[
         "not-json",
@@ -127,6 +129,8 @@ def _stored(ref: Any = "ckpt_000001", snapshot: Any = None, results: Any = None)
         "infinite-count",
         "count-below-ref",
         "integer-input",
+        "unsafe-integer-param",
+        "nan-param",
     ],
 )
 async def test_a_corrupt_checkpoint_file_means_no_checkpoints(
