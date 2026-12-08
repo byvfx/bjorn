@@ -87,6 +87,17 @@ def _is_node(node: Any) -> bool:
         and isinstance(node["node_type"], str)
         and isinstance(node["params"], dict)
         and isinstance(node["inputs"], dict)
+        and all(_is_input(source) for source in node["inputs"].values())
+    )
+
+
+def _is_input(source: Any) -> bool:
+    """The shape ``connect`` gives a node's input."""
+    return (
+        isinstance(source, dict)
+        and set(source) == {"from", "from_output"}
+        and isinstance(source["from"], str)
+        and type(source["from_output"]) is int
     )
 
 
@@ -255,6 +266,9 @@ class MockWorker(SidecarWorker):
             workfile, count = document["workfile"], document["count"]
             if type(count) is not int:  # 1e999 parses as inf, which int() cannot take
                 raise TypeError("count")
+            # The next ref is count + 1: below a stored one's number it would repeat that ref.
+            if any(int(c.ref.rsplit("_", 1)[-1]) > count for c in checkpoints if c.ref.rsplit("_", 1)[-1].isdigit()):
+                raise ValueError("count is below a stored checkpoint's number")
             if workfile is not None and not isinstance(workfile, str):
                 raise TypeError("workfile")
         except FileNotFoundError:
