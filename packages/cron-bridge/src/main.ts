@@ -33,7 +33,9 @@ const intervalMs = Number(values["interval-ms"]);
 if (!Number.isInteger(intervalMs) || intervalMs < 1000) refuse("--interval-ms must be an integer of 1000 or more");
 
 const url = process.env.NATS_URL ?? `nats://127.0.0.1:${process.env.NATS_PORT || "4222"}`;
-const nc = await connect({ servers: url });
+const nc = await connect({ servers: url }).catch((error: Error) =>
+  refuse(`NATS is not reachable at ${url} (${error.message}): run \`pnpm bus:up\`, or set NATS_URL`),
+);
 const bridge = new CronBridge({
   schedules,
   publisher: jetStreamPublisher(jetstream(nc)),

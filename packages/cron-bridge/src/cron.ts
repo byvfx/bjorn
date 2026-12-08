@@ -1,10 +1,10 @@
 // Five-field cron expressions (minute hour day-of-month month day-of-week), matched against the
 // wall-clock time of an instant in a schedule's IANA timezone.
 //
-// The bridge walks its window one minute at a time and asks whether each minute matches, so
-// daylight saving needs no special case: a local minute skipped by the spring change never
-// occurs and does not fire; a local minute repeated by the autumn change occurs twice and
-// matches twice (the idempotency template decides whether that is one event or two).
+// The bridge walks its window one minute at a time and asks whether each minute matches. A local
+// minute repeated by the autumn change occurs twice and matches twice (the idempotency template,
+// whose buckets are local time, decides whether that is one event or two). One skipped by the
+// spring change is matched at the first minute after the jump (fires.ts, firesAt).
 
 /** The wall-clock fields of an instant in one timezone. */
 export interface WallClock {

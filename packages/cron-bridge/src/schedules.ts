@@ -56,7 +56,13 @@ export class ScheduleConfigError extends Error {
 
 // --- templates ---
 
-/** The fire time, bucketed, as wall-clock time in the schedule's timezone. */
+/**
+ * The fire time, bucketed, as wall-clock time in the schedule's timezone: what a studio means
+ * by "the 01:00 run of 7 December". On the autumn change a local hour happens twice, and both
+ * render the same bucket, so the second is a duplicate: a daily 01:30 job runs once, and an
+ * hourly job keyed by `fire_iso_hour` runs 23 times that day. Key by `fire_iso_minute` with a
+ * schedule in UTC for a job that must run every hour regardless.
+ */
 const FIRE_VARIABLES = ["fire_iso_day", "fire_iso_hour", "fire_iso_minute"] as const;
 const TARGET_VARIABLES = ["show", "sequence", "shot", "schedule_id"] as const;
 const PLACEHOLDER = /\{\{([^{}]*)\}\}/g;
@@ -143,12 +149,15 @@ export function compileSchedules(document: unknown, source = "schedules.json"): 
     if (expression !== null) schedules.push({ ...entry, expression });
   }
   if (problems.length === 0) {
-    // Two targets that render one key for the same tick would make one of them a duplicate.
-    const sample = Date.UTC(2026, 0, 1, 0, 0);
+    // Two targets whose keys can be equal would make one of them a duplicate. The fire buckets
+    // are compared as names, not as the values of one instant: two schedules in different
+    // timezones share a day at most instants even when a sample instant falls between their days.
+    const symbolic = { fire_iso_day: "<day>", fire_iso_hour: "<day>T<hour>", fire_iso_minute: "<day>T<hour>:<minute>" };
     const owners = new Map<string, string>();
     for (const schedule of schedules) {
       for (const target of schedule.targets) {
-        const key = renderTemplate(schedule.idempotency_template, templateValues(schedule, target, sample));
+        const values = { ...templateValues(schedule, target, 0), ...symbolic };
+        const key = renderTemplate(schedule.idempotency_template, values);
         const owner = `${schedule.id} for ${target.show}/${target.sequence}/${target.shot}`;
         const other = owners.get(key);
         if (other !== undefined) problems.push(`${owner} and ${other} render the same idempotency key "${key}"`);

@@ -58,7 +58,15 @@ export async function consumeEvents(options: ConsumeOptions): Promise<void> {
   const { js, jsm, dispatcher, durable, signal } = options;
   const config: Partial<ConsumerConfig> = { ...options.consumerConfig, durable_name: durable };
   if (options.filterSubjects !== undefined) config.filter_subjects = options.filterSubjects;
-  await jsm.consumers.add("VFX_EVENTS", config);
+  // `add` refuses a durable that exists with another config ("consumer already exists"), so a
+  // change to consumer-defaults.json would stop the orchestrator starting: update that one.
+  const existing = await jsm.consumers.info("VFX_EVENTS", durable).catch(() => null);
+  if (existing === null) {
+    await jsm.consumers.add("VFX_EVENTS", config);
+  } else {
+    const { durable_name: _name, ...changes } = config;
+    await jsm.consumers.update("VFX_EVENTS", durable, changes);
+  }
   if (signal?.aborted) return;
   const consumer = await js.consumers.get("VFX_EVENTS", durable);
   const maxConcurrent = options.maxConcurrent ?? 5;

@@ -78,11 +78,12 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the bridge and the dispatc
   });
 
   test("five ticks run once each, a restart's republish is dropped, and a hop-6 event is dead-lettered", async () => {
+    const shots = ["sh010", "sh020", "sh030", "sh040", "sh050"];
     const schedules = compileSchedules({
       schedules: [
         {
           id: `cron_test_${run}`,
-          cron: "* * * * *",
+          cron: "0 12 * * *",
           timezone: "UTC",
           overlap_policy: "skip",
           topic,
@@ -91,14 +92,14 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the bridge and the dispatc
           idempotency_template: `{{shot}}:cron_test_${run}:{{fire_iso_minute}}`,
           auth_scope: ["usd:stage_read"],
           requires_approval: false,
-          targets: [{ show: "TEST_SHOW", sequence: "sq010", shot: "sh010" }],
+          // A session each: none waits on another, so no tick depends on a busy nak (which
+          // counts against max_deliver; see HANDOFF.md).
+          targets: shots.map((shot) => ({ show: "TEST_SHOW", sequence: "sq010", shot })),
         },
       ],
     });
     const now = () => Date.parse("2026-12-07T12:00:30Z"); // any fixed time: the window is what counts
-    // One session for all five: the dispatcher naks the ones that find it busy (5.2 step 2), so
-    // a short backoff keeps their redelivery quick.
-    const options = { schedules, publisher: jetStreamPublisher(js), now, envelopeDefaults: { backoffMs: 200 } };
+    const options = { schedules, publisher: jetStreamPublisher(js), now };
     const first = await new CronBridge(options).tick();
     expect(first).toMatchObject({ published: 5, duplicates: 0, failed: false });
     // A restart publishes the same five minutes again: the bus holds them already.
@@ -141,13 +142,26 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the bridge and the dispatc
     stop.abort();
     await consuming;
 
-    // Each once; not in order, since a nak sends a tick to the back.
-    expect([...turns].sort()).toEqual(["11:56", "11:57", "11:58", "11:59", "12:00"].map((t) => `sh010:cron_test_${run}:2026-12-07T${t}`));
+    // Each once (handled side by side, so in no set order).
+    expect([...turns].sort()).toEqual(shots.map((shot) => `${shot}:cron_test_${run}:2026-12-07T12:00`));
     expect((await letter())!.data).toEqual(loopBytes);
     // Every message was acked or termed: nothing is left for the consumer.
     const info = await jsm.consumers.info("VFX_EVENTS", durable);
     expect(info.num_pending).toBe(0);
     expect(info.num_ack_pending).toBe(0);
     expect(info.config).toMatchObject({ ack_policy: "explicit", max_deliver: 3 });
+
+    // The orchestrator started again after consumer-defaults.json changed: the durable is
+    // updated, not refused as "consumer already exists".
+    await consumeEvents({
+      js,
+      jsm,
+      dispatcher,
+      durable,
+      consumerConfig: { ...consumerDefaults, max_deliver: 4 },
+      filterSubjects: [topic, loop],
+      signal: AbortSignal.abort(),
+    });
+    expect((await jsm.consumers.info("VFX_EVENTS", durable)).config.max_deliver).toBe(4);
   });
 });

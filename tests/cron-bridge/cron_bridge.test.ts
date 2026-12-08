@@ -104,13 +104,31 @@ describe("cron expressions", () => {
     expect(() => new CronExpression(source)).toThrow(message);
   });
 
-  test("a local minute skipped by the spring change does not fire; one repeated in autumn fires twice", () => {
+  test("a local minute skipped by the spring change fires right after the jump; one repeated in autumn fires twice", () => {
     const [schedule] = compileSchedules({
       schedules: [entry({ cron: "30 1-2 * * *", timezone: "America/Los_Angeles", idempotency_template: "{{shot}}:x:{{fire_iso_day}}" })],
     });
-    // 2026-03-08: 02:00 PST becomes 03:00 PDT, so 02:30 never happens; 01:30 does.
+    // 2026-03-08: 01:59 PST is followed by 03:00 PDT, so 02:30 never happens: like vixie cron,
+    // it runs at the first minute after the jump, 03:00 PDT (10:00Z), not never.
     const spring = firesBetween([schedule!], at("2026-03-08T08:00:00Z"), at("2026-03-08T12:00:00Z"));
-    expect(spring.map((fire) => new Date(fire.fireTimeMs).toISOString())).toEqual(["2026-03-08T09:30:00.000Z"]);
+    expect(spring.map((fire) => new Date(fire.fireTimeMs).toISOString())).toEqual([
+      "2026-03-08T09:30:00.000Z",
+      "2026-03-08T10:00:00.000Z",
+    ]);
+    // Once, however many skipped minutes match, and not again where a minute matches anyway.
+    const [quarterly] = compileSchedules({
+      schedules: [entry({ cron: "*/15 * * * *", timezone: "America/Los_Angeles", idempotency_template: "{{shot}}:q:{{fire_iso_minute}}" })],
+    });
+    const around = firesBetween([quarterly!], at("2026-03-08T09:44:00Z"), at("2026-03-08T10:15:00Z"));
+    expect(around.map((fire) => new Date(fire.fireTimeMs).toISOString())).toEqual([
+      "2026-03-08T09:45:00.000Z",
+      "2026-03-08T10:00:00.000Z",
+      "2026-03-08T10:15:00.000Z",
+    ]);
+    // The shipped 02:00 FX cook runs that night, at 03:00 PDT.
+    const fx = loadSchedules(SCHEDULES).filter((s) => s.id === "nightly_houdini_fx_cache");
+    const night = firesBetween(fx, at("2026-03-08T08:00:00Z"), at("2026-03-09T08:00:00Z"));
+    expect(night.map((fire) => new Date(fire.fireTimeMs).toISOString())).toEqual(["2026-03-08T10:00:00.000Z"]);
     // 2026-11-01: 02:00 PDT becomes 01:00 PST, so 01:30 happens twice, and 02:30 once.
     const autumn = firesBetween([schedule!], at("2026-11-01T07:00:00Z"), at("2026-11-01T12:00:00Z"));
     expect(autumn.map((fire) => new Date(fire.fireTimeMs).toISOString())).toEqual([
@@ -118,7 +136,8 @@ describe("cron expressions", () => {
       "2026-11-01T09:30:00.000Z",
       "2026-11-01T10:30:00.000Z",
     ]);
-    // A day bucket makes the two 01:30s one event: the second is a duplicate on the bus.
+    // A day bucket makes the two 01:30s one event. They are an hour apart, past the bus's
+    // 15-minute duplicate window, so the bus takes both; the session's processed_keys drops the second.
     const [first, second] = autumn.map((fire) => envelopeFor(fire));
     expect(first!.durability.idempotency_key).toBe(second!.durability.idempotency_key);
     expect(first!.event_id).not.toBe(second!.event_id);
@@ -161,7 +180,12 @@ describe("schedules.json", () => {
           }),
         ],
       },
-      /render the same idempotency key "sh010:x:2026-01-01"/,
+      /render the same idempotency key "sh010:x:<day>"/,
+    ],
+    [
+      // The same key in two timezones: at most instants they share a day, whatever one sample says.
+      { schedules: [entry({ id: "utc", idempotency_template: "{{shot}}:qc:{{fire_iso_day}}" }), entry({ id: "la", timezone: "America/Los_Angeles", idempotency_template: "{{shot}}:qc:{{fire_iso_day}}" })] },
+      /la for TEST_SHOW\/sq010\/sh010 and utc for TEST_SHOW\/sq010\/sh010 render the same idempotency key/,
     ],
   ])("refused: %#", (document, message) => {
     expect(problems(document).join("\n")).toMatch(message);
@@ -343,6 +367,8 @@ describe("the bridge's window", () => {
     }
     expect(bus.sent).toHaveLength(5);
     expect(bus.calls).toBe(5); // later ticks had nothing new
+    // Every throw was reported (warnings are emitted on the next tick of the event loop).
+    expect(warnings.filter((text) => /a cron bridge hook failed: a broken logger/.test(text))).toHaveLength(5);
     const calls = bus.calls;
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(bus.calls).toBe(calls);

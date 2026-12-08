@@ -3,7 +3,7 @@
 // same tick evaluated twice, before and after a restart, is the same envelope byte for byte.
 import { createHash } from "node:crypto";
 import { EventEnvelope, type RoutingPolicy } from "@vfx-harness/contracts";
-import { wallClock as wallClockOf } from "./cron.ts";
+import { type WallClock, wallClock as wallClockOf } from "./cron.ts";
 import { type OverlapPolicy, type Schedule, type ScheduleTarget, renderTemplate, templateValues } from "./schedules.ts";
 
 export const MINUTE_MS = 60_000;
@@ -23,11 +23,42 @@ export function firesBetween(schedules: readonly Schedule[], afterMs: number, un
   const fires: Fire[] = [];
   for (let minute = Math.floor(afterMs / MINUTE_MS) * MINUTE_MS + MINUTE_MS; minute <= untilMs; minute += MINUTE_MS) {
     for (const schedule of schedules) {
-      if (!schedule.expression.matches(wallClockOf(minute, schedule.timezone))) continue;
+      if (!firesAt(schedule, minute)) continue;
       for (const target of schedule.targets) fires.push({ schedule, target, fireTimeMs: minute });
     }
   }
   return fires;
+}
+
+/** The wall-clock time as a count of minutes, to measure the step from one minute to the next. */
+function localMinutes(time: WallClock): number {
+  return Date.UTC(time.year, time.month - 1, time.day, time.hour, time.minute) / MINUTE_MS;
+}
+
+/**
+ * Whether a schedule fires at this minute: its own wall-clock time matches, or it is the first
+ * minute after a forward jump (spring daylight saving) and one of the local times the jump
+ * skipped matches. Like vixie cron, a job set inside the gap runs once, right after it, rather
+ * than not at all that day.
+ */
+function firesAt(schedule: Schedule, minuteMs: number): boolean {
+  const now = wallClockOf(minuteMs, schedule.timezone);
+  if (schedule.expression.matches(now)) return true;
+  const to = localMinutes(now);
+  const from = localMinutes(wallClockOf(minuteMs - MINUTE_MS, schedule.timezone));
+  for (let skipped = from + 1; skipped < to; skipped += 1) {
+    const time = new Date(skipped * MINUTE_MS);
+    const local: WallClock = {
+      year: time.getUTCFullYear(),
+      month: time.getUTCMonth() + 1,
+      day: time.getUTCDate(),
+      hour: time.getUTCHours(),
+      minute: time.getUTCMinutes(),
+      weekday: time.getUTCDay(),
+    };
+    if (schedule.expression.matches(local)) return true;
+  }
+  return false;
 }
 
 /** What schedules.json does not say about an envelope; section 3's example values. */
