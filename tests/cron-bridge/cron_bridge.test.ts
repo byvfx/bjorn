@@ -75,6 +75,11 @@ test("a NATS URL is logged without its user, password or token", () => {
   expect(printableNatsUrl("tls://u:p@ss@a:4222,nats://b:4222,nats://u:p@c:4222")).toBe("tls://***@c:4222");
   expect(printableNatsUrl("a:4222,u:pw@b:4222")).toBe("***@b:4222");
   expect(printableNatsUrl("nats://127.0.0.1:4222,nats://127.0.0.1:4223")).toBe("nats://127.0.0.1:4222,nats://127.0.0.1:4223");
+  expect(printableNatsUrl("nats://[::1]:4222, localhost")).toBe("nats://[::1]:4222, localhost");
+  // No `@` and not a list of host[:port]: a password typed without its host is not printed.
+  expect(printableNatsUrl("nats://user:s3cret")).toBe("(NATS_URL hidden: it is not a list of host:port)");
+  expect(printableNatsUrl("user:s3cret")).toBe("(NATS_URL hidden: it is not a list of host:port)");
+  expect(printableNatsUrl("nats://a:4222,nats://user:s3cret")).toBe("(NATS_URL hidden: it is not a list of host:port)");
 });
 
 describe("cron expressions", () => {
@@ -442,6 +447,27 @@ describe("the bridge's window", () => {
     expect(errors).toEqual(["no responders"]);
     expect(await reporting.tick()).toMatchObject({ published: 3, duplicates: 2, failed: false });
     expect(bus.sent).toHaveLength(5);
+  });
+
+  test("a failed fire at the window's oldest minute is retried after the lookback has moved past it", async () => {
+    const bus = new FakeBus();
+    bus.failOn = (count) => count === 1;
+    const clock = { now: at("2026-12-07T12:00:50Z") };
+    const b = new CronBridge({ schedules: [schedule!], publisher: bus, now: () => clock.now, onError: () => {} });
+    expect(await b.tick()).toMatchObject({ published: 0, failed: true });
+    clock.now = at("2026-12-07T12:01:05Z");
+    expect(await b.tick()).toMatchObject({ published: 6, failed: false });
+    expect(bus.sent[0]).toContain("2026-12-07T11:56");
+  });
+
+  test("a publish that keeps failing is given up past the retry limit, with the bus's duplicate window to spare", async () => {
+    const bus = new FakeBus();
+    bus.failOn = () => true;
+    const clock = { now: at("2026-12-07T12:00:30Z") };
+    const b = new CronBridge({ schedules: [schedule!], publisher: bus, now: () => clock.now, onError: () => {} });
+    await b.tick();
+    clock.now = at("2026-12-07T12:20:30Z");
+    expect(await b.tick()).toMatchObject({ afterMs: at("2026-12-07T12:10:00Z"), failed: true });
   });
 
   test("a clock that steps back publishes nothing twice and nothing early", async () => {

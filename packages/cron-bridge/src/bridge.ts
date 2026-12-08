@@ -2,6 +2,7 @@
 // (last tick, now], where "last tick" is never older than the lookback: a bridge that restarts
 // publishes the last five minutes again, and the bus drops what it already holds (Nats-Msg-Id,
 // within VFX_EVENTS's 15-minute duplicate window), so nothing is lost and nothing runs twice.
+// A fire whose publish failed is tried again each tick for up to ten minutes, past the lookback.
 // What it remembers between ticks is only how far it got, and only to save the bus the repeats.
 import type { JetStreamClient } from "@nats-io/jetstream";
 import type { EventEnvelope } from "@vfx-harness/contracts";
@@ -24,6 +25,9 @@ export function jetStreamPublisher(js: JetStreamClient, streamName = "VFX_EVENTS
   };
 }
 
+const SERVER = String.raw`\s*(?:[a-z][a-z0-9+.-]*://)?(?:\[[0-9a-f:.]*\]|[a-z0-9._-]*)(?::[0-9]+)?/?\s*`;
+const PLAIN_SERVERS = new RegExp(`^${SERVER}(?:,${SERVER})*$`, "i");
+
 /**
  * A NATS server URL fit for a log line: `nats://user:secret@host:4222` prints as
  * `nats://***@host:4222`. A malformed URL is printed too (in the refusal), so nothing is assumed
@@ -33,8 +37,10 @@ export function printableNatsUrl(url: string): string {
   // A secret may hold anything, a comma or a whole `,nats://` included, so no split of a list is
   // safe. Only what follows the last `@` is surely not secret: everything before it, after the
   // leading scheme, is hidden. Hosts of a list before the last `@` go with it.
+  // With no `@` there is no user info, but a password typed without its host (`nats://u:pw`)
+  // still is one: only a list of plain host[:port] is printed as it is.
   const at = url.lastIndexOf("@");
-  if (at === -1) return url;
+  if (at === -1) return PLAIN_SERVERS.test(url) ? url : "(NATS_URL hidden: it is not a list of host:port)";
   const scheme = /^\s*[a-z][a-z0-9+.-]*:\/\//i.exec(url)?.[0] ?? "";
   return `${scheme}***@${url.slice(at + 1)}`;
 }
@@ -44,6 +50,11 @@ export interface BridgeOptions {
   publisher: Publisher;
   /** Section 5.3: five minutes. It must stay under VFX_EVENTS's duplicate window. */
   lookbackMs?: number;
+  /**
+   * How long a fire whose publish failed is tried again, though the lookback has moved past it:
+   * ten minutes. It must stay under VFX_EVENTS's duplicate window too.
+   */
+  retryMs?: number;
   intervalMs?: number;
   /** The clock decides only which window is due; nothing published is derived from it. */
   now?: () => number;
@@ -63,6 +74,7 @@ export interface TickResult {
 }
 
 export const LOOKBACK_MS = 5 * MINUTE_MS;
+export const RETRY_MS = 10 * MINUTE_MS;
 
 export class CronBridge {
   readonly #options: BridgeOptions;
@@ -70,6 +82,8 @@ export class CronBridge {
   readonly #encoder = new TextEncoder();
   /** The newest minute whose fires are all on the bus. */
   #doneUntil: number | null = null;
+  /** The minute before a fire whose publish failed: the next tick starts there. */
+  #retryAfter: number | null = null;
   #timer: NodeJS.Timeout | null = null;
   #running: Promise<unknown> | null = null;
   #stopped = false;
@@ -83,7 +97,11 @@ export class CronBridge {
     const now = (this.#options.now ?? Date.now)();
     const untilMs = Math.floor(now / MINUTE_MS) * MINUTE_MS;
     const floor = untilMs - (this.#options.lookbackMs ?? LOOKBACK_MS);
-    const afterMs = Math.max(this.#doneUntil ?? floor, floor);
+    let afterMs = Math.max(this.#doneUntil ?? floor, floor);
+    if (this.#retryAfter !== null) {
+      // A failed fire older than the lookback is still due, until the retry limit gives it up.
+      afterMs = Math.min(afterMs, Math.max(this.#retryAfter, untilMs - (this.#options.retryMs ?? RETRY_MS)));
+    }
     const result: TickResult = { afterMs, untilMs, published: 0, duplicates: 0, failed: false };
     for (const fire of firesBetween(this.#options.schedules, afterMs, untilMs)) {
       try {
@@ -96,12 +114,14 @@ export class CronBridge {
       } catch (error) {
         // Keep the window: the next tick publishes it again, and the bus drops what got through.
         result.failed = true;
+        this.#retryAfter = fire.fireTimeMs - MINUTE_MS;
         this.#report(() => this.#options.onError?.(error as Error, fire));
         return result;
       }
     }
     // A clock that steps back does not move the mark back with it.
     this.#doneUntil = Math.max(this.#doneUntil ?? untilMs, untilMs);
+    this.#retryAfter = null;
     return result;
   }
 
