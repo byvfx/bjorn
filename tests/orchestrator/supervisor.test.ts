@@ -8,6 +8,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   AuditLog,
   type CallOptions,
+  type RpcCallError,
   SidecarSupervisor,
   type SupervisorOptions,
   isAlive,
@@ -248,8 +249,9 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
     await vi.waitFor(() => expect(client.lastProgressAt).toBeGreaterThan(0), { timeout: 10_000 });
 
     await run.supervisor.shutdown();
-    await expect(cook).rejects.toMatchObject({ code: expect.any(Number) });
-    // The cook was asked to stop before any signal (section 5.5).
+    // The cook was asked to stop before any signal (section 5.5), and its own answer came back.
+    const cancelled = (await cook.catch((error: unknown) => error)) as RpcCallError;
+    expect([cancelled.code, cancelled.detail]).toEqual([-32001, "CANCELLED"]);
     const cancels = auditLines(run).filter((line) => line.method === "worker.cancel");
     expect(cancels).toMatchObject([{ dcc: "usd", outcome: "ok" }]);
     for (const pid of pids) await vi.waitFor(() => expect(isAlive(pid)).toBe(false), { timeout: 10_000 });
@@ -300,5 +302,20 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
     ).rejects.toThrow(/exited \(4\) before it listened/);
     expect(run.supervisor.get("houdini")).toBeUndefined();
     expect(auditLines(run).filter((line) => line.kind === "sidecar_respawn")).toEqual([]);
+    // One that fails before it spawns anything leaves nothing registered either.
+    await expect(run.supervisor.start({ dcc: "houdini", command: [] })).rejects.toThrow(/sidecar_cmd is empty/);
+    expect(run.supervisor.get("houdini")).toBeUndefined();
+  });
+
+  test("a respawn that fails before it spawns is another crash, up to the circuit", async () => {
+    const run = setup({ maxCrashes: 3, backoffBaseMs: 300 });
+    const sidecar = await run.supervisor.start({ dcc: "usd", command: MOCK });
+    // The scratch dir can no longer be made: a file stands where it was.
+    killTree(sidecar.workerPid!, "SIGKILL");
+    await vi.waitFor(() => expect(sidecar.status).toBe("crashed"), { timeout: 10_000, interval: 20 });
+    rmSync(sidecar.scratchDir, { recursive: true, force: true });
+    writeFileSync(sidecar.scratchDir, "");
+    await vi.waitFor(() => expect(run.halted).toHaveLength(1), { timeout: 30_000, interval: 100 });
+    expect(sidecar.halted).toBe(true);
   });
 });

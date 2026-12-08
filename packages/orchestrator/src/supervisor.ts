@@ -262,6 +262,40 @@ export class SidecarSupervisor {
 
   async #launch(sidecar: ManagedSidecar, { respawn }: { respawn: boolean }): Promise<void> {
     const generation = ++sidecar.generation;
+    sidecar.child = null;
+    const started = { ready: false };
+    try {
+      await this.#bringUp(sidecar, respawn, generation, started);
+    } catch (error) {
+      if (!respawn) {
+        // A first start that fails is the caller's to handle: no respawning behind its back.
+        await this.#stop(sidecar);
+        this.#sidecars.delete(sidecar.dcc);
+      } else if (sidecar.generation === generation && !this.#stopping) {
+        // Another crash: the kill's exit handles it, or this call when there is no exit to
+        // come (the child is gone already, or none was spawned: the scratch dir, the command).
+        sidecar.killReason = "handshake failed";
+        this.#killAll(sidecar, "SIGKILL");
+        const child = sidecar.child as ChildProcess | null;
+        if (child === null) void this.#crashed(sidecar, `launch failed: ${(error as Error).message}`);
+        else if (child.exitCode !== null || child.signalCode !== null) void this.#crashed(sidecar, "handshake failed");
+      }
+      throw error;
+    }
+    if (sidecar.generation !== generation) return;
+    started.ready = true;
+    this.#setStatus(sidecar, "warm");
+    sidecar.timer = setInterval(() => void this.#watch(sidecar, generation), this.#options.pingIntervalMs);
+    sidecar.timer.unref();
+  }
+
+  /** Spawn the child, wait for its listening line, connect and run the handshake. */
+  async #bringUp(
+    sidecar: ManagedSidecar,
+    respawn: boolean,
+    generation: number,
+    started: { ready: boolean },
+  ): Promise<void> {
     const options = this.#options;
     const transport = options.transport ?? (process.platform === "win32" ? "tcp" : "unix");
     mkdirSync(sidecar.scratchDir, { recursive: true });
@@ -314,40 +348,20 @@ export class SidecarSupervisor {
         reject(new SupervisorError(`the ${sidecar.dcc} sidecar exited (${code}) before it listened`));
       });
     });
-    let ready = false;
     child.once("exit", (code, signal) => {
       // A first start that never got ready is reported to its caller instead.
-      if (sidecar.generation === generation && (respawn || ready)) {
+      if (sidecar.generation === generation && (respawn || started.ready)) {
         void this.#crashed(sidecar, sidecar.killReason ?? `exit ${code ?? signal}`);
       }
     });
 
-    try {
-      sidecar.endpoint = await listening;
-      sidecar.client = await SidecarClient.connect(sidecar.endpoint, {
-        authToken: token,
-        dcc: sidecar.dcc,
-        ...(options.audit ? { audit: options.audit } : {}),
-      });
-      await this.#handshake(sidecar, respawn);
-    } catch (error) {
-      if (!respawn) {
-        // A first start that fails is the caller's to handle: no respawning behind its back.
-        await this.#stop(sidecar);
-        this.#sidecars.delete(sidecar.dcc);
-      } else if (sidecar.generation === generation && !this.#stopping) {
-        // Another crash: the kill's exit (or, if it is gone already, this call) handles it.
-        sidecar.killReason = "handshake failed";
-        this.#killAll(sidecar, "SIGKILL");
-        if (child.exitCode !== null || child.signalCode !== null) void this.#crashed(sidecar, "handshake failed");
-      }
-      throw error;
-    }
-    if (sidecar.generation !== generation) return;
-    ready = true;
-    this.#setStatus(sidecar, "warm");
-    sidecar.timer = setInterval(() => void this.#watch(sidecar, generation), options.pingIntervalMs);
-    sidecar.timer.unref();
+    sidecar.endpoint = await listening;
+    sidecar.client = await SidecarClient.connect(sidecar.endpoint, {
+      authToken: token,
+      dcc: sidecar.dcc,
+      ...(options.audit ? { audit: options.audit } : {}),
+    });
+    await this.#handshake(sidecar, respawn);
   }
 
   async #handshake(sidecar: ManagedSidecar, respawn: boolean): Promise<void> {
@@ -463,6 +477,12 @@ export class SidecarSupervisor {
         const ping = await client.call("worker.ping", {}, this.#callOptions(sidecar.dcc, "ping", 2_000));
         if (ping.active_task_id) {
           await client.call("worker.cancel", { task_id: ping.active_task_id }, this.#callOptions(sidecar.dcc, "cancel", 2_000));
+          // The cancel is answered first; the cancelled call's own -32001 CANCELLED follows
+          // once its task unwinds. Closing now would answer that call "connection closed".
+          const until = Date.now() + 2_000;
+          while (client.inFlight > 0 && !client.closed && Date.now() < until) {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+          }
         }
       } catch {
         // gone or hung: the signals below settle it
