@@ -15,6 +15,11 @@ export interface Fire {
   readonly target: ScheduleTarget;
   /** The scheduled minute, in ms since the epoch. */
   readonly fireTimeMs: number;
+  /**
+   * For a run caught up after a spring jump, the local time it was set for (which never
+   * happened): its fire buckets come from that time, not from the minute it runs in.
+   */
+  readonly skippedLocal?: WallClock;
 }
 
 /** Every tick whose minute is after `afterMs` and at or before `untilMs`, oldest first. */
@@ -23,8 +28,11 @@ export function firesBetween(schedules: readonly Schedule[], afterMs: number, un
   const fires: Fire[] = [];
   for (let minute = Math.floor(afterMs / MINUTE_MS) * MINUTE_MS + MINUTE_MS; minute <= untilMs; minute += MINUTE_MS) {
     for (const schedule of schedules) {
-      if (!firesAt(schedule, minute)) continue;
-      for (const target of schedule.targets) fires.push({ schedule, target, fireTimeMs: minute });
+      const fire = firesAt(schedule, minute);
+      if (fire === null) continue;
+      for (const target of schedule.targets) {
+        fires.push(fire === "now" ? { schedule, target, fireTimeMs: minute } : { schedule, target, fireTimeMs: minute, skippedLocal: fire });
+      }
     }
   }
   return fires;
@@ -36,14 +44,17 @@ function localMinutes(time: WallClock): number {
 }
 
 /**
- * Whether a schedule fires at this minute: its own wall-clock time matches, or it is the first
- * minute after a forward jump (spring daylight saving) and one of the local times the jump
- * skipped matches. Like vixie cron, a job set inside the gap runs once, right after it, rather
- * than not at all that day.
+ * Whether a schedule fires at this minute: `"now"` when its own wall-clock time matches; the
+ * skipped local time when this is the first minute after a forward jump (spring daylight saving)
+ * and a time the jump skipped matches; otherwise null. As in vixie cron, only a job set for a
+ * time of day (no `*` in the minute or hour) is caught up, once, right after the gap; one with
+ * a wildcard there just runs at its next time. The caught-up run keys by the time it was set
+ * for, so an hourly-keyed `30 2,3 * * *` still runs twice.
  */
-function firesAt(schedule: Schedule, minuteMs: number): boolean {
+function firesAt(schedule: Schedule, minuteMs: number): "now" | WallClock | null {
   const now = wallClockOf(minuteMs, schedule.timezone);
-  if (schedule.expression.matches(now)) return true;
+  if (schedule.expression.matches(now)) return "now";
+  if (!schedule.expression.fixedTime) return null;
   const to = localMinutes(now);
   const from = localMinutes(wallClockOf(minuteMs - MINUTE_MS, schedule.timezone));
   for (let skipped = from + 1; skipped < to; skipped += 1) {
@@ -56,9 +67,9 @@ function firesAt(schedule: Schedule, minuteMs: number): boolean {
       minute: time.getUTCMinutes(),
       weekday: time.getUTCDay(),
     };
-    if (schedule.expression.matches(local)) return true;
+    if (schedule.expression.matches(local)) return local;
   }
-  return false;
+  return null;
 }
 
 /** What schedules.json does not say about an envelope; section 3's example values. */
@@ -89,7 +100,7 @@ export function fireTimestamp(fireTimeMs: number): string {
 /** The tick as an envelope; `durability.idempotency_key` is also its `Nats-Msg-Id`. */
 export function envelopeFor(fire: Fire, defaults: EnvelopeDefaults = ENVELOPE_DEFAULTS): EventEnvelope {
   const { schedule, target, fireTimeMs } = fire;
-  const values = templateValues(schedule, target, fireTimeMs);
+  const values = templateValues(schedule, target, fireTimeMs, fire.skippedLocal);
   const timestamp = fireTimestamp(fireTimeMs);
   const digest = createHash("sha256")
     .update([schedule.id, target.show, target.sequence, target.shot, timestamp].join("\n"))

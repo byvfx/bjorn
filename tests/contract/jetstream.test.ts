@@ -18,6 +18,7 @@ import {
 } from "@nats-io/jetstream";
 import { type NatsConnection, connect, headers } from "@nats-io/transport-node";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { printableNatsUrl } from "../../packages/cron-bridge/src/bridge.ts";
 
 const url = process.env.NATS_URL ?? `nats://127.0.0.1:${process.env.NATS_PORT || "4222"}`;
 const topology = new URL("../../infra/nats/", import.meta.url);
@@ -93,7 +94,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("a live JetStream", () => {
       nc = await connect({ servers: url, timeout: 5000, reconnect: false });
     } catch (cause) {
       throw new Error(
-        `NATS is not reachable at ${url}: run \`pnpm bus:up\` (or set SKIP_NATS_TESTS=1)`,
+        `NATS is not reachable at ${printableNatsUrl(url)}: run \`pnpm bus:up\` (or set SKIP_NATS_TESTS=1)`,
         { cause },
       );
     }

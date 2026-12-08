@@ -153,6 +153,28 @@ describe("cron expressions", () => {
     expect(first!.durability.idempotency_key).toBe(second!.durability.idempotency_key);
     expect(first!.event_id).not.toBe(second!.event_id);
   });
+
+  test("a run caught up after the spring jump keys by the time it was set for, and a wildcard hour is not caught up", () => {
+    const keys = (cron: string) => {
+      const [schedule] = compileSchedules({
+        schedules: [entry({ cron, timezone: "America/Los_Angeles", idempotency_template: "{{shot}}:x:{{fire_iso_hour}}" })],
+      });
+      return firesBetween([schedule!], at("2026-03-08T09:00:00Z"), at("2026-03-08T11:00:00Z")).map(
+        (fire) => `${new Date(fire.fireTimeMs).toISOString()} ${envelopeFor(fire).durability.idempotency_key}`,
+      );
+    };
+    // 02:30 is caught up at 03:00 PDT and keyed by its own hour, so 03:30 is not its duplicate.
+    expect(keys("30 2,3 * * *")).toEqual([
+      "2026-03-08T10:00:00.000Z sh010:x:2026-03-08T02",
+      "2026-03-08T10:30:00.000Z sh010:x:2026-03-08T03",
+    ]);
+    // The shipped hourly check (`15 * * * *`): vixie cron catches up no wildcard-hour job, so
+    // 02:15 is not run at 03:00 and 03:15 runs as itself (it used to share a key with the catch-up).
+    expect(keys("15 * * * *")).toEqual([
+      "2026-03-08T09:15:00.000Z sh010:x:2026-03-08T01",
+      "2026-03-08T10:15:00.000Z sh010:x:2026-03-08T03",
+    ]);
+  });
 });
 
 describe("schedules.json", () => {
@@ -204,8 +226,43 @@ describe("schedules.json", () => {
       { schedules: [entry({ id: "morning", cron: "0 6 * * *" }), entry({ id: "evening", cron: "0 18 * * *" })] },
       /evening for TEST_SHOW\/sq010\/sh010 and morning for TEST_SHOW\/sq010\/sh010 render the same idempotency key/,
     ],
+    [
+      // Two shots in one session: the second shot's run would be judged by the first's state.
+      {
+        schedules: [
+          entry({
+            session_template: "pi_sess_usd",
+            targets: [
+              { show: "A", sequence: "q", shot: "sh010" },
+              { show: "B", sequence: "q", shot: "sh020" },
+            ],
+          }),
+        ],
+      },
+      /tick \(usd_agent on B\/q\/sh020\) and tick \(usd_agent on A\/q\/sh010\) render the same session id "pi_sess_usd"; a session belongs to one agent and one shot/,
+    ],
+    [
+      // Two agents in one session.
+      {
+        schedules: [
+          entry({ id: "usd", idempotency_template: "{{shot}}:usd:{{fire_iso_minute}}" }),
+          entry({ id: "nuke", target_agent: "nuke_agent", idempotency_template: "{{shot}}:nuke:{{fire_iso_minute}}" }),
+        ],
+      },
+      /nuke \(nuke_agent on TEST_SHOW\/sq010\/sh010\) and usd \(usd_agent on TEST_SHOW\/sq010\/sh010\) render the same session id "pi_sess_usd_sh010"/,
+    ],
   ])("refused: %#", (document, message) => {
     expect(problems(document).join("\n")).toMatch(message);
+  });
+
+  test("two schedules of one agent for one shot may share its session", () => {
+    const document = {
+      schedules: [
+        entry({ id: "usd", idempotency_template: "{{shot}}:usd:{{fire_iso_minute}}" }),
+        entry({ id: "usd_hourly", cron: "0 * * * *", idempotency_template: "{{shot}}:usd_hourly:{{fire_iso_hour}}" }),
+      ],
+    };
+    expect(problems(document)).toEqual([]);
   });
 
   test("two schedules that share a key text are accepted once {{schedule_id}} tells them apart", () => {

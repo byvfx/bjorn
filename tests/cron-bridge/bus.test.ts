@@ -11,7 +11,7 @@ import { type ConsumerConfig, type JetStreamClient, type JetStreamManager, jetst
 import { type NatsConnection, connect } from "@nats-io/transport-node";
 import { EventEnvelope } from "@vfx-harness/contracts";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
-import { CronBridge, compileSchedules, jetStreamPublisher } from "../../packages/cron-bridge/src/index.ts";
+import { CronBridge, compileSchedules, jetStreamPublisher, printableNatsUrl } from "../../packages/cron-bridge/src/index.ts";
 import {
   AuditLog,
   Dispatcher,
@@ -61,7 +61,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the bridge and the dispatc
     try {
       nc = await connect({ servers: url, timeout: 5000, reconnect: false });
     } catch (cause) {
-      throw new Error(`NATS is not reachable at ${url}: run \`pnpm bus:up\` (or set SKIP_NATS_TESTS=1)`, { cause });
+      throw new Error(`NATS is not reachable at ${printableNatsUrl(url)}: run \`pnpm bus:up\` (or set SKIP_NATS_TESTS=1)`, { cause });
     }
     js = jetstream(nc);
     jsm = await jetstreamManager(nc);

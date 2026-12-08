@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { ContentFlags, RoutingPolicy, Subject } from "@vfx-harness/contracts";
 import { z } from "zod";
-import { CronExpression, CronSyntaxError, checkTimeZone, wallClock } from "./cron.ts";
+import { CronExpression, CronSyntaxError, type WallClock, checkTimeZone, wallClock } from "./cron.ts";
 
 const Token = z.string().regex(/^[a-z0-9_]+$/);
 const NonEmpty = z.string().min(1);
@@ -100,8 +100,14 @@ export function renderTemplate(template: string, values: TemplateValues): string
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
-export function templateValues(schedule: ScheduleEntry, target: ScheduleTarget, fireTimeMs: number): TemplateValues {
-  const time = wallClock(fireTimeMs, schedule.timezone);
+/** `local` overrides the fire time's own wall-clock time (a run caught up after a spring jump). */
+export function templateValues(
+  schedule: ScheduleEntry,
+  target: ScheduleTarget,
+  fireTimeMs: number,
+  local?: WallClock,
+): TemplateValues {
+  const time = local ?? wallClock(fireTimeMs, schedule.timezone);
   const day = `${time.year}-${pad(time.month)}-${pad(time.day)}`;
   return {
     show: target.show,
@@ -157,8 +163,22 @@ export function compileSchedules(document: unknown, source = "schedules.json"): 
     // year of minutes per schedule; giving each its own key text ({{schedule_id}}) is one word.
     const symbolic = { fire_iso_day: "<day>", fire_iso_hour: "<day>T<hour>", fire_iso_minute: "<day>T<hour>:<minute>" };
     const owners = new Map<string, string>();
+    // A session is one agent's work on one shot (section 1): schedules may share it, shots and
+    // agents may not, or one shot's run would land in another's session.
+    const sessions = new Map<string, { shot: string; schedule: string }>();
     for (const schedule of schedules) {
       for (const target of schedule.targets) {
+        const session = renderTemplate(schedule.session_template, templateValues(schedule, target, 0));
+        const shot = `${schedule.target_agent} on ${target.show}/${target.sequence}/${target.shot}`;
+        const holder = sessions.get(session);
+        if (holder === undefined) {
+          sessions.set(session, { shot, schedule: schedule.id });
+        } else if (holder.shot !== shot) {
+          problems.push(
+            `${schedule.id} (${shot}) and ${holder.schedule} (${holder.shot}) render the same session id "${session}"; ` +
+              "a session belongs to one agent and one shot",
+          );
+        }
         const values = { ...templateValues(schedule, target, 0), ...symbolic };
         const key = renderTemplate(schedule.idempotency_template, values);
         const owner = `${schedule.id} for ${target.show}/${target.sequence}/${target.shot}`;

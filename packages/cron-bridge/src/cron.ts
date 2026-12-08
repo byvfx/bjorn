@@ -102,6 +102,11 @@ export class CronExpression {
     this.#weekday = { values: sunday, star: weekday!.star };
   }
 
+  /** Neither the minute nor the hour is written with a leading `*`: a job set for a time of day. */
+  get fixedTime(): boolean {
+    return !this.#minute.star && !this.#hour.star;
+  }
+
   matches(time: WallClock): boolean {
     if (!this.#minute.values.has(time.minute) || !this.#hour.values.has(time.hour)) return false;
     if (!this.#month.values.has(time.month)) return false;
