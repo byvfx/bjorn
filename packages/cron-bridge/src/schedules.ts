@@ -152,6 +152,9 @@ export function compileSchedules(document: unknown, source = "schedules.json"): 
     // Two targets whose keys can be equal would make one of them a duplicate. The fire buckets
     // are compared as names, not as the values of one instant: two schedules in different
     // timezones share a day at most instants even when a sample instant falls between their days.
+    // This is stricter than it has to be: two schedules whose crons never land in one bucket
+    // (06:00 and 18:00, keyed by minute) are refused too. Proving they never do would take a
+    // year of minutes per schedule; giving each its own key text ({{schedule_id}}) is one word.
     const symbolic = { fire_iso_day: "<day>", fire_iso_hour: "<day>T<hour>", fire_iso_minute: "<day>T<hour>:<minute>" };
     const owners = new Map<string, string>();
     for (const schedule of schedules) {
@@ -160,7 +163,12 @@ export function compileSchedules(document: unknown, source = "schedules.json"): 
         const key = renderTemplate(schedule.idempotency_template, values);
         const owner = `${schedule.id} for ${target.show}/${target.sequence}/${target.shot}`;
         const other = owners.get(key);
-        if (other !== undefined) problems.push(`${owner} and ${other} render the same idempotency key "${key}"`);
+        if (other !== undefined) {
+          problems.push(
+            `${owner} and ${other} render the same idempotency key "${key}"` +
+              (other.startsWith(`${schedule.id} for `) ? "" : "; put {{schedule_id}} in one of their idempotency templates"),
+          );
+        }
         owners.set(key, owner);
       }
     }

@@ -73,6 +73,8 @@ export async function consumeEvents(options: ConsumeOptions): Promise<void> {
   const messages = await consumer.consume({ max_messages: maxConcurrent });
   const stop = () => void messages.stop();
   signal?.addEventListener("abort", stop, { once: true });
+  // An abort while the consumer was being fetched has fired already: it calls no listener.
+  if (signal?.aborted) stop();
   const running = new Set<Promise<void>>();
   try {
     for await (const message of messages) {

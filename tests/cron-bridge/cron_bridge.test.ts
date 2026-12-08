@@ -18,6 +18,7 @@ import {
   firesBetween,
   loadSchedules,
   overlapPolicyFor,
+  printableNatsUrl,
   wallClock,
 } from "../../packages/cron-bridge/src/index.ts";
 import {
@@ -58,6 +59,14 @@ const problems = (document: unknown): string[] => {
   }
   return [];
 };
+
+test("a NATS URL is logged without its user, password or token", () => {
+  expect(printableNatsUrl("nats://user:s3cret@127.0.0.1:4222")).toBe("nats://127.0.0.1:4222");
+  expect(printableNatsUrl("nats://t0ken@nats.local:4222")).toBe("nats://nats.local:4222");
+  expect(printableNatsUrl("tls://u:p@ss@a:4222,nats://b:4222, u:p@c:4222")).toBe("tls://a:4222,nats://b:4222, c:4222");
+  expect(printableNatsUrl("user:s3cret@127.0.0.1:4222")).toBe("127.0.0.1:4222");
+  expect(printableNatsUrl("nats://127.0.0.1:4222")).toBe("nats://127.0.0.1:4222");
+});
 
 describe("cron expressions", () => {
   const clock = (iso: string, timeZone = "UTC") => wallClock(at(iso), timeZone);
@@ -185,10 +194,27 @@ describe("schedules.json", () => {
     [
       // The same key in two timezones: at most instants they share a day, whatever one sample says.
       { schedules: [entry({ id: "utc", idempotency_template: "{{shot}}:qc:{{fire_iso_day}}" }), entry({ id: "la", timezone: "America/Los_Angeles", idempotency_template: "{{shot}}:qc:{{fire_iso_day}}" })] },
-      /la for TEST_SHOW\/sq010\/sh010 and utc for TEST_SHOW\/sq010\/sh010 render the same idempotency key/,
+      /la for TEST_SHOW\/sq010\/sh010 and utc for TEST_SHOW\/sq010\/sh010 render the same idempotency key "sh010:qc:<day>"; put \{\{schedule_id\}\}/,
+    ],
+    [
+      // Stricter than it must be: 06:00 and 18:00 never share a minute bucket, but the same key
+      // text in two schedules is refused (see compileSchedules); the next test shows the remedy.
+      { schedules: [entry({ id: "morning", cron: "0 6 * * *" }), entry({ id: "evening", cron: "0 18 * * *" })] },
+      /evening for TEST_SHOW\/sq010\/sh010 and morning for TEST_SHOW\/sq010\/sh010 render the same idempotency key/,
     ],
   ])("refused: %#", (document, message) => {
     expect(problems(document).join("\n")).toMatch(message);
+  });
+
+  test("two schedules that share a key text are accepted once {{schedule_id}} tells them apart", () => {
+    const template = "{{shot}}:{{schedule_id}}:{{fire_iso_minute}}";
+    const document = {
+      schedules: [
+        entry({ id: "morning", cron: "0 6 * * *", idempotency_template: template }),
+        entry({ id: "evening", cron: "0 18 * * *", idempotency_template: template }),
+      ],
+    };
+    expect(problems(document)).toEqual([]);
   });
 
   test("a file that is not JSON names its path", () => {

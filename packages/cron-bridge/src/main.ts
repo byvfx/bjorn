@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { jetstream } from "@nats-io/jetstream";
 import { connect } from "@nats-io/transport-node";
-import { CronBridge, jetStreamPublisher } from "./bridge.ts";
+import { CronBridge, jetStreamPublisher, printableNatsUrl } from "./bridge.ts";
 import { fireTimestamp } from "./fires.ts";
 import { type Schedule, ScheduleConfigError, loadSchedules } from "./schedules.ts";
 
@@ -33,8 +33,10 @@ const intervalMs = Number(values["interval-ms"]);
 if (!Number.isInteger(intervalMs) || intervalMs < 1000) refuse("--interval-ms must be an integer of 1000 or more");
 
 const url = process.env.NATS_URL ?? `nats://127.0.0.1:${process.env.NATS_PORT || "4222"}`;
+// The URL may carry a user and password: only its printable form goes to a log line.
+const printableUrl = printableNatsUrl(url);
 const nc = await connect({ servers: url }).catch((error: Error) =>
-  refuse(`NATS is not reachable at ${url} (${error.message}): run \`pnpm bus:up\`, or set NATS_URL`),
+  refuse(`NATS is not reachable at ${printableUrl} (${error.message}): run \`pnpm bus:up\`, or set NATS_URL`),
 );
 const bridge = new CronBridge({
   schedules,
@@ -53,7 +55,7 @@ if (values.once) {
   process.exit(result.failed ? 1 : 0);
 }
 
-console.log(`cron bridge: ${schedules.length} schedules, publishing to ${url}`);
+console.log(`cron bridge: ${schedules.length} schedules, publishing to ${printableUrl}`);
 bridge.start();
 let stopping = false;
 for (const signal of ["SIGINT", "SIGTERM"] as const) {

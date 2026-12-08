@@ -164,4 +164,37 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the bridge and the dispatc
     });
     expect((await jsm.consumers.info("VFX_EVENTS", durable)).config.max_deliver).toBe(4);
   });
+
+  test("a shutdown that aborts while the consumer is starting still ends the loop", async () => {
+    const dispatcher = new Dispatcher({
+      host: { prepare: async () => null, recordKey: async () => {}, runTurn: async () => {} },
+      deadLetters: new JetStreamDeadLetters(js),
+    });
+    const stop = new AbortController();
+    // Abort after the aborted check, while the consumer is being fetched: the abort event has
+    // fired before the loop can listen for it.
+    const racing = new Proxy(js, {
+      get(target, property, receiver) {
+        if (property !== "consumers") return Reflect.get(target, property, receiver);
+        return {
+          get: async (...args: Parameters<JetStreamClient["consumers"]["get"]>) => {
+            const consumer = await target.consumers.get(...args);
+            stop.abort();
+            return consumer;
+          },
+        };
+      },
+    });
+    const ended = consumeEvents({
+      js: racing,
+      jsm,
+      dispatcher,
+      durable,
+      consumerConfig: consumerDefaults,
+      filterSubjects: [topic, loop],
+      signal: stop.signal,
+    }).then(() => "ended");
+    const hung = new Promise((resolve) => setTimeout(() => resolve("still consuming after 5 s"), 5_000));
+    expect(await Promise.race([ended, hung])).toBe("ended");
+  });
 });

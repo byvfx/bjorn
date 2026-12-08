@@ -24,6 +24,18 @@ export function jetStreamPublisher(js: JetStreamClient, streamName = "VFX_EVENTS
   };
 }
 
+/**
+ * A NATS server URL fit for a log line: a user, password or token before the `@` is dropped, so
+ * `nats://user:secret@host:4222` prints as `nats://host:4222`. Each server of a comma-separated
+ * list is cleaned, with or without a scheme.
+ */
+export function printableNatsUrl(url: string): string {
+  return url
+    .split(",")
+    .map((server) => server.replace(/^(\s*(?:[a-z][a-z0-9+.-]*:\/\/)?)[^/]*@/i, "$1"))
+    .join(",");
+}
+
 export interface BridgeOptions {
   schedules: readonly Schedule[];
   publisher: Publisher;
