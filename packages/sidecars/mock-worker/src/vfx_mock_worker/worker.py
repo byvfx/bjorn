@@ -83,6 +83,10 @@ class _Checkpoint:
     that mutation's result."""
 
 
+PATH_PARAM = "file"
+"""The param whose value the mock jails as a file path (section 6.6)."""
+
+
 class MockWorker(SidecarWorker):
     def __init__(
         self,
@@ -276,12 +280,21 @@ class MockWorker(SidecarWorker):
                 )
             return nodes[key]
 
+        def jail_params(params: dict[str, Any]) -> None:
+            # The one param the mock knows names a file: a Read or Write node's ``file``. It
+            # cannot tell a read from a write, so the path need only be in the jail.
+            value = params.get(PATH_PARAM)
+            if isinstance(value, str):
+                self.jail.check_read(value, op_index=index)
+
         if isinstance(op, SetParamOp):
+            jail_params({op.param: op.value})
             node(op.target)["params"][op.param] = copy.deepcopy(op.value)
         elif isinstance(op, CreateNodeOp):
             key = op.name if op.parent == "/" else f"{op.parent.rstrip('/')}/{op.name}"
             if key in nodes:
                 raise RpcError(ErrorCode.DCC_SCENE_ERROR, "NODE_EXISTS", target=key, op_index=index)
+            jail_params(op.params or {})
             nodes[key] = {
                 "node_type": op.node_type,
                 "params": copy.deepcopy(op.params or {}),

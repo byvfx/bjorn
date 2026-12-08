@@ -107,7 +107,12 @@ async def test_all_nine_ops_apply_in_one_batch(client: RpcClient) -> None:
         {"op": "create_node", "parent": "/", "node_type": "Merge2", "name": "Merge1"},
         {"op": "create_node", "parent": "/obj/geo1", "node_type": "null", "name": "temp_null"},
         {**ROP, "params": {"aovs": ["rgba", "Z"]}},
-        {"op": "set_param", "target": "Read_FX_Smoke", "param": "file", "value": "/fx_v014.exr"},
+        {
+            "op": "set_param",
+            "target": "Read_FX_Smoke",
+            "param": "file",
+            "value": "/plates/fx_v014.exr",
+        },
         {"op": "connect", "from": "Read_FX_Smoke", "from_output": 0, "to": "Merge1", "to_input": 1},
         {"op": "delete_node", "target": "/obj/geo1/temp_null"},
         {"op": "add_sublayer", "layer_uri": "/usd/layout_v004.usd", "position": "strongest"},
@@ -145,7 +150,7 @@ async def test_all_nine_ops_apply_in_one_batch(client: RpcClient) -> None:
     ]
     items = await scene(client)
     assert sorted(items) == ["/", "/out/karma_fx", "Merge1", "Read_FX_Smoke"]
-    assert items["Read_FX_Smoke"]["params"] == {"file": "/fx_v014.exr"}
+    assert items["Read_FX_Smoke"]["params"] == {"file": "/plates/fx_v014.exr"}
     assert items["Merge1"]["inputs"] == {"1": {"from": "Read_FX_Smoke", "from_output": 0}}
     assert items["/"]["sublayers"] == ["/usd/layout_v004.usd"]
     assert items["/"]["workflows"][0]["patches"] == [

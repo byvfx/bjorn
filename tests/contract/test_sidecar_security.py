@@ -184,6 +184,16 @@ async def test_a_symlink_out_of_the_jail_is_refused(
             "/etc/in.exr",
         ),
         ({**export("/etc/fx_v001.usd")}, None),
+        (
+            {
+                "op": "set_param",
+                "target": "/out/export_fx",
+                "param": "file",
+                "value": "/etc/passwd",
+            },
+            "/etc/passwd",
+        ),
+        ({**ROP, "name": "second", "params": {"file": "/etc/fx.exr"}}, "/etc/fx.exr"),
     ],
 )
 @pytest.mark.parametrize("dry_run", [False, True])
