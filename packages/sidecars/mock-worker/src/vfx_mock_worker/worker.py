@@ -309,7 +309,8 @@ class MockWorker(SidecarWorker):
                 raise TypeError("workfile")
         except FileNotFoundError:
             return
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            # RecursionError: JSON nested deeper than the parser recurses.
             # A rollback to one of them now answers -32004, as a corrupt checkpoint should.
             log.error("could not read %s; starting without checkpoints", self._store)
             return

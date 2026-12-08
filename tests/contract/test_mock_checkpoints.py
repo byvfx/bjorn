@@ -129,6 +129,9 @@ def _stored_refs(*refs: str) -> str:
         _stored_refs("ckpt_000001", "ckpt_000001"),  # a ref twice: a rollback finds the older
         _stored_refs("ckpt_000002", "ckpt_000001"),  # newest first
         _stored(snapshot={"nodes": {"a": {"node_type": "null", "params": {}, "inputs": {"0": {"from": "a", "from_output": 2**53}}}}, "sublayers": [], "workflows": []}),
+        # Deeper than the parser recurses: RecursionError, not a ValueError. (A value nested
+        # less deeply parses, and JsonObject's own depth limit refuses it.)
+        "[" * 100_000 + "]" * 100_000,
     ],
     ids=[
         "not-json",
@@ -146,6 +149,7 @@ def _stored_refs(*refs: str) -> str:
         "repeated-ref",
         "refs-out-of-order",
         "unsafe-input-slot",
+        "too-deep-to-parse",
     ],
 )
 async def test_a_corrupt_checkpoint_file_means_no_checkpoints(
