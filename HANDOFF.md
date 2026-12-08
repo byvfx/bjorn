@@ -12,20 +12,20 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
 
 ## Where the build is
 
-- **Phase 0 (contracts, mock sidecar, local bus): built, waiting on the user's review.** Branch
-  `phase-0/contracts-mock-bus`, PR https://github.com/byvfx/bjorn/pull/1. Reviewed twice: the
-  local high-effort `code-review` before the first push (10 findings, fixed), then on 12-07 by
-  three models through `clippa codereview` (5 real findings of 10, fixed, with a local
-  `code-review` of those fixes). Its five items are checked off in spec section 9.
+- **Phase 0 (contracts, mock sidecar, local bus): merged to main by the user on 12-07**
+  (PR https://github.com/byvfx/bjorn/pull/1, merge `f13a14b`). Its five items are checked off
+  in spec section 9. The reviews it went through and what each found are in the 12-07 log
+  entry.
 - **Reviews (user, 12-07):** the local `code-review` and DeepSeek on every push, Qwen as well
   on a big PR; AGENTS.md (Checks) has the rule and `tools/codereview/run.py` runs it. Copilot
   is out: this private repo drops a review request silently.
-- **Phase 1 has not started and must not start until the user has reviewed Phase 0.** Its
+- **Phase 1 has not started.** Start it on the user's word, on a new branch off main; its
   kickoff prompt is spec section 12.2.
 
 ## Waiting on the user
 
-- **ADR-019 is proposed, not accepted.** The spec's prose leaves wire details open that schemas
+- **ADR-019 is still marked proposed.** The user merged Phase 0 but has not said the ADR is
+  accepted; its row in section 10 changes only on their word. The spec's prose leaves wire details open that schemas
   can't. Section 6.7 lists every choice made; the contracts and tests already follow it. The ones
   most worth a look: a failed `scene.validate` answers `-32002` (never `passed: false`); a
   cancelled call answers `-32001` detail `CANCELLED` (OQ-008); which calls take the lock and
@@ -36,6 +36,9 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
   integer cap), OQ-006 (TCP `auth_token`: no env var name or error code in the spec), OQ-007 (the
   `nats` npm package is deprecated upstream), OQ-008 (a code for cancellation), OQ-009 (mock
   checkpoints are in memory; Phase 1 needs them on disk).
+- Three Dependabot PRs are open with green CI and need the user's word: #2 (NATS 2.12 to
+  2.15), #3 (`setup-uv` 10.4.0 to 10.4.2), #4 (TypeScript 5.9.3 to 7.0.2, a major version: CI
+  passes, but it changes the compiler under `pnpm typecheck`).
 - Where the checkout lives. It is on a network share (`G:`), which costs symlinks, Docker bind
   mounts and speed (see Gotchas). A local drive would remove all three.
 
