@@ -1,0 +1,1053 @@
+// The Pi Durable host (spec sections 4, 5.2, 5.3, 5.6 and 7): one Pi Durable session per
+// `durability.session_id`, each in its own SQLite file, driving its DCC sidecar through four tools.
+// It keeps PiDccAppState in a session document, holds the session's lease, runs each event as a
+// submission deduplicated by its idempotency key, and routes every model call through LlmRouter.
+import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { Models } from "@earendil-works/pi-ai/models";
+import {
+  type Conversation,
+  CompactionTask,
+  GenerationTask,
+  Harness,
+  type HarnessSettings,
+  createRegistry,
+  defineDoc,
+  defineExtension,
+  defineTool,
+  hook,
+  section,
+} from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import {
+  type Checkpoint,
+  type DccKind,
+  type EventEnvelope,
+  type InFlightKind,
+  type JsonObject,
+  MAX_CHECKPOINTS,
+  type PiDccAppState,
+  type ProcessedKey,
+  type ProcessedKeyStatus,
+  type RequestMethod,
+  SceneCheckpointParams,
+  SceneInspectParams,
+  SceneMutateParams,
+  SceneValidateParams,
+  type Sidecar,
+  ERROR_CODES,
+  effectiveRoutingPolicy,
+  errorCodeName,
+} from "@vfx-harness/contracts";
+import type { z } from "zod";
+import type { Agents, NamedAgent } from "./agents.ts";
+import {
+  checkpointKind,
+  latestVerifiedCheckpoint,
+  leaseExpired,
+  newAppState,
+  newLease,
+  pipelineTargetFor,
+  processOwnerId,
+  recordProcessedKey,
+} from "./app_state.ts";
+import { utcTimestamp, type AuditInput, type AuditLog } from "./audit_log.ts";
+import { type CycleRecord, cycleSummary, pinnedInvariants, pruneToolResults } from "./compaction.ts";
+import { LeaseHeldError, type SessionHost } from "./dispatcher.ts";
+import { LlmRouter, type Route, type RouteContext, RoutingError, TriggerCounter, llmName } from "./llm_routing.ts";
+import { type ParamsOf, RpcCallError, type SidecarClient } from "./sidecar_client.ts";
+
+const context = BACKGROUND_CONTEXT;
+
+/** The sidecars, as the host reaches them (`SidecarSupervisor` is one). */
+export interface SidecarAccess {
+  client(dcc: DccKind): SidecarClient;
+  get(dcc: DccKind): { state(): Sidecar } | undefined;
+}
+
+/** What the host remembers of an event until its submission settles. */
+export type PendingEvent = {
+  event_id: string;
+  topic: string;
+  trace_id: string;
+  idempotency_key: string;
+  agent: string;
+  auth_scope: string[];
+  routing_policy: "local_only" | "allow_cloud_escalation";
+  content_flags: string[];
+  /** 1, then one more for each failed run: it names the submission (`<key>#<tries>`). */
+  tries: number;
+  /** The event's prompt is in the transcript: a retry continues the run instead of sending it again. */
+  placed?: boolean;
+  /** A scene.mutate went through: the event ends on a checkpoint of its own. */
+  mutated?: boolean;
+  /** The sidecar process the event's changes were made in (`<pid>@<endpoint>`). */
+  sidecar?: string;
+  /** Times the sidecar restarted under the event and the model was asked to redo its changes. */
+  restarts?: number;
+  /** A redo prompt is owed or out: its number, so a crash before it settles sends the same one. */
+  redo?: number;
+  artifact_uri?: string;
+};
+
+type TurnState = {
+  /** Events admitted and not settled. A failed one stays until its retry or dead letter. */
+  pending: Record<string, PendingEvent>;
+  /** The key of the event whose run goes on now: what tools, the pinned block and the guard act for. */
+  current: string | null;
+  /** Tier 2's records, newest last. */
+  cycles: CycleRecord[];
+  /** A takeover's recovery (5.3) is still owed: the owner whose in_flight work it reconciles. */
+  recover_from?: string;
+};
+
+/** The event the session's run goes on for now. */
+export function currentEvent(turns: Readonly<TurnState> | undefined): Readonly<PendingEvent> | undefined {
+  return turns?.current == null ? undefined : turns.pending[turns.current];
+}
+
+/** Tier 2 keeps this many cycle records. */
+export const MAX_CYCLES = 50;
+
+export const AppStateDoc = defineDoc<{ state: PiDccAppState | null }>({
+  kind: "vfx.app_state",
+  version: 1,
+  scope: "session",
+  initial: () => ({ state: null }),
+  checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 20,
+});
+
+export const TurnDoc = defineDoc<TurnState>({
+  kind: "vfx.turns",
+  version: 1,
+  scope: "session",
+  initial: () => ({ pending: {}, current: null, cycles: [] }),
+  checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 20,
+});
+
+export class TurnFailedError extends Error {
+  override name = "TurnFailedError";
+}
+
+export interface PiHostOptions {
+  agents: Agents;
+  /** The pi-ai catalog holding every model agents.json names (`createAgentModels`). */
+  models: Models;
+  sidecars: SidecarAccess;
+  /** One `<session_id>.sqlite` per session. */
+  dataDir: string;
+  audit?: AuditLog;
+  router?: LlmRouter;
+  ownerId?: string;
+  leaseTtlSec?: number;
+  /** How long a scene.mutate may run (a cook, a render); other calls get `rpcTimeoutMs`. */
+  mutateTimeoutMs?: number;
+  rpcTimeoutMs?: number;
+  settings?: HarnessSettings;
+  now?: () => Date;
+}
+
+interface OpenSession {
+  sessionId: string;
+  agent: NamedAgent;
+  harness: Harness;
+  root: Conversation;
+  /** Set while an event's turn runs: extends the bus message's ack wait. */
+  working: (() => void) | null;
+  triggers: TriggerCounter;
+  route: Route | null;
+}
+
+const SESSION_ID = /^[A-Za-z0-9_.-]+$/;
+const SESSION_DCC = /^pi_sess_(houdini|blender|nuke|usd|comfyui)_/;
+
+/** The last `:` segment of `{shot}:{department}:{dcc}:{version}:{action}` (guardrail 2). */
+const actionOf = (key: string): string => key.slice(key.lastIndexOf(":") + 1) || key;
+
+/** -32005 backoff: 1 s, 2 s, ... up to 5 s between tries. */
+const BUSY_BACKOFF_MS = 1_000;
+const BUSY_BACKOFF_MAX_MS = 5_000;
+
+/** Restarts under one event the model is asked to redo; past that the event fails and retries. */
+const MAX_REDOS = 2;
+
+/** Told to the model when its sidecar restarted after the event's changes (5.3: a respawn rolls back). */
+const RESTART_NOTICE = [
+  "The DCC sidecar restarted during this event, and its scene was rolled back to the latest verified checkpoint.",
+  "The changes you made earlier in this event are gone. Inspect the scene, make them again, then answer with what you did.",
+].join(" ");
+
+const LONG_OPS: Readonly<Record<string, InFlightKind>> = {
+  cook_or_render: "cook",
+  export: "export",
+  queue_workflow: "generate",
+};
+
+export class PiHost implements SessionHost {
+  readonly #options: PiHostOptions;
+  readonly #router: LlmRouter;
+  readonly #ownerId: string;
+  readonly #sessions = new Map<string, OpenSession>();
+  readonly #opening = new Map<string, Promise<OpenSession>>();
+  /** Keeps the lease of every open session alive, between events too, until it is closed. */
+  #heartbeat: ReturnType<typeof setInterval> | null = null;
+  #closed = false;
+
+  constructor(options: PiHostOptions) {
+    this.#options = options;
+    this.#router = options.router ?? new LlmRouter(options.audit === undefined ? {} : { audit: options.audit });
+    this.#ownerId = options.ownerId ?? processOwnerId();
+    mkdirSync(options.dataDir, { recursive: true });
+  }
+
+  get ownerId(): string {
+    return this.#ownerId;
+  }
+
+  /** The agent an event is for: `routing.target_agent`, else the dcc in `pi_sess_<dcc>_…`. */
+  agentFor(envelope: EventEnvelope): NamedAgent {
+    const name = envelope.routing.target_agent;
+    if (name !== undefined) {
+      const agent = this.#options.agents.get(name);
+      if (agent === undefined) throw new TurnFailedError(`no agent named ${name} in agents.json`);
+      const named = SESSION_DCC.exec(envelope.durability.session_id)?.[1];
+      if (named !== undefined && named !== agent.dcc) {
+        throw new TurnFailedError(`${name} drives ${agent.dcc}, not the ${named} session ${envelope.durability.session_id}`);
+      }
+      return agent;
+    }
+    const dcc = SESSION_DCC.exec(envelope.durability.session_id)?.[1] as DccKind | undefined;
+    const agent = dcc === undefined ? undefined : this.#options.agents.forDcc(dcc);
+    if (agent === undefined) {
+      throw new TurnFailedError(`no target_agent, and no agent for session ${envelope.durability.session_id}`);
+    }
+    return agent;
+  }
+
+  async prepare(envelope: EventEnvelope): Promise<PiDccAppState | null> {
+    const session = await this.#open(envelope);
+    const now = this.#now();
+    const previous = (await session.harness.snapshot(AppStateDoc, context))?.state ?? null;
+    if (previous !== null && previous.dcc !== session.agent.dcc) {
+      throw new TurnFailedError(`session ${session.sessionId} belongs to ${previous.dcc}, not ${session.agent.dcc}`);
+    }
+    const takeover = previous !== null && previous.lease.owner_id !== this.#ownerId;
+    if (takeover && !leaseExpired(previous.lease, now)) {
+      // Taken while this process had it open: let go of the session, so a later takeover reads it afresh.
+      await this.#evict(session);
+      throw new LeaseHeldError(`session ${session.sessionId} is leased to ${previous.lease.owner_id}`);
+    }
+    // The lease first, re-checked in the commit, and only then the recovery: the sidecar calls a
+    // recovery makes are slow, and a window that long would let a second host take the same
+    // expired lease. (The store has no cross-process lock, so this narrows the race, no more.)
+    const acquire = (current: PiDccAppState | null): PiDccAppState => {
+      if (current === null) {
+        return newAppState({
+          sessionId: session.sessionId,
+          dcc: session.agent.dcc,
+          envelope,
+          ownerId: this.#ownerId,
+          now,
+          leaseTtlSec: this.#leaseTtl(),
+          sidecar: this.#sidecarState(session.agent.dcc, now),
+        });
+      }
+      if (current.lease.owner_id !== this.#ownerId) {
+        if (!leaseExpired(current.lease, now)) {
+          throw new LeaseHeldError(`session ${session.sessionId} is leased to ${current.lease.owner_id}`);
+        }
+        current.lease = newLease(this.#ownerId, now, this.#leaseTtl());
+      } else {
+        current.lease.heartbeat_at = utcTimestamp(now);
+      }
+      current.pipeline_target = pipelineTargetFor(envelope, current.pipeline_target);
+      return current;
+    };
+    let state: PiDccAppState;
+    try {
+      state = await session.root.commit(async (tx) => {
+        const doc = await tx.doc(AppStateDoc);
+        const next = acquire(doc.state as PiDccAppState | null);
+        if (next !== doc.state) doc.state = next;
+        // Owed in the same commit as the lease, so a recovery that fails is tried again on the next event.
+        if (takeover && previous.in_flight.length > 0) (await tx.doc(TurnDoc)).recover_from = previous.lease.owner_id;
+        return JSON.parse(JSON.stringify(next)) as PiDccAppState;
+      }, context);
+    } catch (error) {
+      if (error instanceof LeaseHeldError) await this.#evict(session);
+      throw error;
+    }
+    const owed = (await session.harness.snapshot(TurnDoc, context))?.recover_from;
+    if (owed === undefined) return state;
+    await this.#recover(session, state, envelope, owed);
+    return (await session.harness.snapshot(AppStateDoc, context))?.state ?? null;
+  }
+
+  async recordKey(envelope: EventEnvelope, status: ProcessedKeyStatus): Promise<void> {
+    const session = await this.#open(envelope);
+    const key = envelope.durability.idempotency_key;
+    await session.root.commit(async (tx) => {
+      const doc = await tx.doc(AppStateDoc);
+      if (doc.state !== null) recordProcessedKey(doc.state, key, { status, completed_at: utcTimestamp(this.#now()) });
+      const turns = await tx.doc(TurnDoc);
+      delete turns.pending[key];
+      pushCycle(turns, { event_id: envelope.event_id, action: actionOf(key), status });
+    }, context);
+  }
+
+  async runTurn(envelope: EventEnvelope, signals: { working: () => void }): Promise<void> {
+    const session = await this.#open(envelope);
+    session.working = signals.working;
+    try {
+      await this.#drainOthers(session, envelope.durability.idempotency_key);
+      await this.#runEvent(session, envelope);
+    } finally {
+      session.working = null;
+    }
+  }
+
+  /** The current state of a session this host has open. */
+  async state(sessionId: string): Promise<PiDccAppState | null> {
+    const session = this.#sessions.get(sessionId);
+    return session === undefined ? null : ((await session.harness.snapshot(AppStateDoc, context))?.state ?? null);
+  }
+
+  async #evict(session: OpenSession): Promise<void> {
+    this.#sessions.delete(session.sessionId);
+    this.#stopHeartbeatIfIdle();
+    await session.harness.close(context);
+  }
+
+  async close(): Promise<void> {
+    this.#closed = true;
+    // A session still opening is closed too, once it is open, so none outlives this.
+    await Promise.allSettled([...this.#opening.values()]);
+    const sessions = [...this.#sessions.values()];
+    this.#sessions.clear();
+    this.#stopHeartbeatIfIdle();
+    await Promise.all(sessions.map((session) => session.harness.close(context)));
+  }
+
+  // --- one event ---
+
+  async #runEvent(session: OpenSession, envelope: EventEnvelope): Promise<void> {
+    const key = envelope.durability.idempotency_key;
+    const pending = await session.root.commit(async (tx) => {
+      const turns = await tx.doc(TurnDoc);
+      turns.current = key;
+      const known = turns.pending[key];
+      // A deep copy: the draft and everything in it are only valid inside the commit.
+      if (known !== undefined) return JSON.parse(JSON.stringify(known)) as PendingEvent;
+      const fresh: PendingEvent = {
+        event_id: envelope.event_id,
+        topic: envelope.topic,
+        trace_id: envelope.trace.trace_id,
+        idempotency_key: key,
+        agent: session.agent.name,
+        auth_scope: [...envelope.governance.auth_scope],
+        routing_policy: envelope.governance.routing_policy,
+        content_flags: [...envelope.governance.content_flags],
+        tries: 1,
+      };
+      turns.pending[key] = structuredClone(fresh);
+      return fresh;
+    }, context);
+    session.triggers = new TriggerCounter();
+    const triggers = envelope.routing.mode === "a2a_task" ? ["a2a_negotiation"] : [];
+    session.route = this.#router.start(this.#routeContext(session, pending), triggers);
+    await session.root.configure(
+      { model: modelRef(session.route), maxTurns: session.agent.max_turns_per_event },
+      context,
+    );
+    const requestId = `${key}#${pending.tries}`;
+    // A prompt that never reached the transcript (withdrawn before it was placed) is sent again.
+    const submission =
+      pending.placed === true
+        ? await session.root.submit({ type: "continue", requestId }, context)
+        : await session.root.submit({ type: "input", content: prompt(envelope), requestId }, context);
+    const settled = await this.#redoAfterRestarts(session, key, await submission.wait(context));
+    if (settled.status === "done") {
+      await this.#finish(session, key, "completed");
+      return;
+    }
+    const placed = settled.type === "input" ? settled.entry !== undefined : pending.placed === true;
+    await session.root.commit(async (tx) => {
+      const turns = await tx.doc(TurnDoc);
+      const entry = turns.pending[key];
+      if (entry === undefined) return;
+      entry.tries = pending.tries + 1;
+      if (placed) entry.placed = true;
+    }, context);
+    throw new TurnFailedError(`the turn for ${key} ended unanswered: ${settled.reason ?? "unknown"}`);
+  }
+
+  /** Events of an earlier process still pending (a crash): let each settle first, in order. */
+  async #drainOthers(session: OpenSession, key: string): Promise<void> {
+    const turns = await session.harness.snapshot(TurnDoc, context);
+    const inspection = await session.harness.inspect(context);
+    for (const [other, pending] of Object.entries(turns?.pending ?? {})) {
+      if (other === key) continue;
+      const requestId = `${other}#${pending.tries}`;
+      const record = inspection.submissions.find((s) => s.requestId === requestId);
+      if (record === undefined) continue; // never admitted, or settled: its own redelivery handles it
+      await session.root.commit(async (tx) => {
+        (await tx.doc(TurnDoc)).current = other;
+      }, context);
+      const submission = await session.harness.submission(record.id, context);
+      const waited = await submission?.wait(context);
+      const settled = waited === undefined ? undefined : await this.#redoAfterRestarts(session, other, waited);
+      if (settled?.status === "done") await this.#finish(session, other, "completed");
+    }
+  }
+
+  /**
+   * A run that answered, but whose changes a sidecar restart rolled back (the respawn's handshake
+   * reloads the latest verified checkpoint), is not done: the model is told and redoes them.
+   */
+  async #redoAfterRestarts<T extends { status: "done" | "unanswered" }>(
+    session: OpenSession,
+    key: string,
+    first: T,
+  ): Promise<T> {
+    let settled = first;
+    while (settled.status === "done") {
+      const pending = (await session.harness.snapshot(TurnDoc, context))?.pending[key];
+      if (pending === undefined) return settled;
+      let redo = pending.redo;
+      if (redo === undefined) {
+        const now = this.#sidecarIdentity(session.agent.dcc);
+        if (pending.mutated !== true || pending.sidecar === undefined || now === undefined || pending.sidecar === now) {
+          return settled;
+        }
+        const next = (pending.restarts ?? 0) + 1;
+        if (next > MAX_REDOS) {
+          throw new TurnFailedError(`the ${session.agent.dcc} sidecar restarted under ${key} ${next} times`);
+        }
+        redo = next;
+        await session.root.commit(async (tx) => {
+          const entry = (await tx.doc(TurnDoc)).pending[key];
+          if (entry === undefined) return;
+          entry.redo = next;
+          entry.restarts = next;
+          delete entry.mutated;
+          delete entry.sidecar;
+        }, context);
+      }
+      const submission = await session.root.submit(
+        { type: "input", content: RESTART_NOTICE, requestId: `${key}#redo${redo}` },
+        context,
+      );
+      settled = (await submission.wait(context)) as unknown as T;
+      await session.root.commit(async (tx) => {
+        const entry = (await tx.doc(TurnDoc)).pending[key];
+        if (entry !== undefined) delete entry.redo;
+      }, context);
+    }
+    return settled;
+  }
+
+  #sidecarIdentity(dcc: DccKind): string | undefined {
+    const state = this.#options.sidecars.get(dcc)?.state();
+    return state === undefined || state.pid === null ? undefined : `${state.pid}@${state.endpoint}`;
+  }
+
+  async #finish(session: OpenSession, key: string, status: ProcessedKeyStatus): Promise<void> {
+    const pending = (await session.harness.snapshot(TurnDoc, context))?.pending[key];
+    // An event that changed the scene ends on a checkpoint of its result, so no later rollback
+    // undoes it. Its key is the event's: a retry of this step makes no second one.
+    let eventCheckpoint: string | undefined;
+    let checkpoints: Checkpoint[] | undefined;
+    if (status === "completed" && pending?.mutated === true) {
+      // Through #request: another call's lock (-32005) is waited out, not taken for a failed turn,
+      // for as long as a mutate may hold it, since a create waits on the same lock.
+      const created = await this.#request(session, "scene.checkpoint", { action: "create" }, {
+        traceId: pending.trace_id,
+        idempotencyKey: `${key}:event_checkpoint`,
+        timeoutMs: this.#options.mutateTimeoutMs ?? 600_000,
+        signal: undefined,
+      });
+      eventCheckpoint = created.result.checkpoint_ref ?? undefined;
+      checkpoints = await this.#listCheckpoints(session, pending.trace_id);
+    }
+    const now = this.#now();
+    await session.root.commit(async (tx) => {
+      const turns = await tx.doc(TurnDoc);
+      delete turns.pending[key];
+      const doc = await tx.doc(AppStateDoc);
+      if (doc.state !== null) {
+        const entry: ProcessedKey = { status, completed_at: utcTimestamp(now) };
+        if (pending?.artifact_uri !== undefined) entry.artifact_uri = pending.artifact_uri;
+        recordProcessedKey(doc.state, key, entry);
+        if (checkpoints !== undefined) doc.state.checkpoints = checkpoints;
+        doc.state.lease.heartbeat_at = utcTimestamp(now);
+        doc.state.sidecar = this.#sidecarState(session.agent.dcc, now, doc.state.sidecar);
+      }
+      const cycle: CycleRecord = { event_id: pending?.event_id ?? key, action: actionOf(key), status };
+      if (eventCheckpoint !== undefined) cycle.checkpoint_ref = eventCheckpoint;
+      if (pending?.artifact_uri !== undefined) cycle.artifact_uri = pending.artifact_uri;
+      pushCycle(turns, cycle);
+    }, context);
+  }
+
+  // --- the session ---
+
+  async #open(envelope: EventEnvelope): Promise<OpenSession> {
+    const sessionId = envelope.durability.session_id;
+    // Every event names its agent, whether the session is open already or not.
+    const agent = this.agentFor(envelope);
+    let session = this.#sessions.get(sessionId);
+    if (session === undefined) {
+      if (this.#closed) throw new TurnFailedError("the Pi host is closed");
+      let opening = this.#opening.get(sessionId);
+      if (opening === undefined) {
+        opening = this.#start(sessionId, agent).finally(() => this.#opening.delete(sessionId));
+        this.#opening.set(sessionId, opening);
+      }
+      session = await opening;
+    }
+    if (session.agent.name !== agent.name) {
+      throw new TurnFailedError(`session ${sessionId} is ${session.agent.name}'s, not ${agent.name}'s`);
+    }
+    return session;
+  }
+
+  async #start(sessionId: string, agent: NamedAgent): Promise<OpenSession> {
+    if (!SESSION_ID.test(sessionId)) throw new TurnFailedError(`session_id ${sessionId} cannot name a file`);
+    const file = join(this.#options.dataDir, `${sessionId}.sqlite`);
+    // Opening to write recovers the session's tasks, which is a write: look at the lease first, as
+    // a viewer, so nothing is touched while another live process owns it (one process per file).
+    const viewer = await Harness.open(
+      await openNodeSqliteStorage(file),
+      { models: this.#options.models, registry: createRegistry(), readOnly: true },
+      context,
+    );
+    let lease: PiDccAppState["lease"] | undefined;
+    try {
+      lease = (await viewer.snapshot(AppStateDoc, context))?.state?.lease;
+    } finally {
+      await viewer.close(context);
+    }
+    if (lease !== undefined && lease.owner_id !== this.#ownerId && !leaseExpired(lease, this.#now())) {
+      throw new LeaseHeldError(`session ${sessionId} is leased to ${lease.owner_id}`);
+    }
+    const storage = await openNodeSqliteStorage(file);
+    const session: OpenSession = {
+      sessionId,
+      agent,
+      harness: undefined as unknown as Harness,
+      root: undefined as unknown as Conversation,
+      working: null,
+      triggers: new TriggerCounter(),
+      route: null,
+    };
+    const registry = createRegistry();
+    registry.install(this.#extension(session));
+    const harness = await Harness.open(
+      storage,
+      { models: this.#options.models, registry, ...(this.#options.settings ? { settings: this.#options.settings } : {}) },
+      context,
+    );
+    session.harness = harness;
+    session.root = await harness.root(context, {
+      agent: { model: modelRef({ tier: "primary", llm: agent.primary_llm }), maxTurns: agent.max_turns_per_event },
+    });
+    if (this.#closed) {
+      await harness.close(context);
+      throw new TurnFailedError("the Pi host is closed");
+    }
+    this.#sessions.set(sessionId, session);
+    this.#heartbeat ??= setInterval(() => void this.#beatAll(), (this.#leaseTtl() * 1000) / 3);
+    this.#heartbeat.unref?.();
+    return session;
+  }
+
+  /** 5.3: the lease ran out under another owner. Reconcile in_flight work with the sidecar. */
+  async #recover(session: OpenSession, state: PiDccAppState, envelope: EventEnvelope, previousOwner: string): Promise<void> {
+    const settle = () =>
+      session.root.commit(async (tx) => {
+        delete (await tx.doc(TurnDoc)).recover_from;
+      }, context);
+    if (state.in_flight.length === 0) return settle(); // Pi Durable resumes the interrupted turn itself
+    const dcc = session.agent.dcc;
+    const options = (key: string) => ({
+      traceId: envelope.trace.trace_id,
+      sessionId: session.sessionId,
+      idempotencyKey: `recover:${session.sessionId}:${key}:${Date.now()}`,
+      timeoutMs: this.#options.rpcTimeoutMs ?? 30_000,
+    });
+    const client = this.#options.sidecars.client(dcc);
+    const ping = await client.call("worker.ping", {}, options("ping"));
+    if (ping.status === "busy") return settle(); // still working: leave in_flight for the resumed turn
+    const checkpoint = latestVerifiedCheckpoint(state);
+    if (checkpoint !== undefined) {
+      await client.call("scene.checkpoint", { action: "rollback", checkpoint_ref: checkpoint.checkpoint_id }, options("rollback"));
+    }
+    const checkpoints = await this.#listCheckpoints(session, envelope.trace.trace_id);
+    this.#write(session, envelope.trace.trace_id, {
+      level: "warn",
+      kind: "checkpoint_rollback",
+      ...(checkpoint === undefined ? {} : { checkpoint_ref: checkpoint.checkpoint_id }),
+      data: {
+        reason: "lease_expired",
+        previous_owner: previousOwner,
+        in_flight: state.in_flight.map((task) => task.task_id),
+        rolled_back: checkpoint !== undefined,
+      },
+    });
+    // One commit: in_flight is reconciled and the recovery no longer owed, or neither.
+    await session.root.commit(async (tx) => {
+      const doc = await tx.doc(AppStateDoc);
+      if (doc.state !== null) {
+        doc.state.in_flight = [];
+        if (checkpoints !== undefined) doc.state.checkpoints = checkpoints;
+      }
+      delete (await tx.doc(TurnDoc)).recover_from;
+    }, context);
+  }
+
+  async #beatAll(): Promise<void> {
+    await Promise.all([...this.#sessions.values()].map((session) => this.#beat(session)));
+  }
+
+  #stopHeartbeatIfIdle(): void {
+    if (this.#sessions.size > 0 || this.#heartbeat === null) return;
+    clearInterval(this.#heartbeat);
+    this.#heartbeat = null;
+  }
+
+  async #beat(session: OpenSession): Promise<void> {
+    try {
+      await this.#commitState(session, (state) => {
+        if (state !== null && state.lease.owner_id === this.#ownerId) state.lease.heartbeat_at = utcTimestamp(this.#now());
+        return state;
+      });
+    } catch (error) {
+      process.emitWarning(`lease heartbeat for ${session.sessionId} failed: ${(error as Error).message}`);
+    }
+  }
+
+  async #commitState(
+    session: OpenSession,
+    change: (state: PiDccAppState | null) => PiDccAppState | null,
+  ): Promise<PiDccAppState | null> {
+    return session.root.commit(async (tx) => {
+      const doc = await tx.doc(AppStateDoc);
+      const next = change(doc.state as PiDccAppState | null);
+      if (next !== doc.state) doc.state = next;
+      // A copy: the draft is only valid inside the commit.
+      return next === null ? null : (JSON.parse(JSON.stringify(next)) as PiDccAppState);
+    }, context);
+  }
+
+  // --- the extension: tools, the pinned block, compaction, the ceilings ---
+
+  #extension(session: OpenSession) {
+    const tool = <M extends RequestMethod>(
+      name: string,
+      method: M,
+      description: string,
+      model: z.ZodObject,
+    ) =>
+      defineTool({
+        name,
+        description,
+        parameters: jsonSchemaOf(method),
+        replay: "safe",
+        execute: async (args, api, invocation) => {
+          const parsed = model.omit({ meta: true }).safeParse(args);
+          if (!parsed.success) {
+            const issues = parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`);
+            return errorResult(`invalid arguments for ${method}: ${issues.join("; ")}`);
+          }
+          return this.#call(session, method, parsed.data as ParamsOf<M>, String(api.taskId), invocation.abortSignal);
+        },
+      });
+    return defineExtension({
+      name: "vfx",
+      tools: [
+        tool("scene_inspect", "scene.inspect", "Read part of the open scene: `target` is a node or prim path.", SceneInspectParams),
+        tool("scene_validate", "scene.validate", "Run validation rules on the scene. Fails with the issues found.", SceneValidateParams),
+        tool("scene_mutate", "scene.mutate", "Apply a batch of ops to the scene atomically (set_param, create_node, delete_node, connect, add_sublayer, export, cook_or_render, queue_workflow, free_vram).", SceneMutateParams),
+        tool("scene_checkpoint", "scene.checkpoint", "Create, list or roll back to a scene checkpoint.", SceneCheckpointParams),
+      ],
+      sections: [
+        section("vfx_invariants", async (input) => {
+          const state = (await input.read.snapshot(AppStateDoc, context))?.state ?? null;
+          const event = currentEvent(await input.read.snapshot(TurnDoc, context));
+          return pinnedInvariants(state, event);
+        }),
+      ],
+      hooks: [
+        hook(GenerationTask, {
+          beforeRequest: (request) => {
+            const pruned = pruneToolResults(request.messages);
+            return pruned === undefined ? undefined : { messages: pruned };
+          },
+          beforeProviderRequest: async (request, api) => {
+            // Guardrail 5, last line: nothing leaves for a cloud API while a local-only event runs.
+            const event = currentEvent(await api.snapshot(TurnDoc, context));
+            if (event !== undefined) {
+              const policy = effectiveRoutingPolicy({ routing_policy: event.routing_policy, content_flags: event.content_flags });
+              if (policy === "local_only" && !this.#router.isLocal({ provider: request.model.provider, model: request.model.id })) {
+                this.#write(session, event.trace_id, {
+                  level: "error",
+                  kind: "cloud_escalation_blocked",
+                  data: { agent: session.agent.name, requested: `${request.model.provider}/${request.model.id}`, stage: "request" },
+                });
+                throw new RoutingError(`refused to send a local_only event to ${request.model.provider}`);
+              }
+            }
+            // Both formats name the output cap max_tokens (or max_completion_tokens); others are left alone.
+            if (request.model.api !== "openai-completions" && request.model.api !== "anthropic-messages") return undefined;
+            const field = (request.model.compat as { maxTokensField?: string } | undefined)?.maxTokensField;
+            return { payload: capTokens(request.payload, session.agent.max_tokens_per_turn, field === "max_completion_tokens" ? field : "max_tokens") };
+          },
+        }),
+        hook(CompactionTask, {
+          beforeCompact: async (_compaction, api) => {
+            const turns = await api.snapshot(TurnDoc, context);
+            return { kind: "summary", summary: cycleSummary(turns?.cycles ?? []) };
+          },
+        }),
+      ],
+    });
+  }
+
+  async #call<M extends RequestMethod>(
+    session: OpenSession,
+    method: M,
+    params: ParamsOf<M>,
+    taskId: string,
+    signal: AbortSignal | undefined,
+  ) {
+    const found = currentEvent(await session.harness.snapshot(TurnDoc, context));
+    if (found === undefined) return errorResult(`${method}: no event is being handled`);
+    const event = JSON.parse(JSON.stringify(found)) as PendingEvent;
+    const longOp =
+      method === "scene.mutate"
+        ? (params as unknown as ParamsOf<"scene.mutate">).ops.map((op) => LONG_OPS[op.op]).find((kind) => kind !== undefined)
+        : undefined;
+    const timeoutMs =
+      method === "scene.mutate" ? (this.#options.mutateTimeoutMs ?? 600_000) : (this.#options.rpcTimeoutMs ?? 30_000);
+    if (longOp !== undefined) {
+      await this.#commitState(session, (state) => {
+        if (state === null) return state;
+        state.in_flight = state.in_flight.filter((task) => task.task_id !== taskId);
+        state.in_flight.push({
+          task_id: taskId,
+          trace_id: event.trace_id,
+          kind: longOp,
+          started_at: utcTimestamp(this.#now()),
+          timeout_sec: Math.ceil(timeoutMs / 1000),
+          status: "running",
+        });
+        return state;
+      });
+    }
+    let answer: { result: unknown };
+    try {
+      answer = await this.#request(session, method, params, {
+        traceId: event.trace_id,
+        // Stable when a crashed turn replays the call, so the sidecar answers -32006 instead of applying
+        // it twice; SidecarClient.request turns that answer into the cached result, never an error.
+        idempotencyKey: `${event.idempotency_key}:${taskId}`,
+        timeoutMs,
+        signal,
+      });
+    } catch (error) {
+      // The host is going down while the sidecar still works: in_flight stays for the next owner (5.3).
+      if (error instanceof CallAbandoned) throw error;
+      await this.#clearInFlight(session, longOp, taskId);
+      if (!(error instanceof RpcCallError)) return errorResult(`${method} failed: ${(error as Error).message}`);
+      await this.#onError(session, event, error);
+      const name = errorCodeName(error.code) ?? (error.code === 0 ? "NO_ANSWER" : String(error.code));
+      const detail = error.detail === undefined ? "" : ` ${error.detail}`;
+      return errorResult(`${method} failed: ${error.code} ${name}${detail}${error.data ? ` ${JSON.stringify(error.data)}` : ""}`);
+    }
+    // The sidecar did it: the model is told so even when the bookkeeping below fails, or it would do it again.
+    try {
+      await this.#afterCall(session, method, params, answer.result as JsonObject, event);
+    } catch (error) {
+      process.emitWarning(`could not record the ${method} result for ${event.idempotency_key}: ${(error as Error).message}`);
+    }
+    await this.#clearInFlight(session, longOp, taskId);
+    return { output: [{ type: "text" as const, text: JSON.stringify(answer.result) }] };
+  }
+
+  /**
+   * One sidecar call. -32005 (another mutation holds the lock, e.g. a cook the previous owner
+   * started) is backed off and retried until the call's own timeout, and counts as no failure (6.5).
+   */
+  async #request<M extends RequestMethod>(
+    session: OpenSession,
+    method: M,
+    params: ParamsOf<M>,
+    call: { traceId: string; idempotencyKey: string; timeoutMs: number; signal: AbortSignal | undefined },
+  ) {
+    const client = this.#options.sidecars.client(session.agent.dcc);
+    const deadline = Date.now() + call.timeoutMs;
+    for (let tries = 1; ; tries++) {
+      const request = client.request(method, params, {
+        traceId: call.traceId,
+        sessionId: session.sessionId,
+        idempotencyKey: call.idempotencyKey,
+        timeoutMs: Math.max(1, deadline - Date.now()),
+        onProgress: () => session.working?.(),
+      });
+      try {
+        return await untilAborted(request, call.signal);
+      } catch (error) {
+        const wait = Math.min(BUSY_BACKOFF_MS * tries, BUSY_BACKOFF_MAX_MS);
+        if (!(error instanceof RpcCallError) || error.code !== ERROR_CODES.BUSY_LOCKED || Date.now() + wait >= deadline) {
+          throw error;
+        }
+        session.working?.();
+        await untilAborted(new Promise((done) => setTimeout(done, wait)), call.signal);
+      }
+    }
+  }
+
+  async #clearInFlight(session: OpenSession, longOp: InFlightKind | undefined, taskId: string): Promise<void> {
+    if (longOp === undefined) return;
+    try {
+      await this.#commitState(session, (state) => {
+        if (state !== null) state.in_flight = state.in_flight.filter((task) => task.task_id !== taskId);
+        return state;
+      });
+    } catch (error) {
+      process.emitWarning(`could not clear in_flight task ${taskId}: ${(error as Error).message}`);
+    }
+  }
+
+  /** Keep the rollback stack, and the event's artifact and whether it changed the scene, in step with the sidecar. */
+  async #afterCall<M extends RequestMethod>(
+    session: OpenSession,
+    method: M,
+    params: ParamsOf<M>,
+    result: JsonObject,
+    event: PendingEvent,
+  ): Promise<void> {
+    const mutated = method === "scene.mutate" && (params as { dry_run?: boolean }).dry_run !== true;
+    const stackChanged =
+      (mutated && typeof result.checkpoint_ref === "string") ||
+      (method === "scene.checkpoint" && (params as { action?: string }).action !== "list");
+    const artifact = mutated ? artifactOf(result) : undefined;
+    if (!mutated && !stackChanged) return;
+    const checkpoints = stackChanged ? await this.#listCheckpoints(session, event.trace_id) : undefined;
+    const sidecar = mutated ? this.#sidecarIdentity(session.agent.dcc) : undefined;
+    await session.root.commit(async (tx) => {
+      const doc = await tx.doc(AppStateDoc);
+      if (doc.state !== null && checkpoints !== undefined) doc.state.checkpoints = checkpoints;
+      const turns = await tx.doc(TurnDoc);
+      const pending = turns.pending[event.idempotency_key];
+      if (pending !== undefined && mutated) pending.mutated = true;
+      if (pending !== undefined && sidecar !== undefined) pending.sidecar ??= sidecar;
+      if (pending !== undefined && artifact !== undefined) pending.artifact_uri = artifact;
+    }, context);
+  }
+
+  /** The sidecar's own rollback stack (it says which checkpoints are verified), as PiDccAppState holds it. */
+  async #listCheckpoints(session: OpenSession, traceId: string): Promise<Checkpoint[] | undefined> {
+    try {
+      const result = await this.#options.sidecars.client(session.agent.dcc).call(
+        "scene.checkpoint",
+        { action: "list" },
+        {
+          traceId,
+          sessionId: session.sessionId,
+          idempotencyKey: `list:${session.sessionId}:${randomUUID()}`, // a read: never answered from the cache
+          timeoutMs: this.#options.rpcTimeoutMs ?? 30_000,
+        },
+      );
+      const kind = checkpointKind(session.agent.dcc);
+      return (result.checkpoints ?? []).slice(-MAX_CHECKPOINTS).map((summary) => ({
+        checkpoint_id: summary.checkpoint_ref,
+        kind,
+        ref: summary.checkpoint_ref,
+        created_at: summary.created_at,
+        verified: summary.verified,
+      }));
+    } catch (error) {
+      process.emitWarning(`could not list the ${session.agent.dcc} checkpoints: ${(error as Error).message}`);
+      return undefined;
+    }
+  }
+
+  /** A sidecar error may fire an escalation trigger: the rest of the turn runs on the new route. */
+  async #onError(session: OpenSession, event: PendingEvent, error: RpcCallError): Promise<void> {
+    for (const trigger of session.triggers.record(error.code, error.detail)) {
+      const route = this.#router.escalate(this.#routeContext(session, event), trigger);
+      if (route === undefined || (session.route !== null && llmName(route.llm) === llmName(session.route.llm))) continue;
+      session.route = route;
+      await session.root.configure({ model: modelRef(route) }, context);
+    }
+  }
+
+  #routeContext(session: OpenSession, event: PendingEvent): RouteContext {
+    return {
+      agent: session.agent,
+      governance: { routing_policy: event.routing_policy, content_flags: event.content_flags },
+      trace_id: event.trace_id,
+      session_id: session.sessionId,
+      event_id: event.event_id,
+    };
+  }
+
+  #sidecarState(dcc: DccKind, now: Date, previous?: Sidecar): Sidecar {
+    return (
+      this.#options.sidecars.get(dcc)?.state() ??
+      previous ?? { endpoint: "tcp://127.0.0.1:0", pid: null, status: "stopped", last_ping_at: utcTimestamp(now) }
+    );
+  }
+
+  #write(session: OpenSession, traceId: string, entry: Omit<AuditInput, "ts" | "dcc" | "session_id" | "trace_id">): void {
+    try {
+      this.#options.audit?.write({ ...entry, trace_id: traceId, session_id: session.sessionId, dcc: session.agent.dcc });
+    } catch (error) {
+      process.emitWarning(`could not write the ${entry.kind} audit line: ${(error as Error).message}`);
+    }
+  }
+
+  #leaseTtl(): number {
+    return this.#options.leaseTtlSec ?? 120;
+  }
+
+  #now(): Date {
+    return this.#options.now?.() ?? new Date();
+  }
+}
+
+class CallAbandoned extends Error {
+  override name = "CallAbandoned";
+}
+
+/** The call's answer, or `CallAbandoned` once `signal` aborts; the call itself is left to finish. */
+function untilAborted<T>(request: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (signal === undefined) return request;
+  if (signal.aborted) {
+    request.catch(() => {});
+    return Promise.reject(new CallAbandoned("aborted"));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => {
+      request.catch(() => {});
+      reject(new CallAbandoned("aborted"));
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    request.then(
+      (value) => {
+        signal.removeEventListener("abort", abort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", abort);
+        reject(error);
+      },
+    );
+  });
+}
+
+function pushCycle(turns: TurnState, cycle: CycleRecord): void {
+  turns.cycles.push(cycle);
+  if (turns.cycles.length > MAX_CYCLES) turns.cycles.splice(0, turns.cycles.length - MAX_CYCLES);
+}
+
+const modelRef = (route: Route) => ({ provider: route.llm.provider, modelId: route.llm.model });
+
+const errorResult = (text: string) => ({ output: [{ type: "text" as const, text }], isError: true });
+
+/** The user message that starts an event's turn: the envelope, minus nothing the model may not see. */
+function prompt(envelope: EventEnvelope): string {
+  return [
+    `Bus event ${envelope.event_id} on ${envelope.topic}.`,
+    "Handle it with the scene tools, then answer with what you did.",
+    "```json",
+    JSON.stringify(
+      {
+        topic: envelope.topic,
+        pipeline: envelope.pipeline,
+        governance: envelope.governance,
+        routing: envelope.routing,
+        payload: envelope.payload,
+      },
+      null,
+      2,
+    ),
+    "```",
+  ].join("\n");
+}
+
+/** The first output a mutate reports as written. */
+function artifactOf(result: JsonObject): string | undefined {
+  const outputs = Array.isArray(result.outputs) ? result.outputs : [];
+  for (const output of outputs) {
+    if (output === null || typeof output !== "object" || Array.isArray(output)) continue;
+    for (const field of ["artifact_uri", "output_uri", "uri"]) {
+      const value = (output as JsonObject)[field];
+      if (typeof value === "string" && value.length > 0) return value;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * `max_tokens_per_turn`: no request asks for more output than the agent's ceiling. A request
+ * with no cap gets one in `field`, the name the model's API takes.
+ */
+export function capTokens(
+  payload: unknown,
+  ceiling: number,
+  field: "max_tokens" | "max_completion_tokens" = "max_tokens",
+): unknown {
+  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return payload;
+  const body = { ...(payload as Record<string, unknown>) };
+  let capped = false;
+  for (const field of ["max_tokens", "max_completion_tokens"]) {
+    const value = body[field];
+    if (typeof value === "number") {
+      body[field] = Math.min(value, ceiling);
+      capped = true;
+    }
+  }
+  if (!capped) body[field] = ceiling;
+  return body;
+}
+
+/** A tool's parameters: the method's params schema without `meta`, loose enough for zod to judge. */
+function jsonSchemaOf(method: RequestMethod): object {
+  const shapes: Record<string, object> = {
+    "scene.inspect": {
+      type: "object",
+      properties: {
+        target: { type: "string", description: "Node or prim path, e.g. /obj/geo1 or /World/FX" },
+        query: { type: "string" },
+        depth: { type: "integer", minimum: 0 },
+        limit: { type: "integer", minimum: 1 },
+        fields: { type: "array", items: { type: "string" } },
+      },
+      required: ["target"],
+    },
+    "scene.validate": {
+      type: "object",
+      properties: { rules: { type: "array", items: { type: "string" }, minItems: 1 }, expected: { type: "object" } },
+      required: ["rules"],
+    },
+    "scene.mutate": {
+      type: "object",
+      properties: {
+        ops: { type: "array", minItems: 1, items: { type: "object", properties: { op: { type: "string" } }, required: ["op"] } },
+        auto_checkpoint: { type: "boolean" },
+        dry_run: { type: "boolean" },
+      },
+      required: ["ops"],
+    },
+    "scene.checkpoint": {
+      type: "object",
+      properties: { action: { type: "string", enum: ["create", "rollback", "list"] }, checkpoint_ref: { type: "string" } },
+      required: ["action"],
+    },
+  };
+  return shapes[method] ?? { type: "object" };
+}
