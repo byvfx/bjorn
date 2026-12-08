@@ -366,17 +366,14 @@ export class PiHost implements SessionHost {
     let eventCheckpoint: string | undefined;
     let checkpoints: Checkpoint[] | undefined;
     if (status === "completed" && pending?.mutated === true) {
-      const created = await this.#options.sidecars.client(session.agent.dcc).call(
-        "scene.checkpoint",
-        { action: "create" },
-        {
-          traceId: pending.trace_id,
-          sessionId: session.sessionId,
-          idempotencyKey: `${key}:event_checkpoint`,
-          timeoutMs: this.#options.rpcTimeoutMs ?? 30_000,
-        },
-      );
-      eventCheckpoint = created.checkpoint_ref ?? undefined;
+      // Through #request: another call's lock (-32005) is waited out, not taken for a failed turn.
+      const created = await this.#request(session, "scene.checkpoint", { action: "create" }, {
+        traceId: pending.trace_id,
+        idempotencyKey: `${key}:event_checkpoint`,
+        timeoutMs: this.#options.rpcTimeoutMs ?? 30_000,
+        signal: undefined,
+      });
+      eventCheckpoint = created.result.checkpoint_ref ?? undefined;
       checkpoints = await this.#listCheckpoints(session, pending.trace_id);
     }
     const now = this.#now();
@@ -403,16 +400,22 @@ export class PiHost implements SessionHost {
 
   async #open(envelope: EventEnvelope): Promise<OpenSession> {
     const sessionId = envelope.durability.session_id;
-    const open = this.#sessions.get(sessionId);
-    if (open !== undefined) return open;
-    if (this.#closed) throw new TurnFailedError("the Pi host is closed");
+    // Every event names its agent, whether the session is open already or not.
     const agent = this.agentFor(envelope);
-    let opening = this.#opening.get(sessionId);
-    if (opening === undefined) {
-      opening = this.#start(sessionId, agent).finally(() => this.#opening.delete(sessionId));
-      this.#opening.set(sessionId, opening);
+    let session = this.#sessions.get(sessionId);
+    if (session === undefined) {
+      if (this.#closed) throw new TurnFailedError("the Pi host is closed");
+      let opening = this.#opening.get(sessionId);
+      if (opening === undefined) {
+        opening = this.#start(sessionId, agent).finally(() => this.#opening.delete(sessionId));
+        this.#opening.set(sessionId, opening);
+      }
+      session = await opening;
     }
-    return opening;
+    if (session.agent.name !== agent.name) {
+      throw new TurnFailedError(`session ${sessionId} is ${session.agent.name}'s, not ${agent.name}'s`);
+    }
+    return session;
   }
 
   async #start(sessionId: string, agent: NamedAgent): Promise<OpenSession> {

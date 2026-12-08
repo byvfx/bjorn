@@ -235,6 +235,16 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(toolResult).not.toContain("failed");
   });
 
+  test("an event naming another agent is refused for a session already open, as for one not open yet", async () => {
+    const run = await setup();
+    const host = run.host();
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("staged")))]);
+    expect(await run.dispatcher(host).handle(new Message_(envelope()))).toBe("completed");
+    const misrouted = envelope({ key: KEY2, target_agent: "houdini_agent" });
+    await expect(host.prepare(misrouted)).rejects.toThrow("houdini_agent");
+    expect(run.ollama.state.callCount).toBe(1);
+  });
+
   test("close() also closes a session that is still opening, and refuses new ones", async () => {
     const run = await setup();
     const host = run.host();
