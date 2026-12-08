@@ -25,7 +25,9 @@ export function jetStreamPublisher(js: JetStreamClient, streamName = "VFX_EVENTS
   };
 }
 
-const SERVER = String.raw`\s*(?:[a-z][a-z0-9+.-]*://)?(?:\[[0-9a-f:.]*\]|[a-z0-9._-]*)(?::[0-9]+)?/?\s*`;
+/** 0 to 65535: an all-digit password that cannot be a port is not printed as one. */
+const PORT = String.raw`(?:6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[0-9]{1,4})`;
+const SERVER = String.raw`\s*(?:[a-z][a-z0-9+.-]*://)?(?:\[[0-9a-f:.]*\]|[a-z0-9._-]*)(?::${PORT})?/?\s*`;
 const PLAIN_SERVERS = new RegExp(`^${SERVER}(?:,${SERVER})*$`, "i");
 
 const HIDDEN = "(NATS_URL hidden: it is not a list of host:port)";
@@ -40,8 +42,9 @@ export function printableNatsUrl(url: string): string {
   // safe. Everything before the last `@`, after the leading scheme, is hidden; hosts of a list
   // before it go with it. What follows it, and a URL with no `@`, is printed only when it is a
   // list of plain host[:port], so a password typed without its host (`nats://u:pw`) or a path
-  // (`host:4222/x`) is not. One shape stays ambiguous: `nats://u:p@ss` with no host reads as the
-  // host `ss`, and nothing can tell the two apart.
+  // (`host:4222/x`) is not. Two shapes stay ambiguous, and nothing can tell them apart:
+  // `nats://u:p@ss` with no host reads as the host `ss`, and `nats://u:4222`, a password of up to
+  // five digits that is also a port, as the host `u`.
   const at = url.lastIndexOf("@");
   if (at === -1) return PLAIN_SERVERS.test(url) ? url : HIDDEN;
   const tail = url.slice(at + 1);

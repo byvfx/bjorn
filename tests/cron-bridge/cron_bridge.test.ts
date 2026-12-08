@@ -80,6 +80,12 @@ test("a NATS URL is logged without its user, password or token", () => {
   expect(printableNatsUrl("nats://user:s3cret")).toBe("(NATS_URL hidden: it is not a list of host:port)");
   expect(printableNatsUrl("user:s3cret")).toBe("(NATS_URL hidden: it is not a list of host:port)");
   expect(printableNatsUrl("nats://a:4222,nats://user:s3cret")).toBe("(NATS_URL hidden: it is not a list of host:port)");
+  // All digits but no port (above 65535, or longer than five digits): hidden too.
+  expect(printableNatsUrl("nats://user:123456")).toBe("(NATS_URL hidden: it is not a list of host:port)");
+  expect(printableNatsUrl("nats://user:65536")).toBe("(NATS_URL hidden: it is not a list of host:port)");
+  expect(printableNatsUrl("nats://user:00004222")).toBe("(NATS_URL hidden: it is not a list of host:port)");
+  expect(printableNatsUrl("nats://u:p@ss:99999")).toBe("(NATS_URL hidden: it is not a list of host:port)");
+  expect(printableNatsUrl("nats://host:65535")).toBe("nats://host:65535");
   // What follows the last `@` is held to the same shape: a path, or a password's tail with a colon.
   expect(printableNatsUrl("nats://user:pass@host:4222/s3cret")).toBe("(NATS_URL hidden: it is not a list of host:port)");
   expect(printableNatsUrl("nats://user:p@ss:w0rd")).toBe("(NATS_URL hidden: it is not a list of host:port)");
