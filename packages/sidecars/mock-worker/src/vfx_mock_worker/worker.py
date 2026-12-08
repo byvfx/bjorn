@@ -72,10 +72,9 @@ class _Checkpoint:
     snapshot: Scene
     created_at: str
     results: CacheSnapshot
-    """The idempotency results of the mutations the snapshot holds."""
-    made_by: int | None
-    """The ``seq`` of the explicit ``create`` call that made it; ``None`` for an automatic one,
-    which is taken before its mutation and so must not keep that mutation's result."""
+    """The idempotency results of the mutations the snapshot holds. An explicit ``create``
+    is among them; an automatic checkpoint is taken before its mutation and does not hold
+    that mutation's result."""
 
 
 class MockWorker(SidecarWorker):
@@ -232,7 +231,7 @@ class MockWorker(SidecarWorker):
         if auto_checkpoint:
             # The snapshot is the scene before this call, so this call's own result is among
             # those a rollback to it forgets.
-            self._push_checkpoint(self._scene, ctx, made_by=None)
+            self._push_checkpoint(self._scene, ctx, explicit=False)
         self._scene = work
         return SceneMutateResult(
             applied_ops=len(params.ops),
@@ -396,16 +395,13 @@ class MockWorker(SidecarWorker):
 
     # --- scene.checkpoint ---
 
-    def _push_checkpoint(
-        self, scene: Scene, ctx: CallContext, *, made_by: int | None
-    ) -> _Checkpoint:
+    def _push_checkpoint(self, scene: Scene, ctx: CallContext, *, explicit: bool) -> _Checkpoint:
         self._checkpoint_count += 1
         checkpoint = _Checkpoint(
             ref=f"chk_{self.config.dcc}_{self.config.shot}_{self._checkpoint_count:06d}",
             snapshot=copy.deepcopy(scene),
             created_at=self._clock(),
-            results=ctx.results_snapshot(),
-            made_by=made_by,
+            results=ctx.results_snapshot(with_this_call=explicit),
         )
         self._checkpoints.append(checkpoint)
         del self._checkpoints[:-MAX_CHECKPOINTS]
@@ -430,7 +426,7 @@ class MockWorker(SidecarWorker):
                 ],
             )
         if params.action == "create":
-            checkpoint = self._push_checkpoint(self._scene, ctx, made_by=ctx.seq)
+            checkpoint = self._push_checkpoint(self._scene, ctx, explicit=True)
             return SceneCheckpointResult(
                 checkpoint_ref=checkpoint.ref, restored=False, workfile=workfile
             )
@@ -445,7 +441,7 @@ class MockWorker(SidecarWorker):
         checkpoint = self._checkpoints[position]
         self._scene = copy.deepcopy(checkpoint.snapshot)
         del self._checkpoints[position + 1 :]  # what came after it is undone with the scene
-        ctx.restore_results(checkpoint.results, keep_seq=checkpoint.made_by)
+        ctx.restore_results(checkpoint.results)
         return SceneCheckpointResult(
             checkpoint_ref=checkpoint.ref, restored=True, workfile=workfile
         )

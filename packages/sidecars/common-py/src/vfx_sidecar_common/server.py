@@ -109,12 +109,59 @@ def _not_json(constant: str) -> Any:
     raise ValueError(f"{constant} is not JSON")
 
 
+# The pydantic error types whose message is made of the model's side alone (what was expected),
+# or is written by a validator in vfx_contracts (value_error): those must never quote a value.
+_INPUT_FREE_ERRORS = frozenset(
+    {
+        "missing",
+        "extra_forbidden",
+        "value_error",
+        "string_type",
+        "int_type",
+        "float_type",
+        "bool_type",
+        "dict_type",
+        "list_type",
+        "model_type",
+        "none_required",
+        "too_short",
+        "too_long",
+        "string_too_short",
+        "string_too_long",
+        "string_pattern_mismatch",
+        "greater_than",
+        "greater_than_equal",
+        "less_than",
+        "less_than_equal",
+        "multiple_of",
+        "finite_number",
+        "literal_error",
+        "int_parsing",
+        "int_from_float",
+        "float_parsing",
+        "bool_parsing",
+        "union_tag_not_found",
+    }
+)
+
+
 def _params_errors(error: ValidationError) -> list[dict[str, str]]:
-    # Where and why, never the offending value: params may carry meta.auth_token.
-    return [
-        {"loc": ".".join(str(part) for part in item["loc"]), "msg": item["msg"]}
-        for item in error.errors(include_input=False, include_url=False)[:10]
-    ]
+    # Where and why, never the offending value: params may carry meta.auth_token. Dropping
+    # `input` is not enough, because pydantic writes some messages from what was sent (an
+    # unknown `op` is quoted in union_tag_invalid). So a message goes out only for the types
+    # known to be free of input; any other error is named by its type.
+    errors = []
+    for item in error.errors(include_input=False, include_url=False)[:10]:
+        kind = item["type"]
+        if kind in _INPUT_FREE_ERRORS:
+            message = item["msg"]
+        elif kind == "union_tag_invalid":
+            expected = item.get("ctx", {}).get("expected_tags", "")
+            message = f"Input tag is not one of the expected tags: {expected}"
+        else:
+            message = kind
+        errors.append({"loc": ".".join(str(part) for part in item["loc"]), "msg": message})
+    return errors
 
 
 class SidecarServer:
@@ -294,6 +341,12 @@ class SidecarServer:
             ctx = CallContext(meta=meta, cache=self.cache)
             return self._wire(method, await self._run(handler(params, ctx), meta.timeout_ms, None))
 
+        # The lock first, then the cache. The call in flight may be about to drop keys (a
+        # scene.open, a rollback): a replay answered from the cache now could say "applied"
+        # for work that call is discarding. BUSY_LOCKED makes the host ask again afterwards.
+        # No await between this check and taking the lock: the two are one step.
+        if self._active is not None:
+            raise RpcError(ErrorCode.BUSY_LOCKED)
         if mode is CallMode.IDEMPOTENT:
             cached = self.cache.get(method, meta.idempotency_key)
             if cached is not None:
@@ -302,9 +355,6 @@ class SidecarServer:
                     idempotency_key=meta.idempotency_key,
                     cached_result=cached,
                 )
-        # No await between this check and taking the lock: the two are one step.
-        if self._active is not None:
-            raise RpcError(ErrorCode.BUSY_LOCKED)
         self._seq += 1
         active = _ActiveTask(task_id=f"tsk_{self._seq:06d}", seq=self._seq, method=method)
         self._active = active

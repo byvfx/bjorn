@@ -286,12 +286,14 @@
       "additionalProperties": false
     },
     "SceneValidateResult": {
+      "description": "A result is a pass: a failed rule is answered with -32002, its issues in error.data.issues (section 6.7).",
       "type": "object",
       "properties": {
-        "passed": { "type": "boolean" },
+        "passed": { "const": true },
         "issues": {
           "type": "array",
-          "items": { "$ref": "#/$defs/ValidationIssue" }
+          "items": { "$ref": "#/$defs/ValidationIssue" },
+          "maxItems": 0
         }
       },
       "required": ["passed", "issues"],
@@ -533,6 +535,60 @@
       },
       "required": ["code", "message"],
       "additionalProperties": false,
+      "allOf": [
+        {
+          "if": { "properties": { "code": { "const": -32700 } }, "required": ["code"] },
+          "then": { "properties": { "message": { "const": "PARSE_ERROR" } } }
+        },
+        {
+          "if": { "properties": { "code": { "const": -32600 } }, "required": ["code"] },
+          "then": { "properties": { "message": { "const": "INVALID_REQUEST" } } }
+        },
+        {
+          "if": { "properties": { "code": { "const": -32601 } }, "required": ["code"] },
+          "then": { "properties": { "message": { "const": "METHOD_NOT_FOUND" } } }
+        },
+        {
+          "if": { "properties": { "code": { "const": -32602 } }, "required": ["code"] },
+          "then": { "properties": { "message": { "const": "INVALID_PARAMS" } } }
+        },
+        {
+          "if": { "properties": { "code": { "const": -32603 } }, "required": ["code"] },
+          "then": { "properties": { "message": { "const": "INTERNAL_ERROR" } } }
+        },
+        {
+          "if": { "properties": { "code": { "const": -32001 } }, "required": ["code"] },
+          "then": { "properties": { "message": { "const": "DCC_SCENE_ERROR" } } }
+        },
+        {
+          "if": { "properties": { "code": { "const": -32002 } }, "required": ["code"] },
+          "then": { "properties": { "message": { "const": "VALIDATION_FAILED" } } }
+        },
+        {
+          "if": { "properties": { "code": { "const": -32003 } }, "required": ["code"] },
+          "then": { "properties": { "message": { "const": "COOK_TIMEOUT" } } }
+        },
+        {
+          "if": { "properties": { "code": { "const": -32004 } }, "required": ["code"] },
+          "then": { "properties": { "message": { "const": "ROLLBACK_FAILED" } } }
+        },
+        {
+          "if": { "properties": { "code": { "const": -32005 } }, "required": ["code"] },
+          "then": { "properties": { "message": { "const": "BUSY_LOCKED" } } }
+        },
+        {
+          "if": { "properties": { "code": { "const": -32006 } }, "required": ["code"] },
+          "then": { "properties": { "message": { "const": "IDEMPOTENCY_HIT" } } }
+        },
+        {
+          "if": { "properties": { "code": { "const": -32007 } }, "required": ["code"] },
+          "then": { "properties": { "message": { "const": "VRAM_OOM" } } }
+        },
+        {
+          "if": { "properties": { "code": { "const": -32008 } }, "required": ["code"] },
+          "then": { "properties": { "message": { "const": "DEPENDENCY_MISSING" } } }
+        }
+      ],
       "if": {
         "properties": { "code": { "const": -32006 } },
         "required": ["code"]
@@ -540,7 +596,6 @@
       "then": {
         "description": "ADR-010: the cached response rides in error.data.cached_result.",
         "properties": {
-          "message": { "const": "IDEMPOTENCY_HIT" },
           "data": { "$ref": "#/$defs/IdempotencyHitData" }
         },
         "required": ["data"]

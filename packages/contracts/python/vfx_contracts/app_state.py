@@ -155,7 +155,6 @@ class PiDccAppState(ContractModel):
     @model_validator(mode="after")
     def _context_matches_dcc(self) -> PiDccAppState:
         if self.dcc_context.kind != self.dcc:
-            raise ValueError(
-                f'dcc_context.kind "{self.dcc_context.kind}" does not match dcc "{self.dcc}"'
-            )
+            # No values in the message: a validator's message can reach a -32602 response.
+            raise ValueError("dcc_context.kind does not match dcc")
         return self

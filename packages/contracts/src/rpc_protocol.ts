@@ -218,9 +218,11 @@ export const ValidationIssue = z.strictObject({
 });
 export type ValidationIssue = z.infer<typeof ValidationIssue>;
 
+// A result is a pass: a failed rule is answered with -32002, its issues in error.data.issues
+// (section 6.7).
 export const SceneValidateResult = z.strictObject({
-  passed: z.boolean(),
-  issues: z.array(ValidationIssue),
+  passed: z.literal(true),
+  issues: z.array(ValidationIssue).max(0),
 });
 export type SceneValidateResult = z.infer<typeof SceneValidateResult>;
 
@@ -355,11 +357,11 @@ export const RpcErrorObject = z
     if (detail !== undefined && (typeof detail !== "string" || detail.length === 0)) {
       ctx.addIssue({ code: "custom", message: "data.detail must be a non-empty string", path: ["data", "detail"] });
     }
+    if (error.message !== errorCodeName(error.code)) {
+      ctx.addIssue({ code: "custom", message: "message must be the code's name", path: ["message"] });
+    }
     if (error.code !== ERROR_CODES.IDEMPOTENCY_HIT) return;
     // ADR-010: the cached response rides in error.data.cached_result.
-    if (error.message !== "IDEMPOTENCY_HIT") {
-      ctx.addIssue({ code: "custom", message: "message must be IDEMPOTENCY_HIT", path: ["message"] });
-    }
     for (const issue of IdempotencyHitData.safeParse(error.data).error?.issues ?? []) {
       ctx.addIssue({ code: "custom", message: issue.message, path: ["data", ...issue.path] });
     }

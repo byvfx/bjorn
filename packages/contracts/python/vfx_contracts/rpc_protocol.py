@@ -212,8 +212,11 @@ class ValidationIssue(ContractModel):
 
 
 class SceneValidateResult(ContractModel):
-    passed: bool
-    issues: list[ValidationIssue]
+    """A result is a pass: a failed rule is answered with ``-32002``, its issues in
+    ``error.data.issues`` (section 6.7)."""
+
+    passed: Literal[True]
+    issues: Annotated[list[ValidationIssue], Field(max_length=0)]
 
 
 class SceneCheckpointParams(ContractModel):
@@ -390,10 +393,10 @@ class RpcErrorObject(ContractModel):
         detail = (self.data or {}).get("detail", "-")
         if not isinstance(detail, str) or not detail:
             raise ValueError("data.detail must be a non-empty string")
+        if self.message != ErrorCode(self.code).name:
+            raise ValueError("message must be the code's name")
         if self.code == ErrorCode.IDEMPOTENCY_HIT:
             # ADR-010: the cached response rides in error.data.cached_result.
-            if self.message != ErrorCode.IDEMPOTENCY_HIT.name:
-                raise ValueError("message must be IDEMPOTENCY_HIT")
             IdempotencyHitData.model_validate(self.data)
         return self
 

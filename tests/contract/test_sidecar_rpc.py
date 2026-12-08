@@ -10,10 +10,13 @@ import json
 import os
 from collections.abc import Callable
 from typing import Any
+from uuid import UUID
 
 import pytest
 from conftest import WORKFILE, RpcClient, meta
+from pydantic import TypeAdapter, ValidationError
 from vfx_sidecar_common import ErrorCode, RpcError
+from vfx_sidecar_common.server import _params_errors
 
 DCC_SCENE_ERROR = -32001
 VALIDATION_FAILED = -32002
@@ -301,6 +304,23 @@ async def test_a_second_mutation_while_one_is_in_flight_is_busy_locked(
     assert (ping["status"], ping["active_task_id"]) == ("warm", None)
 
 
+async def test_a_replay_while_the_lock_is_held_is_busy_locked_too(
+    start_sidecar: Callable[..., Any],
+) -> None:
+    sidecar = await start_sidecar(step_delay_s=0.05)
+    client = await sidecar.connect()
+    await client.result("scene.open", {"workfile": WORKFILE}, key="open")
+    await client.result("scene.mutate", {"ops": [ROP]}, key="rop")
+    cooking = client.send("scene.mutate", {"ops": [COOK]}, key="cook")
+    await client.next_notification()  # the cook holds the lock from here on
+
+    # "rop" is in the cache, but the call in flight could be one that drops it (a reload, a
+    # rollback), so a replay is not answered from the cache until the lock is free.
+    await client.error(BUSY_LOCKED, "scene.mutate", {"ops": [ROP]}, key="rop")
+    await asyncio.wait_for(cooking, 10)
+    await client.error(IDEMPOTENCY_HIT, "scene.mutate", {"ops": [ROP]}, key="rop")
+
+
 async def test_concurrent_mutations_from_two_connections(
     start_sidecar: Callable[..., Any],
 ) -> None:
@@ -485,6 +505,21 @@ async def test_rollback_after_a_reload_brings_the_checkpoints_keys_back(
     assert await paths(client) == ["/", "/obj/later"]
 
 
+async def test_rollback_after_a_reload_keeps_the_checkpoints_own_key(client: RpcClient) -> None:
+    checkpoint = await client.result("scene.checkpoint", {"action": "create"}, key="cp")
+    await client.result("scene.open", {"workfile": WORKFILE}, key="open")
+    await client.result(
+        "scene.checkpoint",
+        {"action": "rollback", "checkpoint_ref": checkpoint["checkpoint_ref"]},
+        key="rollback",
+    )
+    # The create is part of the state that was restored: replaying it makes no second one.
+    error = await client.error(IDEMPOTENCY_HIT, "scene.checkpoint", {"action": "create"}, key="cp")
+    assert error["data"]["cached_result"]["checkpoint_ref"] == checkpoint["checkpoint_ref"]
+    listed = await client.result("scene.checkpoint", {"action": "list"}, key="list")
+    assert [c["checkpoint_ref"] for c in listed["checkpoints"]] == [checkpoint["checkpoint_ref"]]
+
+
 async def test_delete_node_takes_what_is_under_it(client: RpcClient) -> None:
     child = {"op": "create_node", "parent": "/obj/geo", "node_type": "null", "name": "child"}
     wire = {
@@ -664,6 +699,52 @@ async def test_invalid_params_name_the_field_and_never_echo_the_value(client: Rp
         "ops",
     }
     assert secret not in json.dumps(response)
+
+
+@pytest.mark.parametrize(
+    ("method", "params", "loc"),
+    [
+        # pydantic quotes an unknown union tag in its own message
+        ("scene.mutate", {"ops": [{"op": "SECRET"}]}, "ops.0"),
+        ("scene.mutate", {"ops": [{"op": "set_param", "node": "/obj/a", "parm": "SECRET"}]}, None),
+        ("scene.mutate", {"ops": ["SECRET"]}, "ops.0"),
+        ("scene.mutate", {"ops": [{"op": "export", "target": "/a", "format": "SECRET"}]}, None),
+        ("scene.checkpoint", {"action": "SECRET"}, "action"),
+        ("scene.checkpoint", {"action": "rollback", "checkpoint_ref": {"SECRET": 1}}, None),
+        ("scene.inspect", {"target": "/", "depth": "SECRET"}, "depth"),
+        ("scene.open", {"workfile": ["SECRET"]}, "workfile"),
+        ("worker.cancel", {"task_id": ["SECRET"]}, "task_id"),
+    ],
+)
+async def test_no_kind_of_bad_params_echoes_what_was_sent(
+    client: RpcClient, method: str, params: dict[str, Any], loc: str | None
+) -> None:
+    secret = "test-token-that-must-not-be-echoed"
+    sent = json.loads(json.dumps(params).replace("SECRET", secret))
+    response = await client.call(method, sent, key="k")
+    assert response["error"]["code"] == -32602
+    errors = response["error"]["data"]["errors"]
+    assert errors and all(error["msg"] for error in errors)
+    if loc is not None:
+        assert loc in {error["loc"] for error in errors}
+    assert secret not in json.dumps(response)
+
+
+async def test_an_unknown_op_is_answered_with_the_ops_that_exist(client: RpcClient) -> None:
+    response = await client.call("scene.mutate", {"ops": [{"op": "paint"}]}, key="k")
+    (error,) = response["error"]["data"]["errors"]
+    assert error["loc"] == "ops.0"
+    assert "'set_param'" in error["msg"] and "paint" not in error["msg"]
+
+
+def test_an_error_type_that_may_quote_its_input_is_named_by_its_type() -> None:
+    # pydantic's uuid_parsing message quotes the character it stopped at. No params model has
+    # a UUID today; this is the fallback for every type the server does not know to be safe.
+    secret = "test-token-that-must-not-be-echoed"
+    with pytest.raises(ValidationError) as caught:
+        TypeAdapter(dict[str, UUID]).validate_python({"id": secret}, strict=False)
+    assert secret[:1] in caught.value.errors()[0]["msg"]
+    assert _params_errors(caught.value) == [{"loc": "id", "msg": "uuid_parsing"}]
 
 
 async def test_requests_sent_before_the_host_hangs_up_still_complete(

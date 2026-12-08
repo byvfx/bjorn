@@ -58,17 +58,60 @@ def test_restore_goes_back_to_the_snapshot() -> None:
     assert cache.get(MUTATE, "a") == {"seq": 1}
 
 
-def test_restore_can_keep_the_call_that_made_the_checkpoint() -> None:
+def test_a_snapshot_can_hold_the_result_of_the_call_that_took_it() -> None:
     cache = IdempotencyCache()
     cache.put(MUTATE, "a", {"seq": 1}, seq=1)
-    snapshot = cache.snapshot()  # taken inside call 2, before its own result is stored
+    snapshot = cache.snapshot(made_by=2)  # taken inside call 2, before its result is stored
     cache.put("scene.checkpoint", "cp", {"seq": 2}, seq=2)
     cache.put(MUTATE, "later", {"seq": 3}, seq=3)
 
-    cache.restore(snapshot, keep_seq=2)
+    cache.restore(snapshot)
     assert cache.get("scene.checkpoint", "cp") == {"seq": 2}
     assert cache.get(MUTATE, "a") == {"seq": 1}
     assert cache.get(MUTATE, "later") is None
+
+    # The result is in the snapshot itself, so a reload in between does not lose it.
+    cache.clear()
+    cache.restore(snapshot)
+    assert cache.get("scene.checkpoint", "cp") == {"seq": 2}
+
+
+def test_a_plain_snapshot_leaves_a_waiting_one_waiting() -> None:
+    cache = IdempotencyCache()
+    waiting = cache.snapshot(made_by=1)  # an explicit create, inside call 1
+    cache.snapshot()  # another snapshot before call 1's result is stored
+    cache.put("scene.checkpoint", "cp", {"seq": 1}, seq=1)
+
+    cache.clear()
+    cache.restore(waiting)
+    assert cache.get("scene.checkpoint", "cp") == {"seq": 1}
+
+
+def test_a_snapshot_does_not_take_another_calls_result() -> None:
+    cache = IdempotencyCache()
+    plain = cache.snapshot()  # an automatic checkpoint, before its mutation
+    cache.put(MUTATE, "a", {"seq": 1}, seq=1)
+    failed = cache.snapshot(made_by=2)  # call 2 fails: nothing is stored for it
+    cache.put(MUTATE, "b", {"seq": 3}, seq=3)
+
+    cache.restore(plain)
+    assert len(cache) == 0
+    cache.restore(failed)
+    assert cache.get(MUTATE, "a") == {"seq": 1}
+    assert cache.get(MUTATE, "b") is None
+
+
+def test_a_restored_snapshot_stays_within_the_bound() -> None:
+    cache = IdempotencyCache(max_entries=2)
+    cache.put(MUTATE, "a", {"seq": 1}, seq=1)
+    cache.put(MUTATE, "b", {"seq": 2}, seq=2)
+    snapshot = cache.snapshot(made_by=3)
+    cache.put("scene.checkpoint", "cp", {"seq": 3}, seq=3)
+
+    cache.restore(snapshot)
+    assert len(cache) == 2
+    assert cache.get(MUTATE, "a") is None
+    assert cache.get("scene.checkpoint", "cp") == {"seq": 3}
 
 
 def test_a_cache_holds_at_least_one_entry() -> None:

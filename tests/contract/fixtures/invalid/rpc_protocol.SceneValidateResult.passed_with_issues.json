@@ -1,9 +1,9 @@
 {
   "schema": "rpc_protocol.v1.json",
   "definition": "SceneValidateResult",
-  "why": "The shape of one issue.",
+  "why": "A result carries no issues: a failed rule answers -32002.",
   "data": {
-    "passed": false,
+    "passed": true,
     "issues": [
       {
         "rule": "expected_aovs",

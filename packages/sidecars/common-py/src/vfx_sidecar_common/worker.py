@@ -52,16 +52,18 @@ class CallContext:
         )
         await self.send({"jsonrpc": "2.0", "method": "worker.progress", "params": params.to_wire()})
 
-    def results_snapshot(self) -> CacheSnapshot:
-        """The idempotency results as they stand: keep it with the checkpoint being made."""
-        return self.cache.snapshot()
+    def results_snapshot(self, *, with_this_call: bool = False) -> CacheSnapshot:
+        """The idempotency results as they stand: keep it with the checkpoint being made.
+        ``with_this_call`` adds this call's own result once it succeeds: an explicit
+        ``scene.checkpoint`` ``create`` is part of the state it captures, where the automatic
+        checkpoint taken before a mutation must not hold that mutation's result."""
+        return self.cache.snapshot(made_by=self.seq if with_this_call else None)
 
-    def restore_results(self, snapshot: CacheSnapshot, *, keep_seq: int | None = None) -> None:
+    def restore_results(self, snapshot: CacheSnapshot) -> None:
         """After a rollback, with the restored checkpoint's snapshot: the keys that scene
         holds answer ``-32006`` again, and the keys of what was undone are forgotten, so
-        replaying one applies it again. ``keep_seq`` is the ``seq`` of the call that made the
-        checkpoint, when the snapshot was taken inside that call (an explicit ``create``)."""
-        self.cache.restore(snapshot, keep_seq=keep_seq)
+        replaying one applies it again."""
+        self.cache.restore(snapshot)
 
 
 class SidecarWorker(ABC):

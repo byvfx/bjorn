@@ -1,0 +1,9 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "RpcErrorObject",
+  "why": "error.message is the code's name.",
+  "data": {
+    "code": -32602,
+    "message": "invalid params"
+  }
+}
