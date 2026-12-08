@@ -66,14 +66,14 @@ export class PathResolver {
   /**
    * The logical URI of a host path, under the root whose mount holds it (the longest, when
    * mounts nest), or `null` when no root does. Windows paths compare without case and with
-   * either slash.
+   * either slash. Elsewhere a backslash is part of a name, which no logical URI may hold.
    */
   toLogical(hostPath: string): string | null {
-    const fold = (s: string): string => {
-      const slashed = s.replace(/\\/g, "/");
-      return this.platform === "win32" ? slashed.toLowerCase() : slashed;
-    };
-    const path = hostPath.replace(/\\/g, "/");
+    const win32 = this.platform === "win32";
+    if (!win32 && hostPath.includes("\\")) return null;
+    const slashed = (s: string): string => (win32 ? s.replace(/\\/g, "/") : s);
+    const fold = (s: string): string => (win32 ? slashed(s).toLowerCase() : s);
+    const path = slashed(hostPath);
     const folded = fold(hostPath);
     let best: { root: string; length: number } | null = null;
     for (const [root, mounts] of Object.entries(this.map.roots)) {
