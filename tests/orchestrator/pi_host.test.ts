@@ -525,8 +525,8 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
         { op: "export", target: "/obj/fx1", output_uri: join(run.root, "shows", "exports", "sh010_fx_v001.usd"), frame_range: [1001, 1120] },
       ],
     });
-  const decide = (request: EventEnvelope, decision: "approved" | "rejected", reason: string | null = null) =>
-    new Message_(approvalDecision(request, decision, "cli:tester", reason, new Date()));
+  const decide = (request: EventEnvelope, decision: "approved" | "rejected", reason: string | null = null, at = new Date()) =>
+    new Message_(approvalDecision(request, decision, "cli:tester", reason, at));
   const decisions = (run: Run) =>
     run
       .lines()
@@ -692,16 +692,75 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     const run = await setup();
     let now = new Date("2026-12-08T10:00:00Z");
     const { host, requests, dispatcher } = gated(run, { approvalTtlSec: 60, now: () => now });
-    run.ollama.setResponses([step(run, () => exportFx(run)), step(run, () => fauxAssistantMessage(fauxText("waiting")))]);
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("waiting"))),
+      step(run, () => fauxAssistantMessage(fauxText("the next event"))),
+    ]);
     await dispatcher.handle(new Message_(envelope({ requires_approval: true })));
     expect(requests[0]?.payload.expires_at).toBe("2026-12-08T10:01:00Z");
     now = new Date("2026-12-08T10:02:00Z");
-    expect(await dispatcher.handle(decide(requests[0]!, "approved"))).toBe("completed");
+    // The session's next event drops it.
+    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" })))).toBe("completed");
+    expect(decisions(run)).toEqual(["requested", "expired"]);
+    expect(await dispatcher.handle(decide(requests[0]!, "approved", null, now))).toBe("completed");
     expect(await run.nodes()).not.toContain("/obj/fx1");
     expect((await host.state(SESSION))?.in_flight).toEqual([]);
     expect(decisions(run)).toEqual(["requested", "expired", "approved"]);
     const late = run.lines().find((line) => line.kind === "approval_decision" && line.data?.decision === "approved");
     expect(late?.data).toMatchObject({ held: false });
+  });
+
+  test("expiry goes by when the decision was made: a timely one delivered late runs, a late one does not", async () => {
+    for (const [decided, runs] of [
+      ["2026-12-08T10:00:59Z", true],
+      ["2026-12-08T10:01:30Z", false],
+    ] as const) {
+      const run = await setup();
+      let now = new Date("2026-12-08T10:00:00Z");
+      const { requests, dispatcher } = gated(run, { approvalTtlSec: 60, now: () => now });
+      run.ollama.setResponses([
+        step(run, () => exportFx(run)),
+        step(run, () => fauxAssistantMessage(fauxText("waiting"))),
+        step(run, () => fauxAssistantMessage(fauxText("fx1 exported"))),
+      ]);
+      await dispatcher.handle(new Message_(envelope({ requires_approval: true })));
+      now = new Date("2026-12-08T10:05:00Z"); // the host is late to it either way
+      expect(await dispatcher.handle(decide(requests[0]!, "approved", null, new Date(decided)))).toBe("completed");
+      expect((await run.nodes()).includes("/obj/fx1")).toBe(runs);
+      const approved = run.lines().find((line) => line.kind === "approval_decision" && line.data?.decision === "approved");
+      expect(approved?.data).toMatchObject(runs ? { ran: true } : { ran: false, expired: true });
+      expect(decisions(run)).toEqual(["requested", "approved"]);
+    }
+  });
+
+  test("a decision that does not say who decided is dead-lettered, runs nothing, and leaves its key to the real one", async () => {
+    const run = await setup();
+    const { requests, dispatcher } = gated(run);
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("waiting"))),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 exported"))),
+    ]);
+    await dispatcher.handle(new Message_(envelope({ requires_approval: true })));
+    const nobody = approvalDecision(requests[0]!, "approved", "cli:tester", null, new Date());
+    nobody.payload.decision_by = null;
+    expect(await dispatcher.handle(new Message_(nobody))).toBe("dead_lettered");
+    // The envelope contract refuses it (3.2: decision_by MUST be set), before the session sees it.
+    expect(run.letters).toEqual(["invalid_envelope {}"]);
+    expect(await run.nodes()).not.toContain("/obj/fx1");
+    expect(await dispatcher.handle(decide(requests[0]!, "approved"))).toBe("completed");
+    expect(await run.nodes()).toContain("/obj/fx1");
+  });
+
+  test("a request that cannot be sent is not held: the model is told, and nothing waits", async () => {
+    const run = await setup();
+    const host = run.host({ approvals: { publish: async () => Promise.reject(new Error("no responders")) } });
+    run.ollama.setResponses([step(run, () => exportFx(run)), step(run, () => fauxAssistantMessage(fauxText("could not ask")))]);
+    expect(await run.dispatcher(host).handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
+    expect(JSON.stringify(run.seen[1]?.messages)).toContain("the request could not be sent: no responders");
+    expect((await host.state(SESSION))?.in_flight).toEqual([]);
+    expect(decisions(run)).toEqual([]);
   });
 
   test("a preview render and an event without requires_approval run at once; with no gate, a held call is refused", async () => {
@@ -747,15 +806,18 @@ describe("webhook messages (3.2, guardrail 5)", () => {
     reason: null,
   };
   test("an open shot's preview is attached; a flagged shot's never is", () => {
-    expect(webhookMessage("workflow.approval_requested", payload)).toEqual({
+    expect(webhookMessage("workflow.approval_requested", payload, "allow_cloud_escalation")).toEqual({
       text: "Approval needed (apr_1): render /out/comp (1001-1120). Expires 2026-12-09T10:00:00Z.",
       preview_uri: payload.preview_uri,
     });
-    const flagged = webhookMessage("workflow.approval_requested", { ...payload, content_flags: ["gore", "talent_nda"] });
+    const flagged = webhookMessage("workflow.approval_requested", { ...payload, content_flags: ["gore", "talent_nda"] }, "local_only");
     expect(flagged).not.toHaveProperty("preview_uri");
     expect(flagged.text).toContain("Content-restricted shot (gore, talent_nda): review locally");
     expect(JSON.stringify(flagged)).not.toContain("sh010_v004.mp4");
-    expect(webhookMessage("workflow.rejected", { ...payload, decision_by: "cli:tester", reason: "soft" }).text).toBe(
+    // local_only with no flags (section 1): no preview either.
+    const local = webhookMessage("workflow.approval_requested", payload, "local_only");
+    expect(local).toEqual({ text: "Approval needed (apr_1): render /out/comp (1001-1120). Expires 2026-12-09T10:00:00Z. Local-only shot: review locally in Nuke/RV/Kitsu." });
+    expect(webhookMessage("workflow.rejected", { ...payload, decision_by: "cli:tester", reason: "soft" }, "allow_cloud_escalation").text).toBe(
       "Rejected by cli:tester (apr_1): render /out/comp (1001-1120). Reason: soft",
     );
   });

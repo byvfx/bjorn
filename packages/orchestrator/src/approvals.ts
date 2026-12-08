@@ -185,16 +185,25 @@ export interface WebhookMessage {
 }
 
 /**
- * Guardrail 5 and 3.2: with any `content_flags` the preview is never attached, and the text points
- * to a local review instead; the flags themselves are named, so the reviewer knows why.
+ * Guardrail 5, section 1 and 3.2: with any `content_flags`, or an envelope routed `local_only`,
+ * the preview is never attached, and the text points to a local review instead; the flags
+ * themselves are named, so the reviewer knows why. `routingPolicy` is the envelope's
+ * `governance.routing_policy` (the payload does not carry it).
  */
-export function webhookMessage(topic: string, payload: ApprovalGatePayload): WebhookMessage {
+export function webhookMessage(
+  topic: string,
+  payload: ApprovalGatePayload,
+  routingPolicy: RoutingPolicy,
+): WebhookMessage {
   const what =
     topic === "workflow.approval_requested"
       ? `Approval needed (${payload.approval_id}): ${payload.action_summary}. Expires ${payload.expires_at}.`
       : `${topic === "workflow.approved" ? "Approved" : "Rejected"} by ${payload.decision_by ?? "unknown"} (${payload.approval_id}): ${payload.action_summary}.${payload.reason ? ` Reason: ${payload.reason}` : ""}`;
   if (payload.content_flags.length > 0) {
     return { text: `${what} Content-restricted shot (${payload.content_flags.join(", ")}): review locally in Nuke/RV/Kitsu.` };
+  }
+  if (routingPolicy === "local_only") {
+    return { text: `${what} Local-only shot: review locally in Nuke/RV/Kitsu.` };
   }
   return payload.preview_uri === null ? { text: what } : { text: what, preview_uri: payload.preview_uri };
 }

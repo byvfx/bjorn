@@ -229,6 +229,12 @@ const RESTART_NOTICE = [
 
 /** The in_flight work a sidecar was given: a call held for approval never reached one. */
 const sent = (tasks: PiDccAppState["in_flight"]) => tasks.filter((task) => task.status !== "awaiting_approval");
+/** The approval id a `workflow.approved` or `workflow.rejected` answers, or undefined. */
+const decidedCall = (envelope: EventEnvelope): string | undefined => {
+  if (envelope.topic !== "workflow.approved" && envelope.topic !== "workflow.rejected") return undefined;
+  const parsed = ApprovalGatePayload.safeParse(envelope.payload);
+  return parsed.success ? parsed.data.approval_id : undefined;
+};
 
 const LONG_OPS: Readonly<Record<string, InFlightKind>> = {
   cook_or_render: "cook",
@@ -331,8 +337,11 @@ export class PiHost implements SessionHost {
       throw error;
     }
     const turns = await session.harness.snapshot(TurnDoc, context);
-    if (Object.values(turns?.held ?? {}).some((held) => Date.parse(held.expires_at) <= now.getTime())) {
-      await this.#dropExpired(session, now);
+    // The decision being handled is left for #runDecision, which judges it by when it was made.
+    const deciding = decidedCall(envelope);
+    const due = (held: HeldCall) => Date.parse(held.expires_at) <= now.getTime() && held.approval_id !== deciding;
+    if (Object.values(turns?.held ?? {}).some(due)) {
+      await this.#dropExpired(session, due);
       state = (await session.harness.snapshot(AppStateDoc, context))?.state ?? state;
     }
     const owed = turns?.recover_from;
@@ -342,10 +351,10 @@ export class PiHost implements SessionHost {
   }
 
   /** Requests nobody decided in time: the call never runs, and its in_flight entry goes. */
-  async #dropExpired(session: OpenSession, now: Date): Promise<void> {
+  async #dropExpired(session: OpenSession, due: (held: HeldCall) => boolean): Promise<void> {
     const dropped = await session.root.commit(async (tx) => {
       const turns = await tx.doc(TurnDoc);
-      const expired = Object.values(turns.held ?? {}).filter((held) => Date.parse(held.expires_at) <= now.getTime());
+      const expired = Object.values(turns.held ?? {}).filter(due);
       const copies = JSON.parse(JSON.stringify(expired)) as HeldCall[];
       for (const held of expired) delete turns.held?.[held.approval_id];
       const doc = await tx.doc(AppStateDoc);
@@ -516,7 +525,9 @@ export class PiHost implements SessionHost {
           ...extra,
         },
       });
-    const expired = held !== undefined && Date.parse(held.expires_at) <= this.#now().getTime();
+    // Expired if decided after it ran out (5.10), by the decision's own time: a timely decision
+    // that reaches a busy host late still counts.
+    const expired = held !== undefined && Date.parse(held.expires_at) <= Date.parse(envelope.timestamp);
     if (held === undefined || decision === "rejected" || expired) {
       audit(held === undefined || expired ? "warn" : "info", held === undefined ? { held: false } : { action: held.action_summary, ran: false, ...(expired ? { expired: true } : {}) });
       await this.#settleDecision(session, envelope, held);
@@ -956,15 +967,17 @@ export class PiHost implements SessionHost {
         },
       ],
     });
-    // A replayed turn finds its call held already: the same answer, no second request.
-    if ((await session.harness.snapshot(TurnDoc, context))?.held?.[id] !== undefined) return answer();
+    // A replayed turn finds its call held already: the same request again (the bus drops it as a
+    // duplicate if it was sent; if the host died before sending it, this is its first send).
+    const stored = (await session.harness.snapshot(TurnDoc, context))?.held?.[id];
     const publisher = this.#options.approvals;
     if (publisher === undefined) {
+      if (stored !== undefined) return answer();
       return errorResult(`scene.mutate needs approval (${summary}), and this host has no approval gate: it was not run`);
     }
     const now = this.#now();
     const ttl = this.#options.approvalTtlSec ?? APPROVAL_TTL_SEC;
-    const expiresAt = utcTimestamp(new Date(now.getTime() + ttl * 1000));
+    const expiresAt = stored?.expires_at ?? utcTimestamp(new Date(now.getTime() + ttl * 1000));
     const request = approvalRequest(
       {
         approval_id: id,
@@ -992,12 +1005,17 @@ export class PiHost implements SessionHost {
       },
       now,
     );
-    // Published first: a request that never left must not leave a call held for nobody to see.
-    try {
-      await publisher.publish(request);
-    } catch (error) {
-      return errorResult(`scene.mutate needs approval (${summary}), and the request could not be sent: ${(error as Error).message}`);
+    if (stored !== undefined) {
+      try {
+        await publisher.publish(request);
+      } catch (error) {
+        // It may have been sent before the replay: the call stays held, as asked.
+        process.emitWarning(`the approval request ${id} could not be sent again: ${(error as Error).message}`);
+      }
+      return answer();
     }
+    // Stored first, then published: a decision can only ever find its call held. A request
+    // that could not be sent is taken back, since nobody could approve it.
     const kind = LONG_OPS[held[0]!.op] ?? "export";
     const call: HeldCall = {
       approval_id: id,
@@ -1024,6 +1042,16 @@ export class PiHost implements SessionHost {
         });
       }
     }, context);
+    try {
+      await publisher.publish(request);
+    } catch (error) {
+      await session.root.commit(async (tx) => {
+        delete (await tx.doc(TurnDoc)).held?.[id];
+        const doc = await tx.doc(AppStateDoc);
+        if (doc.state !== null) doc.state.in_flight = doc.state.in_flight.filter((task) => task.task_id !== taskId);
+      }, context);
+      return errorResult(`scene.mutate needs approval (${summary}), and the request could not be sent: ${(error as Error).message}`);
+    }
     this.#write(session, event.trace_id, {
       level: "info",
       kind: "approval_decision",
