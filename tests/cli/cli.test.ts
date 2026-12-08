@@ -140,7 +140,7 @@ describe("harness run", () => {
       trace: { trace_id: "trc_nightly_slapcomp_TEST_SHOW_sq010_sh010_20261208T201542Z_012345", hop_count: 0 },
       durability: {
         idempotency_key: "sh010:nightly_slapcomp:nuke:0123456789abcdef0123456789:run",
-        session_id: "pi_sess_nuke_sh010",
+        session_id: "pi_sess_nuke_TEST_SHOW_sq010_sh010",
         attempt: 1,
       },
       pipeline: { show: "TEST_SHOW", sequence: "sq010", shot: "sh010" },
@@ -162,6 +162,14 @@ describe("harness run", () => {
     expect(a.durability.idempotency_key).not.toBe(b.durability.idempotency_key);
     expect(a.trace.trace_id).not.toBe(b.trace.trace_id);
     expect(b.durability.session_id).toBe("pi_sess_nuke_sh010_lookdev");
+    // A session id the orchestrator could not store is refused here, in one line.
+    const spaced = resolveParameters(recipe(), { show: "TEST SHOW", sequence: "sq010", shot: "sh010" });
+    expect(recipeError(() => recipeEnvelope(recipe(), spaced, { dcc: "nuke", user: "u", now: NOW }))).toContain('session id "pi_sess_nuke_TEST SHOW_sq010_sh010"');
+    expect(recipeEnvelope(recipe(), spaced, { dcc: "nuke", user: "u", now: NOW, session: "pi_sess_nuke_test_show" }).durability.session_id).toBe("pi_sess_nuke_test_show");
+    // sh010 of another show is another session.
+    const other = recipeEnvelope(recipe(), resolveParameters(recipe(), { show: "OTHER", sequence: "sq020", shot: "sh010" }), { dcc: "nuke", user: "u", now: NOW });
+    expect(other.durability.session_id).toBe("pi_sess_nuke_OTHER_sq020_sh010");
+    expect(other.durability.session_id).not.toBe(a.durability.session_id);
   });
 
   test("a recipe that does not declare show, sequence and shot cannot be run", () => {
@@ -224,6 +232,11 @@ describe("scheduled recipes (schedules.json `recipe`)", () => {
     expect(problems(scheduleEntry({ target_agent: "usd_agent" }))[0]).toContain("the recipe's agent is nuke_agent");
     expect(problems(scheduleEntry({ requires_approval: false }))[0]).toContain("the recipe says true");
     expect(problems(scheduleEntry({ auth_scope: ["nuke:read_update"] }))[0]).toContain("auth_scope");
+    // A target whose session id could not name the session's files: refused when loaded.
+    const spaced = scheduleEntry({ session_template: "pi_sess_nuke_{{show}}_{{shot}}", targets: [{ show: "TEST SHOW", sequence: "sq010", shot: "sh010" }] });
+    expect(problems(spaced)).toEqual([
+      'slapcomp (nuke_agent on TEST SHOW/sq010/sh010) renders the session id "pi_sess_nuke_TEST SHOW_sh010": use only letters, digits, _ . -',
+    ]);
     expect(problems(scheduleEntry({ recipe: { path: "recipes/nightly_slapcomp.yaml", parameters: { shot: "sh020" } } }))[0]).toContain(
       "shot come from each target",
     );
@@ -257,12 +270,10 @@ describe("scheduled recipes (schedules.json `recipe`)", () => {
   test("schedule add writes an entry the bridge loads, and refuses one it would not", () => {
     const dir = scratch();
     const schedulesPath = join(dir, "schedules.json");
-    // The shipped file, its recipe paths made absolute so they still resolve from the copy.
-    const shipped = JSON.parse(readFileSync(join(REPO, "packages", "cron-bridge", "schedules.json"), "utf8")) as { schedules: ScheduleEntry[] };
-    for (const schedule of shipped.schedules) {
-      if (schedule.recipe !== undefined) schedule.recipe.path = join(REPO, "packages", "cron-bridge", schedule.recipe.path).replaceAll("\\", "/");
-    }
-    writeFileSync(schedulesPath, JSON.stringify(shipped, null, 2));
+    // The shipped file in its own layout, its recipe path made absolute so it still resolves from the copy.
+    const shipped = readFileSync(join(REPO, "packages", "cron-bridge", "schedules.json"), "utf8");
+    const recipePath = join(REPO, "recipes", "nightly_slapcomp.yaml").replaceAll("\\", "/");
+    writeFileSync(schedulesPath, shipped.replace('"../../recipes/nightly_slapcomp.yaml"', JSON.stringify(recipePath)));
     const before = readFileSync(schedulesPath, "utf8");
     const options = {
       recipe: loadRecipe(SLAPCOMP),
@@ -271,7 +282,8 @@ describe("scheduled recipes (schedules.json `recipe`)", () => {
       cron: "30 22 * * 1-5",
       timezone: "Europe/London",
       overlap: "skip" as const,
-      targets: ["TEST_SHOW/sq010/sh010", "TEST_SHOW/sq010/sh020"],
+      // sh010 of a second show beside the first: its own session and key, not a collision.
+      targets: ["TEST_SHOW/sq010/sh010", "TEST_SHOW/sq010/sh020", "OTHER/sq020/sh010"],
       parameters: { frame_range: "1001-1100" },
     };
     const entry = entryFor(options, schedulesPath);
@@ -279,6 +291,12 @@ describe("scheduled recipes (schedules.json `recipe`)", () => {
     expect(entry.recipe?.path).toMatch(/recipes\/nightly_slapcomp\.yaml$/);
     expect(entry.recipe?.path).not.toContain("\\");
     const schedules = addSchedule(schedulesPath, entry);
+    // The other entries keep their layout: the file is the old text up to its last entry, then the new one.
+    const written = readFileSync(schedulesPath, "utf8");
+    const lastEntryEnd = before.lastIndexOf("}", before.lastIndexOf("]")) + 1;
+    expect(written.slice(0, lastEntryEnd)).toBe(before.slice(0, lastEntryEnd));
+    expect(written.slice(lastEntryEnd)).toMatch(/^,\n {4}\{\n {6}"id": "nightly_slapcomp",/);
+    expect(written.endsWith("    }\n  ]\n}\n")).toBe(true);
     const added = loadSchedules(schedulesPath).find((schedule) => schedule.id === "nightly_slapcomp");
     expect(added?.definition?.name).toBe("nightly_slapcomp");
     expect(schedules).toHaveLength(loadSchedules(schedulesPath).length);
@@ -288,8 +306,14 @@ describe("scheduled recipes (schedules.json `recipe`)", () => {
     // run-now: the current minute's envelopes, one per target, the bridge's own keys.
     const envelopes = fireNow(added!, NOW);
     expect(envelopes.map((envelope) => envelope.durability.idempotency_key)).toEqual([
-      "sh010:nightly_slapcomp:2026-12-08T20:15",
-      "sh020:nightly_slapcomp:2026-12-08T20:15",
+      "sh010:TEST_SHOW_sq010:nightly_slapcomp:2026-12-08T20:15",
+      "sh020:TEST_SHOW_sq010:nightly_slapcomp:2026-12-08T20:15",
+      "sh010:OTHER_sq020:nightly_slapcomp:2026-12-08T20:15",
+    ]);
+    expect(envelopes.map((envelope) => envelope.durability.session_id)).toEqual([
+      "pi_sess_nuke_TEST_SHOW_sq010_sh010",
+      "pi_sess_nuke_TEST_SHOW_sq010_sh020",
+      "pi_sess_nuke_OTHER_sq020_sh010",
     ]);
     expect(envelopes[1]?.payload.instructions).toContain("TEST_SHOW/sq010/sh020");
 

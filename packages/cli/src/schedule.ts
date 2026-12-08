@@ -60,8 +60,9 @@ export interface AddOptions {
 
 /**
  * A schedules.json entry that runs the recipe: its topic, agent and governance copied, a session
- * per agent and shot (the shipped entries' `pi_sess_<dcc>_{{shot}}`), and a key per schedule and
- * minute, so it never collides with another schedule's.
+ * per agent and shot (`pi_sess_<dcc>_{{show}}_{{sequence}}_{{shot}}`, the same as `harness run`'s,
+ * so sh010 of two shows are two sessions), and a key per shot, schedule and minute, so it never
+ * collides with another schedule's or another show's.
  */
 export function entryFor(options: AddOptions, schedulesPath: string): ScheduleEntry {
   const pipeline = new Set<string>(PIPELINE_PARAMETERS);
@@ -85,8 +86,8 @@ export function entryFor(options: AddOptions, schedulesPath: string): ScheduleEn
     overlap_policy: options.overlap,
     topic: options.recipe.topic,
     target_agent: options.recipe.target_agent,
-    session_template: options.sessionTemplate ?? `pi_sess_${options.dcc}_{{shot}}`,
-    idempotency_template: "{{shot}}:{{schedule_id}}:{{fire_iso_minute}}",
+    session_template: options.sessionTemplate ?? `pi_sess_${options.dcc}_{{show}}_{{sequence}}_{{shot}}`,
+    idempotency_template: "{{shot}}:{{show}}_{{sequence}}:{{schedule_id}}:{{fire_iso_minute}}",
     auth_scope: [...options.recipe.governance.auth_scope],
     requires_approval: options.recipe.governance.requires_approval,
     targets,
@@ -99,9 +100,11 @@ export function entryFor(options: AddOptions, schedulesPath: string): ScheduleEn
  * it before anything is written, and it is replaced in one rename.
  */
 export function addSchedule(schedulesPath: string, entry: ScheduleEntry): Schedule[] {
+  let text: string;
   let document: { schedules: unknown[] };
   try {
-    document = JSON.parse(readFileSync(schedulesPath, "utf8")) as { schedules: unknown[] };
+    text = readFileSync(schedulesPath, "utf8");
+    document = JSON.parse(text) as { schedules: unknown[] };
   } catch (error) {
     // A file that is missing or not JSON: one line, as loadSchedules says it.
     throw new ScheduleConfigError(schedulesPath, [(error as Error).message]);
@@ -110,9 +113,62 @@ export function addSchedule(schedulesPath: string, entry: ScheduleEntry): Schedu
   document.schedules.push(entry);
   const schedules = compileSchedules(document, schedulesPath, dirname(resolve(schedulesPath)));
   const temporary = `${schedulesPath}.${process.pid}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(document, null, 2)}\n`);
+  writeFileSync(temporary, appendedText(text, entry) ?? `${JSON.stringify(document, null, 2)}\n`);
   renameSync(temporary, schedulesPath);
   return schedules;
+}
+
+/**
+ * The file's own text with the entry put before the `]` that closes `schedules`, so every other
+ * entry keeps its layout and the diff shows only the addition. Null when the text cannot be
+ * read that way (then the whole file is written out, reformatted); the result must parse to
+ * the same document as the entry pushed onto the parsed file.
+ */
+function appendedText(text: string, entry: ScheduleEntry): string | null {
+  let depth = 0;
+  let inString = false;
+  let lastKey: string | null = null;
+  let stringStart = -1;
+  let open = -1;
+  let close = -1;
+  for (let at = 0; at < text.length && close < 0; at++) {
+    const char = text[at];
+    if (inString) {
+      if (char === "\\") at++;
+      else if (char === '"') {
+        inString = false;
+        if (depth === 1) lastKey = text.slice(stringStart + 1, at);
+      }
+    } else if (char === '"') {
+      inString = true;
+      stringStart = at;
+    } else if (char === "{" || char === "[") {
+      if (char === "[" && depth === 1 && lastKey === "schedules") open = at;
+      depth++;
+    } else if (char === "}" || char === "]") {
+      depth--;
+      if (char === "]" && depth === 1 && open >= 0) close = at;
+    } else if (char === "," && depth === 1) {
+      lastKey = null;
+    }
+  }
+  if (close < 0) return null;
+  const before = text.slice(0, close).trimEnd();
+  const lineStart = text.lastIndexOf("\n", close) + 1;
+  const closingIndent = /^[ \t]*/.exec(text.slice(lineStart, close))?.[0] ?? "";
+  const indent = `${closingIndent}  `;
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const body = JSON.stringify(entry, null, 2).split("\n").map((line) => `${indent}${line}`).join(eol);
+  const empty = before.endsWith("[");
+  const result = `${before}${empty ? "" : ","}${eol}${body}${eol}${closingIndent}${text.slice(close)}`;
+  try {
+    const parsed = JSON.parse(result) as { schedules: unknown[] };
+    const expected = JSON.parse(text) as { schedules: unknown[] };
+    expected.schedules.push(entry);
+    return JSON.stringify(parsed) === JSON.stringify(expected) ? result : null;
+  } catch {
+    return null;
+  }
 }
 
 /**

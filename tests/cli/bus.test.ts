@@ -81,7 +81,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
     expect(stored!.header?.get("Nats-Msg-Id")).toBe(envelope.durability.idempotency_key);
     expect(envelope).toMatchObject({
       routing: { source_agent: "harness_cli", target_agent: "nuke_agent" },
-      durability: { session_id: "pi_sess_nuke_sh010" },
+      durability: { session_id: "pi_sess_nuke_TEST_SHOW_sq010_sh010" },
       governance: { initiator: "cli:tester", requires_approval: true },
       payload: { recipe: "nightly_slapcomp", parameters: { frame_range: [1001, 1010] } },
     });

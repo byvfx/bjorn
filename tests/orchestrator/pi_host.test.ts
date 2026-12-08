@@ -587,6 +587,25 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(run.letters).toEqual([]);
   });
 
+  test("an approved call that fails is recorded as not run, and the model is told it failed", async () => {
+    const run = await setup();
+    const { requests, dispatcher } = gated(run);
+    const elsewhere = toolUse("scene_mutate", {
+      ops: [{ op: "export", target: "/obj", output_uri: join(tmpdir(), "not-a-root", "sh010_fx_v001.usd"), frame_range: [1001, 1120] }],
+    });
+    run.ollama.setResponses([
+      step(run, () => elsewhere),
+      step(run, () => fauxAssistantMessage(fauxText("waiting"))),
+      step(run, () => fauxAssistantMessage(fauxText("the export failed"))),
+    ]);
+    await dispatcher.handle(new Message_(envelope({ requires_approval: true })));
+    expect(requests).toHaveLength(1);
+    expect(await dispatcher.handle(decide(requests[0]!, "approved"))).toBe("completed");
+    const approved = run.lines().find((line) => line.kind === "approval_decision" && line.data?.decision === "approved");
+    expect(approved).toMatchObject({ level: "warn", data: { ran: false } });
+    expect(JSON.stringify(run.seen[2]?.messages)).toContain("it failed: ");
+  });
+
   test("rejected, the held call never runs and the model is not asked again", async () => {
     const run = await setup();
     const { host, requests, dispatcher } = gated(run);
@@ -623,7 +642,11 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(decisions(run)).toEqual(["requested", "approved"]);
   });
 
-  test("an approval whose resume turn another event finishes after a crash leaves nothing held to expire", async () => {
+  test.each([
+    ["before the request expires", 61_000],
+    // prepare drops expired requests before the drain: a call that ran is cleared, not "expired".
+    ["after the request expires", 2 * 3600_000 - 1000],
+  ])("an approval whose resume turn another event finishes after a crash, %s, leaves nothing held to expire", async (_when, firstAfter) => {
     const run = await setup();
     let now = new Date();
     const start = now.getTime();
@@ -651,7 +674,7 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     await dying.catch(() => {});
 
     // The next owner gets another event first: it drains the decision's turn, then runs its own.
-    now = new Date(start + 61_000);
+    now = new Date(start + firstAfter);
     const next = run.host({ ownerId: "host-b:2", leaseTtlSec: 60, now: () => now, approvals: { publish: async () => {} } });
     const dispatcher = run.dispatcher(next);
     expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" })))).toBe("completed");

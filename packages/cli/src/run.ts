@@ -7,6 +7,7 @@ import {
   PIPELINE_PARAMETERS,
   type ParameterValues,
   RecipeError,
+  SESSION_ID,
   recipePayload,
 } from "@vfx-harness/cron-bridge";
 import type { Recipe } from "@vfx-harness/contracts";
@@ -18,7 +19,10 @@ export interface RunOptions {
   /** `governance.initiator` is `cli:<user>` (5.9). */
   user: string;
   now: Date;
-  /** Default `pi_sess_<dcc>_<shot>`, the session a schedule's template gives the same shot. */
+  /**
+   * Default `pi_sess_<dcc>_<show>_<sequence>_<shot>`, the session `schedule add`'s template gives
+   * the same shot: sh010 of two shows are two sessions.
+   */
   session?: string;
   /** 26 hex digits naming this run; random by default. */
   runId?: string;
@@ -52,6 +56,12 @@ export function recipeEnvelope(recipe: Recipe, values: ParameterValues, options:
   const [show, sequence, shot] = PIPELINE_PARAMETERS.map((name) => values[name] as string) as [string, string, string];
   const runId = options.runId ?? randomBytes(13).toString("hex");
   const timestamp = options.now.toISOString().replace(/\.[0-9]{3}Z$/, "Z");
+  const session = options.session ?? `pi_sess_${options.dcc}_${show}_${sequence}_${shot}`;
+  if (!SESSION_ID.test(session)) {
+    // The envelope takes any string, but the orchestrator fails every turn of a session whose id
+    // cannot name its files: refused here, where it can still be said in one line.
+    throw new RecipeError(`${recipe.name}: the session id "${session}" may hold only letters, digits, _ . - (give --session, or other show, sequence and shot names)`);
+  }
   const parsed = EventEnvelope.safeParse({
     spec_version: "1.0",
     event_id: `evt_${runId}`,
@@ -65,7 +75,7 @@ export function recipeEnvelope(recipe: Recipe, values: ParameterValues, options:
     },
     durability: {
       idempotency_key: `${shot}:${recipe.name}:${options.dcc}:${runId}:run`,
-      session_id: options.session ?? `pi_sess_${options.dcc}_${shot}`,
+      session_id: session,
       attempt: 1,
       max_attempts: ENVELOPE_DEFAULTS.maxAttempts,
       backoff_ms: ENVELOPE_DEFAULTS.backoffMs,
@@ -76,7 +86,7 @@ export function recipeEnvelope(recipe: Recipe, values: ParameterValues, options:
     payload: recipePayload(recipe, values),
   });
   if (!parsed.success) {
-    // A show, shot or session id the envelope refuses (a space, an upper-case letter): say which.
+    // A value the envelope refuses (a topic, an agent name): say which.
     const where = parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`);
     throw new RecipeError(`${recipe.name}: the run's envelope is not valid: ${where.join("; ")}`);
   }

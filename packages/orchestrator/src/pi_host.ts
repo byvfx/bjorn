@@ -354,6 +354,9 @@ export class PiHost implements SessionHost {
       return copies;
     }, context);
     for (const held of dropped) {
+      // A call that was approved and ran (its resume turn never finished, dead-lettered) is
+      // cleared, not expired: its approval line already says it ran.
+      if (held.ran !== undefined) continue;
       this.#write(session, held.trace_id, {
         level: "warn",
         kind: "approval_decision",
@@ -521,7 +524,6 @@ export class PiHost implements SessionHost {
     }
     let ran = held.ran;
     if (ran === undefined) {
-      audit("info", { action: held.action_summary, ran: true });
       const pending = await this.#admit(session, envelope);
       const answer = await this.#execute(
         session,
@@ -533,7 +535,10 @@ export class PiHost implements SessionHost {
         `${held.key}:${held.task_id}`,
       );
       const text = answer.output.map((part) => part.text).join("");
-      ran = "isError" in answer && answer.isError === true ? `it failed: ${text}` : text;
+      const failed = "isError" in answer && answer.isError === true;
+      ran = failed ? `it failed: ${text}` : text;
+      // Written once the call has answered, so a failed call is not recorded as run.
+      audit(failed ? "warn" : "info", { action: held.action_summary, ran: !failed });
       const result = ran;
       await session.root.commit(async (tx) => {
         const entry = (await tx.doc(TurnDoc)).held?.[id];

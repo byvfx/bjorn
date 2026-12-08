@@ -9,6 +9,8 @@ import { PIPELINE_PARAMETERS, type ParameterValues, RecipeError, loadRecipe, res
 
 const Token = z.string().regex(/^[a-z0-9_]+$/);
 const NonEmpty = z.string().min(1);
+/** What the orchestrator accepts as a session id: it names the session's files (PiHost). */
+export const SESSION_ID = /^[A-Za-z0-9_.-]+$/;
 
 export const OverlapPolicy = z.enum(["skip", "queue"]);
 export type OverlapPolicy = z.infer<typeof OverlapPolicy>;
@@ -266,6 +268,11 @@ export function compileSchedules(document: unknown, source = "schedules.json", b
       for (const target of schedule.targets) {
         const session = renderTemplate(schedule.session_template, templateValues(schedule, target, 0));
         const shot = `${schedule.target_agent} on ${target.show}/${target.sequence}/${target.shot}`;
+        if (!SESSION_ID.test(session)) {
+          // The orchestrator stores a session under its id and fails every turn of one that cannot
+          // name a file, so the schedule would only ever dead-letter.
+          problems.push(`${schedule.id} (${shot}) renders the session id "${session}": use only letters, digits, _ . -`);
+        }
         const holder = sessions.get(session);
         if (holder === undefined) {
           sessions.set(session, { shot, schedule: schedule.id });
