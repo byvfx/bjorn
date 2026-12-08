@@ -93,9 +93,10 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
     expect(run.states.at(-1)?.status).toBe("warm");
     const ping = await run.supervisor.client("usd").call("worker.ping", {}, call("ping"));
     expect(ping.pid).toBe(sidecar.workerPid);
-    // The handshake's calls are in the audit log, and its token is not.
+    // The handshake's calls are in the audit log, and its token is not. A fresh scratch dir has
+    // no checkpoints, so nothing is rolled back.
     const lines = auditLines(run);
-    expect(lines.map((line) => line.method)).toEqual(["worker.ping", "scene.open", "worker.ping"]);
+    expect(lines.map((line) => line.method)).toEqual(["worker.ping", "scene.open", "scene.checkpoint", "worker.ping"]);
   });
 
   test("an audit line that cannot be written fails neither the call it records nor a respawn", async () => {
@@ -136,6 +137,34 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
       failing = false;
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  test("a first start finds an earlier run's checkpoints: restored, or dropped when the session has none", async () => {
+    const first = setup();
+    await first.supervisor.start({ dcc: "usd", command: MOCK, workfile: first.workfile });
+    await first.supervisor.client("usd").call("scene.mutate", { ops: [node("a")] }, call("a"));
+    await first.supervisor.client("usd").call("scene.mutate", { ops: [node("b")] }, call("b"));
+    await first.supervisor.shutdown();
+    // The same scratch dir and workfile (jailed under the first run's root): the next run of this shot.
+    const same = { scratchRoot: join(first.root, "scratch"), jailFlags: ["--allowed-root", join(first.root, "shows")] };
+    const checkpoints = async (run: Run) =>
+      (await run.supervisor.client("usd").call("scene.checkpoint", { action: "list" }, call(`list-${Date.now()}`))).checkpoints ?? [];
+
+    // A new orchestrator, no session state given: the newest verified checkpoint, as on a respawn.
+    const restored = setup(same);
+    await restored.supervisor.start({ dcc: "usd", command: MOCK, workfile: first.workfile });
+    expect(await nodes(restored, "usd")).toEqual(["/", "/obj/a"]);
+    expect(auditLines(restored).find((line) => line.kind === "checkpoint_rollback")).toMatchObject({
+      outcome: "ok",
+      data: { reason: "sidecar_start" },
+    });
+    await restored.supervisor.shutdown();
+
+    // The session says it has no checkpoint: the earlier run's are dropped, not left to roll back to.
+    const fresh = setup({ ...same, checkpointRef: () => null });
+    await fresh.supervisor.start({ dcc: "usd", command: MOCK, workfile: first.workfile });
+    expect(await nodes(fresh, "usd")).toEqual(["/"]);
+    expect(await checkpoints(fresh)).toEqual([]);
   });
 
   test("a killed sidecar is respawned, reopens its workfile and rolls back to its newest checkpoint", async () => {
