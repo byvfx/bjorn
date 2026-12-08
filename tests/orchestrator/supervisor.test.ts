@@ -139,6 +139,42 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
     }
   });
 
+  test("an onState hook that throws neither kills a healthy sidecar nor stops a respawn", async () => {
+    const warned = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    try {
+      const run = setup({
+        pingIntervalMs: 100,
+        onState: () => {
+          throw new Error("SQLITE_BUSY: database is locked");
+        },
+      });
+      // Before the fix the start itself threw, from the "warm" report, with no watchdog installed.
+      const sidecar = await run.supervisor.start({ dcc: "usd", command: MOCK, workfile: run.workfile });
+      const pid = sidecar.workerPid!;
+      // Every answered ping reports a status, and every report throws: more than three missed pings'
+      // worth of intervals, and the sidecar is the same process.
+      await new Promise((done) => setTimeout(done, 1_000));
+      expect(sidecar.workerPid).toBe(pid);
+      expect(auditLines(run).filter((line) => line.kind === "sidecar_respawn")).toEqual([]);
+      const pings = auditLines(run).filter((line) => line.method === "worker.ping").length;
+      expect(pings).toBeGreaterThan(4);
+
+      // A crash reports "crashed" from #crashed, which nothing awaits: the respawn still happens.
+      killTree(pid, "SIGKILL");
+      await vi.waitFor(
+        () => {
+          expect(sidecar.status).toBe("warm");
+          expect(sidecar.workerPid).not.toBe(pid);
+        },
+        { timeout: 30_000, interval: 100 },
+      );
+      const warnings = warned.mock.calls.map((args) => String(args[0]));
+      expect(warnings.some((text) => /onState hook failed for usd \(crashed\): SQLITE_BUSY/.test(text))).toBe(true);
+    } finally {
+      warned.mockRestore();
+    }
+  });
+
   test("no client is handed out before the handshake has restored the scene", async () => {
     const run = setup();
     let ready = false;

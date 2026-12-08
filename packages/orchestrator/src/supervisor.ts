@@ -265,7 +265,14 @@ export class SidecarSupervisor {
 
   #setStatus(sidecar: ManagedSidecar, status: SidecarStatus): void {
     sidecar.status = status;
-    this.#options.onState?.(sidecar.dcc, sidecar.state());
+    try {
+      this.#options.onState?.(sidecar.dcc, sidecar.state());
+    } catch (error) {
+      // The host's hook is a report: if it throws, the sidecar is no less alive. Letting it through
+      // would count an answered ping as missed, leave a started sidecar with no watchdog, or end
+      // the process from #crashed, which nothing awaits.
+      process.emitWarning(`the onState hook failed for ${sidecar.dcc} (${status}): ${(error as Error).message}`);
+    }
   }
 
   #audit(sidecar: ManagedSidecar, entry: Omit<AuditInput, "dcc" | "session_id">): void {
