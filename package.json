@@ -18,7 +18,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "bus:up": "docker compose -f infra/docker-compose.yml up -d --wait nats && docker compose -f infra/docker-compose.yml run --rm --build nats-init",
-    "bus:down": "docker compose -f infra/docker-compose.yml down"
+    "bus:down": "docker compose -f infra/docker-compose.yml down",
+    "cron-bridge": "node --import ./tools/workspace-packages.mjs packages/cron-bridge/src/main.ts"
   },
   "devDependencies": {
     "@nats-io/jetstream": "^3.5.0",

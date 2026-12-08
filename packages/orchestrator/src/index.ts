@@ -2,6 +2,7 @@
 export * from "./agents.ts";
 export * from "./app_state.ts";
 export * from "./audit_log.ts";
+export * from "./bus.ts";
 export * from "./compaction.ts";
 export * from "./dispatcher.ts";
 export * from "./llm_models.ts";

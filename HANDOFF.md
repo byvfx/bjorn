@@ -26,12 +26,11 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
   (4) the Pi Durable host, dispatcher, compaction and LLM routing; (5) the cron bridge;
   (6) the `harness` CLI, recipes and approvals; (7) the e2e acceptance tests and the section 9
   check-offs. The kickoff prompt is spec section 12.2.
-- **Phase 1 progress (12-08):** PR 1 (#6) and PR 2 (#7) merged. PR 3 (#8, supervisor, path map,
-  audit log) is open against main with both reviews done, waiting on the user's word. PR 4
-  (#9, Pi Durable host, dispatcher, compaction, LLM routing) is open against PR 3's branch;
-  my review's findings are fixed and logged, DeepSeek and Qwen run on it. Next: PR 5, the cron
-  bridge (it also brings the JetStream adapter for the dispatcher's `BusMessage` and
-  `schedules.json`'s overlap policy).
+- **Phase 1 progress (12-08):** PRs 1 to 4 merged to main (#6, #7, #8, and #10, which brought
+  PR 4 after #9 had been merged into an already-merged base). PR 5, the cron bridge, is **#11**
+  (branch `phase-1/cron-bridge`) against main, with my review, Qwen and DeepSeek done and
+  their findings fixed and logged; it waits on the user's word. PR 6, the `harness` CLI,
+  recipes and approvals, is under way (user, 12-08: "merged 10, keep going").
 - **Decided for Phase 1 (user, 12-07):** ADR-020 (the NATS client is `@nats-io/transport-node`
   + `@nats-io/jetstream`; OQ-007 closed), ADR-021 (TCP token in `VFX_SIDECAR_AUTH_TOKEN`,
   missing or wrong answers `-32600` detail `UNAUTHORIZED`; OQ-006 closed), ADR-022 (new
@@ -69,9 +68,10 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
   both take it. PR 4 shrinks the window to milliseconds (lease before recovery); closing it
   needs a lock outside the store (a lock file beside it, or NATS KV). Only matters if two
   orchestrator processes ever share a sessions directory.
-- Three Dependabot PRs are open with green CI and need the user's word: #2 (NATS 2.12 to
-  2.15), #3 (`setup-uv` 10.4.0 to 10.4.2), #4 (TypeScript 5.9.3 to 7.0.2, a major version: CI
-  passes, but it changes the compiler under `pnpm typecheck`).
+- **PR 5 made one of these likelier:** `consumeEvents` handles up to five messages at once, so
+  two events for one busy session nak each other more often (the `max_deliver` question above).
+  The loader also refuses two schedules with the same idempotency template even when their
+  crons never meet (kept on purpose; the message says to add `{{schedule_id}}`).
 - Where the checkout lives. It is on a network share (`G:`), which costs symlinks, Docker bind
   mounts and speed (see Gotchas). A local drive would remove all three.
 - **ADR-024 is proposed (12-08), notes only:** Bjorn is to orchestrate the user's own tools too.
@@ -92,26 +92,40 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
   progress, the standard CLI flags; Unix socket 0600 or loopback TCP).
 - `packages/sidecars/mock-worker`: all nine ops on an in-memory scene, checkpoints (last 10),
   rollback, faults `validation_failed`, `cook_timeout`, `vram_oom`.
-- `infra/`: NATS 2.12 with `VFX_EVENTS`, `VFX_APPROVALS`, `VFX_DLQ`.
-- `packages/orchestrator` (PRs 3 and 4, not on main yet): the supervisor, client, path map,
-  audit log and redactor; then agents, routing, model catalog, state helpers, compaction, the
-  dispatcher and `PiHost`. The Pi host tests run the real mock worker with pi-ai's faux
-  providers standing in for Ollama and OpenRouter.
-- Tests: 372 in vitest, 429 in pytest (one skips on Windows: the Unix-socket test). CI runs both
-  on ubuntu (Python 3.11, with the live bus) and windows (Python 3.12, live-bus tests skipped).
+- The sidecar security layer (PR 2, on main): path jail, write-once `/publish/`, the TCP token
+  checked (ADR-021), `--allowed-root` and `--publish-prefix`.
+- `infra/`: NATS 2.15 (Dependabot #2, merged) with `VFX_EVENTS`, `VFX_APPROVALS`, `VFX_DLQ`.
+- `packages/orchestrator`: the supervisor, client, path map, audit log and redactor (PR 3, on
+  main); agents, routing, model catalog, state helpers, compaction, the dispatcher and `PiHost`
+  (PR 4, #10); `bus.ts`, the JetStream side of the dispatcher: `busMessage`,
+  `JetStreamDeadLetters`, `consumeEvents` (PR 5, #11). The Pi host tests run the real mock
+  worker with pi-ai's faux providers standing in for Ollama and OpenRouter.
+- `packages/cron-bridge` (PR 5, #11): `schedules.json` (5.1's example), its own cron matcher
+  in each schedule's timezone, the deterministic envelope per fire, the 5-minute lookback (a
+  fire whose publish failed is retried for 10);
+  `pnpm cron-bridge [--once]` runs it.
+- Tests on #11: 510 in vitest (one skipped), 491 in pytest (four skipped). CI runs both on
+  ubuntu (Python 3.11, with the live bus) and windows (Python 3.12, live-bus tests skipped).
 
 ## Not built yet, on purpose
 
-- The TCP `auth_token` is accepted in `meta` but not checked (Phase 1 PR 2, ADR-021).
-- The path jail, write-once `/publish/` (PR 2); loading `path_map.json` and the audit log
-  (PR 3). Their contracts exist.
-- JetStream consumers: only `consumer-defaults.json` exists; the dispatcher creates them.
+- The `harness` CLI, recipes and approvals (PR 6); the e2e acceptance tests and section 9's
+  Phase 1 check-offs (PR 7). No orchestrator `main` yet: the parts are libraries with tests.
+- Agent harness optimization (user, 12-08: in the plans, not in Phase 1). Four issues: #12
+  (full agent traces per `trace_id`, to check before Phase 2), #13 (a scored eval set on real
+  local models), #14 (a scene digest before the first model call), #15 (a Meta-Harness style
+  optimization trial on one agent, go or no-go at the end of Phase 2). None changes the wire.
+  Until then: when an agent misbehaves, look for a gate in host code before a prompt change.
 
 ## Gotchas
 
 - Network share: pnpm can't link there, so `nodeLinker: hoisted` and no workspace link;
   `@vfx-harness/contracts` resolves through `tsconfig.json` paths and the vitest alias. A new
-  TypeScript package that imports another needs the same two entries.
+  TypeScript package that imports another needs the same two entries. An entry point run by
+  plain Node (`pnpm cron-bridge`) needs `--import ./tools/workspace-packages.mjs`, a resolve
+  hook that does the same mapping.
+- Stacked PRs: retarget one to main as soon as its base merges, or it can be merged into the
+  dead base (#9). Open new ones against main.
 - Docker Desktop can't bind-mount from the share, so `nats-init` is an image built from
   `infra/nats/`. After editing a stream file, `pnpm bus:up` again (it rebuilds and updates).
 - `pnpm bus:up` is two commands because `docker compose up --wait` exits 1 when a one-shot
