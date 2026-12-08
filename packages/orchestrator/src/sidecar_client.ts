@@ -230,7 +230,13 @@ export class SidecarClient {
       // (-32005) one sent while another holds it. A read beside it (a ping, an inspect) gets none.
       for (const pending of this.#pending.values()) {
         if (!pending.locking) continue;
-        pending.onProgress?.(progress.data.params);
+        try {
+          pending.onProgress?.(progress.data.params);
+        } catch (error) {
+          // This runs in the socket's line listener: a throw would end the process. Progress is a
+          // report; the call it belongs to goes on.
+          process.emitWarning(`a worker.progress callback failed: ${(error as Error).message}`);
+        }
         break;
       }
       return;
