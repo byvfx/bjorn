@@ -57,10 +57,23 @@ export const Timestamp = z.string().regex(patternOf("event_envelope.v1.json", "T
 export const FrameRange = z.tuple([AnyInt, AnyInt]);
 export type FrameRange = z.infer<typeof FrameRange>;
 
-/** Any JSON value; unlike `z.unknown()` it rejects a missing key. */
-export const JsonValue = z.json();
-export type JsonValue = z.infer<typeof JsonValue>;
+export type JsonValue = null | boolean | string | number | JsonValue[] | { [key: string]: JsonValue };
+export type JsonObject = { [key: string]: JsonValue };
 
-/** An open JSON object (`{"type": "object"}` in the schemas). */
-export const JsonObject = z.record(z.string(), JsonValue);
-export type JsonObject = z.infer<typeof JsonObject>;
+/**
+ * Any JSON value; unlike `z.unknown()` it rejects a missing key. A number at any depth is within
+ * ±(2^53 − 1): past that, TypeScript has already read a different number than was written.
+ */
+export const JsonValue: z.ZodType<JsonValue> = z.lazy(() =>
+  z.union([
+    z.null(),
+    z.boolean(),
+    z.string(),
+    z.number().min(-MAX_SAFE_INT).max(MAX_SAFE_INT),
+    z.array(JsonValue),
+    JsonObject,
+  ]),
+);
+
+/** An open JSON object: any keys, each value a `JsonValue`. */
+export const JsonObject: z.ZodType<JsonObject> = z.lazy(() => z.record(z.string(), JsonValue));

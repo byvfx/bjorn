@@ -12,7 +12,7 @@ export * from "./event_envelope.ts";
 export * from "./rpc_protocol.ts";
 export * from "./schemas.ts";
 
-const { NonEmptyString, Timestamp, FrameRange } = common;
+const { NonEmptyString, Timestamp, FrameRange, JsonValue, JsonObject } = common;
 
 /**
  * The zod model for every definition in every schema file, under the definition's own name.
@@ -22,6 +22,8 @@ export const MODEL_REGISTRY: Record<SchemaFile, Record<string, z.ZodType>> = {
   "event_envelope.v1.json": {
     NonEmptyString,
     Timestamp,
+    JsonValue,
+    JsonObject,
     Subject: eventEnvelope.Subject,
     RoutingMode: eventEnvelope.RoutingMode,
     RoutingPolicy: eventEnvelope.RoutingPolicy,
@@ -65,6 +67,8 @@ export const MODEL_REGISTRY: Record<SchemaFile, Record<string, z.ZodType>> = {
     NonEmptyString,
     Timestamp,
     FrameRange,
+    JsonValue,
+    JsonObject,
     JsonRpcId: rpcProtocol.JsonRpcId,
     SidecarDcc: rpcProtocol.SidecarDcc,
     Meta: rpcProtocol.Meta,

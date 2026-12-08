@@ -29,8 +29,9 @@ Also check the project's own rules, where the change breaks one:
 - a contract is four things kept in step: the JSON Schema, the zod model, the pydantic model
   and fixtures (at least one valid and one invalid);
 - in a schema a string format is a `pattern`, never `format`; character classes are spelled
-  out (`[0-9]`, not `\d`); every integer is bounded by plus or minus 2^53 - 1; every object is
-  closed; an optional field is left out, never null; a rule across fields exists in the schema
+  out (`[0-9]`, not `\d`); every integer is bounded by plus or minus 2^53 - 1, and so is
+  every number inside an open JSON value (`JsonValue`, `JsonObject`); every object is closed;
+  an optional field is left out, never null; a rule across fields exists in the schema
   (`if`/`then`), in zod (`superRefine`) and in pydantic (`model_validator`);
 - an error response is `{{"code", "message": <the code's name>, "data"?}}` with the reason token
   in `data.detail`; `-32006` carries `data.cached_result` and the response has no `result`;

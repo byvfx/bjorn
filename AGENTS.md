@@ -43,7 +43,9 @@ first, agreed with the user, then the schema, then the code.
 - Keeping the four validators in agreement:
   - a string format is a `pattern`, never `format` (validators differ on whether they check it);
   - character classes are spelled out (`[0-9]`, not `\d`, which matches other digits in Python);
-  - every integer is bounded by ±(2^53 − 1), and an integral float (`5.0`) is an integer;
+  - every integer is bounded by ±(2^53 − 1), and an integral float (`5.0`) is an integer. The
+    numbers inside an open JSON value are bounded too: an open value is `JsonValue` and an open
+    object `JsonObject`, never a bare `{"type": "object"}`;
   - an optional field is left out, never `null`; a field that may be `null` is required and
     listed in its pydantic model's `nullable`. So in Python, leave an optional keyword out
     instead of passing `None`;

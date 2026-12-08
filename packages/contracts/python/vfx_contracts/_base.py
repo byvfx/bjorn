@@ -8,18 +8,21 @@ of pydantic that would differ is switched off here:
 - an optional field may be absent but not ``null``, unless the model lists it in ``nullable``.
 - an integer may arrive as an integral float (``1001.0``): JSON has one number type, and the
   other validators accept it.
+- a number inside an open JSON value is bounded like every declared integer.
 """
 
 from __future__ import annotations
 
+import math
 from typing import Annotated, Any, ClassVar
 
+import pydantic
 from pydantic import (
+    AfterValidator,
     BaseModel,
     BeforeValidator,
     ConfigDict,
     Field,
-    JsonValue,
     StringConstraints,
     model_serializer,
     model_validator,
@@ -50,8 +53,36 @@ Timestamp = Annotated[
 FrameRange = Annotated[list[AnyInt], Field(min_length=2, max_length=2)]
 """``[first_frame, last_frame]``. A list, since strict mode takes a tuple only from a tuple."""
 
-JsonObject = dict[str, JsonValue]
-"""An open JSON object (``{"type": "object"}`` in the schemas)."""
+
+def _numbers_within_safe_range(value: Any) -> Any:
+    """Refuse a number past ±(2^53 − 1) at any depth of a JSON value.
+
+    A loop, not recursion: the depth is the sender's choice. The message names no value, since
+    it can reach a ``-32602`` answer. ``inf`` and ``nan`` pass: they are not JSON, no document
+    on the wire holds one, and the sidecar server sends one in a result as ``null``.
+    """
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, dict):
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+        elif isinstance(item, bool) or (isinstance(item, float) and not math.isfinite(item)):
+            continue
+        elif isinstance(item, int | float) and not -MAX_SAFE_INT <= item <= MAX_SAFE_INT:
+            raise ValueError("a number is outside the range of -(2^53 - 1) to 2^53 - 1")
+    return value
+
+
+_SAFE_NUMBERS = AfterValidator(_numbers_within_safe_range)
+
+JsonValue = Annotated[pydantic.JsonValue, _SAFE_NUMBERS]
+"""Any JSON value. A number at any depth is within ±(2^53 − 1), so TypeScript and Python read
+the same number (OQ-005)."""
+
+JsonObject = Annotated[dict[str, pydantic.JsonValue], _SAFE_NUMBERS]
+"""An open JSON object: any keys, each value a ``JsonValue``."""
 
 
 class ContractModel(BaseModel):

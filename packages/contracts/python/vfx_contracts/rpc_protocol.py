@@ -6,13 +6,14 @@ from __future__ import annotations
 from enum import IntEnum
 from typing import Annotated, ClassVar, Literal
 
-from pydantic import Field, JsonValue, model_validator
+from pydantic import Field, model_validator
 
 from ._base import (
     AnyInt,
     ContractModel,
     FrameRange,
     JsonObject,
+    JsonValue,
     NonEmptyString,
     NonNegativeInt,
     PositiveInt,

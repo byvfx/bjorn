@@ -30,7 +30,7 @@ __all__ = [
     "validate_with_schema",
 ]
 
-_SHARED = ("NonEmptyString", "Timestamp", "FrameRange")
+_SHARED = ("NonEmptyString", "Timestamp", "FrameRange", "JsonValue", "JsonObject")
 
 
 def _models(module: Any, names: list[str]) -> dict[str, Any]:

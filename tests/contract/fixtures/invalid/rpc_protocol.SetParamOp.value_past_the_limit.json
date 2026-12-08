@@ -1,0 +1,11 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "SetParamOp",
+  "why": "A float past 2^53 - 1 is refused like an integer: every such float is an integer.",
+  "data": {
+    "op": "set_param",
+    "target": "Read_FX_Smoke",
+    "param": "file",
+    "value": 1e+300
+  }
+}

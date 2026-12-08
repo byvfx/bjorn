@@ -49,7 +49,7 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
 - `packages/sidecars/mock-worker`: all nine ops on an in-memory scene, checkpoints (last 10),
   rollback, faults `validation_failed`, `cook_timeout`, `vram_oom`.
 - `infra/`: NATS 2.12 with `VFX_EVENTS`, `VFX_APPROVALS`, `VFX_DLQ`.
-- Tests: 280 in vitest, 336 in pytest (one skips on Windows: the Unix-socket test). CI runs both
+- Tests: 300 in vitest, 357 in pytest (one skips on Windows: the Unix-socket test). CI runs both
   on ubuntu (Python 3.11, with the live bus) and windows (Python 3.12, live-bus tests skipped).
 
 ## Not built yet, on purpose

@@ -1,0 +1,6 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonValue",
+  "why": "A bare number is a JSON value.",
+  "data": 12.5
+}

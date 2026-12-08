@@ -23,6 +23,20 @@
       "items": false,
       "minItems": 2
     },
+    "JsonValue": {
+      "description": "Any JSON value. A number at any depth is within ±(2^53 − 1), so TypeScript and Python read the same number (OQ-005).",
+      "anyOf": [
+        { "type": ["null", "boolean", "string"] },
+        { "type": "number", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        { "type": "array", "items": { "$ref": "#/$defs/JsonValue" } },
+        { "$ref": "#/$defs/JsonObject" }
+      ]
+    },
+    "JsonObject": {
+      "description": "An open JSON object: any keys, each value a JsonValue.",
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/JsonValue" }
+    },
     "JsonRpcId": {
       "type": ["string", "integer"],
       "minimum": -9007199254740991,
@@ -52,7 +66,7 @@
         "op": { "const": "set_param" },
         "target": { "$ref": "#/$defs/NonEmptyString" },
         "param": { "$ref": "#/$defs/NonEmptyString" },
-        "value": { "description": "Any JSON value." }
+        "value": { "$ref": "#/$defs/JsonValue" }
       },
       "required": ["op", "target", "param", "value"],
       "additionalProperties": false
@@ -64,7 +78,7 @@
         "parent": { "$ref": "#/$defs/NonEmptyString" },
         "node_type": { "$ref": "#/$defs/NonEmptyString" },
         "name": { "$ref": "#/$defs/NonEmptyString" },
-        "params": { "type": "object" }
+        "params": { "$ref": "#/$defs/JsonObject" }
       },
       "required": ["op", "parent", "node_type", "name"],
       "additionalProperties": false
@@ -130,7 +144,7 @@
       "properties": {
         "node_id": { "$ref": "#/$defs/NonEmptyString" },
         "input": { "$ref": "#/$defs/NonEmptyString" },
-        "value": { "description": "Any JSON value." }
+        "value": { "$ref": "#/$defs/JsonValue" }
       },
       "required": ["node_id", "input", "value"],
       "additionalProperties": false
@@ -224,7 +238,7 @@
         "total_matched": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
         "items": {
           "type": "array",
-          "items": { "type": "object" }
+          "items": { "$ref": "#/$defs/JsonObject" }
         }
       },
       "required": ["workfile", "dirty", "truncated", "total_matched", "items"],
@@ -253,7 +267,7 @@
         "diff_summary": { "type": "string" },
         "outputs": {
           "type": "array",
-          "items": { "type": "object" }
+          "items": { "$ref": "#/$defs/JsonObject" }
         }
       },
       "required": ["applied_ops", "checkpoint_ref", "diff_summary", "outputs"],
@@ -268,7 +282,7 @@
           "items": { "$ref": "#/$defs/NonEmptyString" },
           "minItems": 1
         },
-        "expected": { "type": "object" }
+        "expected": { "$ref": "#/$defs/JsonObject" }
       },
       "required": ["meta", "rules"],
       "additionalProperties": false
@@ -515,7 +529,7 @@
       "type": "object",
       "properties": {
         "idempotency_key": { "$ref": "#/$defs/NonEmptyString" },
-        "cached_result": { "type": "object" }
+        "cached_result": { "$ref": "#/$defs/JsonObject" }
       },
       "required": ["idempotency_key", "cached_result"],
       "additionalProperties": false
@@ -527,7 +541,7 @@
         "code": { "$ref": "#/$defs/ErrorCode" },
         "message": { "$ref": "#/$defs/NonEmptyString" },
         "data": {
-          "type": "object",
+          "$ref": "#/$defs/JsonObject",
           "properties": {
             "detail": { "$ref": "#/$defs/NonEmptyString" }
           }
@@ -606,7 +620,7 @@
       "properties": {
         "jsonrpc": { "const": "2.0" },
         "id": { "$ref": "#/$defs/JsonRpcId" },
-        "result": { "description": "The method's result object." }
+        "result": { "$ref": "#/$defs/JsonValue", "description": "The method's result object." }
       },
       "required": ["jsonrpc", "id", "result"],
       "additionalProperties": false

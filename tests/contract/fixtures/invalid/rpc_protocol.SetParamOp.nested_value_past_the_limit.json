@@ -1,0 +1,22 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "SetParamOp",
+  "why": "The number is two arrays deep in the value.",
+  "data": {
+    "op": "set_param",
+    "target": "Read_FX_Smoke",
+    "param": "file",
+    "value": {
+      "keys": [
+        [
+          1,
+          0.5
+        ],
+        [
+          9007199254740992,
+          1.0
+        ]
+      ]
+    }
+  }
+}

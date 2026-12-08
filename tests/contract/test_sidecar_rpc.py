@@ -737,6 +737,19 @@ async def test_an_unknown_op_is_answered_with_the_ops_that_exist(client: RpcClie
     assert "'set_param'" in error["msg"] and "paint" not in error["msg"]
 
 
+async def test_a_64_bit_seed_in_a_patch_is_invalid_params(client: RpcClient) -> None:
+    # OQ-005: TypeScript cannot hold this seed, so no sidecar takes it from anyone.
+    seed = 2**64 - 1
+    patch = {"node_id": "3", "input": "seed", "value": seed}
+    op = {"op": "queue_workflow", "workflow_uri": "/comfy/upscale.api.json", "patches": [patch]}
+    response = await client.call("scene.mutate", {"ops": [op]}, key="k")
+    assert response["error"]["code"] == -32602
+    (error,) = response["error"]["data"]["errors"]
+    assert error["loc"] == "ops.0.queue_workflow.patches.0.value"
+    assert "2^53 - 1" in error["msg"]
+    assert str(seed) not in json.dumps(response)
+
+
 def test_an_error_type_that_may_quote_its_input_is_named_by_its_type() -> None:
     # pydantic's uuid_parsing message quotes the character it stopped at. No params model has
     # a UUID today; this is the fallback for every type the server does not know to be safe.

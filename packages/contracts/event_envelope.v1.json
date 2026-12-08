@@ -14,6 +14,20 @@
       "type": "string",
       "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$"
     },
+    "JsonValue": {
+      "description": "Any JSON value. A number at any depth is within ±(2^53 − 1), so TypeScript and Python read the same number (OQ-005).",
+      "anyOf": [
+        { "type": ["null", "boolean", "string"] },
+        { "type": "number", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        { "type": "array", "items": { "$ref": "#/$defs/JsonValue" } },
+        { "$ref": "#/$defs/JsonObject" }
+      ]
+    },
+    "JsonObject": {
+      "description": "An open JSON object: any keys, each value a JsonValue.",
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/JsonValue" }
+    },
     "Subject": {
       "description": "A concrete NATS subject: dot-separated tokens, no wildcards or whitespace.",
       "type": "string",
@@ -108,7 +122,7 @@
         "task_id": { "$ref": "#/$defs/NonEmptyString" },
         "state": { "$ref": "#/$defs/A2ATaskState" },
         "goal": { "$ref": "#/$defs/NonEmptyString" },
-        "constraints": { "type": "object" },
+        "constraints": { "$ref": "#/$defs/JsonObject" },
         "reply_subject": { "$ref": "#/$defs/Subject" },
         "result_artifact_uri": { "type": ["string", "null"], "minLength": 1 }
       },
@@ -154,7 +168,7 @@
         "durability": { "$ref": "#/$defs/Durability" },
         "pipeline": { "$ref": "#/$defs/Pipeline" },
         "governance": { "$ref": "#/$defs/Governance" },
-        "payload": { "type": "object" }
+        "payload": { "$ref": "#/$defs/JsonObject" }
       },
       "required": [
         "spec_version",
