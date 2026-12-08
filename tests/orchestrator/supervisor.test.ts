@@ -218,6 +218,61 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
     }
   });
 
+  test("a call sent as the stop begins is cancelled, not cut off, and no client is handed out after", async () => {
+    const run = setup();
+    await run.supervisor.start({ dcc: "usd", command: [...MOCK, "--step-delay-ms", "200"], workfile: run.workfile });
+    const client = run.supervisor.client("usd");
+    await client.call("scene.mutate", { ops: [{ op: "create_node", parent: "/out", node_type: "rop", name: "r" }] }, call("rop"));
+    // The stop's ping goes out first and finds no task; the cook, on a client the host already
+    // holds, takes the lock just after it.
+    const stopped = run.supervisor.shutdown();
+    const cook = client.call("scene.mutate", { ops: [{ op: "cook_or_render", target: "/out/r" }] }, call("cook"));
+    expect(() => run.supervisor.client("usd")).toThrow(/stopping/);
+    await expect(cook).rejects.toMatchObject({ code: -32001, data: { detail: "CANCELLED" } });
+    await stopped;
+  });
+
+  test.skipIf(process.platform === "win32")(
+    "the grace is the worker's too: a launcher that exits at once does not cut its save short",
+    async () => {
+      const run = setup({ killGraceMs: 3_000 });
+      const launcher = join(run.root, "launcher.py");
+      const worker = join(run.root, "slow_save.py");
+      const marker = join(run.root, "saved");
+      // A launcher that leaves at once on SIGTERM, before the worker it started.
+      writeFileSync(
+        launcher,
+        [
+          "import signal, subprocess, sys",
+          "worker = subprocess.Popen([sys.executable, *sys.argv[1:]])",
+          "signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))",
+          "sys.exit(worker.wait())",
+        ].join("\n"),
+      );
+      // A worker that takes a second after SIGTERM to save, as a DCC writing its scene would.
+      writeFileSync(
+        worker,
+        [
+          "import pathlib, runpy, sys, time",
+          "marker = pathlib.Path(sys.argv[1])",
+          'sys.argv = ["mock-worker", *sys.argv[2:]]',
+          "try:",
+          '    runpy.run_module("vfx_mock_worker", run_name="__main__")',
+          "finally:",
+          "    time.sleep(1)",
+          '    marker.write_text("saved")',
+        ].join("\n"),
+      );
+      const sidecar = await run.supervisor.start({ dcc: "usd", command: [python, launcher, worker, marker], workfile: run.workfile });
+      const workerPid = sidecar.workerPid!;
+      expect(workerPid).not.toBe(sidecar.child?.pid);
+      await run.supervisor.shutdown();
+      expect(existsSync(marker)).toBe(true);
+      // Its parent was the launcher: init reaps it, which may take a moment.
+      await vi.waitFor(() => expect(isAlive(workerPid)).toBe(false), { timeout: 10_000 });
+    },
+  );
+
   test("no client is handed out before the handshake has restored the scene", async () => {
     const run = setup();
     let ready = false;
