@@ -104,6 +104,8 @@ export class ManagedSidecar {
   missedPings = 0;
   /** A watchdog ping is out: the next tick waits for it, so pings never overlap. */
   pinging = false;
+  /** A stop is under way: no client is handed out, so no call starts after its drain. */
+  stopping = false;
   timer: NodeJS.Timeout | null = null;
 
   constructor(spec: SidecarSpec, scratchDir: string) {
@@ -182,6 +184,7 @@ export class SidecarSupervisor {
     const sidecar = this.#sidecars.get(dcc);
     const client = sidecar?.client;
     if (!sidecar || !client || client.closed) throw new SupervisorError(`the ${dcc} sidecar is not running`);
+    if (sidecar.stopping) throw new SupervisorError(`the ${dcc} sidecar is stopping`);
     if (sidecar.status !== "warm" && sidecar.status !== "busy") {
       throw new SupervisorError(`the ${dcc} sidecar is ${sidecar.status === "crashed" ? "respawning" : "starting"}`);
     }
@@ -529,44 +532,69 @@ export class SidecarSupervisor {
 
   async #stop(sidecar: ManagedSidecar): Promise<void> {
     sidecar.generation += 1; // nothing from the old process counts as a crash now
-    // The watchdog stops; the client stays open until the active task is cancelled (5.5). Its
-    // ping and cancel get no grace past their 2 s, so a hung sidecar is signalled on time.
+    sidecar.stopping = true; // client() refuses from here: nothing new starts behind the drain
+    try {
+      await this.#drain(sidecar);
+      await this.#terminate(sidecar);
+      if (sidecar.socketPath && existsSync(sidecar.socketPath)) rmSync(sidecar.socketPath, { force: true });
+      sidecar.child = null;
+      sidecar.client = null;
+      sidecar.workerPid = null; // dead now: a second stop must not signal whoever gets its pid
+      this.#setStatus(sidecar, "stopped");
+    } finally {
+      sidecar.stopping = false;
+    }
+  }
+
+  /**
+   * Cancel the active task and let the calls in flight be answered before the client closes
+   * (5.5). A call handed out before the stop began can take the lock after a ping found none, so
+   * this pings again until nothing is in flight, within 2 s. Its pings and cancels get no grace
+   * past their 2 s, so a hung sidecar is signalled on time.
+   */
+  async #drain(sidecar: ManagedSidecar): Promise<void> {
+    // The watchdog stops; the client stays open until the active task is cancelled.
     if (sidecar.timer) clearInterval(sidecar.timer);
     sidecar.timer = null;
-    const child = sidecar.child;
     const client = sidecar.client;
-    if (client && !client.closed) {
-      try {
+    if (!client || client.closed) return;
+    const until = Date.now() + 2_000;
+    try {
+      while (!client.closed && Date.now() < until) {
         const ping = await client.call("worker.ping", {}, { ...this.#callOptions(sidecar.dcc, "ping", 2_000), graceMs: 0 });
         if (ping.active_task_id) {
           await client.call("worker.cancel", { task_id: ping.active_task_id }, { ...this.#callOptions(sidecar.dcc, "cancel", 2_000), graceMs: 0 });
-          // The cancel is answered first; the cancelled call's own -32001 CANCELLED follows
-          // once its task unwinds. Closing now would answer that call "connection closed".
-          const until = Date.now() + 2_000;
-          while (client.inFlight > 0 && !client.closed && Date.now() < until) {
-            await new Promise((resolve) => setTimeout(resolve, 20));
-          }
         }
-      } catch {
-        // gone or hung: the signals below settle it
+        // The cancel is answered first; the cancelled call's own -32001 CANCELLED follows once
+        // its task unwinds. Closing now would answer that call "connection closed".
+        const settle = Math.min(Date.now() + 200, until);
+        while (client.inFlight > 0 && !client.closed && Date.now() < settle) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        if (client.inFlight === 0) break;
       }
-      client.close();
+    } catch {
+      // gone or hung: the signals settle it
     }
-    if (child?.pid !== undefined && child.exitCode === null && child.signalCode === null) {
-      const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
-      this.#killAll(sidecar, "SIGTERM");
-      const late = await Promise.race([
-        exited.then(() => false),
-        new Promise<boolean>((resolve) => setTimeout(() => resolve(true), this.#options.killGraceMs).unref()),
-      ]);
-      if (late) this.#killAll(sidecar, "SIGKILL");
+    client.close();
+  }
+
+  /**
+   * SIGTERM every process, then SIGKILL what is left after the grace (5.5). The grace is the
+   * worker's as well as the launcher's: a launcher such as a shell script may exit at once while
+   * the worker it started is still saving.
+   */
+  async #terminate(sidecar: ManagedSidecar): Promise<void> {
+    const child = sidecar.child;
+    const launcherRunning = () => child?.pid !== undefined && child.exitCode === null && child.signalCode === null;
+    const workerRunning = () => sidecar.workerPid !== null && sidecar.workerPid !== child?.pid && isAlive(sidecar.workerPid);
+    if (!launcherRunning() && !workerRunning()) return;
+    this.#killAll(sidecar, "SIGTERM");
+    const until = Date.now() + this.#options.killGraceMs;
+    while ((launcherRunning() || workerRunning()) && Date.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, 50)); // kept: the shutdown must finish
     }
-    this.#killAll(sidecar, "SIGKILL"); // a worker that outlived its launcher
-    if (sidecar.socketPath && existsSync(sidecar.socketPath)) rmSync(sidecar.socketPath, { force: true });
-    sidecar.child = null;
-    sidecar.client = null;
-    sidecar.workerPid = null; // dead now: a second stop must not signal whoever gets its pid
-    this.#setStatus(sidecar, "stopped");
+    this.#killAll(sidecar, "SIGKILL"); // what outlived the grace
   }
 
   #killAll(sidecar: ManagedSidecar, signal: NodeJS.Signals): void {
