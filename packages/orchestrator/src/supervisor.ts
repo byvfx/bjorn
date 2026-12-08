@@ -275,6 +275,16 @@ export class SidecarSupervisor {
     }
   }
 
+  #halt(sidecar: ManagedSidecar, reason: string): void {
+    try {
+      this.#options.onHalt?.(sidecar.dcc, reason);
+    } catch (error) {
+      // Called from #crashed, which nothing awaits: a throw would end the process, and with it
+      // every other session, with the sidecars left running.
+      process.emitWarning(`the onHalt hook failed for ${sidecar.dcc}: ${(error as Error).message}`);
+    }
+  }
+
   #audit(sidecar: ManagedSidecar, entry: Omit<AuditInput, "dcc" | "session_id">): void {
     try {
       this.#options.audit?.write({ dcc: sidecar.dcc, session_id: this.#sessionId(sidecar.dcc), ...entry });
@@ -488,7 +498,7 @@ export class SidecarSupervisor {
         error_code: ERROR_CODES.ROLLBACK_FAILED,
         data: { reason, halted: true, crashes: attempt },
       });
-      options.onHalt?.(sidecar.dcc, `its checkpoint could not be restored (${reason})`);
+      this.#halt(sidecar, `its checkpoint could not be restored (${reason})`);
       return;
     }
     if (attempt >= options.maxCrashes) {
@@ -499,7 +509,7 @@ export class SidecarSupervisor {
         outcome: "error",
         data: { reason, circuit_open: true, crashes: attempt, window_ms: options.crashWindowMs },
       });
-      options.onHalt?.(sidecar.dcc, `${attempt} crashes within ${options.crashWindowMs} ms`);
+      this.#halt(sidecar, `${attempt} crashes within ${options.crashWindowMs} ms`);
       return;
     }
     const backoffMs = Math.min(options.backoffBaseMs * 2 ** (attempt - 1), options.backoffMaxMs);

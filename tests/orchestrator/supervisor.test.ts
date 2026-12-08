@@ -175,6 +175,49 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
     }
   });
 
+  test("an onHalt hook or a progress callback that throws does not end the process", async () => {
+    const warned = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    try {
+      let halts = 0;
+      const run = setup({
+        maxCrashes: 1, // the first crash opens the circuit
+        onHalt: () => {
+          halts += 1;
+          throw new Error("the alert channel is closed");
+        },
+      });
+      const sidecar = await run.supervisor.start({ dcc: "usd", command: [...MOCK, "--step-delay-ms", "50"], workfile: run.workfile });
+      const client = run.supervisor.client("usd");
+
+      // worker.progress is read in the socket's line listener, where a throw was uncaught.
+      await client.call("scene.mutate", { ops: [{ op: "create_node", parent: "/out", node_type: "rop", name: "r" }] }, call("rop"));
+      let reported = 0;
+      const cooked = await client.call(
+        "scene.mutate",
+        { ops: [{ op: "cook_or_render", target: "/out/r" }] },
+        {
+          ...call("cook"),
+          onProgress: () => {
+            reported += 1;
+            throw new Error("the message has already been acked");
+          },
+        },
+      );
+      expect(cooked.applied_ops).toBe(1);
+      expect(reported).toBeGreaterThan(0);
+
+      // #crashed, which nothing awaits, calls onHalt: a throw there was an unhandled rejection.
+      killTree(sidecar.workerPid!, "SIGKILL");
+      await vi.waitFor(() => expect(sidecar.halted).toBe(true), { timeout: 30_000, interval: 50 });
+      expect(halts).toBe(1);
+      const warnings = warned.mock.calls.map((args) => String(args[0]));
+      expect(warnings.some((text) => /worker\.progress callback failed: the message has already been acked/.test(text))).toBe(true);
+      expect(warnings.some((text) => /onHalt hook failed for usd: the alert channel is closed/.test(text))).toBe(true);
+    } finally {
+      warned.mockRestore();
+    }
+  });
+
   test("no client is handed out before the handshake has restored the scene", async () => {
     const run = setup();
     let ready = false;
