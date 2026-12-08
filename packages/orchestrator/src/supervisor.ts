@@ -252,7 +252,12 @@ export class SidecarSupervisor {
   }
 
   #audit(sidecar: ManagedSidecar, entry: Omit<AuditInput, "dcc" | "session_id">): void {
-    this.#options.audit?.write({ dcc: sidecar.dcc, session_id: this.#sessionId(sidecar.dcc), ...entry });
+    try {
+      this.#options.audit?.write({ dcc: sidecar.dcc, session_id: this.#sessionId(sidecar.dcc), ...entry });
+    } catch (error) {
+      // A line that cannot be written must not stop a respawn or turn a rollback into a crash.
+      process.emitWarning(`could not write the ${entry.kind} audit line: ${(error as Error).message}`);
+    }
   }
 
   async #launch(sidecar: ManagedSidecar, { respawn }: { respawn: boolean }): Promise<void> {
@@ -448,7 +453,9 @@ export class SidecarSupervisor {
 
   async #stop(sidecar: ManagedSidecar): Promise<void> {
     sidecar.generation += 1; // nothing from the old process counts as a crash now
-    this.#clear(sidecar);
+    // The watchdog stops; the client stays open until the active task is cancelled (5.5).
+    if (sidecar.timer) clearInterval(sidecar.timer);
+    sidecar.timer = null;
     const child = sidecar.child;
     const client = sidecar.client;
     if (client && !client.closed) {

@@ -96,7 +96,7 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
     expect(lines.map((line) => line.method)).toEqual(["worker.ping", "scene.open", "worker.ping"]);
   });
 
-  test("an audit line that cannot be written does not fail the call it records", async () => {
+  test("an audit line that cannot be written fails neither the call it records nor a respawn", async () => {
     let failing = false;
     class FullDisk extends AuditLog {
       override write(input: Parameters<AuditLog["write"]>[0]): AuditEntry {
@@ -106,13 +106,29 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
     }
     const root = mkdtempSync(join(tmpdir(), "vfx-audit-"));
     const run = setup({ audit: new FullDisk({ dir: join(root, "logs") }) });
-    await run.supervisor.start({ dcc: "usd", command: MOCK, workfile: run.workfile });
+    const sidecar = await run.supervisor.start({ dcc: "usd", command: MOCK, workfile: run.workfile });
     failing = true;
     const warned = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
     try {
       const applied = await run.supervisor.client("usd").call("scene.mutate", { ops: [node("a")] }, call("a"));
       expect(applied.applied_ops).toBe(1);
       expect(String(warned.mock.calls[0]?.[0])).toMatch(/audit line for scene\.mutate: ENOSPC/);
+      // The supervisor's own lines (sidecar_respawn, checkpoint_rollback) fail too: it recovers.
+      // The newest checkpoint is the one taken before "b".
+      await run.supervisor.client("usd").call("scene.mutate", { ops: [node("b")] }, call("b"));
+      const oldPid = sidecar.workerPid!;
+      killTree(oldPid, "SIGKILL");
+      await vi.waitFor(
+        () => {
+          expect(sidecar.status).toBe("warm");
+          expect(sidecar.workerPid).not.toBe(oldPid);
+        },
+        { timeout: 30_000, interval: 100 },
+      );
+      expect(await nodes(run, "usd")).toEqual(["/", "/obj/a"]);
+      const warnings = warned.mock.calls.map((args) => String(args[0]));
+      expect(warnings.some((text) => /the sidecar_respawn audit line/.test(text))).toBe(true);
+      expect(warnings.some((text) => /the checkpoint_rollback audit line/.test(text))).toBe(true);
     } finally {
       warned.mockRestore();
       failing = false;
@@ -233,6 +249,9 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
 
     await run.supervisor.shutdown();
     await expect(cook).rejects.toMatchObject({ code: expect.any(Number) });
+    // The cook was asked to stop before any signal (section 5.5).
+    const cancels = auditLines(run).filter((line) => line.method === "worker.cancel");
+    expect(cancels).toMatchObject([{ dcc: "usd", outcome: "ok" }]);
     for (const pid of pids) await vi.waitFor(() => expect(isAlive(pid)).toBe(false), { timeout: 10_000 });
     for (const socket of sockets) if (socket) expect(existsSync(socket)).toBe(false);
     expect([usd.status, nuke.status]).toEqual(["stopped", "stopped"]);
