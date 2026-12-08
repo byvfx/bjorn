@@ -476,10 +476,36 @@ describe("the bridge's window", () => {
     const clock = { now: at("2026-12-07T12:00:30Z") };
     const errors: string[] = [];
     const reporting = new CronBridge({ schedules: [schedule!], publisher: bus, now: () => clock.now, onError: (e) => errors.push(e.message) });
-    expect(await reporting.tick()).toMatchObject({ published: 2, failed: true });
+    // The rest of the window is still tried; the failed minute is tried again next tick.
+    expect(await reporting.tick()).toMatchObject({ published: 4, failed: true });
     expect(errors).toEqual(["no responders"]);
-    expect(await reporting.tick()).toMatchObject({ published: 3, duplicates: 2, failed: false });
+    expect(await reporting.tick()).toMatchObject({ published: 1, duplicates: 2, failed: false });
     expect(bus.sent).toHaveLength(5);
+  });
+
+  test("a schedule whose publish always fails holds up no other schedule's fires", async () => {
+    const [refused, other] = compileSchedules({
+      schedules: [
+        entry({ id: "refused", topic: "schedule.usd.refused", idempotency_template: "{{shot}}:refused:{{fire_iso_minute}}" }),
+        entry({ id: "other", topic: "schedule.usd.other", idempotency_template: "{{shot}}:other:{{fire_iso_minute}}" }),
+      ],
+    });
+    const bus = new FakeBus();
+    const publisher: Publisher = {
+      publish: async (subject, data, msgId) => {
+        if (subject === "schedule.usd.refused") throw new Error("permissions violation");
+        return bus.publish(subject, data, msgId);
+      },
+    };
+    const clock = { now: at("2026-12-07T12:00:30Z") };
+    const b = new CronBridge({ schedules: [refused!, other!], publisher, now: () => clock.now, onError: () => {} });
+    for (const minute of ["12:00:30", "12:05:30", "12:10:30", "12:15:30"]) {
+      clock.now = at(`2026-12-07T${minute}Z`);
+      expect(await b.tick()).toMatchObject({ failed: true });
+    }
+    // Every minute of the other schedule, 11:56 to 12:15, reached the bus once.
+    expect(bus.sent).toHaveLength(20);
+    expect(bus.sent.every((key) => key.includes(":other:"))).toBe(true);
   });
 
   test("a failed fire at the window's oldest minute is retried after the lookback has moved past it", async () => {
@@ -487,10 +513,10 @@ describe("the bridge's window", () => {
     bus.failOn = (count) => count === 1;
     const clock = { now: at("2026-12-07T12:00:50Z") };
     const b = new CronBridge({ schedules: [schedule!], publisher: bus, now: () => clock.now, onError: () => {} });
-    expect(await b.tick()).toMatchObject({ published: 0, failed: true });
+    expect(await b.tick()).toMatchObject({ published: 4, failed: true });
     clock.now = at("2026-12-07T12:01:05Z");
-    expect(await b.tick()).toMatchObject({ published: 6, failed: false });
-    expect(bus.sent[0]).toContain("2026-12-07T11:56");
+    expect(await b.tick()).toMatchObject({ published: 2, duplicates: 4, failed: false });
+    expect(bus.sent.at(-2)).toContain("2026-12-07T11:56");
   });
 
   test("a clock that steps back after a failed publish does not settle the retry", async () => {
