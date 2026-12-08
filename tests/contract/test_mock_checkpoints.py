@@ -88,14 +88,14 @@ async def test_a_checkpoint_file_that_cannot_be_written_does_not_fail_the_mutati
     assert not (tmp_path / "scratch" / CHECKPOINT_FILE).exists()
 
 
-def _stored(ref: Any = "ckpt_000001", snapshot: Any = None) -> str:
+def _stored(ref: Any = "ckpt_000001", snapshot: Any = None, results: Any = None) -> str:
     item = {
         "ref": ref,
         "created_at": "2026-12-07T10:00:00Z",
         "snapshot": {"nodes": {}, "sublayers": [], "workflows": []}
         if snapshot is None
         else snapshot,
-        "results": [],
+        "results": [] if results is None else results,
     }
     return json.dumps({"workfile": WORKFILE, "count": 1, "checkpoints": [item]})
 
@@ -107,8 +107,19 @@ def _stored(ref: Any = "ckpt_000001", snapshot: Any = None) -> str:
         _stored(ref=5),  # JSON that parses, with a ref no answer may carry
         _stored(snapshot=[]),  # a snapshot that is not a scene
         _stored(snapshot={"nodes": {"a": 5}, "sublayers": [], "workflows": []}),  # nor a node
+        _stored(results=[["scene.mutate", "a", 1, {}]]),  # a cached answer no mutate gives
+        _stored(results=[["scene.inspect", "a", 1, {}]]),  # a method that is never cached
+        _stored(results=[["scene.mutate", "a"]]),  # an entry cut short
     ],
-    ids=["not-json", "integer-ref", "list-snapshot", "integer-node"],
+    ids=[
+        "not-json",
+        "integer-ref",
+        "list-snapshot",
+        "integer-node",
+        "invalid-result",
+        "uncached-method",
+        "short-entry",
+    ],
 )
 async def test_a_corrupt_checkpoint_file_means_no_checkpoints(
     start_sidecar: Callable[..., Any], tmp_path: Path, content: str
