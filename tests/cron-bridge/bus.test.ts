@@ -145,6 +145,13 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the bridge and the dispatc
     // Each once (handled side by side, so in no set order).
     expect([...turns].sort()).toEqual(shots.map((shot) => `${shot}:cron_test_${run}:2026-12-07T12:00`));
     expect((await letter())!.data).toEqual(loopBytes);
+    // Dead-lettered for its hop count, not for anything else wrong with it.
+    const routed = readFileSync(join(dir, "audit.jsonl"), "utf8")
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => JSON.parse(line) as { kind: string; data?: { subject?: string; reason?: string } })
+      .filter((line) => line.kind === "dlq_routed");
+    expect(routed).toMatchObject([{ data: { subject: loop, reason: "max_hops_exceeded", hop_count: 6, max_hops: 5 } }]);
     // Every message was acked or termed: nothing is left for the consumer.
     const info = await jsm.consumers.info("VFX_EVENTS", durable);
     expect(info.num_pending).toBe(0);
