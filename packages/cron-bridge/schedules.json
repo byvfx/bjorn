@@ -63,7 +63,8 @@
       "idempotency_template": "{{shot}}:slapcomp:{{fire_iso_day}}",
       "auth_scope": ["nuke:read_update", "nuke:preview_render"],
       "requires_approval": true,
-      "targets": [{ "show": "TEST_SHOW", "sequence": "sq010", "shot": "sh010" }]
+      "targets": [{ "show": "TEST_SHOW", "sequence": "sq010", "shot": "sh010" }],
+      "recipe": { "path": "../../recipes/nightly_slapcomp.yaml" }
     }
   ]
 }

@@ -1,7 +1,7 @@
 // The harness CLI without a bus (spec 5.8, 5.10, ADR-025): recipes read and resolved, the
 // envelope `harness run` publishes, schedules.json entries that run a recipe, and the choice of
 // approval request a decision answers.
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -257,7 +257,12 @@ describe("scheduled recipes (schedules.json `recipe`)", () => {
   test("schedule add writes an entry the bridge loads, and refuses one it would not", () => {
     const dir = scratch();
     const schedulesPath = join(dir, "schedules.json");
-    copyFileSync(join(REPO, "packages", "cron-bridge", "schedules.json"), schedulesPath);
+    // The shipped file, its recipe paths made absolute so they still resolve from the copy.
+    const shipped = JSON.parse(readFileSync(join(REPO, "packages", "cron-bridge", "schedules.json"), "utf8")) as { schedules: ScheduleEntry[] };
+    for (const schedule of shipped.schedules) {
+      if (schedule.recipe !== undefined) schedule.recipe.path = join(REPO, "packages", "cron-bridge", schedule.recipe.path).replaceAll("\\", "/");
+    }
+    writeFileSync(schedulesPath, JSON.stringify(shipped, null, 2));
     const before = readFileSync(schedulesPath, "utf8");
     const options = {
       recipe: loadRecipe(SLAPCOMP),

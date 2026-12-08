@@ -1,0 +1,172 @@
+// The harness CLI on a live JetStream (spec 5.8, 5.10, ADR-025): `harness run` publishes the
+// recipe's envelope to VFX_EVENTS, `harness approve` finds an open request on VFX_APPROVALS and
+// answers it, and the orchestrator's consumer on VFX_APPROVALS hands the decision on.
+//
+// Needs `pnpm bus:up`; SKIP_NATS_TESTS=1 skips it (see tests/contract/jetstream.test.ts).
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type ConsumerConfig, type JetStreamClient, type JetStreamManager, jetstream, jetstreamManager } from "@nats-io/jetstream";
+import { type NatsConnection, connect } from "@nats-io/transport-node";
+import { EventEnvelope } from "@vfx-harness/contracts";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { type Io, harness } from "../../packages/cli/src/cli.ts";
+import { printableNatsUrl } from "../../packages/cron-bridge/src/index.ts";
+import {
+  Dispatcher,
+  JetStreamDeadLetters,
+  type SessionHost,
+  approvalRequest,
+  consumeEvents,
+  jetStreamApprovals,
+} from "../../packages/orchestrator/src/index.ts";
+
+const url = process.env.NATS_URL ?? `nats://127.0.0.1:${process.env.NATS_PORT || "4222"}`;
+const consumerDefaults: Partial<ConsumerConfig> = JSON.parse(
+  readFileSync(new URL("../../infra/nats/consumer-defaults.json", import.meta.url), "utf8"),
+);
+const SLAPCOMP = new URL("../../recipes/nightly_slapcomp.yaml", import.meta.url);
+
+describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live bus", { timeout: 30_000 }, () => {
+  let nc: NatsConnection;
+  let js: JetStreamClient;
+  let jsm: JetStreamManager;
+  let dir: string;
+  const run = randomUUID().replaceAll("-", "").slice(0, 12);
+  const topic = `schedule.cli_test_${run}.slapcomp`;
+  const durable = `cli_test_${run}`;
+  /** VFX_APPROVALS messages this test wrote, deleted afterwards (the stream is shared). */
+  const approvalSeqs: number[] = [];
+
+  const streams = () => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const io: Io = { out: (line) => out.push(line), err: (line) => err.push(line), env: { NATS_URL: url, HARNESS_USER: "tester" }, now: () => new Date() };
+    return { io, out, err };
+  };
+
+  beforeAll(async () => {
+    try {
+      nc = await connect({ servers: url, timeout: 5000, reconnect: false });
+    } catch (cause) {
+      throw new Error(`NATS is not reachable at ${printableNatsUrl(url)}: run \`pnpm bus:up\` (or set SKIP_NATS_TESTS=1)`, { cause });
+    }
+    js = jetstream(nc);
+    jsm = await jetstreamManager(nc);
+    dir = mkdtempSync(join(tmpdir(), "harness-bus-"));
+  });
+
+  afterAll(async () => {
+    // Leave the dev bus as it was found.
+    await jsm?.streams.purge("VFX_EVENTS", { filter: topic }).catch(() => {});
+    await jsm?.consumers.delete("VFX_APPROVALS", durable).catch(() => {});
+    for (const seq of approvalSeqs) await jsm?.streams.deleteMessage("VFX_APPROVALS", seq).catch(() => {});
+    await nc?.close();
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("harness run publishes the recipe's envelope once, with its key as Nats-Msg-Id", async () => {
+    const recipe = join(dir, "slapcomp.yaml");
+    writeFileSync(recipe, readFileSync(SLAPCOMP, "utf8").replace("topic: \"schedule.nuke.dailies_slapcomp\"", `topic: "${topic}"`));
+    const { io, out, err } = streams();
+    const argv = ["run", "--recipe", recipe, "--param", "show=TEST_SHOW", "--param", "sequence=sq010", "--param", "shot=sh010", "--param", "frame_range=1001-1010"];
+    expect(await harness(argv, io)).toBe(0);
+    expect(err).toEqual([]);
+    expect(out[0]).toMatch(new RegExp(`^published evt_[0-9a-f]{26} on ${topic.replaceAll(".", "\\.")}$`));
+    expect(out.join("\n")).toContain("waits for approval: harness approve trc_nightly_slapcomp_TEST_SHOW_sq010_sh010_");
+
+    const stored = await jsm.streams.getMessage("VFX_EVENTS", { last_by_subj: topic });
+    const envelope = EventEnvelope.parse(JSON.parse(new TextDecoder().decode(stored!.data)));
+    expect(stored!.header?.get("Nats-Msg-Id")).toBe(envelope.durability.idempotency_key);
+    expect(envelope).toMatchObject({
+      routing: { source_agent: "harness_cli", target_agent: "nuke_agent" },
+      durability: { session_id: "pi_sess_nuke_sh010" },
+      governance: { initiator: "cli:tester", requires_approval: true },
+      payload: { recipe: "nightly_slapcomp", parameters: { frame_range: [1001, 1010] } },
+    });
+    expect(envelope.durability.idempotency_key).toMatch(/^sh010:nightly_slapcomp:nuke:[0-9a-f]{26}:run$/);
+  });
+
+  test("harness approve lists the open request, answers it, and the orchestrator's consumer gets the answer", async () => {
+    const trace = `trc_cli_test_${run}`;
+    const approval = `apr_${run}${"0".repeat(14)}`;
+    const request = approvalRequest(
+      {
+        approval_id: approval,
+        agent: "nuke_agent",
+        parent_event_id: `evt_${run}`,
+        trace_id: trace,
+        hop_count: 0,
+        max_hops: 5,
+        session_id: "pi_sess_nuke_sh010",
+        max_attempts: 3,
+        backoff_ms: 5000,
+        ttl_sec: 3600,
+        pipeline: { show: "TEST_SHOW", sequence: "sq010", shot: "sh010" },
+        governance: { initiator: "cli:tester", auth_scope: ["nuke:preview_render"], requires_approval: true, routing_policy: "allow_cloud_escalation", content_flags: [] },
+        action_summary: "render /Write1 (1001-1010)",
+        preview_uri: null,
+        expires_at: new Date(Date.now() + 3_600_000).toISOString().replace(/\.[0-9]{3}Z$/, "Z"),
+      },
+      new Date(),
+    );
+    await jetStreamApprovals(js).publish(request);
+    approvalSeqs.push((await jsm.streams.getMessage("VFX_APPROVALS", { last_by_subj: "workflow.approval_requested" }))!.seq);
+
+    const listed = streams();
+    expect(await harness(["approve"], listed.io)).toBe(0);
+    expect(listed.out.join("\n")).toContain(`${approval}  ${trace}  nuke_agent on TEST_SHOW/sq010/sh010: render /Write1 (1001-1010)`);
+
+    // A rejection without a reason is refused before anything is published.
+    const bare = streams();
+    expect(await harness(["reject", trace], bare.io)).toBe(2);
+    expect(bare.err[0]).toBe("harness: a rejection needs --reason");
+
+    const approved = streams();
+    expect(await harness(["approve", trace, "--reason", "looks right"], approved.io)).toBe(0);
+    expect(approved.out).toEqual([`approved ${approval} for trace ${trace}: render /Write1 (1001-1010)`]);
+    const stored = await jsm.streams.getMessage("VFX_APPROVALS", { last_by_subj: "workflow.approved" });
+    approvalSeqs.push(stored!.seq);
+    const decision = EventEnvelope.parse(JSON.parse(new TextDecoder().decode(stored!.data)));
+    expect(decision).toMatchObject({
+      topic: "workflow.approved",
+      routing: { source_agent: "harness_cli", target_agent: "nuke_agent" },
+      trace: { trace_id: trace, parent_event_id: request.event_id },
+      durability: { idempotency_key: `${approval}:approved`, session_id: "pi_sess_nuke_sh010" },
+      governance: { initiator: "cli:tester" },
+      payload: { approval_id: approval, decision_by: "cli:tester", reason: "looks right" },
+    });
+
+    // Decided: no longer open, and a second approve is refused.
+    const again = streams();
+    expect(await harness(["approve", trace], again.io)).toBe(2);
+    expect(again.err[0]).toContain("decided already, or expired");
+
+    // The orchestrator consumes the decisions from VFX_APPROVALS, as it does events.
+    const seen: string[] = [];
+    const host: SessionHost = {
+      prepare: async () => null,
+      recordKey: async () => {},
+      runTurn: async (envelope) => void seen.push(envelope.durability.idempotency_key),
+    };
+    const stop = new AbortController();
+    const consuming = consumeEvents({
+      js,
+      jsm,
+      dispatcher: new Dispatcher({ host, deadLetters: new JetStreamDeadLetters(js) }),
+      durable,
+      stream: "VFX_APPROVALS",
+      consumerConfig: consumerDefaults,
+      filterSubjects: ["workflow.approved", "workflow.rejected"],
+      signal: stop.signal,
+    });
+    try {
+      await vi.waitFor(() => expect(seen).toContain(`${approval}:approved`), { timeout: 15_000, interval: 100 });
+    } finally {
+      stop.abort();
+      await consuming;
+    }
+    expect(seen.every((key) => /:(approved|rejected)$/.test(key))).toBe(true);
+  });
+});
