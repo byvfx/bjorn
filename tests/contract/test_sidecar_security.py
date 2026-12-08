@@ -250,15 +250,40 @@ async def test_an_existing_published_file_is_never_overwritten(
     ] == 1
 
 
-async def test_an_existing_version_folder_is_never_overwritten(
+async def test_nothing_is_written_into_an_existing_version_folder(
     publisher: RpcClient, tmp_path: Path
 ) -> None:
     folder = tmp_path / "TEST_SHOW" / "publish" / "fx" / "v014"
     folder.mkdir(parents=True)
-    error = await publisher.error(
-        DCC_SCENE_ERROR, "scene.mutate", {"ops": [export(folder)]}, key="e"
+    # Not the folder itself, nor a new file inside it, nor one further down.
+    for target in (folder, folder / "fx_v014_fix.usd", folder / "cache" / "fx.0001.bgeo"):
+        params = {"ops": [export(target)]}
+        error = await publisher.error(DCC_SCENE_ERROR, "scene.mutate", params, key=str(target))
+        assert error == immutable(target, 0)
+    # A version-like name above the publish prefix is not a version folder.
+    (tmp_path / "v2" / "publish" / "fx").mkdir(parents=True)
+    above = tmp_path / "v2" / "publish" / "fx" / "v001" / "fx_v001.usd"
+    assert (await publisher.result("scene.mutate", {"ops": [export(above)]}, key="above"))[
+        "applied_ops"
+    ] == 1
+
+
+async def test_a_second_export_into_a_new_version_folder_is_refused(
+    publisher: RpcClient, tmp_path: Path
+) -> None:
+    v005 = tmp_path / "TEST_SHOW" / "publish" / "layout" / "v005"
+    layout, camera = v005 / "layout_v005.usd", v005 / "camera_v005.usd"
+    # In one batch: the second export is refused, and the batch leaves nothing behind...
+    both = {"ops": [export(layout), export(camera)]}
+    assert await publisher.error(DCC_SCENE_ERROR, "scene.mutate", both, key="both") == (
+        immutable(camera, 1)
     )
-    assert error == immutable(folder, 0)
+    # ...so one export goes through, and a later one into the same folder is refused.
+    await publisher.result("scene.mutate", {"ops": [export(layout)]}, key="layout")
+    later = {"ops": [export(camera)]}
+    assert await publisher.error(DCC_SCENE_ERROR, "scene.mutate", later, key="camera") == (
+        immutable(camera, 0)
+    )
 
 
 async def test_what_this_sidecar_published_is_not_written_again(

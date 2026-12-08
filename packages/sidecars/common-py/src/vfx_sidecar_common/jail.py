@@ -6,8 +6,11 @@ the allowed roots: the ``--allowed-root`` flags plus ``--scratch-dir``. Anything
 ``-32001`` with detail ``PATH_OUTSIDE_SANDBOX``.
 
 A path the sidecar writes is also held against the publish prefixes (``--publish-prefix``,
-default ``*/publish/*``): a published file or version folder that already exists is never
-written again, and the write answers ``-32001`` with detail ``PUBLISH_IMMUTABLE``.
+default ``*/publish/*``). Under a prefix, a file that already exists is never written again,
+and neither is anything inside a version folder (``v`` and digits, as ``v004``) that already
+exists: the agent writes ``v005`` instead. Such a write answers ``-32001`` with detail
+``PUBLISH_IMMUTABLE``. One export may write many files into a new version folder, but a
+second export into it is refused, in the same batch or a later one.
 
 The jail sees host paths only. A logical URI (``shows://...``) is translated by the orchestrator
 through ``path_map.json`` before it is sent, so a path with a scheme, or a relative path, is
@@ -18,6 +21,7 @@ from __future__ import annotations
 
 import fnmatch
 import os
+import re
 from collections.abc import Iterable
 from pathlib import Path, PurePath
 from typing import Any
@@ -28,6 +32,8 @@ __all__ = ["DEFAULT_PUBLISH_PREFIXES", "PathJail"]
 
 DEFAULT_PUBLISH_PREFIXES: tuple[str, ...] = ("*/publish/*",)
 """Used when no ``--publish-prefix`` is given, as in path_map.v1."""
+
+_VERSION_FOLDER = re.compile(r"v[0-9]+", re.IGNORECASE)
 
 
 def _canonical(path: str | os.PathLike[str]) -> str:
@@ -82,10 +88,11 @@ class PathJail:
         return self.resolve(path, **data)
 
     def check_write(self, path: str, *, also_written: Iterable[Path] = (), **data: Any) -> Path:
-        """A path the sidecar writes: in the jail and, under a publish prefix, not there yet.
-        ``also_written`` names paths this sidecar has already written that the disk may not
-        show (a mock that writes nothing, a batch that has not committed), as ``resolve``
-        returned them.
+        """A path the sidecar writes: in the jail and, under a publish prefix, neither there
+        yet nor inside a version folder that is. ``also_written`` names paths this sidecar
+        has already written that the disk may not show (a mock that writes nothing, a batch
+        that has not committed), as ``resolve`` returned them: a version folder holding one
+        counts as there.
 
         The path is judged in two forms: resolved, and as sent (made absolute, ``..`` folded,
         no symlink followed). A glob written with a drive letter only matches the second, since
@@ -94,9 +101,19 @@ class PathJail:
         resolved = self.resolve(path, **data)
         as_sent = Path(os.path.normcase(os.path.abspath(path)))
         forms = (as_sent, resolved)
+        if not any(self.is_published(form) for form in forms):
+            return resolved
         written = set(also_written)
-        if any(self.is_published(form) for form in forms) and any(
-            form in written or _exists(form) for form in forms
+        holding = {folder for done in written for folder in done.parents}
+        version_folders = [
+            folder
+            for form in forms
+            for folder in form.parents
+            if _VERSION_FOLDER.fullmatch(folder.name) and self.is_published(folder)
+        ]
+        if any(
+            taken in written or taken in holding or _exists(taken)
+            for taken in (*forms, *version_folders)
         ):
             raise RpcError(ErrorCode.DCC_SCENE_ERROR, "PUBLISH_IMMUTABLE", path=path, **data)
         return resolved
