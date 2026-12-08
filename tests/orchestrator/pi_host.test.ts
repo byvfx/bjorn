@@ -47,6 +47,17 @@ const agents = Agents.from({
       max_turns_per_event: 6,
       sidecar_cmd: MOCK,
     },
+    // Never run here: it is what a misrouted event names.
+    houdini_agent: {
+      dcc: "houdini",
+      primary_llm: { provider: "ollama", model: "primary-14b" },
+      local_fallback_llm: { provider: "ollama", model: "fallback-32b" },
+      escalation_llm: { provider: "openrouter", model: "cloud-model" },
+      escalate_on: [],
+      max_tokens_per_turn: 512,
+      max_turns_per_event: 6,
+      sidecar_cmd: MOCK,
+    },
   },
 });
 
@@ -299,9 +310,16 @@ describe("PiHost", { timeout: 120_000 }, () => {
     const host = run.host();
     run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("staged")))]);
     expect(await run.dispatcher(host).handle(new Message_(envelope()))).toBe("completed");
+    // The session id names usd: refused by the dcc check.
     const misrouted = envelope({ key: KEY2, target_agent: "houdini_agent" });
-    await expect(host.prepare(misrouted)).rejects.toThrow("houdini_agent");
-    expect(run.ollama.state.callCount).toBe(1);
+    await expect(host.prepare(misrouted)).rejects.toThrow("houdini_agent drives houdini, not the usd session");
+    // A session id that names no dcc: refused because the open session is another agent's.
+    const plain = "sess_sh010_custom";
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("staged")))]);
+    expect(await run.dispatcher(host).handle(new Message_(envelope({ session: plain })))).toBe("completed");
+    const other = envelope({ session: plain, key: KEY2, target_agent: "houdini_agent" });
+    await expect(host.prepare(other)).rejects.toThrow("is usd_agent's, not houdini_agent's");
+    expect(run.ollama.state.callCount).toBe(2);
   });
 
   test("close() also closes a session that is still opening, and refuses new ones", async () => {
