@@ -1,0 +1,99 @@
+"""The mock's checkpoints outlive its process (OQ-009): what the supervisor's respawn relies on."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from conftest import WORKFILE
+from vfx_mock_worker.worker import CHECKPOINT_FILE
+
+IDEMPOTENCY_HIT = -32006
+ROLLBACK_FAILED = -32004
+
+
+def node(name: str) -> dict[str, Any]:
+    return {"op": "create_node", "parent": "/obj", "node_type": "null", "name": name}
+
+
+async def paths(client: Any) -> list[str]:
+    result = await client.result("scene.inspect", {"target": "/"}, key="inspect")
+    return sorted(item["path"] for item in result["items"])
+
+
+async def test_a_respawned_mock_rolls_back_to_its_checkpoints_with_their_keys(
+    start_sidecar: Callable[..., Any],
+) -> None:
+    first = await (await start_sidecar()).connect()
+    await first.result("scene.open", {"workfile": WORKFILE}, key="open")
+    await first.result("scene.mutate", {"ops": [node("a")]}, key="a")  # auto checkpoint 1
+    create = await first.result("scene.checkpoint", {"action": "create"}, key="c")  # 2
+    await first.result("scene.mutate", {"ops": [node("b")]}, key="b")  # auto checkpoint 3
+    listed = await first.result("scene.checkpoint", {"action": "list"}, key="list")
+    refs = [item["checkpoint_ref"] for item in listed["checkpoints"]]
+    assert len(refs) == 3 and refs[1] == create["checkpoint_ref"]
+
+    # A new process with the same scratch dir: the scene is gone, the checkpoints are not.
+    second = await (await start_sidecar()).connect()
+    opened = await second.result("scene.open", {"workfile": WORKFILE}, key="open")
+    assert opened["active_checkpoint_ref"] == refs[-1]
+    assert await paths(second) == ["/"]
+    again = await second.result("scene.checkpoint", {"action": "list"}, key="list")
+    assert again["checkpoints"] == listed["checkpoints"]
+
+    rolled = await second.result("scene.checkpoint", {"action": "rollback"}, key="rollback")
+    assert rolled == {"checkpoint_ref": refs[-1], "restored": True, "workfile": WORKFILE}
+    assert await paths(second) == ["/", "/obj/a"]
+    # The keys the restored scene holds are replays; the one it does not hold applies again.
+    await second.error(IDEMPOTENCY_HIT, "scene.mutate", {"ops": [node("a")]}, key="a")
+    await second.error(IDEMPOTENCY_HIT, "scene.checkpoint", {"action": "create"}, key="c")
+    await second.result("scene.mutate", {"ops": [node("b")]}, key="b")
+    assert await paths(second) == ["/", "/obj/a", "/obj/b"]
+    # New refs do not repeat old ones.
+    newest = await second.result("scene.checkpoint", {"action": "list"}, key="list")
+    assert len({item["checkpoint_ref"] for item in newest["checkpoints"]}) == len(
+        newest["checkpoints"]
+    )
+
+
+async def test_another_workfile_drops_the_checkpoints_on_disk_too(
+    start_sidecar: Callable[..., Any], tmp_path: Path
+) -> None:
+    first = await (await start_sidecar()).connect()
+    await first.result("scene.open", {"workfile": WORKFILE}, key="open")
+    await first.result("scene.mutate", {"ops": [node("a")]}, key="a")
+    other = WORKFILE.replace("v001", "v002")
+    await first.result("scene.open", {"workfile": other}, key="open2")
+    stored = json.loads((tmp_path / "scratch" / CHECKPOINT_FILE).read_text(encoding="utf-8"))
+    assert (stored["workfile"], stored["checkpoints"]) == (other, [])
+
+    second = await (await start_sidecar()).connect()
+    opened = await second.result("scene.open", {"workfile": WORKFILE}, key="open")
+    assert opened["active_checkpoint_ref"] is None
+
+
+async def test_a_checkpoint_file_that_cannot_be_written_does_not_fail_the_mutation(
+    start_sidecar: Callable[..., Any], tmp_path: Path
+) -> None:
+    # A folder where the temporary file goes: every save fails, as on a full or read-only disk.
+    (tmp_path / "scratch" / (CHECKPOINT_FILE + ".tmp")).mkdir(parents=True)
+    client = await (await start_sidecar()).connect()
+    await client.result("scene.open", {"workfile": WORKFILE}, key="open")
+    applied = await client.result("scene.mutate", {"ops": [node("a")]}, key="a")
+    assert applied["applied_ops"] == 1
+    await client.error(IDEMPOTENCY_HIT, "scene.mutate", {"ops": [node("a")]}, key="a")
+    assert not (tmp_path / "scratch" / CHECKPOINT_FILE).exists()
+
+
+async def test_a_corrupt_checkpoint_file_means_no_checkpoints(
+    start_sidecar: Callable[..., Any], tmp_path: Path
+) -> None:
+    (tmp_path / "scratch").mkdir()
+    (tmp_path / "scratch" / CHECKPOINT_FILE).write_text("{not json", encoding="utf-8")
+    client = await (await start_sidecar()).connect()
+    opened = await client.result("scene.open", {"workfile": WORKFILE}, key="open")
+    assert opened["active_checkpoint_ref"] is None
+    error = await client.error(ROLLBACK_FAILED, "scene.checkpoint", {"action": "rollback"}, key="r")
+    assert error["data"]["detail"] == "CHECKPOINT_NOT_FOUND"

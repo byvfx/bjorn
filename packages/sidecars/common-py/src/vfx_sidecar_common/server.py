@@ -401,6 +401,12 @@ class SidecarServer:
                 self.cache.clear()
             if mode is CallMode.IDEMPOTENT:
                 self.cache.put(method, meta.idempotency_key, result, active.seq)
+            try:
+                self.worker.committed()
+            except Exception:
+                # The mutation is applied and cached: answering an error now would make the
+                # host treat done work as failed. The checkpoint file stays one call behind.
+                log.exception("the committed() hook failed after %s", method)
         finally:
             self._active = None
         return result

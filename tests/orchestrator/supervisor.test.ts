@@ -1,0 +1,285 @@
+// SidecarSupervisor against the real mock worker (spec 5.5): handshake, respawn with the
+// checkpoint reloaded, the watchdog, the circuit breaker, and reaping on shutdown.
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { AuditEntry, type DccKind, Sidecar } from "@vfx-harness/contracts";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import {
+  AuditLog,
+  type CallOptions,
+  SidecarSupervisor,
+  type SupervisorOptions,
+  isAlive,
+  killTree,
+} from "../../packages/orchestrator/src/index.ts";
+
+const python = resolve(
+  process.env.VFX_PYTHON ?? (process.platform === "win32" ? ".venv/Scripts/python.exe" : ".venv/bin/python"),
+);
+const MOCK = [python, "-m", "vfx_mock_worker"];
+
+interface Run {
+  root: string;
+  supervisor: SidecarSupervisor;
+  audit: AuditLog;
+  states: Sidecar[];
+  halted: string[];
+  workfile: string;
+}
+const runs: Run[] = [];
+
+function setup(options: Partial<SupervisorOptions> = {}): Run {
+  const root = mkdtempSync(join(tmpdir(), "vfx-sup-"));
+  const audit = new AuditLog({ dir: join(root, "logs") });
+  const states: Sidecar[] = [];
+  const halted: string[] = [];
+  const supervisor = new SidecarSupervisor({
+    shot: "sh010",
+    scratchRoot: join(root, "scratch"),
+    socketDir: root,
+    jailFlags: ["--allowed-root", join(root, "shows")],
+    audit,
+    pingIntervalMs: 200,
+    pingTimeoutMs: 500,
+    backoffBaseMs: 20,
+    killGraceMs: 2_000,
+    onState: (_dcc, state) => states.push(state),
+    onHalt: (_dcc, reason) => halted.push(reason),
+    ...options,
+  });
+  const run = { root, supervisor, audit, states, halted, workfile: join(root, "shows", "sh010_v001.usda") };
+  runs.push(run);
+  return run;
+}
+
+afterEach(async () => {
+  for (const run of runs.splice(0)) {
+    await run.supervisor.shutdown();
+    rmSync(run.root, { recursive: true, force: true });
+  }
+});
+
+function call(key: string): CallOptions {
+  return { traceId: "trc_sup_test", sessionId: "pi_sess_usd_sh010", idempotencyKey: key, timeoutMs: 10_000 };
+}
+
+function auditLines(run: Run): AuditEntry[] {
+  if (!existsSync(run.audit.path)) return [];
+  return readFileSync(run.audit.path, "utf8")
+    .trimEnd()
+    .split("\n")
+    .map((line) => AuditEntry.parse(JSON.parse(line)));
+}
+
+const node = (name: string) => ({ op: "create_node", parent: "/obj", node_type: "null", name }) as const;
+
+async function nodes(run: Run, dcc: DccKind): Promise<string[]> {
+  const result = await run.supervisor.client(dcc).call("scene.inspect", { target: "/" }, call("inspect"));
+  return result.items.map((item) => String(item.path)).sort();
+}
+
+// Real processes, respawns and backoff: more time than a unit test.
+describe("SidecarSupervisor", { timeout: 60_000 }, () => {
+  test("starts a sidecar: ping, scene.open, warm, and a valid PiDccAppState block", async () => {
+    const run = setup();
+    const sidecar = await run.supervisor.start({ dcc: "usd", command: MOCK, workfile: run.workfile });
+    expect(sidecar.status).toBe("warm");
+    expect(sidecar.workerPid).toBeGreaterThan(0);
+    expect(sidecar.endpoint).toMatch(process.platform === "win32" ? /^tcp:\/\/127\.0\.0\.1:[0-9]+$/ : /^unix:\/\//);
+    for (const state of run.states) expect(Sidecar.safeParse(state).success).toBe(true);
+    expect(run.states.at(-1)?.status).toBe("warm");
+    const ping = await run.supervisor.client("usd").call("worker.ping", {}, call("ping"));
+    expect(ping.pid).toBe(sidecar.workerPid);
+    // The handshake's calls are in the audit log, and its token is not.
+    const lines = auditLines(run);
+    expect(lines.map((line) => line.method)).toEqual(["worker.ping", "scene.open", "worker.ping"]);
+  });
+
+  test("an audit line that cannot be written does not fail the call it records", async () => {
+    let failing = false;
+    class FullDisk extends AuditLog {
+      override write(input: Parameters<AuditLog["write"]>[0]): AuditEntry {
+        if (failing) throw new Error("ENOSPC: no space left on device");
+        return super.write(input);
+      }
+    }
+    const root = mkdtempSync(join(tmpdir(), "vfx-audit-"));
+    const run = setup({ audit: new FullDisk({ dir: join(root, "logs") }) });
+    await run.supervisor.start({ dcc: "usd", command: MOCK, workfile: run.workfile });
+    failing = true;
+    const warned = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    try {
+      const applied = await run.supervisor.client("usd").call("scene.mutate", { ops: [node("a")] }, call("a"));
+      expect(applied.applied_ops).toBe(1);
+      expect(String(warned.mock.calls[0]?.[0])).toMatch(/audit line for scene\.mutate: ENOSPC/);
+    } finally {
+      warned.mockRestore();
+      failing = false;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a killed sidecar is respawned, reopens its workfile and rolls back to its newest checkpoint", async () => {
+    const run = setup();
+    const sidecar = await run.supervisor.start({ dcc: "usd", command: MOCK, workfile: run.workfile });
+    const client = run.supervisor.client("usd");
+    await client.call("scene.mutate", { ops: [node("a")] }, call("a"));
+    await client.call("scene.mutate", { ops: [node("b")] }, call("b"));
+    const oldPid = sidecar.workerPid!;
+
+    killTree(oldPid, "SIGKILL");
+    await vi.waitFor(
+      () => {
+        expect(sidecar.status).toBe("warm");
+        expect(sidecar.workerPid).not.toBe(oldPid);
+      },
+      { timeout: 30_000, interval: 100 },
+    );
+    expect(run.states.map((state) => state.status)).toContain("crashed");
+    // The newest checkpoint was taken before "b": the scene and the keys agree on that.
+    expect(await nodes(run, "usd")).toEqual(["/", "/obj/a"]);
+    const again = run.supervisor.client("usd");
+    expect((await again.request("scene.mutate", { ops: [node("a")] }, call("a"))).replayed).toBe(true);
+    expect((await again.request("scene.mutate", { ops: [node("b")] }, call("b"))).replayed).toBe(false);
+
+    const lines = auditLines(run);
+    const respawn = lines.find((line) => line.kind === "sidecar_respawn");
+    expect(respawn).toMatchObject({ level: "warn", dcc: "usd", data: { attempt: 1, backoff_ms: 20 } });
+    expect(lines.find((line) => line.kind === "checkpoint_rollback")).toMatchObject({
+      outcome: "ok",
+      data: { reason: "sidecar_respawn" },
+    });
+  });
+
+  test("a sidecar that stops answering pings is killed and respawned", async () => {
+    const root = mkdtempSync(join(tmpdir(), "vfx-hang-"));
+    const script = join(root, "hang.py");
+    // Answers the handshake's ping, then nothing.
+    writeFileSync(
+      script,
+      [
+        "import asyncio, json, os, sys",
+        "async def main():",
+        "    answered = 0",
+        "    async def handle(reader, writer):",
+        "        nonlocal answered",
+        "        while line := await reader.readline():",
+        "            message = json.loads(line)",
+        "            if answered >= 1:",
+        "                continue",
+        "            answered += 1",
+        '            result = {"status": "warm", "version": "0.0.0", "pid": os.getpid(), "active_task_id": None}',
+        '            writer.write((json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}) + "\\n").encode())',
+        "            await writer.drain()",
+        '    server = await asyncio.start_server(handle, "127.0.0.1", 0)',
+        "    port = server.sockets[0].getsockname()[1]",
+        '    print(f"hang listening on tcp://127.0.0.1:{port}", file=sys.stderr, flush=True)',
+        "    await asyncio.Event().wait()",
+        "asyncio.run(main())",
+      ].join("\n"),
+    );
+    const run = setup({ transport: "tcp", pingIntervalMs: 100, pingTimeoutMs: 100, maxCrashes: 2 });
+    runs.push({ ...run, root }); // remove the script's folder too
+    await run.supervisor.start({ dcc: "comfyui", command: [python, script] });
+    await vi.waitFor(() => expect(run.halted).toHaveLength(1), { timeout: 30_000, interval: 100 });
+    const respawns = auditLines(run).filter((line) => line.kind === "sidecar_respawn");
+    expect(respawns[0]?.data).toMatchObject({ reason: "3 missed pings", attempt: 1 });
+    expect(respawns.at(-1)).toMatchObject({ level: "error", outcome: "error", data: { circuit_open: true } });
+    expect(run.supervisor.get("comfyui")?.status).toBe("crashed");
+  });
+
+  test("the circuit opens after maxCrashes crashes in the window, and nothing respawns after", async () => {
+    const run = setup({ maxCrashes: 3 });
+    const marker = join(run.root, "started-once");
+    const script = join(run.root, "once.py");
+    // Runs the mock the first time; every later start exits at once.
+    writeFileSync(
+      script,
+      [
+        "import pathlib, runpy, sys",
+        "marker = pathlib.Path(sys.argv[1])",
+        "if marker.exists():",
+        "    sys.exit(3)",
+        'marker.write_text("x")',
+        'sys.argv = ["mock-worker", *sys.argv[2:]]',
+        'runpy.run_module("vfx_mock_worker", run_name="__main__")',
+      ].join("\n"),
+    );
+    const sidecar = await run.supervisor.start({ dcc: "blender", command: [python, script, marker] });
+    killTree(sidecar.workerPid!, "SIGKILL");
+    await vi.waitFor(() => expect(run.halted).toHaveLength(1), { timeout: 30_000, interval: 50 });
+    const respawns = auditLines(run).filter((line) => line.kind === "sidecar_respawn");
+    expect(respawns.map((line) => line.data?.attempt ?? line.data?.crashes)).toEqual([1, 2, 3]);
+    expect(respawns.map((line) => line.data?.backoff_ms)).toEqual([20, 40, undefined]);
+    expect(sidecar.halted).toBe(true);
+    const generation = sidecar.generation;
+    await new Promise((done) => setTimeout(done, 300));
+    expect(sidecar.generation).toBe(generation);
+  });
+
+  test("shutdown cancels, kills every child and removes the Unix sockets", async () => {
+    const run = setup();
+    const usd = await run.supervisor.start({ dcc: "usd", command: [...MOCK, "--step-delay-ms", "500"], workfile: run.workfile });
+    const nuke = await run.supervisor.start({ dcc: "nuke", command: MOCK });
+    const pids = [usd.workerPid!, nuke.workerPid!, usd.child!.pid!, nuke.child!.pid!];
+    const sockets = [usd.socketPath, nuke.socketPath];
+    // A long cook in flight when the shutdown comes.
+    const client = run.supervisor.client("usd");
+    await client.call("scene.mutate", { ops: [{ op: "create_node", parent: "/out", node_type: "rop", name: "r" }] }, call("rop"));
+    const cook = client.call("scene.mutate", { ops: [{ op: "cook_or_render", target: "/out/r" }] }, call("cook"));
+    cook.catch(() => {});
+    await vi.waitFor(() => expect(client.lastProgressAt).toBeGreaterThan(0), { timeout: 10_000 });
+
+    await run.supervisor.shutdown();
+    await expect(cook).rejects.toMatchObject({ code: expect.any(Number) });
+    for (const pid of pids) await vi.waitFor(() => expect(isAlive(pid)).toBe(false), { timeout: 10_000 });
+    for (const socket of sockets) if (socket) expect(existsSync(socket)).toBe(false);
+    expect([usd.status, nuke.status]).toEqual(["stopped", "stopped"]);
+    // A stop is not a crash: nothing respawns.
+    await new Promise((done) => setTimeout(done, 300));
+    expect(auditLines(run).filter((line) => line.kind === "sidecar_respawn")).toEqual([]);
+  });
+
+  test("SIGTERM to the orchestrator shuts every sidecar down, then exits 143", async () => {
+    const run = setup();
+    const usd = await run.supervisor.start({ dcc: "usd", command: MOCK });
+    const pid = usd.workerPid!;
+    const codes: number[] = [];
+    const undo = run.supervisor.installSignalHandlers((code) => codes.push(code));
+    try {
+      process.emit("SIGTERM", "SIGTERM");
+      await vi.waitFor(() => expect(codes).toEqual([143]), { timeout: 20_000 });
+      await vi.waitFor(() => expect(isAlive(pid)).toBe(false), { timeout: 10_000 });
+      expect(usd.status).toBe("stopped");
+    } finally {
+      undo();
+    }
+  });
+
+  test("a second SIGINT during shutdown kills the sidecars at once and exits 130", async () => {
+    const run = setup({ killGraceMs: 30_000 });
+    const usd = await run.supervisor.start({ dcc: "usd", command: MOCK });
+    const pid = usd.workerPid!;
+    const codes: number[] = [];
+    const undo = run.supervisor.installSignalHandlers((code) => codes.push(code));
+    try {
+      process.emit("SIGINT", "SIGINT");
+      process.emit("SIGINT", "SIGINT");
+      expect(codes).toEqual([130]); // the second one did not wait for the shutdown
+      await vi.waitFor(() => expect(isAlive(pid)).toBe(false), { timeout: 10_000 });
+    } finally {
+      undo();
+      await run.supervisor.shutdown();
+    }
+  });
+
+  test("a first start that fails throws and leaves nothing running", async () => {
+    const run = setup();
+    await expect(
+      run.supervisor.start({ dcc: "houdini", command: [python, "-c", "import sys; sys.exit(4)"] }),
+    ).rejects.toThrow(/exited \(4\) before it listened/);
+    expect(run.supervisor.get("houdini")).toBeUndefined();
+    expect(auditLines(run).filter((line) => line.kind === "sidecar_respawn")).toEqual([]);
+  });
+});

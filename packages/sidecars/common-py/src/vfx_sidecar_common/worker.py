@@ -89,6 +89,12 @@ class SidecarWorker(ABC):
     async def startup(self) -> None:  # noqa: B027 - an optional hook, not an abstract method
         """Runs once before the server listens, e.g. to open ``--workfile``."""
 
+    def committed(self) -> None:  # noqa: B027 - an optional hook, not an abstract method
+        """Runs after a call that holds the mutation lock has succeeded and its result is
+        cached, with nothing awaited in between: the moment to write checkpoints to disk, since
+        an explicit checkpoint ``create`` only now holds its own result. An exception here is
+        logged, not answered: the call's result stands."""
+
     def vram_mb(self) -> tuple[int, int] | None:
         """``(free, total)`` VRAM in MB for ``worker.ping``, or ``None`` where it doesn't apply."""
         return None

@@ -808,7 +808,7 @@ Use this checklist to track build progress. Do not advance phases until acceptan
 | **OQ-006** | TCP `auth_token` Enforcement | 6.1 requires a bearer `meta.auth_token` on the TCP fallback, but names neither the env var the sidecar reads it from nor the error code a missing or wrong token answers. \-\> **Locked: env var `VFX_SIDECAR_AUTH_TOKEN`; `-32600` with detail `UNAUTHORIZED`** | Architecture | Resolved (ADR-021) |
 | **OQ-007** | `nats` npm Client | 8.1 pins the `nats` package, which upstream has deprecated in favour of the `@nats-io/*` packages. \-\> **Locked: `@nats-io/transport-node` \+ `@nats-io/jetstream`** | Architecture | Resolved (ADR-020) |
 | **OQ-008** | Cancellation Code | A call stopped by `worker.cancel` answers `-32001` (detail `CANCELLED`), because 6.5 has no code for it and `-32001` is "return to agent to self-correct". Keep, or add a dedicated code? | Architecture | Open (proposed in ADR-019) |
-| **OQ-009** | Mock Checkpoint Persistence | The mock worker keeps checkpoints in memory. Phase 1's "auto-respawns a killed mock worker, reloads its checkpoint" needs them written under `--scratch-dir`. | Architecture | Open (Phase 1 work item) |
+| **OQ-009** | Mock Checkpoint Persistence | The mock worker keeps checkpoints in memory. Phase 1's "auto-respawns a killed mock worker, reloads its checkpoint" needs them written under `--scratch-dir`. \-\> **Done: the mock writes its checkpoints, with the idempotency keys each holds, to `mock-checkpoints.json` in `--scratch-dir` after every call that changes them; a respawned mock that opens the same workfile has them back.** | Architecture | Resolved (Phase 1) |
 
 # **12\. Coding Agent Bootstrap Prompts**
 

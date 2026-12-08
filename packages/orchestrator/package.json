@@ -1,0 +1,13 @@
+{
+  "name": "@vfx-harness/orchestrator",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The control plane: SidecarSupervisor, the path map, the audit log and (from PR 4) the Pi Durable host and dispatcher",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  }
+}

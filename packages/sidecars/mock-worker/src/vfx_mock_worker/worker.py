@@ -1,8 +1,12 @@
 """A deterministic sidecar with the scene in memory: the stand-in for a real DCC in CI.
 
 The scene is a flat table of nodes (a key, a type, params, inputs), a sublayer stack and a list
-of queued workflows. Nothing touches disk or a clock except a checkpoint's ``created_at``.
-Checkpoints live in memory too, so they do not outlive the process.
+of queued workflows. The scene lives in memory and is gone when the process is. The checkpoints
+are also written to ``mock-checkpoints.json`` in ``--scratch-dir`` after every call that changes
+them (OQ-009), with the idempotency keys each one holds: a respawned mock that opens the same
+workfile has them back, and a rollback to one restores its scene and its keys, as a real DCC's
+checkpoint file on disk would. Nothing else touches disk, and nothing reads a clock except a
+checkpoint's ``created_at``.
 
 Every path a request names goes through the path jail (section 6.6): the workfile, a sublayer,
 an export's output, a workflow and its input plates. An export writes nothing, but the mock
@@ -14,6 +18,9 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import json
+import logging
+import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -55,6 +62,10 @@ from vfx_sidecar_common import (
 
 from .faults import Fault, FaultPlan
 
+log = logging.getLogger("vfx_mock_worker")
+
+CHECKPOINT_FILE = "mock-checkpoints.json"
+"""In ``--scratch-dir``: the checkpoints of one workfile, with their idempotency keys."""
 MAX_CHECKPOINTS = 10
 """The rollback stack's cap, as in PiDccAppState.checkpoints."""
 DEFAULT_INSPECT_LIMIT = 100
@@ -109,7 +120,11 @@ class MockWorker(SidecarWorker):
         self._scene: Scene = _empty_scene()
         self._opened: Scene = _empty_scene()
         self._checkpoints: list[_Checkpoint] = []
+        self._checkpoints_of: str | None = None
+        """The workfile the checkpoints belong to."""
         self._checkpoint_count = 0
+        self._store = Path(config.scratch_dir) / CHECKPOINT_FILE
+        self._load_checkpoints()
         self._exported: set[Path] = set()
         """The paths exports have written, as the jail resolved them. A rollback or a reload
         does not take a written file back."""
@@ -125,8 +140,9 @@ class MockWorker(SidecarWorker):
     # --- scene.open ---
 
     def _open(self, workfile: str, *, read_only: bool, reset_checkpoints: bool) -> None:
-        if reset_checkpoints or workfile != self._workfile:
+        if reset_checkpoints or workfile != self._checkpoints_of:
             self._checkpoints.clear()  # another file's checkpoints restore nothing here
+            self._checkpoints_of = workfile
         self._workfile = workfile
         self._read_only = read_only
         self._scene = _empty_scene()  # a reload: what was not checkpointed is gone
@@ -144,6 +160,55 @@ class MockWorker(SidecarWorker):
             loaded=True,
             dcc=self.config.dcc,
             active_checkpoint_ref=self._active_ref(),
+        )
+
+    # --- the checkpoint file (OQ-009) ---
+
+    def committed(self) -> None:
+        self._save_checkpoints()
+
+    def _save_checkpoints(self) -> None:
+        document = {
+            "workfile": self._checkpoints_of,
+            "count": self._checkpoint_count,
+            "checkpoints": [
+                {
+                    "ref": checkpoint.ref,
+                    "created_at": checkpoint.created_at,
+                    "snapshot": checkpoint.snapshot,
+                    "results": checkpoint.results.to_json(),
+                }
+                for checkpoint in self._checkpoints
+            ],
+        }
+        self._store.parent.mkdir(parents=True, exist_ok=True)
+        partial = self._store.with_name(self._store.name + ".tmp")
+        partial.write_text(json.dumps(document), encoding="utf-8")
+        os.replace(partial, self._store)  # a kill mid-write leaves the previous file whole
+
+    def _load_checkpoints(self) -> None:
+        try:
+            document = json.loads(self._store.read_text(encoding="utf-8"))
+            checkpoints = [
+                _Checkpoint(
+                    ref=item["ref"],
+                    snapshot=item["snapshot"],
+                    created_at=item["created_at"],
+                    results=CacheSnapshot.from_json(item["results"]),
+                )
+                for item in document["checkpoints"]
+            ]
+            workfile, count = document["workfile"], int(document["count"])
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError, KeyError, TypeError):
+            # A rollback to one of them now answers -32004, as a corrupt checkpoint should.
+            log.error("could not read %s; starting without checkpoints", self._store)
+            return
+        self._checkpoints, self._checkpoints_of, self._checkpoint_count = (
+            checkpoints,
+            workfile,
+            count,
         )
 
     def _require_scene(self) -> str:
