@@ -139,6 +139,28 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
     }
   });
 
+  test("no client is handed out before the handshake has restored the scene", async () => {
+    const run = setup();
+    let ready = false;
+    const early: string[] = [];
+    const starting = run.supervisor.start({ dcc: "usd", command: MOCK, workfile: run.workfile }).then((sidecar) => {
+      ready = true;
+      return sidecar;
+    });
+    while (!ready) {
+      try {
+        run.supervisor.client("usd");
+        if (!ready) early.push(run.supervisor.get("usd")?.status ?? "none");
+      } catch {
+        // not ready: refused
+      }
+      await new Promise((done) => setImmediate(done));
+    }
+    await starting;
+    expect(early).toEqual([]);
+    expect(() => run.supervisor.client("usd")).not.toThrow();
+  });
+
   test("a first start finds an earlier run's checkpoints: restored, or dropped when the session has none", async () => {
     const first = setup();
     await first.supervisor.start({ dcc: "usd", command: MOCK, workfile: first.workfile });

@@ -174,9 +174,17 @@ export class SidecarSupervisor {
   }
 
   /** The connected client of a warm or busy sidecar. */
+  /**
+   * The client of a sidecar that is up: its handshake done, so its scene and checkpoints are
+   * restored. Until then a call could be applied and then undone by the handshake's rollback.
+   */
   client(dcc: DccKind): SidecarClient {
-    const client = this.#sidecars.get(dcc)?.client;
-    if (!client || client.closed) throw new SupervisorError(`the ${dcc} sidecar is not running`);
+    const sidecar = this.#sidecars.get(dcc);
+    const client = sidecar?.client;
+    if (!sidecar || !client || client.closed) throw new SupervisorError(`the ${dcc} sidecar is not running`);
+    if (sidecar.status !== "warm" && sidecar.status !== "busy") {
+      throw new SupervisorError(`the ${dcc} sidecar is ${sidecar.status === "crashed" ? "respawning" : "starting"}`);
+    }
     return client;
   }
 
