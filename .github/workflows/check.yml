@@ -36,7 +36,7 @@ jobs:
       UV_PYTHON: ${{ matrix.python }}
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0   # no floating major tags since v8: pin a release
+      - uses: astral-sh/setup-uv@v10.4.2   # no floating major tags since v8: pin a release
       - uses: pnpm/action-setup@v6.1.1      # the pnpm version is package.json's packageManager
       - uses: actions/setup-node@v7.2.0
         with:
