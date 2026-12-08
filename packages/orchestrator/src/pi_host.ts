@@ -683,7 +683,8 @@ export class PiHost implements SessionHost {
     try {
       answer = await this.#request(session, method, params, {
         traceId: event.trace_id,
-        // Stable when a crashed turn replays the call, so the sidecar answers -32006 instead of applying it twice.
+        // Stable when a crashed turn replays the call, so the sidecar answers -32006 instead of applying
+        // it twice; SidecarClient.request turns that answer into the cached result, never an error.
         idempotencyKey: `${event.idempotency_key}:${taskId}`,
         timeoutMs,
         signal,
