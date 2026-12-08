@@ -332,6 +332,15 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
     await vi.waitFor(() => expect(cooked.length).toBeGreaterThan(before + 1), { timeout: 10_000 });
     await inspect;
     expect(inspected).toEqual([]);
+    // Nor to a second locking call, which the sidecar refuses while the cook holds the lock.
+    const refused: number[] = [];
+    const second = client.call(
+      "scene.mutate",
+      { ops: [node("x")] },
+      { ...call("second"), onProgress: (progress) => refused.push(progress.percent) },
+    );
+    await expect(second).rejects.toMatchObject({ code: -32005 });
+    expect(refused).toEqual([]);
     // The rule itself, since an inspect is answered in less time than progress takes to come.
     expect(holdsLock("scene.mutate", { ops: [] })).toBe(true);
     expect(holdsLock("scene.checkpoint", { action: "rollback" })).toBe(true);

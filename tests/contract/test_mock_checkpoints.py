@@ -106,8 +106,9 @@ def _stored(ref: Any = "ckpt_000001", snapshot: Any = None) -> str:
         "{not json",
         _stored(ref=5),  # JSON that parses, with a ref no answer may carry
         _stored(snapshot=[]),  # a snapshot that is not a scene
+        _stored(snapshot={"nodes": {"a": 5}, "sublayers": [], "workflows": []}),  # nor a node
     ],
-    ids=["not-json", "integer-ref", "list-snapshot"],
+    ids=["not-json", "integer-ref", "list-snapshot", "integer-node"],
 )
 async def test_a_corrupt_checkpoint_file_means_no_checkpoints(
     start_sidecar: Callable[..., Any], tmp_path: Path, content: str

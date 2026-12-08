@@ -71,6 +71,8 @@ interface Pending {
   resolve: (message: JsonRpcMessage) => void;
   reject: (error: Error) => void;
   onProgress: ((progress: WorkerProgressParams) => void) | undefined;
+  /** Sent as a call the sidecar runs under its lock. */
+  locking: boolean;
 }
 
 /** Whether the sidecar runs this call under its mutation lock (the server's `call_mode`). */
@@ -182,9 +184,8 @@ export class SidecarClient {
       }, options.timeoutMs + (options.graceMs ?? this.#options.graceMs ?? 5_000));
       this.#pending.set(id, {
         method,
-        // worker.progress carries only a task_id: it is the locked call's, and at most one
-        // call holds the lock. A read answered beside it (a ping, an inspect) gets none.
-        onProgress: holdsLock(method, params) ? options.onProgress : undefined,
+        onProgress: options.onProgress,
+        locking: holdsLock(method, params),
         resolve: (value) => {
           clearTimeout(timer);
           resolve(value);
@@ -224,7 +225,14 @@ export class SidecarClient {
       const progress = WorkerProgressNotification.safeParse(message);
       if (!progress.success) return; // a request from the sidecar: nothing asks for one
       this.#lastProgressAt = Date.now();
-      for (const pending of this.#pending.values()) pending.onProgress?.(progress.data.params);
+      // worker.progress carries only a task_id, which the host never learns. It belongs to the
+      // call holding the lock: the oldest locking call still waiting, since the sidecar refuses
+      // (-32005) one sent while another holds it. A read beside it (a ping, an inspect) gets none.
+      for (const pending of this.#pending.values()) {
+        if (!pending.locking) continue;
+        pending.onProgress?.(progress.data.params);
+        break;
+      }
       return;
     }
     const id = typeof message.id === "number" ? message.id : Number.NaN;

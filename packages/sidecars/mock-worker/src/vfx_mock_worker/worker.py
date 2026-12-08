@@ -79,6 +79,17 @@ def _empty_scene() -> Scene:
     return {"nodes": {}, "sublayers": [], "workflows": []}
 
 
+def _is_node(node: Any) -> bool:
+    """The shape ``create_node`` gives a node."""
+    return (
+        isinstance(node, dict)
+        and set(node) == {"node_type", "params", "inputs"}
+        and isinstance(node["node_type"], str)
+        and isinstance(node["params"], dict)
+        and isinstance(node["inputs"], dict)
+    )
+
+
 def _scene_from_json(data: Any) -> Scene:
     """A scene read back from the checkpoint file, refused unless it has the shape
     ``_empty_scene`` gives (a rollback to anything else would break every later call)."""
@@ -86,8 +97,11 @@ def _scene_from_json(data: Any) -> Scene:
         isinstance(data, dict)
         and set(data) == {"nodes", "sublayers", "workflows"}
         and isinstance(data["nodes"], dict)
+        and all(_is_node(node) for node in data["nodes"].values())
         and isinstance(data["sublayers"], list)
+        and all(isinstance(layer, str) for layer in data["sublayers"])
         and isinstance(data["workflows"], list)
+        and all(isinstance(workflow, dict) for workflow in data["workflows"])
     ):
         raise TypeError("a checkpoint snapshot is not a scene")
     return data
