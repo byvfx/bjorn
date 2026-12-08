@@ -216,31 +216,49 @@ export class PiHost implements SessionHost {
     if (previous !== null && previous.dcc !== session.agent.dcc) {
       throw new TurnFailedError(`session ${session.sessionId} belongs to ${previous.dcc}, not ${session.agent.dcc}`);
     }
-    if (previous !== null && previous.lease.owner_id !== this.#ownerId) {
-      if (!leaseExpired(previous.lease, now)) {
-        // Taken while this process had it open: let go of the session, so a later takeover reads it afresh.
-        await this.#evict(session);
-        throw new LeaseHeldError(`session ${session.sessionId} is leased to ${previous.lease.owner_id}`);
-      }
-      await this.#recover(session, previous, envelope);
+    const takeover = previous !== null && previous.lease.owner_id !== this.#ownerId;
+    if (takeover && !leaseExpired(previous.lease, now)) {
+      // Taken while this process had it open: let go of the session, so a later takeover reads it afresh.
+      await this.#evict(session);
+      throw new LeaseHeldError(`session ${session.sessionId} is leased to ${previous.lease.owner_id}`);
     }
-    return this.#commitState(session, (state) => {
-      if (state === null) {
-        return newAppState({
-          sessionId: session.sessionId,
-          dcc: session.agent.dcc,
-          envelope,
-          ownerId: this.#ownerId,
-          now,
-          leaseTtlSec: this.#leaseTtl(),
-          sidecar: this.#sidecarState(session.agent.dcc, now),
-        });
-      }
-      if (state.lease.owner_id !== this.#ownerId) state.lease = newLease(this.#ownerId, now, this.#leaseTtl());
-      else state.lease.heartbeat_at = utcTimestamp(now);
-      state.pipeline_target = pipelineTargetFor(envelope, state.pipeline_target);
-      return state;
-    });
+    // The lease first, re-checked in the commit, and only then the recovery: the sidecar calls a
+    // recovery makes are slow, and a window that long would let a second host take the same
+    // expired lease. (The store has no cross-process lock, so this narrows the race, no more.)
+    let state: PiDccAppState | null;
+    try {
+      state = await this.#commitState(session, (current) => {
+        if (current === null) {
+          return newAppState({
+            sessionId: session.sessionId,
+            dcc: session.agent.dcc,
+            envelope,
+            ownerId: this.#ownerId,
+            now,
+            leaseTtlSec: this.#leaseTtl(),
+            sidecar: this.#sidecarState(session.agent.dcc, now),
+          });
+        }
+        if (current.lease.owner_id !== this.#ownerId) {
+          if (!leaseExpired(current.lease, now)) {
+            throw new LeaseHeldError(`session ${session.sessionId} is leased to ${current.lease.owner_id}`);
+          }
+          current.lease = newLease(this.#ownerId, now, this.#leaseTtl());
+        } else {
+          current.lease.heartbeat_at = utcTimestamp(now);
+        }
+        current.pipeline_target = pipelineTargetFor(envelope, current.pipeline_target);
+        return current;
+      });
+    } catch (error) {
+      if (error instanceof LeaseHeldError) await this.#evict(session);
+      throw error;
+    }
+    if (takeover && previous !== null) {
+      await this.#recover(session, previous, envelope);
+      state = (await session.harness.snapshot(AppStateDoc, context))?.state ?? null;
+    }
+    return state;
   }
 
   async recordKey(envelope: EventEnvelope, status: ProcessedKeyStatus): Promise<void> {

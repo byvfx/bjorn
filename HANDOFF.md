@@ -63,6 +63,11 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
   one real try, and one naked three times is dropped with no dead letter. 5.2 step 2 says to nak
   a busy session, so the code does; the fix (a larger `max_deliver`, holding busy messages in
   process, or counting failures apart from deliveries) is the user's call.
+- **A design question from PR 4:** the session lease lives in the session's own Pi Durable
+  store, which has no cross-process lock, so two live hosts racing for one expired lease can
+  both take it. PR 4 shrinks the window to milliseconds (lease before recovery); closing it
+  needs a lock outside the store (a lock file beside it, or NATS KV). Only matters if two
+  orchestrator processes ever share a sessions directory.
 - Three Dependabot PRs are open with green CI and need the user's word: #2 (NATS 2.12 to
   2.15), #3 (`setup-uv` 10.4.0 to 10.4.2), #4 (TypeScript 5.9.3 to 7.0.2, a major version: CI
   passes, but it changes the compiler under `pnpm typecheck`).
