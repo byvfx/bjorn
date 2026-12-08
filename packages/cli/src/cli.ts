@@ -1,6 +1,7 @@
 // harness: the task-first CLI (spec 5.8, ADR-018, ADR-025). Every command returns an exit code;
 // nothing here exits the process, so tests drive it as a function.
 import { userInfo } from "node:os";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { type JetStreamClient, type JetStreamManager, jetstream, jetstreamManager } from "@nats-io/jetstream";
@@ -109,9 +110,16 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
     return 0;
   }
   if (command === undefined) throw new UsageError("no command");
-  const agentsPath = option("agents") ?? io.env.HARNESS_AGENTS ?? repo("packages/orchestrator/config/agents.json");
-  const schedulesPath = option("schedules") ?? io.env.HARNESS_SCHEDULES ?? repo("packages/cron-bridge/schedules.json");
-  const sessionsDir = option("sessions") ?? io.env.HARNESS_SESSIONS ?? repo("data/sessions");
+  // `pnpm harness` runs in the repo root; INIT_CWD is the folder the command was typed in, which
+  // is what a relative path on the command line means.
+  const here = (path: string) => resolve(io.env.INIT_CWD ?? process.cwd(), path);
+  const given = (name: "agents" | "schedules" | "sessions", variable: string) => {
+    const path = option(name) ?? io.env[variable];
+    return path === undefined ? undefined : here(path);
+  };
+  const agentsPath = given("agents", "HARNESS_AGENTS") ?? repo("packages/orchestrator/config/agents.json");
+  const schedulesPath = given("schedules", "HARNESS_SCHEDULES") ?? repo("packages/cron-bridge/schedules.json");
+  const sessionsDir = given("sessions", "HARNESS_SESSIONS") ?? repo("data/sessions");
   const user = io.env.HARNESS_USER ?? userInfo().username;
   const dccOf = (agent: string) => {
     const found = Agents.load(agentsPath).get(agent);
@@ -123,7 +131,7 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
     case "run": {
       const path = option("recipe");
       if (path === undefined) throw new UsageError("run needs --recipe <path>");
-      const recipe = loadRecipe(path);
+      const recipe = loadRecipe(here(path));
       const parameters = resolveParameters(recipe, parseParams(list("param")));
       const session = option("session");
       const envelope = recipeEnvelope(recipe, parameters, {
@@ -153,12 +161,13 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
         if (cron === undefined) throw new UsageError('schedule add needs --cron "<expr>"');
         const overlap = option("overlap") ?? "skip";
         if (overlap !== "skip" && overlap !== "queue") throw new UsageError("--overlap is skip or queue");
-        const recipe = loadRecipe(argument);
+        const recipePath = here(argument);
+        const recipe = loadRecipe(recipePath);
         const id = option("id");
         const entry = entryFor(
           {
             recipe,
-            recipePath: argument,
+            recipePath,
             dcc: dccOf(recipe.target_agent),
             cron,
             timezone: option("timezone") ?? "UTC",
@@ -218,6 +227,8 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
       const trace = verb;
       const reason = option("reason") ?? null;
       if (trace === undefined && decision === "rejected") throw new UsageError("reject needs a trace id");
+      // `--approval` names the request; without the trace it would only list, and seem to approve.
+      if (trace === undefined && option("approval") !== undefined) throw new UsageError("--approval goes with a trace id");
       return withBus(io, async ({ js, jsm }) => {
         const envelopes = await readApprovals(js, jsm);
         if (trace === undefined) {

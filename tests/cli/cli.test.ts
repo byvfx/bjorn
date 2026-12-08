@@ -397,6 +397,23 @@ describe("the harness command", () => {
     expect(err.join("\n")).not.toContain("s3cret");
   });
 
+  test("a relative path means the folder the command was typed in (pnpm's INIT_CWD), not the repo root", async () => {
+    // A missing recipe names the path it looked for: resolved from INIT_CWD.
+    const dir = scratch();
+    const { io: streams, err } = io({ INIT_CWD: dir });
+    expect(await harness(["run", "--recipe", "mine.yaml"], streams)).toBe(2);
+    expect(err[0]).toContain(join(dir, "mine.yaml"));
+    const listed = io({ INIT_CWD: join(REPO, "packages", "cron-bridge") });
+    expect(await harness(["schedule", "list", "--schedules", "schedules.json"], listed.io)).toBe(0);
+    expect(listed.out.some((line) => line.startsWith("morning_nuke_slapcomp"))).toBe(true);
+  });
+
+  test("--approval without a trace id is refused, not taken as a list", async () => {
+    const { io: streams, err } = io();
+    expect(await harness(["approve", "--approval", "apr_x"], streams)).toBe(2);
+    expect(err[0]).toBe("harness: --approval goes with a trace id");
+  });
+
   test("sessions list in an empty folder says so", async () => {
     const dir = scratch();
     const { io: streams, out } = io();

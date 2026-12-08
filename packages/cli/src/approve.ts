@@ -11,15 +11,24 @@ export class ApprovalError extends Error {
 const payloadOf = (envelope: EventEnvelope) => envelope.payload as unknown as ApprovalGatePayload;
 
 /** Every message on VFX_APPROVALS, oldest first; one that is not an envelope is passed over. */
-export async function readApprovals(js: JetStreamClient, jsm: JetStreamManager): Promise<EventEnvelope[]> {
+export async function readApprovals(js: JetStreamClient, jsm: JetStreamManager, idleMs = 5000): Promise<EventEnvelope[]> {
   const info = await jsm.streams.info(APPROVALS_STREAM);
   if (info.state.messages === 0) return [];
   // An ordered consumer: ephemeral, from the first message, gone when this is done.
   const consumer = await js.consumers.get(APPROVALS_STREAM);
   const messages = await consumer.consume();
   const envelopes: EventEnvelope[] = [];
+  // The stream may empty between the count and the first delivery (max_age, a purge): with
+  // nothing to deliver the loop would wait forever, so a quiet spell ends it.
+  let quiet: NodeJS.Timeout | undefined;
+  const wait = () => {
+    clearTimeout(quiet);
+    quiet = setTimeout(() => void messages.stop(), idleMs);
+  };
+  wait();
   try {
     for await (const message of messages) {
+      wait();
       try {
         const parsed = EventEnvelope.safeParse(JSON.parse(new TextDecoder().decode(message.data)));
         if (parsed.success) envelopes.push(parsed.data);
@@ -29,6 +38,7 @@ export async function readApprovals(js: JetStreamClient, jsm: JetStreamManager):
       if (message.info.pending === 0) break;
     }
   } finally {
+    clearTimeout(quiet);
     await messages.close();
   }
   return envelopes;
