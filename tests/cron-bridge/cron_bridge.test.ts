@@ -65,6 +65,8 @@ test("a NATS URL is logged without its user, password or token", () => {
   expect(printableNatsUrl("nats://t0ken@nats.local:4222")).toBe("nats://nats.local:4222");
   expect(printableNatsUrl("tls://u:p@ss@a:4222,nats://b:4222, u:p@c:4222")).toBe("tls://a:4222,nats://b:4222, c:4222");
   expect(printableNatsUrl("user:s3cret@127.0.0.1:4222")).toBe("127.0.0.1:4222");
+  expect(printableNatsUrl("nats://user:pa/ss@127.0.0.1:4222")).toBe("nats://127.0.0.1:4222");
+  expect(printableNatsUrl("nats://ab+c/d==@127.0.0.1:4222")).toBe("nats://127.0.0.1:4222");
   expect(printableNatsUrl("nats://127.0.0.1:4222")).toBe("nats://127.0.0.1:4222");
 });
 

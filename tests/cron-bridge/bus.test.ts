@@ -194,7 +194,14 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the bridge and the dispatc
       filterSubjects: [topic, loop],
       signal: stop.signal,
     }).then(() => "ended");
-    const hung = new Promise((resolve) => setTimeout(() => resolve("still consuming after 5 s"), 5_000));
-    expect(await Promise.race([ended, hung])).toBe("ended");
+    let timer: NodeJS.Timeout | undefined;
+    const hung = new Promise((resolve) => {
+      timer = setTimeout(() => resolve("still consuming after 5 s"), 5_000);
+    });
+    try {
+      expect(await Promise.race([ended, hung])).toBe("ended");
+    } finally {
+      clearTimeout(timer);
+    }
   });
 });
