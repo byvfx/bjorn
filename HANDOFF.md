@@ -54,7 +54,8 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
   cancelled call answers `-32001` detail `CANCELLED` (OQ-008); which calls take the lock and
   which are cached for `-32006`; the lock is checked before the cache, so a replay sent while
   a locking call runs answers `-32005`; the idempotency cache follows the scene (a rollback
-  restores the checkpoint's keys, `scene.open` forgets them) and is lost with the process.
+  restores the checkpoint's keys, `scene.open` forgets them); the server keeps it in memory, and
+  a sidecar that writes its checkpoints to disk (the mock, OQ-009) keeps their keys across a respawn.
 - Open questions in spec section 11: OQ-005 (64-bit ComfyUI seeds against the 2^53 − 1
   integer cap), OQ-008 (a code for cancellation), OQ-009 (mock checkpoints are in memory;
   Phase 1 needs them on disk, PR 3).
