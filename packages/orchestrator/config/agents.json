@@ -1,0 +1,56 @@
+{
+  "agents": {
+    "usd_agent": {
+      "dcc": "usd",
+      "primary_llm": { "provider": "ollama", "model": "qwen2.5-coder:14b" },
+      "local_fallback_llm": { "provider": "ollama", "model": "qwen2.5-coder:32b" },
+      "escalation_llm": { "provider": "openrouter", "model": "anthropic/claude-sonnet-4" },
+      "escalate_on": ["validation_retry_exceeded", "a2a_negotiation"],
+      "max_tokens_per_turn": 8192,
+      "max_turns_per_event": 8,
+      "sidecar_cmd": ["uv", "run", "usd-worker"]
+    },
+    "houdini_agent": {
+      "dcc": "houdini",
+      "primary_llm": { "provider": "ollama", "model": "qwen2.5-coder:14b" },
+      "local_fallback_llm": { "provider": "ollama", "model": "qwen2.5-coder:32b" },
+      "escalation_llm": { "provider": "openrouter", "model": "anthropic/claude-sonnet-4" },
+      "escalate_on": ["dcc_scene_error_twice", "a2a_negotiation"],
+      "max_tokens_per_turn": 8192,
+      "max_turns_per_event": 10,
+      "sidecar_cmd": ["hython", "packages/sidecars/houdini-worker/worker.py"]
+    },
+    "blender_agent": {
+      "dcc": "blender",
+      "primary_llm": { "provider": "ollama", "model": "qwen2.5-coder:14b" },
+      "local_fallback_llm": { "provider": "ollama", "model": "qwen2.5-coder:32b" },
+      "escalation_llm": { "provider": "openrouter", "model": "anthropic/claude-sonnet-4" },
+      "escalate_on": ["dcc_scene_error_twice", "a2a_negotiation"],
+      "max_tokens_per_turn": 8192,
+      "max_turns_per_event": 10,
+      "sidecar_cmd": ["blender", "--background", "--python", "packages/sidecars/blender-worker/worker.py", "--"]
+    },
+    "nuke_agent": {
+      "dcc": "nuke",
+      "primary_llm": { "provider": "ollama", "model": "qwen2.5-coder:14b" },
+      "local_fallback_llm": { "provider": "ollama", "model": "qwen2.5-coder:32b" },
+      "local_vlm": { "provider": "ollama", "model": "qwen2.5-vl:7b" },
+      "escalation_llm": { "provider": "openrouter", "model": "anthropic/claude-sonnet-4" },
+      "escalate_on": ["missing_aov_a2a", "dcc_scene_error_twice"],
+      "max_tokens_per_turn": 8192,
+      "max_turns_per_event": 10,
+      "sidecar_cmd": ["nuke", "-t", "packages/sidecars/nuke-worker/worker.py"]
+    },
+    "comfyui_agent": {
+      "dcc": "comfyui",
+      "primary_llm": { "provider": "ollama", "model": "qwen2.5-coder:14b" },
+      "local_fallback_llm": { "provider": "ollama", "model": "qwen2.5-coder:32b" },
+      "local_vlm": { "provider": "ollama", "model": "qwen2.5-vl:7b" },
+      "escalation_llm": { "provider": "openrouter", "model": "anthropic/claude-sonnet-4" },
+      "escalate_on": ["vram_oom", "dependency_missing"],
+      "max_tokens_per_turn": 8192,
+      "max_turns_per_event": 8,
+      "sidecar_cmd": ["uv", "run", "comfyui-worker"]
+    }
+  }
+}
