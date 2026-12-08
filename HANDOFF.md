@@ -74,6 +74,13 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
   crons never meet (kept on purpose; the message says to add `{{schedule_id}}`).
 - Where the checkout lives. It is on a network share (`G:`), which costs symlinks, Docker bind
   mounts and speed (see Gotchas). A local drive would remove all three.
+- **ADR-024 is proposed (12-08), notes only:** Bjorn is to orchestrate the user's own tools too.
+  Spec section 6.8 has the shape: BIF (`byvfx/bif`, the USD scene assembler; Ivar is its
+  renderer and lives inside it) as a sixth worker kind `bif` beside `usd`; Floki (`byvfx/floki`,
+  the EXR review player) first as a review surface on the approval subjects, later a worker kind
+  `floki` for image checks; each behind a Python adapter on `vfx_sidecar_common` (OQ-010 is the
+  alternative). Nothing is built for it before Phase 5 and no contract changed. To decide:
+  accept the ADR, and OQ-010 before the first adapter.
 
 ## What is built
 
@@ -94,7 +101,8 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
   `JetStreamDeadLetters`, `consumeEvents` (PR 5, #11). The Pi host tests run the real mock
   worker with pi-ai's faux providers standing in for Ollama and OpenRouter.
 - `packages/cron-bridge` (PR 5, #11): `schedules.json` (5.1's example), its own cron matcher
-  in each schedule's timezone, the deterministic envelope per fire, the 5-minute lookback;
+  in each schedule's timezone, the deterministic envelope per fire, the 5-minute lookback (a
+  fire whose publish failed is retried for 10);
   `pnpm cron-bridge [--once]` runs it.
 - Tests on #11: 510 in vitest (one skipped), 491 in pytest (four skipped). CI runs both on
   ubuntu (Python 3.11, with the live bus) and windows (Python 3.12, live-bus tests skipped).
