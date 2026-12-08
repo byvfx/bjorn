@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vfx-agent-harness.invalid/contracts/harness_control.v1.json",
+  "title": "harness control v1",
+  "description": "`harness workers status | ping | restart` over core NATS request/reply on `harness.control.workers.<verb>` (spec section 5.10, ADR-026). The CLI sends a WorkersRequest; every orchestrator that serves the request's target answers with one WorkersReply.",
+  "$defs": {
+    "NonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "Timestamp": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$"
+    },
+    "DccKind": {
+      "enum": ["houdini", "blender", "nuke", "usd", "comfyui"]
+    },
+    "SidecarStatus": {
+      "enum": ["warm", "busy", "crashed", "stopped"]
+    },
+    "Sidecar": {
+      "description": "The app state's `sidecar` block (app_state.v1.json), as the supervisor sees it now.",
+      "type": "object",
+      "properties": {
+        "endpoint": {
+          "description": "unix:///tmp/pi-{dcc}-{shot}.sock or tcp://127.0.0.1:port",
+          "type": "string",
+          "pattern": "^(unix|tcp)://[^\\n\\r\\u2028\\u2029]+$"
+        },
+        "pid": { "type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991 },
+        "status": { "$ref": "#/$defs/SidecarStatus" },
+        "last_ping_at": { "$ref": "#/$defs/Timestamp" }
+      },
+      "required": ["endpoint", "pid", "status", "last_ping_at"],
+      "additionalProperties": false
+    },
+    "Verb": {
+      "description": "The last token of the subject `harness.control.workers.<verb>`.",
+      "enum": ["status", "ping", "restart"]
+    },
+    "RequestId": {
+      "description": "`ctl_` and 26 lowercase hex digits, made by the CLI.",
+      "type": "string",
+      "pattern": "^ctl_[0-9a-f]{26}$"
+    },
+    "ControlTarget": {
+      "description": "The shot an orchestrator serves (spec 5.10: one process per shot).",
+      "type": "object",
+      "properties": {
+        "show": { "$ref": "#/$defs/NonEmptyString" },
+        "sequence": { "$ref": "#/$defs/NonEmptyString" },
+        "shot": { "$ref": "#/$defs/NonEmptyString" }
+      },
+      "required": ["show", "sequence", "shot"],
+      "additionalProperties": false
+    },
+    "WorkersRequest": {
+      "description": "`restart` names both a `dcc` and a `target`; `status` and `ping` may name either or neither.",
+      "type": "object",
+      "properties": {
+        "spec_version": { "const": "1.0" },
+        "verb": { "$ref": "#/$defs/Verb" },
+        "request_id": { "$ref": "#/$defs/RequestId" },
+        "initiator": {
+          "description": "Who asks, e.g. `cli:<user>`.",
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "dcc": { "$ref": "#/$defs/DccKind" },
+        "target": { "$ref": "#/$defs/ControlTarget" }
+      },
+      "required": ["spec_version", "verb", "request_id", "initiator"],
+      "additionalProperties": false,
+      "if": { "properties": { "verb": { "const": "restart" } }, "required": ["verb"] },
+      "then": { "properties": { "dcc": true, "target": true }, "required": ["dcc", "target"] }
+    },
+    "PingOutcome": {
+      "description": "How `worker.ping` answered: `ms` when it did, `detail` when it did not: a token, `NOT_RUNNING` (no ready sidecar: starting, respawning, stopping or halted), `TIMEOUT`, `DISCONNECTED`, or the sidecar's own error name.",
+      "type": "object",
+      "properties": {
+        "ok": { "type": "boolean" },
+        "ms": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "detail": { "$ref": "#/$defs/NonEmptyString" }
+      },
+      "required": ["ok"],
+      "additionalProperties": false,
+      "if": { "properties": { "ok": { "const": true } }, "required": ["ok"] },
+      "then": { "properties": { "ms": true, "detail": false }, "required": ["ms"] },
+      "else": { "properties": { "detail": true, "ms": false }, "required": ["detail"] }
+    },
+    "Worker": {
+      "description": "One supervised sidecar. `ping` is there only in a reply to `ping`.",
+      "type": "object",
+      "properties": {
+        "dcc": { "$ref": "#/$defs/DccKind" },
+        "sidecar": { "$ref": "#/$defs/Sidecar" },
+        "halted": {
+          "description": "Its circuit is open: it crashed too often, or its scene could not be restored, and it is not respawned until a restart.",
+          "type": "boolean"
+        },
+        "crashes": {
+          "description": "Crashes in the current crash window.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "ping": { "$ref": "#/$defs/PingOutcome" }
+      },
+      "required": ["dcc", "sidecar", "halted", "crashes"],
+      "additionalProperties": false
+    },
+    "ControlErrorData": {
+      "type": "object",
+      "properties": {
+        "detail": {
+          "description": "The machine-readable reason: VERB_MISMATCH, NO_SUCH_WORKER, RESTART_FAILED, SHUTTING_DOWN.",
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]*$"
+        }
+      },
+      "required": ["detail"],
+      "additionalProperties": false
+    },
+    "ControlError": {
+      "description": "Only JSON-RPC's own codes; `message` is the code's name.",
+      "type": "object",
+      "properties": {
+        "code": { "enum": [-32602, -32603] },
+        "message": { "enum": ["INVALID_PARAMS", "INTERNAL_ERROR"] },
+        "data": { "$ref": "#/$defs/ControlErrorData" }
+      },
+      "required": ["code", "message"],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": { "properties": { "code": { "const": -32602 } }, "required": ["code"] },
+          "then": { "properties": { "message": { "const": "INVALID_PARAMS" } } }
+        },
+        {
+          "if": { "properties": { "code": { "const": -32603 } }, "required": ["code"] },
+          "then": { "properties": { "message": { "const": "INTERNAL_ERROR" } } }
+        }
+      ]
+    },
+    "WorkersReply": {
+      "description": "One orchestrator's answer: `workers` or `error`, never both.",
+      "type": "object",
+      "properties": {
+        "spec_version": { "const": "1.0" },
+        "request_id": { "$ref": "#/$defs/RequestId" },
+        "orchestrator": {
+          "description": "The answering process, `<host>:<pid>`.",
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "target": { "$ref": "#/$defs/ControlTarget" },
+        "workers": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Worker" }
+        },
+        "error": { "$ref": "#/$defs/ControlError" }
+      },
+      "required": ["spec_version", "request_id", "orchestrator", "target"],
+      "additionalProperties": false,
+      "oneOf": [
+        { "properties": { "workers": true }, "required": ["workers"] },
+        { "properties": { "error": true }, "required": ["error"] }
+      ]
+    }
+  }
+}

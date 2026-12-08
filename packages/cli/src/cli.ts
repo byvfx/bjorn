@@ -22,11 +22,13 @@ import {
   printableNatsUrl,
   resolveParameters,
 } from "@vfx-harness/cron-bridge";
-import { Agents, AgentsConfigError } from "@vfx-harness/orchestrator";
+import { DccKind, Verb } from "@vfx-harness/contracts";
+import { Agents, AgentsConfigError, parseTarget, targetText } from "@vfx-harness/orchestrator";
 import { ApprovalError, chooseRequest, decide, describeRequest, openRequests, readApprovals } from "./approve.ts";
 import { parseParams, recipeEnvelope } from "./run.ts";
 import { addSchedule, entryFor, fireNow, scheduleLine } from "./schedule.ts";
 import { SessionError, listSessionIds, readSession, sessionDetail, sessionLine } from "./sessions.ts";
+import { askWorkers, replyLines, workersRequest } from "./workers.ts";
 
 const repo = (path: string) => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
 
@@ -39,11 +41,15 @@ export const USAGE = `usage:
   harness sessions list | inspect <session_id>
   harness approve [<trace_id>] [--approval <id>] [--reason "..."]
   harness reject <trace_id> --reason "..." [--approval <id>]
+  harness workers status|ping [<dcc>] [--target show/sequence/shot]
+  harness workers restart <dcc> --target show/sequence/shot
 
   --agents <path>     agents.json (default packages/orchestrator/config/agents.json, or HARNESS_AGENTS)
   --schedules <path>  schedules.json (default packages/cron-bridge/schedules.json, or HARNESS_SCHEDULES)
   --sessions <dir>    the orchestrator's session stores (default data/sessions, or HARNESS_SESSIONS)
-  NATS_URL or NATS_PORT say where the bus is; HARNESS_USER names you (default: your login).`;
+  NATS_URL or NATS_PORT say where the bus is; HARNESS_USER names you (default: your login).
+  Exit 2 is a command to fix; \`workers\` exits 1 when no orchestrator answers, one answers with an
+  error, or a ping fails.`;
 
 /** Where the CLI writes; a test passes its own. */
 export interface Io {
@@ -248,6 +254,52 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
         const sent = await decide(js, request, decision, `cli:${user}`, reason, io.now());
         io.out(`${decision} ${String(sent.payload.approval_id)} for trace ${trace}: ${String(sent.payload.action_summary)}`);
         return 0;
+      });
+    }
+    case "workers": {
+      const parsedVerb = Verb.safeParse(verb);
+      if (!parsedVerb.success) throw new UsageError(`workers ${verb ?? ""}: status, ping or restart`);
+      const dcc = argument === undefined ? undefined : DccKind.safeParse(argument).data;
+      if (argument !== undefined && dcc === undefined) throw new UsageError(`workers: ${argument} is not a dcc (${DccKind.options.join(", ")})`);
+      const targets = list("target");
+      if (targets.length > 1) throw new UsageError("workers takes one --target");
+      const target = targets[0] === undefined ? undefined : parseTarget(targets[0]);
+      if (target === null) throw new UsageError(`--target ${targets[0]}: write it as show/sequence/shot`);
+      // Without a target, every shot's orchestrator would restart its sidecar (ADR-026).
+      if (parsedVerb.data === "restart" && (dcc === undefined || target === undefined)) {
+        throw new UsageError("workers restart needs a dcc and --target show/sequence/shot");
+      }
+      const request = workersRequest(parsedVerb.data, user, dcc, target);
+      return withBus(io, async ({ nc }) => {
+        let answers;
+        try {
+          if (request.verb === "restart") {
+            // A restart's answer comes once the sidecar is up again, perhaps a minute later, and an
+            // orchestrator that does not serve the target never answers: ask first whether one
+            // does, so a mistyped target is not a two-minute wait.
+            const served = await askWorkers(nc, workersRequest("status", user, dcc, target));
+            const refusal = served.replies.find((reply) => reply.error !== undefined);
+            if (served.replies.length === 0 || refusal !== undefined) {
+              if (refusal !== undefined) for (const line of replyLines(refusal)) io.out(line);
+              else io.err(`harness: no orchestrator serves ${targetText(target!)}`);
+              return 1;
+            }
+          }
+          answers = await askWorkers(nc, request);
+        } catch (error) {
+          if (!(error instanceof NoRespondersError)) throw error;
+          io.err("harness: no orchestrator is running: start one with `pnpm orchestrator --target show/sequence/shot`");
+          return 1;
+        }
+        const { replies, malformed } = answers;
+        if (replies.length === 0 && malformed === 0) {
+          io.err(`harness: no orchestrator ${target === undefined ? "answered" : `serves ${targetText(target)}`}`);
+          return 1;
+        }
+        for (const reply of replies) for (const line of replyLines(reply)) io.out(line);
+        if (malformed > 0) io.err(`harness: ${malformed} answer${malformed === 1 ? " was" : "s were"} not a harness_control.v1 reply to this request`);
+        const failed = malformed > 0 || replies.some((reply) => reply.error !== undefined || reply.workers?.some((worker) => worker.ping?.ok === false));
+        return failed ? 1 : 0;
       });
     }
     default:

@@ -1,0 +1,8 @@
+{
+  "schema": "harness_control.v1.json",
+  "definition": "ControlErrorData",
+  "why": "detail is an upper-case token.",
+  "data": {
+    "detail": "no_such_worker"
+  }
+}

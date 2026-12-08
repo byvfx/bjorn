@@ -1,0 +1,178 @@
+// One shot's orchestrator on a live JetStream (spec 5.10, ADR-026): it runs its shot's events and
+// acks another shot's unrun and unrecorded, and `harness workers` reaches it over core NATS
+// request/reply: status, ping and restart, with silence for a shot it does not serve.
+//
+// Needs `pnpm bus:up`; SKIP_NATS_TESTS=1 skips it (see tests/contract/jetstream.test.ts).
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi-ai/providers/faux";
+import { type ConsumerConfig, type JetStreamClient, type JetStreamManager, jetstream, jetstreamManager } from "@nats-io/jetstream";
+import { type NatsConnection, NoRespondersError, connect } from "@nats-io/transport-node";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { type Io, harness } from "../../packages/cli/src/cli.ts";
+import { listSessionIds } from "../../packages/cli/src/sessions.ts";
+import { askWorkers, workersRequest } from "../../packages/cli/src/workers.ts";
+import { printableNatsUrl } from "../../packages/cron-bridge/src/index.ts";
+import { Agents, AuditLog, type RunningOrchestrator, durableNames, startOrchestrator } from "../../packages/orchestrator/src/index.ts";
+import { bytes, envelope } from "./envelopes.ts";
+
+const url = process.env.NATS_URL ?? `nats://127.0.0.1:${process.env.NATS_PORT || "4222"}`;
+const consumerDefaults: Partial<ConsumerConfig> = JSON.parse(
+  readFileSync(new URL("../../infra/nats/consumer-defaults.json", import.meta.url), "utf8"),
+);
+const python = resolve(
+  process.env.VFX_PYTHON ?? (process.platform === "win32" ? ".venv/Scripts/python.exe" : ".venv/bin/python"),
+);
+
+describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("one shot's orchestrator on a live bus", { timeout: 120_000 }, () => {
+  const run = randomUUID().replaceAll("-", "").slice(0, 12);
+  const target = { show: `TEST_${run}`, sequence: "sq010", shot: "sh010" };
+  const shot = `${target.show}/${target.sequence}/${target.shot}`;
+  const topic = `usd.orchestrator_test_${run}.published`;
+  let nc: NatsConnection;
+  let js: JetStreamClient;
+  let jsm: JetStreamManager;
+  let dir: string;
+  let orchestrator: RunningOrchestrator;
+  const ollama = fauxProvider({ provider: "ollama", models: [{ id: "primary-14b" }, { id: "fallback-32b" }] });
+
+  const streams = () => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const io: Io = { out: (line) => out.push(line), err: (line) => err.push(line), env: { NATS_URL: url, HARNESS_USER: "tester" }, now: () => new Date() };
+    return { io, out, err };
+  };
+
+  beforeAll(async () => {
+    try {
+      nc = await connect({ servers: url, timeout: 5000, reconnect: false });
+    } catch (cause) {
+      throw new Error(`NATS is not reachable at ${printableNatsUrl(url)}: run \`pnpm bus:up\` (or set SKIP_NATS_TESTS=1)`, { cause });
+    }
+    js = jetstream(nc);
+    jsm = await jetstreamManager(nc);
+    dir = mkdtempSync(join(tmpdir(), "vfx-orchestrator-"));
+    const agents = Agents.from({
+      agents: {
+        usd_agent: {
+          dcc: "usd",
+          primary_llm: { provider: "ollama", model: "primary-14b" },
+          local_fallback_llm: { provider: "ollama", model: "fallback-32b" },
+          escalation_llm: { provider: "ollama", model: "fallback-32b" },
+          escalate_on: [],
+          max_tokens_per_turn: 512,
+          max_turns_per_event: 4,
+          sidecar_cmd: [python, "-m", "vfx_mock_worker"],
+        },
+      },
+    });
+    const models = createModels();
+    models.setProvider(ollama.provider);
+    orchestrator = await startOrchestrator({
+      target,
+      agents,
+      models,
+      nc,
+      // Only what is published from here on: the dev bus's history is not this test's.
+      consumerConfig: { ...consumerDefaults, deliver_policy: "new" },
+      dataDir: join(dir, "sessions"),
+      scratchRoot: join(dir, "scratch"),
+      jailFlags: ["--allowed-root", join(dir, "shows")],
+      audit: new AuditLog({ dir: join(dir, "logs") }),
+      supervisor: { socketDir: dir, pingIntervalMs: 60_000 },
+      ownerId: `test:${run}`,
+      log: () => {},
+    });
+    // The consumers exist before anything is published (they deliver only what is new).
+    const durables = durableNames(target);
+    await vi.waitFor(
+      async () => {
+        await jsm.consumers.info("VFX_EVENTS", durables.events);
+        await jsm.consumers.info("VFX_APPROVALS", durables.decisions);
+      },
+      { timeout: 15_000, interval: 100 },
+    );
+  }, 90_000);
+
+  afterAll(async () => {
+    await orchestrator?.stop();
+    // Leave the dev bus as it was found.
+    const durables = durableNames(target);
+    await jsm?.consumers.delete("VFX_EVENTS", durables.events).catch(() => {});
+    await jsm?.consumers.delete("VFX_APPROVALS", durables.decisions).catch(() => {});
+    await jsm?.streams.purge("VFX_EVENTS", { filter: topic }).catch(() => {});
+    await nc?.close();
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  }, 60_000);
+
+  test("its own shot's event runs; another shot's is acked without a session", async () => {
+    ollama.setResponses([fauxAssistantMessage(fauxText("nothing to change"))]);
+    const own = envelope({ event_id: `evt_${run}_own`, topic, key: `sh010:layout:usd:${run}:own`, session: `pi_sess_usd_${target.show}_sq010_sh010`, shot: target });
+    const other = envelope({
+      event_id: `evt_${run}_other`,
+      topic,
+      key: `sh010:layout:usd:${run}:other`,
+      session: `pi_sess_usd_${target.show}_sq020_sh010`,
+      shot: { ...target, sequence: "sq020" },
+    });
+    await js.publish(topic, bytes(other), { msgID: other.durability.idempotency_key });
+    await js.publish(topic, bytes(own), { msgID: own.durability.idempotency_key });
+
+    await vi.waitFor(
+      async () => {
+        const state = await orchestrator.host.state(own.durability.session_id);
+        expect(state?.processed_keys[own.durability.idempotency_key]?.status).toBe("completed");
+      },
+      { timeout: 30_000, interval: 200 },
+    );
+    // Both were acked: nothing is left for the consumer to deliver.
+    await vi.waitFor(async () => expect((await jsm.consumers.info("VFX_EVENTS", durableNames(target).events)).num_ack_pending).toBe(0), {
+      timeout: 10_000,
+      interval: 100,
+    });
+    expect(listSessionIds(join(dir, "sessions"))).toEqual([own.durability.session_id]);
+  });
+
+  test("harness workers status, ping and restart reach it; a shot it does not serve gets silence", async () => {
+    const status = streams();
+    expect(await harness(["workers", "status", "--target", shot], status.io)).toBe(0);
+    expect(status.err).toEqual([]);
+    expect(status.out).toEqual([expect.stringMatching(new RegExp(`^${shot} \\(test:${run}\\) usd: warm, pid [0-9]+, last ping `))]);
+    const pid = /pid ([0-9]+)/.exec(status.out[0]!)![1];
+
+    // Without a target every orchestrator answers: this one among them.
+    const everyone = streams();
+    expect(await harness(["workers", "ping"], everyone.io)).toBe(0);
+    expect(everyone.out.filter((line) => line.startsWith(`${shot} `))).toEqual([expect.stringMatching(/usd: warm, .*, ping ok in [0-9]+ ms$/)]);
+
+    const restart = streams();
+    expect(await harness(["workers", "restart", "usd", "--target", shot], restart.io)).toBe(0);
+    expect(restart.out).toEqual([expect.stringMatching(new RegExp(`^${shot} \\(test:${run}\\) usd: warm, pid [0-9]+`))]);
+    expect(restart.out[0]).not.toContain(`pid ${pid},`);
+
+    const missing = streams();
+    expect(await harness(["workers", "status", "nuke", "--target", shot], missing.io)).toBe(1);
+    expect(missing.out).toEqual([`${shot} (test:${run}): INVALID_PARAMS NO_SUCH_WORKER`]);
+
+    const elsewhere = streams();
+    expect(await harness(["workers", "status", "--target", `${target.show}/sq010/sh999`], elsewhere.io)).toBe(1);
+    expect(elsewhere.out).toEqual([]);
+    expect(elsewhere.err).toEqual([`harness: no orchestrator serves ${target.show}/sq010/sh999`]);
+
+    // A restart for a shot no orchestrator serves is refused after the quick status, not after
+    // the two minutes a restart may take.
+    const started = Date.now();
+    const unserved = streams();
+    expect(await harness(["workers", "restart", "usd", "--target", `${target.show}/sq010/sh999`], unserved.io)).toBe(1);
+    expect(unserved.err).toEqual([`harness: no orchestrator serves ${target.show}/sq010/sh999`]);
+    expect(Date.now() - started).toBeLessThan(10_000);
+  });
+
+  test("with nothing listening on the subject, the request fails at once with NoRespondersError", async () => {
+    const request = workersRequest("status", "tester");
+    await expect(askWorkers(nc, request, { maxMs: 5_000, stallMs: 300 }, `harness.control.test_${run}`)).rejects.toBeInstanceOf(NoRespondersError);
+  });
+});

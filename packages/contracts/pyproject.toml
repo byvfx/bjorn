@@ -25,3 +25,4 @@ packages = ["python/vfx_contracts"]
 "path_map.v1.json" = "vfx_contracts/schemas/path_map.v1.json"
 "audit_entry.v1.json" = "vfx_contracts/schemas/audit_entry.v1.json"
 "recipe.v1.json" = "vfx_contracts/schemas/recipe.v1.json"
+"harness_control.v1.json" = "vfx_contracts/schemas/harness_control.v1.json"

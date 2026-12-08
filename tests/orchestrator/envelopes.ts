@@ -17,6 +17,8 @@ export interface EnvelopeOverrides {
   mode?: "pubsub" | "a2a_task";
   payload?: Record<string, unknown>;
   requires_approval?: boolean;
+  /** The show, sequence and shot (default TEST_SHOW/sq010/sh010). */
+  shot?: { show: string; sequence: string; shot: string };
 }
 
 export function envelope(overrides: EnvelopeOverrides = {}): EventEnvelope {
@@ -43,6 +45,7 @@ export function envelope(overrides: EnvelopeOverrides = {}): EventEnvelope {
       show: "TEST_SHOW",
       sequence: "sq010",
       shot: "sh010",
+      ...overrides.shot,
       department: "layout",
       workfile: "/shows/TEST_SHOW/sq010/sh010/usd/sh010_layout_v001.usda",
     },

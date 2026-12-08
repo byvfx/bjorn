@@ -1,0 +1,10 @@
+{
+  "schema": "harness_control.v1.json",
+  "definition": "PingOutcome",
+  "why": "An answered ping has no detail.",
+  "data": {
+    "ok": true,
+    "ms": 3,
+    "detail": "TIMEOUT"
+  }
+}

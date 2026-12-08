@@ -1,0 +1,11 @@
+{
+  "schema": "harness_control.v1.json",
+  "definition": "WorkersRequest",
+  "why": "request_id is ctl_ and 26 lowercase hex digits.",
+  "data": {
+    "spec_version": "1.0",
+    "verb": "status",
+    "request_id": "ctl_0123456789ABCDEF0123456789",
+    "initiator": "cli:tester"
+  }
+}

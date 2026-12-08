@@ -1,0 +1,10 @@
+{
+  "schema": "harness_control.v1.json",
+  "definition": "PingOutcome",
+  "why": "An unanswered ping has no ms.",
+  "data": {
+    "ok": false,
+    "ms": 3,
+    "detail": "TIMEOUT"
+  }
+}

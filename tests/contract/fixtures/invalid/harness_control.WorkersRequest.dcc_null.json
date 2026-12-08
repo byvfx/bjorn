@@ -1,0 +1,12 @@
+{
+  "schema": "harness_control.v1.json",
+  "definition": "WorkersRequest",
+  "why": "An optional field is left out, never null.",
+  "data": {
+    "spec_version": "1.0",
+    "verb": "status",
+    "request_id": "ctl_0123456789abcdef0123456789",
+    "initiator": "cli:tester",
+    "dcc": null
+  }
+}

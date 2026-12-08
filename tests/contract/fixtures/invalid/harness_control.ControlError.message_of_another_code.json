@@ -1,0 +1,9 @@
+{
+  "schema": "harness_control.v1.json",
+  "definition": "ControlError",
+  "why": "message is the code's name.",
+  "data": {
+    "code": -32602,
+    "message": "INTERNAL_ERROR"
+  }
+}
