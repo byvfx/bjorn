@@ -28,12 +28,15 @@ export function jetStreamPublisher(js: JetStreamClient, streamName = "VFX_EVENTS
  * A NATS server URL fit for a log line: a user, password or token before the `@` is dropped, so
  * `nats://user:secret@host:4222` prints as `nats://host:4222`. Everything up to the last `@` goes,
  * since a malformed URL is printed too (in the refusal) and a raw token may hold a `/`. Each
- * server of a comma-separated list is cleaned, with or without a scheme.
+ * server of a comma-separated list is cleaned.
  */
 export function printableNatsUrl(url: string): string {
+  // Split only where a scheme follows the comma: a comma may sit inside a password, and a split
+  // there would leave the part before it, which has no `@`, uncleaned. A list without schemes is
+  // one piece, cleaned up to its last `@`: less of it printed, nothing secret.
   return url
-    .split(",")
-    .map((server) => server.replace(/^(\s*(?:[a-z][a-z0-9+.-]*:\/\/)?).*@/i, "$1"))
+    .split(/,(?=\s*[a-z][a-z0-9+.-]*:\/\/)/i)
+    .map((server) => server.replace(/^(\s*(?:[a-z][a-z0-9+.-]*:\/\/)?).*@/is, "$1"))
     .join(",");
 }
 

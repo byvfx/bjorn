@@ -63,7 +63,14 @@ const problems = (document: unknown): string[] => {
 test("a NATS URL is logged without its user, password or token", () => {
   expect(printableNatsUrl("nats://user:s3cret@127.0.0.1:4222")).toBe("nats://127.0.0.1:4222");
   expect(printableNatsUrl("nats://t0ken@nats.local:4222")).toBe("nats://nats.local:4222");
-  expect(printableNatsUrl("tls://u:p@ss@a:4222,nats://b:4222, u:p@c:4222")).toBe("tls://a:4222,nats://b:4222, c:4222");
+  expect(printableNatsUrl("tls://u:p@ss@a:4222,nats://b:4222, nats://u:p@c:4222")).toBe("tls://a:4222,nats://b:4222, nats://c:4222");
+  // A comma inside the secret is not a list separator.
+  expect(printableNatsUrl("nats://user:sec,ret@127.0.0.1:4222")).toBe("nats://127.0.0.1:4222");
+  expect(printableNatsUrl("nats://user:secret,@127.0.0.1:4222")).toBe("nats://127.0.0.1:4222");
+  expect(printableNatsUrl("nats://t0,ken@a:4222,nats://b:4222")).toBe("nats://a:4222,nats://b:4222");
+  // Without schemes the list is one piece: less is printed, never the secret.
+  expect(printableNatsUrl("u:p,w@a:4222,b:4222")).toBe("a:4222,b:4222");
+  expect(printableNatsUrl("a:4222,u:pw@b:4222")).toBe("b:4222");
   expect(printableNatsUrl("user:s3cret@127.0.0.1:4222")).toBe("127.0.0.1:4222");
   expect(printableNatsUrl("nats://user:pa/ss@127.0.0.1:4222")).toBe("nats://127.0.0.1:4222");
   expect(printableNatsUrl("nats://ab+c/d==@127.0.0.1:4222")).toBe("nats://127.0.0.1:4222");
@@ -316,7 +323,7 @@ describe("a tick as an envelope", () => {
       topic: "schedule.blender.layout_sweep",
       timestamp: "2026-12-07T09:00:00Z",
       routing: { source_agent: "cron_bridge", target_agent: "blender_agent", mode: "pubsub" },
-      trace: { trace_id: "trc_nightly_blender_layout_check_sh010_20261207T0900Z", hop_count: 0, max_hops: 5 },
+      trace: { trace_id: "trc_nightly_blender_layout_check_TEST_SHOW_sq010_sh010_20261207T0900Z", hop_count: 0, max_hops: 5 },
       durability: {
         idempotency_key: "sh010:layout_sweep:2026-12-07T01", // the local hour, not 09 UTC
         session_id: "pi_sess_blender_sh010",
@@ -337,6 +344,25 @@ describe("a tick as an envelope", () => {
     });
     expect(envelope.event_id).toMatch(/^evt_[0-9a-f]{26}$/);
     expect(JSON.stringify(envelopeFor(fire!))).toBe(JSON.stringify(envelope));
+  });
+
+  test("sh010 of two shows in the same minute are two traces", () => {
+    const [schedule] = compileSchedules({
+      schedules: [
+        entry({
+          session_template: "pi_sess_usd_{{show}}_{{shot}}",
+          idempotency_template: "{{show}}:{{shot}}:tick:{{fire_iso_minute}}",
+          targets: [
+            { show: "A", sequence: "q", shot: "sh010" },
+            { show: "B", sequence: "q", shot: "sh010" },
+          ],
+        }),
+      ],
+    });
+    const traces = firesBetween([schedule!], at("2026-12-07T09:59:00Z"), at("2026-12-07T10:00:00Z")).map(
+      (fire) => envelopeFor(fire).trace.trace_id,
+    );
+    expect(traces).toEqual(["trc_tick_A_q_sh010_20261207T1000Z", "trc_tick_B_q_sh010_20261207T1000Z"]);
   });
 
   test("a target's routing_policy and content_flags override the defaults", () => {

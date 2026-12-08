@@ -115,7 +115,8 @@ export function envelopeFor(fire: Fire, defaults: EnvelopeDefaults = ENVELOPE_DE
     timestamp,
     routing: { source_agent: defaults.sourceAgent, target_agent: schedule.target_agent, mode: "pubsub" },
     trace: {
-      trace_id: `trc_${schedule.id}_${target.shot}_${timestamp.replace(/[-:]/g, "").replace(/00Z$/, "Z")}`,
+      // Show and sequence too: one schedule may run for sh010 of two shows in the same minute.
+      trace_id: `trc_${schedule.id}_${target.show}_${target.sequence}_${target.shot}_${timestamp.replace(/[-:]/g, "").replace(/00Z$/, "Z")}`,
       hop_count: 0,
       max_hops: defaults.maxHops,
     },
