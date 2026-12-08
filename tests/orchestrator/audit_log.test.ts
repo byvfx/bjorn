@@ -1,5 +1,5 @@
 // The audit log (spec 5.7) and secret redaction (spec 6.6).
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AuditEntry } from "@vfx-harness/contracts";
@@ -114,6 +114,22 @@ describe("AuditLog", () => {
     const text = readFileSync(log.path, "utf8");
     expect(text).not.toContain(secret);
     expect(text).toContain(REDACTED);
+  });
+
+  test("a rotation that fails is tried again on the next write, so days never mix", () => {
+    const dir = tempDir();
+    let now = new Date("2026-12-06T23:59:59Z");
+    const log = new AuditLog({ dir, now: () => now });
+    log.write(rpcCall);
+    // Something in the way of the rotated file: the first write of the new day fails.
+    const rotated = join(dir, "audit-2026-12-06.jsonl");
+    mkdirSync(rotated);
+    now = new Date("2026-12-07T00:00:01Z");
+    expect(() => log.write({ ...rpcCall, duration_ms: 1 })).toThrow();
+    rmSync(rotated, { recursive: true });
+    log.write({ ...rpcCall, duration_ms: 2 });
+    expect(lines(rotated)).toHaveLength(1);
+    expect(lines(log.path)).toEqual([expect.objectContaining({ duration_ms: 2 })]);
   });
 
   test("rotates daily: the first line of a new UTC day moves the old file aside", () => {

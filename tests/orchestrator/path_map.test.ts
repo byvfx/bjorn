@@ -50,6 +50,8 @@ describe("PathResolver", () => {
     const resolver = new PathResolver(map, "linux");
     expect(resolver.toLogical("/shows/hi/a")).toBe("shows_hi://a");
     expect(resolver.toLogical("/showsX/a")).toBeNull();
+    // On Linux a backslash is part of a name, not a separator: no logical URI can hold it.
+    expect(resolver.toLogical("/shows/hi/a\\b.exr")).toBeNull();
     expect(resolver.toLogical("/etc/passwd")).toBeNull();
   });
 

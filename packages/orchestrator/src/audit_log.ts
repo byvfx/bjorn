@@ -58,8 +58,10 @@ export class AuditLog {
 
   #rotate(today: string): void {
     const day = this.#day;
-    this.#day = today;
-    if (day === null || day === today || !existsSync(this.path)) return;
+    if (day === null || day === today || !existsSync(this.path)) {
+      this.#day = today;
+      return;
+    }
     const rotated = join(this.dir, `audit-${day}.jsonl`);
     if (existsSync(rotated)) {
       // That day was rotated once already (the clock went back): add to it, lose nothing.
@@ -68,5 +70,7 @@ export class AuditLog {
     } else {
       renameSync(this.path, rotated);
     }
+    // Only now: a rotation that threw is tried again by the next write, so no two days mix.
+    this.#day = today;
   }
 }

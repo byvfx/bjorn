@@ -102,6 +102,15 @@ def _stored(ref: Any = "ckpt_000001", snapshot: Any = None, results: Any = None)
     return json.dumps({"workfile": WORKFILE, "count": 1, "checkpoints": [item]})
 
 
+def _stored_refs(*refs: str) -> str:
+    """Several checkpoints, in the order given, each an empty scene."""
+    document = json.loads(_stored())
+    item = document["checkpoints"][0]
+    document["checkpoints"] = [{**item, "ref": ref} for ref in refs]
+    document["count"] = len(refs) + 5
+    return json.dumps(document)
+
+
 @pytest.mark.parametrize(
     "content",
     [
@@ -117,6 +126,9 @@ def _stored(ref: Any = "ckpt_000001", snapshot: Any = None, results: Any = None)
         _stored(snapshot={"nodes": {"a": {"node_type": "null", "params": {}, "inputs": {"0": 5}}}, "sublayers": [], "workflows": []}),
         _stored(snapshot={"nodes": {"a": {"node_type": "null", "params": {"x": 2**60}, "inputs": {}}}, "sublayers": [], "workflows": []}),
         _stored(snapshot={"nodes": {"a": {"node_type": "null", "params": {"x": 1.5}, "inputs": {}}}, "sublayers": [], "workflows": []}).replace("1.5", "NaN"),
+        _stored_refs("ckpt_000001", "ckpt_000001"),  # a ref twice: a rollback finds the older
+        _stored_refs("ckpt_000002", "ckpt_000001"),  # newest first
+        _stored(snapshot={"nodes": {"a": {"node_type": "null", "params": {}, "inputs": {"0": {"from": "a", "from_output": 2**53}}}}, "sublayers": [], "workflows": []}),
     ],
     ids=[
         "not-json",
@@ -131,6 +143,9 @@ def _stored(ref: Any = "ckpt_000001", snapshot: Any = None, results: Any = None)
         "integer-input",
         "unsafe-integer-param",
         "nan-param",
+        "repeated-ref",
+        "refs-out-of-order",
+        "unsafe-input-slot",
     ],
 )
 async def test_a_corrupt_checkpoint_file_means_no_checkpoints(

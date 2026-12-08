@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from pydantic import TypeAdapter
-from vfx_contracts._base import JsonObject
+from vfx_contracts._base import MAX_SAFE_INT, JsonObject
 from vfx_contracts.rpc_protocol import (
     AddSublayerOp,
     CheckpointSummary,
@@ -124,6 +124,7 @@ def _is_input(source: Any) -> bool:
         and set(source) == {"from", "from_output"}
         and isinstance(source["from"], str)
         and type(source["from_output"]) is int
+        and 0 <= source["from_output"] <= MAX_SAFE_INT
     )
 
 
@@ -297,6 +298,10 @@ class MockWorker(SidecarWorker):
             workfile, count = document["workfile"], document["count"]
             if type(count) is not int:  # 1e999 parses as inf, which int() cannot take
                 raise TypeError("count")
+            # Oldest first, each ref once: a rollback finds a ref by its first match.
+            refs = [c.ref for c in checkpoints]
+            if len(set(refs)) != len(refs) or refs != sorted(refs, key=lambda ref: (len(ref), ref)):
+                raise ValueError("checkpoint refs repeat or are out of order")
             # The next ref is count + 1: below a stored one's number it would repeat that ref.
             if any(int(c.ref.rsplit("_", 1)[-1]) > count for c in checkpoints if c.ref.rsplit("_", 1)[-1].isdigit()):
                 raise ValueError("count is below a stored checkpoint's number")
