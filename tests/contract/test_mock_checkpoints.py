@@ -76,7 +76,7 @@ async def test_another_workfile_drops_the_checkpoints_on_disk_too(
 
 
 async def test_a_checkpoint_file_that_cannot_be_written_does_not_fail_the_mutation(
-    start_sidecar: Callable[..., Any], tmp_path: Path
+    start_sidecar: Callable[..., Any], tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     # A folder where the temporary file goes: every save fails, as on a full or read-only disk.
     (tmp_path / "scratch" / (CHECKPOINT_FILE + ".tmp")).mkdir(parents=True)
@@ -86,6 +86,8 @@ async def test_a_checkpoint_file_that_cannot_be_written_does_not_fail_the_mutati
     assert applied["applied_ops"] == 1
     await client.error(IDEMPOTENCY_HIT, "scene.mutate", {"ops": [node("a")]}, key="a")
     assert not (tmp_path / "scratch" / CHECKPOINT_FILE).exists()
+    # The save was tried and failed, rather than never tried.
+    assert "the committed() hook failed after scene.mutate" in caplog.text
 
 
 def _stored(ref: Any = "ckpt_000001", snapshot: Any = None, results: Any = None) -> str:
@@ -111,6 +113,8 @@ def _stored(ref: Any = "ckpt_000001", snapshot: Any = None, results: Any = None)
         _stored(results=[["scene.inspect", "a", 1, {}]]),  # a method that is never cached
         _stored(results=[["scene.mutate", "a"]]),  # an entry cut short
         _stored().replace('"count": 1', '"count": 1e999'),  # a count that parses as inf
+        _stored().replace('"count": 1', '"count": 0'),  # below the stored ref: it would repeat
+        _stored(snapshot={"nodes": {"a": {"node_type": "null", "params": {}, "inputs": {"0": 5}}}, "sublayers": [], "workflows": []}),
     ],
     ids=[
         "not-json",
@@ -121,6 +125,8 @@ def _stored(ref: Any = "ckpt_000001", snapshot: Any = None, results: Any = None)
         "uncached-method",
         "short-entry",
         "infinite-count",
+        "count-below-ref",
+        "integer-input",
     ],
 )
 async def test_a_corrupt_checkpoint_file_means_no_checkpoints(
