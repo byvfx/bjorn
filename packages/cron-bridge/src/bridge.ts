@@ -108,6 +108,9 @@ export class CronBridge {
       afterMs = Math.min(afterMs, Math.max(this.#retryAfter, untilMs - (this.#options.retryMs ?? RETRY_MS)));
     }
     const result: TickResult = { afterMs, untilMs, published: 0, duplicates: 0, failed: false };
+    // Every fire is tried, so one schedule whose publish keeps failing (a subject it may not
+    // publish to) holds up no other; the earliest failure is where the next tick starts.
+    let firstFailed: number | null = null;
     for (const fire of firesBetween(this.#options.schedules, afterMs, untilMs)) {
       try {
         const envelope = envelopeFor(fire, this.#defaults);
@@ -117,18 +120,18 @@ export class CronBridge {
         else result.published += 1;
         this.#report(() => this.#options.onPublished?.(fire, envelope, duplicate));
       } catch (error) {
-        // Keep the window: the next tick publishes it again, and the bus drops what got through.
+        // The next tick publishes from here again, and the bus drops what got through.
         result.failed = true;
-        this.#retryAfter = fire.fireTimeMs - MINUTE_MS;
+        firstFailed ??= fire.fireTimeMs;
         this.#report(() => this.#options.onError?.(error as Error, fire));
-        return result;
       }
     }
     // A clock that steps back does not move the mark back with it.
     this.#doneUntil = Math.max(this.#doneUntil ?? untilMs, untilMs);
-    // Settled once a window has reached past the failed minute: it was in it, or the retry limit
-    // gave it up. A clock that stepped back has not reached it yet, so the retry stays owed.
-    if (this.#retryAfter !== null && untilMs > this.#retryAfter) this.#retryAfter = null;
+    // An earlier retry is settled once a window has reached past its minute: it was in it, or the
+    // retry limit gave it up. A clock that stepped back has not reached it yet, so it stays owed.
+    const owed = this.#retryAfter !== null && untilMs <= this.#retryAfter ? this.#retryAfter : null;
+    this.#retryAfter = firstFailed === null ? owed : Math.min(firstFailed - MINUTE_MS, owed ?? Number.POSITIVE_INFINITY);
     return result;
   }
 
