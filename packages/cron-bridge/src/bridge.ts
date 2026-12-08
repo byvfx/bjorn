@@ -25,19 +25,18 @@ export function jetStreamPublisher(js: JetStreamClient, streamName = "VFX_EVENTS
 }
 
 /**
- * A NATS server URL fit for a log line: a user, password or token before the `@` is dropped, so
- * `nats://user:secret@host:4222` prints as `nats://host:4222`. Everything up to the last `@` goes,
- * since a malformed URL is printed too (in the refusal) and a raw token may hold a `/`. Each
- * server of a comma-separated list is cleaned.
+ * A NATS server URL fit for a log line: `nats://user:secret@host:4222` prints as
+ * `nats://***@host:4222`. A malformed URL is printed too (in the refusal), so nothing is assumed
+ * about the secret's characters.
  */
 export function printableNatsUrl(url: string): string {
-  // Split only where a scheme follows the comma: a comma may sit inside a password, and a split
-  // there would leave the part before it, which has no `@`, uncleaned. A list without schemes is
-  // one piece, cleaned up to its last `@`: less of it printed, nothing secret.
-  return url
-    .split(/,(?=\s*[a-z][a-z0-9+.-]*:\/\/)/i)
-    .map((server) => server.replace(/^(\s*(?:[a-z][a-z0-9+.-]*:\/\/)?).*@/is, "$1"))
-    .join(",");
+  // A secret may hold anything, a comma or a whole `,nats://` included, so no split of a list is
+  // safe. Only what follows the last `@` is surely not secret: everything before it, after the
+  // leading scheme, is hidden. Hosts of a list before the last `@` go with it.
+  const at = url.lastIndexOf("@");
+  if (at === -1) return url;
+  const scheme = /^\s*[a-z][a-z0-9+.-]*:\/\//i.exec(url)?.[0] ?? "";
+  return `${scheme}***@${url.slice(at + 1)}`;
 }
 
 export interface BridgeOptions {

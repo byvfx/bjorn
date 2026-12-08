@@ -61,20 +61,20 @@ const problems = (document: unknown): string[] => {
 };
 
 test("a NATS URL is logged without its user, password or token", () => {
-  expect(printableNatsUrl("nats://user:s3cret@127.0.0.1:4222")).toBe("nats://127.0.0.1:4222");
-  expect(printableNatsUrl("nats://t0ken@nats.local:4222")).toBe("nats://nats.local:4222");
-  expect(printableNatsUrl("tls://u:p@ss@a:4222,nats://b:4222, nats://u:p@c:4222")).toBe("tls://a:4222,nats://b:4222, nats://c:4222");
-  // A comma inside the secret is not a list separator.
-  expect(printableNatsUrl("nats://user:sec,ret@127.0.0.1:4222")).toBe("nats://127.0.0.1:4222");
-  expect(printableNatsUrl("nats://user:secret,@127.0.0.1:4222")).toBe("nats://127.0.0.1:4222");
-  expect(printableNatsUrl("nats://t0,ken@a:4222,nats://b:4222")).toBe("nats://a:4222,nats://b:4222");
-  // Without schemes the list is one piece: less is printed, never the secret.
-  expect(printableNatsUrl("u:p,w@a:4222,b:4222")).toBe("a:4222,b:4222");
-  expect(printableNatsUrl("a:4222,u:pw@b:4222")).toBe("b:4222");
-  expect(printableNatsUrl("user:s3cret@127.0.0.1:4222")).toBe("127.0.0.1:4222");
-  expect(printableNatsUrl("nats://user:pa/ss@127.0.0.1:4222")).toBe("nats://127.0.0.1:4222");
-  expect(printableNatsUrl("nats://ab+c/d==@127.0.0.1:4222")).toBe("nats://127.0.0.1:4222");
-  expect(printableNatsUrl("nats://127.0.0.1:4222")).toBe("nats://127.0.0.1:4222");
+  expect(printableNatsUrl("nats://user:s3cret@127.0.0.1:4222")).toBe("nats://***@127.0.0.1:4222");
+  expect(printableNatsUrl("nats://t0ken@nats.local:4222")).toBe("nats://***@nats.local:4222");
+  expect(printableNatsUrl("user:s3cret@127.0.0.1:4222")).toBe("***@127.0.0.1:4222");
+  // A secret may hold a slash, a comma, or what looks like the next server of a list.
+  expect(printableNatsUrl("nats://user:pa/ss@127.0.0.1:4222")).toBe("nats://***@127.0.0.1:4222");
+  expect(printableNatsUrl("nats://ab+c/d==@127.0.0.1:4222")).toBe("nats://***@127.0.0.1:4222");
+  expect(printableNatsUrl("nats://user:sec,ret@127.0.0.1:4222")).toBe("nats://***@127.0.0.1:4222");
+  expect(printableNatsUrl("nats://user:secret,@127.0.0.1:4222")).toBe("nats://***@127.0.0.1:4222");
+  expect(printableNatsUrl("nats://user:pa,nats://ss@host:4222")).toBe("nats://***@host:4222");
+  // Servers after the last `@` are printed; those before it are hidden with the secret.
+  expect(printableNatsUrl("nats://t0,ken@a:4222,nats://b:4222")).toBe("nats://***@a:4222,nats://b:4222");
+  expect(printableNatsUrl("tls://u:p@ss@a:4222,nats://b:4222,nats://u:p@c:4222")).toBe("tls://***@c:4222");
+  expect(printableNatsUrl("a:4222,u:pw@b:4222")).toBe("***@b:4222");
+  expect(printableNatsUrl("nats://127.0.0.1:4222,nats://127.0.0.1:4223")).toBe("nats://127.0.0.1:4222,nats://127.0.0.1:4223");
 });
 
 describe("cron expressions", () => {
