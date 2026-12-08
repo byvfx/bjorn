@@ -39,8 +39,9 @@ export interface SupervisorOptions {
   sessionId?: (dcc: DccKind) => string;
   /**
    * The latest verified `checkpoint_ref` in the session's PiDccAppState, restored after
-   * `scene.open`. `null`: none. Left out or `undefined` on a respawn: the sidecar's newest
-   * verified checkpoint; on a first start: none.
+   * `scene.open`. `null`: the session has none, so the sidecar drops any it kept from an earlier
+   * run (`reset_checkpoints`). Left out or `undefined`: the sidecar's newest verified checkpoint,
+   * on a first start as on a respawn, so the scene and the checkpoints it reports always agree.
    */
   checkpointRef?: (dcc: DccKind) => string | null | undefined;
   /** Every change of a sidecar's PiDccAppState `sidecar` block. */
@@ -380,10 +381,10 @@ export class SidecarSupervisor {
     sidecar.workerPid = ping.pid;
     sidecar.lastPingAt = utcTimestamp(this.#now());
     if (sidecar.spec.workfile === undefined) return;
-    await client.call("scene.open", { workfile: sidecar.spec.workfile }, this.#callOptions(sidecar.dcc, "open", 120_000));
-
     let ref = this.#options.checkpointRef?.(sidecar.dcc);
-    if (ref === undefined && respawn) {
+    const open = ref === null ? { workfile: sidecar.spec.workfile, reset_checkpoints: true } : { workfile: sidecar.spec.workfile };
+    await client.call("scene.open", open, this.#callOptions(sidecar.dcc, "open", 120_000));
+    if (ref === undefined) {
       const listed = await client.call("scene.checkpoint", { action: "list" }, this.#callOptions(sidecar.dcc, "list"));
       ref = listed.checkpoints?.filter((checkpoint) => checkpoint.verified).at(-1)?.checkpoint_ref ?? null;
     }
