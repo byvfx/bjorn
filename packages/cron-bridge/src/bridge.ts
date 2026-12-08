@@ -28,6 +28,8 @@ export function jetStreamPublisher(js: JetStreamClient, streamName = "VFX_EVENTS
 const SERVER = String.raw`\s*(?:[a-z][a-z0-9+.-]*://)?(?:\[[0-9a-f:.]*\]|[a-z0-9._-]*)(?::[0-9]+)?/?\s*`;
 const PLAIN_SERVERS = new RegExp(`^${SERVER}(?:,${SERVER})*$`, "i");
 
+const HIDDEN = "(NATS_URL hidden: it is not a list of host:port)";
+
 /**
  * A NATS server URL fit for a log line: `nats://user:secret@host:4222` prints as
  * `nats://***@host:4222`. A malformed URL is printed too (in the refusal), so nothing is assumed
@@ -35,14 +37,17 @@ const PLAIN_SERVERS = new RegExp(`^${SERVER}(?:,${SERVER})*$`, "i");
  */
 export function printableNatsUrl(url: string): string {
   // A secret may hold anything, a comma or a whole `,nats://` included, so no split of a list is
-  // safe. Only what follows the last `@` is surely not secret: everything before it, after the
-  // leading scheme, is hidden. Hosts of a list before the last `@` go with it.
-  // With no `@` there is no user info, but a password typed without its host (`nats://u:pw`)
-  // still is one: only a list of plain host[:port] is printed as it is.
+  // safe. Everything before the last `@`, after the leading scheme, is hidden; hosts of a list
+  // before it go with it. What follows it, and a URL with no `@`, is printed only when it is a
+  // list of plain host[:port], so a password typed without its host (`nats://u:pw`) or a path
+  // (`host:4222/x`) is not. One shape stays ambiguous: `nats://u:p@ss` with no host reads as the
+  // host `ss`, and nothing can tell the two apart.
   const at = url.lastIndexOf("@");
-  if (at === -1) return PLAIN_SERVERS.test(url) ? url : "(NATS_URL hidden: it is not a list of host:port)";
+  if (at === -1) return PLAIN_SERVERS.test(url) ? url : HIDDEN;
+  const tail = url.slice(at + 1);
+  if (!PLAIN_SERVERS.test(tail)) return HIDDEN;
   const scheme = /^\s*[a-z][a-z0-9+.-]*:\/\//i.exec(url)?.[0] ?? "";
-  return `${scheme}***@${url.slice(at + 1)}`;
+  return `${scheme}***@${tail}`;
 }
 
 export interface BridgeOptions {

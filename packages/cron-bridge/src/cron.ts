@@ -107,6 +107,15 @@ export class CronExpression {
     return !this.#minute.star && !this.#hour.star;
   }
 
+  /** How many times in one hour it can fire (the minutes it lists), and in one day. */
+  get timesPerHour(): number {
+    return this.#minute.values.size;
+  }
+
+  get timesPerDay(): number {
+    return this.#minute.values.size * this.#hour.values.size;
+  }
+
   matches(time: WallClock): boolean {
     if (!this.#minute.values.has(time.minute) || !this.#hour.values.has(time.hour)) return false;
     if (!this.#month.values.has(time.month)) return false;

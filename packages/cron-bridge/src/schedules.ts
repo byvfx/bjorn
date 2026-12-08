@@ -224,6 +224,25 @@ export function compileSchedules(document: unknown, source = "schedules.json", b
       problems.push(`${at}.timezone: "${entry.timezone}" is not an IANA timezone`);
     }
     problems.push(...templateProblems(entry.idempotency_template, `${at}.idempotency_template`, "required"));
+    if (expression !== null) {
+      // One schedule's own fires must not share a key either: the finest bucket the key uses
+      // must hold one fire at most (the autumn repeat of a local hour aside, on purpose).
+      const names = placeholders(entry.idempotency_template);
+      const fires = names.includes("fire_iso_minute")
+        ? 1
+        : names.includes("fire_iso_hour")
+          ? expression.timesPerHour
+          : names.includes("fire_iso_day")
+            ? expression.timesPerDay
+            : 1;
+      if (fires > 1) {
+        const bucket = names.includes("fire_iso_hour") ? "fire_iso_hour" : "fire_iso_day";
+        problems.push(
+          `${at}.idempotency_template keys by {{${bucket}}}, but "${entry.cron}" fires up to ${fires} times in one; ` +
+            "every run after the first would be dropped as a duplicate: use a finer bucket",
+        );
+      }
+    }
     problems.push(...templateProblems(entry.session_template, `${at}.session_template`, "forbidden"));
     const recipe = readRecipe(entry, at, baseDir);
     problems.push(...recipe.problems);

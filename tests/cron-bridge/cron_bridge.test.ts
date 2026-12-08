@@ -80,6 +80,9 @@ test("a NATS URL is logged without its user, password or token", () => {
   expect(printableNatsUrl("nats://user:s3cret")).toBe("(NATS_URL hidden: it is not a list of host:port)");
   expect(printableNatsUrl("user:s3cret")).toBe("(NATS_URL hidden: it is not a list of host:port)");
   expect(printableNatsUrl("nats://a:4222,nats://user:s3cret")).toBe("(NATS_URL hidden: it is not a list of host:port)");
+  // What follows the last `@` is held to the same shape: a path, or a password's tail with a colon.
+  expect(printableNatsUrl("nats://user:pass@host:4222/s3cret")).toBe("(NATS_URL hidden: it is not a list of host:port)");
+  expect(printableNatsUrl("nats://user:p@ss:w0rd")).toBe("(NATS_URL hidden: it is not a list of host:port)");
 });
 
 describe("cron expressions", () => {
@@ -129,7 +132,7 @@ describe("cron expressions", () => {
 
   test("a local minute skipped by the spring change fires right after the jump; one repeated in autumn fires twice", () => {
     const [schedule] = compileSchedules({
-      schedules: [entry({ cron: "30 1-2 * * *", timezone: "America/Los_Angeles", idempotency_template: "{{shot}}:x:{{fire_iso_day}}" })],
+      schedules: [entry({ cron: "30 1-2 * * *", timezone: "America/Los_Angeles", idempotency_template: "{{shot}}:x:{{fire_iso_hour}}" })],
     });
     // 2026-03-08: 01:59 PST is followed by 03:00 PDT, so 02:30 never happens: like vixie cron,
     // it runs at the first minute after the jump, 03:00 PDT (10:00Z), not never.
@@ -159,11 +162,25 @@ describe("cron expressions", () => {
       "2026-11-01T09:30:00.000Z",
       "2026-11-01T10:30:00.000Z",
     ]);
-    // A day bucket makes the two 01:30s one event. They are an hour apart, past the bus's
-    // 15-minute duplicate window, so the bus takes both; the session's processed_keys drops the second.
-    const [first, second] = autumn.map((fire) => envelopeFor(fire));
+    // An hour bucket makes the two 01:30s one event. They are an hour apart, past the bus's
+    // 15-minute duplicate window, so the bus takes both; the session's processed_keys drops the
+    // second. 02:30 is its own.
+    const [first, second, third] = autumn.map((fire) => envelopeFor(fire));
     expect(first!.durability.idempotency_key).toBe(second!.durability.idempotency_key);
     expect(first!.event_id).not.toBe(second!.event_id);
+    expect(third!.durability.idempotency_key).not.toBe(first!.durability.idempotency_key);
+  });
+
+  test("a key bucket that holds two of the schedule's own fires is refused", () => {
+    expect(problems({ schedules: [entry({ cron: "30 1-2 * * *", idempotency_template: "{{shot}}:x:{{fire_iso_day}}" })] })).toEqual([
+      'schedules.0 (tick).idempotency_template keys by {{fire_iso_day}}, but "30 1-2 * * *" fires up to 2 times in one; ' +
+        "every run after the first would be dropped as a duplicate: use a finer bucket",
+    ]);
+    expect(problems({ schedules: [entry({ cron: "0,30 * * * *", idempotency_template: "{{shot}}:x:{{fire_iso_hour}}" })] })[0]).toContain(
+      "keys by {{fire_iso_hour}}",
+    );
+    expect(problems({ schedules: [entry({ cron: "0 */6 * * *", idempotency_template: "{{shot}}:x:{{fire_iso_hour}}" })] })).toEqual([]);
+    expect(problems({ schedules: [entry({ cron: "15 3 * * 1-5", idempotency_template: "{{shot}}:x:{{fire_iso_day}}" })] })).toEqual([]);
   });
 
   test("a run caught up after the spring jump keys by the time it was set for, and a wildcard hour is not caught up", () => {
