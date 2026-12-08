@@ -259,6 +259,41 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(created.at(-1)?.outcome).toBe("ok");
   });
 
+  test("every mutate of a turn is its own call: two in one message and one after are all applied", async () => {
+    const run = await setup();
+    const dispatcher = run.dispatcher(run.host());
+    const create = (name: string) => fauxToolCall("scene_mutate", { ops: [{ op: "create_node", parent: "/obj", node_type: "null", name }] });
+    run.ollama.setResponses([
+      step(run, () => fauxAssistantMessage([create("a"), create("b")], { stopReason: "toolUse" })),
+      step(run, () => fauxAssistantMessage(create("c"), { stopReason: "toolUse" })),
+      step(run, () => fauxAssistantMessage(fauxText("made a, b and c"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope()))).toBe("completed");
+    expect((await run.nodes()).filter((path) => /^\/obj\/[abc]$/.test(path))).toEqual(["/obj/a", "/obj/b", "/obj/c"]);
+    const keys = run.lines().filter((line) => line.method === "scene.mutate").map((line) => line.idempotency_key);
+    expect(new Set(keys).size).toBe(3);
+  });
+
+  test("a sidecar that restarts mid-event (its scene rolled back) has the model redo the event's changes", async () => {
+    const run = await setup();
+    const dispatcher = run.dispatcher(run.host());
+    run.ollama.setResponses([
+      step(run, createFx),
+      // The sidecar crashes and is respawned: its handshake rolls back to before fx1.
+      async (context, _options, _state, model: Model<string>) => {
+        await run.supervisor.restart("usd");
+        run.seen.push({ model: `${model.provider}/${model.id}`, messages: [...context.messages] });
+        return fauxAssistantMessage(fauxText("staged fx1"));
+      },
+      step(run, createFx),
+      step(run, () => fauxAssistantMessage(fauxText("staged fx1 again"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope()))).toBe("completed");
+    expect(await run.nodes()).toContain("/obj/fx1");
+    expect(JSON.stringify(run.seen[2]?.messages.at(-1))).toContain("restarted");
+    expect(run.lines().filter((line) => line.method === "scene.mutate" && line.session_id === SESSION)).toHaveLength(2);
+  });
+
   test("an event naming another agent is refused for a session already open, as for one not open yet", async () => {
     const run = await setup();
     const host = run.host();

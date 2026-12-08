@@ -83,6 +83,12 @@ export type PendingEvent = {
   placed?: boolean;
   /** A scene.mutate went through: the event ends on a checkpoint of its own. */
   mutated?: boolean;
+  /** The sidecar process the event's changes were made in (`<pid>@<endpoint>`). */
+  sidecar?: string;
+  /** Times the sidecar restarted under the event and the model was asked to redo its changes. */
+  restarts?: number;
+  /** A redo prompt is owed or out: its number, so a crash before it settles sends the same one. */
+  redo?: number;
   artifact_uri?: string;
 };
 
@@ -163,6 +169,15 @@ const actionOf = (key: string): string => key.slice(key.lastIndexOf(":") + 1) ||
 /** -32005 backoff: 1 s, 2 s, ... up to 5 s between tries. */
 const BUSY_BACKOFF_MS = 1_000;
 const BUSY_BACKOFF_MAX_MS = 5_000;
+
+/** Restarts under one event the model is asked to redo; past that the event fails and retries. */
+const MAX_REDOS = 2;
+
+/** Told to the model when its sidecar restarted after the event's changes (5.3: a respawn rolls back). */
+const RESTART_NOTICE = [
+  "The DCC sidecar restarted during this event, and its scene was rolled back to the latest verified checkpoint.",
+  "The changes you made earlier in this event are gone. Inspect the scene, make them again, then answer with what you did.",
+].join(" ");
 
 const LONG_OPS: Readonly<Record<string, InFlightKind>> = {
   cook_or_render: "cook",
@@ -352,7 +367,7 @@ export class PiHost implements SessionHost {
       pending.placed === true
         ? await session.root.submit({ type: "continue", requestId }, context)
         : await session.root.submit({ type: "input", content: prompt(envelope), requestId }, context);
-    const settled = await submission.wait(context);
+    const settled = await this.#redoAfterRestarts(session, key, await submission.wait(context));
     if (settled.status === "done") {
       await this.#finish(session, key, "completed");
       return;
@@ -381,9 +396,61 @@ export class PiHost implements SessionHost {
         (await tx.doc(TurnDoc)).current = other;
       }, context);
       const submission = await session.harness.submission(record.id, context);
-      const settled = await submission?.wait(context);
+      const waited = await submission?.wait(context);
+      const settled = waited === undefined ? undefined : await this.#redoAfterRestarts(session, other, waited);
       if (settled?.status === "done") await this.#finish(session, other, "completed");
     }
+  }
+
+  /**
+   * A run that answered, but whose changes a sidecar restart rolled back (the respawn's handshake
+   * reloads the latest verified checkpoint), is not done: the model is told and redoes them.
+   */
+  async #redoAfterRestarts<T extends { status: "done" | "unanswered" }>(
+    session: OpenSession,
+    key: string,
+    first: T,
+  ): Promise<T> {
+    let settled = first;
+    while (settled.status === "done") {
+      const pending = (await session.harness.snapshot(TurnDoc, context))?.pending[key];
+      if (pending === undefined) return settled;
+      let redo = pending.redo;
+      if (redo === undefined) {
+        const now = this.#sidecarIdentity(session.agent.dcc);
+        if (pending.mutated !== true || pending.sidecar === undefined || now === undefined || pending.sidecar === now) {
+          return settled;
+        }
+        const next = (pending.restarts ?? 0) + 1;
+        if (next > MAX_REDOS) {
+          throw new TurnFailedError(`the ${session.agent.dcc} sidecar restarted under ${key} ${next} times`);
+        }
+        redo = next;
+        await session.root.commit(async (tx) => {
+          const entry = (await tx.doc(TurnDoc)).pending[key];
+          if (entry === undefined) return;
+          entry.redo = next;
+          entry.restarts = next;
+          delete entry.mutated;
+          delete entry.sidecar;
+        }, context);
+      }
+      const submission = await session.root.submit(
+        { type: "input", content: RESTART_NOTICE, requestId: `${key}#redo${redo}` },
+        context,
+      );
+      settled = (await submission.wait(context)) as unknown as T;
+      await session.root.commit(async (tx) => {
+        const entry = (await tx.doc(TurnDoc)).pending[key];
+        if (entry !== undefined) delete entry.redo;
+      }, context);
+    }
+    return settled;
+  }
+
+  #sidecarIdentity(dcc: DccKind): string | undefined {
+    const state = this.#options.sidecars.get(dcc)?.state();
+    return state === undefined || state.pid === null ? undefined : `${state.pid}@${state.endpoint}`;
   }
 
   async #finish(session: OpenSession, key: string, status: ProcessedKeyStatus): Promise<void> {
@@ -769,12 +836,14 @@ export class PiHost implements SessionHost {
     const artifact = mutated ? artifactOf(result) : undefined;
     if (!mutated && !stackChanged) return;
     const checkpoints = stackChanged ? await this.#listCheckpoints(session, event.trace_id) : undefined;
+    const sidecar = mutated ? this.#sidecarIdentity(session.agent.dcc) : undefined;
     await session.root.commit(async (tx) => {
       const doc = await tx.doc(AppStateDoc);
       if (doc.state !== null && checkpoints !== undefined) doc.state.checkpoints = checkpoints;
       const turns = await tx.doc(TurnDoc);
       const pending = turns.pending[event.idempotency_key];
       if (pending !== undefined && mutated) pending.mutated = true;
+      if (pending !== undefined && sidecar !== undefined) pending.sidecar ??= sidecar;
       if (pending !== undefined && artifact !== undefined) pending.artifact_uri = artifact;
     }, context);
   }
