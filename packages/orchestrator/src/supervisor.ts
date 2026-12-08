@@ -7,10 +7,10 @@ import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import type { DccKind, Sidecar, SidecarStatus } from "@vfx-harness/contracts";
+import { type DccKind, ERROR_CODES, type Sidecar, type SidecarStatus } from "@vfx-harness/contracts";
 import { type AuditInput, type AuditLog, utcTimestamp } from "./audit_log.ts";
 import { Redactor, withoutSecrets } from "./redact.ts";
-import { type CallOptions, SidecarClient } from "./sidecar_client.ts";
+import { type CallOptions, RpcCallError, SidecarClient } from "./sidecar_client.ts";
 
 export const AUTH_TOKEN_ENV = "VFX_SIDECAR_AUTH_TOKEN";
 
@@ -90,6 +90,8 @@ export class ManagedSidecar {
   /** When each crash in the current window happened (ms since the epoch). */
   crashes: number[] = [];
   halted = false;
+  /** Its scene could not be restored (-32004): its crash halts it instead of respawning (6.5). */
+  haltOnCrash = false;
   /** The last lines the process wrote to stderr, for a TD; never written to the audit log. */
   readonly stderrTail: string[] = [];
   socketPath: string | null = null;
@@ -270,6 +272,9 @@ export class SidecarSupervisor {
   async #launch(sidecar: ManagedSidecar, { respawn }: { respawn: boolean }): Promise<void> {
     const generation = ++sidecar.generation;
     sidecar.child = null;
+    // The previous process is gone: its pid may be another process's by now.
+    sidecar.workerPid = null;
+    sidecar.haltOnCrash = false;
     const started = { ready: false };
     try {
       await this.#bringUp(sidecar, respawn, generation, started);
@@ -281,13 +286,15 @@ export class SidecarSupervisor {
       } else if (sidecar.generation === generation && !this.#stopping) {
         // Another crash: the kill's exit handles it, or this call when there is no exit to
         // come (the child is gone already, or none was spawned: the scratch dir, the command).
-        sidecar.killReason = "handshake failed";
+        const rollbackFailed = error instanceof RpcCallError && error.code === ERROR_CODES.ROLLBACK_FAILED;
+        sidecar.killReason = rollbackFailed ? "rollback failed" : "handshake failed";
+        sidecar.haltOnCrash = rollbackFailed;
         this.#killAll(sidecar, "SIGKILL");
         const child = sidecar.child as ChildProcess | null;
         if (child === null) void this.#crashed(sidecar, `launch failed: ${(error as Error).message}`);
         else if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) {
           // No pid: the spawn itself failed (ENOENT, EACCES), and an exit may never be emitted.
-          void this.#crashed(sidecar, "handshake failed");
+          void this.#crashed(sidecar, sidecar.killReason);
         }
       }
       throw error;
@@ -456,6 +463,19 @@ export class SidecarSupervisor {
     sidecar.crashes = sidecar.crashes.filter((at) => now - at < options.crashWindowMs);
     sidecar.crashes.push(now);
     const attempt = sidecar.crashes.length;
+    if (sidecar.haltOnCrash) {
+      // Respawning would only try the same restore again: halt, for a TD (6.5, -32004).
+      sidecar.halted = true;
+      this.#audit(sidecar, {
+        level: "error",
+        kind: "sidecar_respawn",
+        outcome: "error",
+        error_code: ERROR_CODES.ROLLBACK_FAILED,
+        data: { reason, halted: true, crashes: attempt },
+      });
+      options.onHalt?.(sidecar.dcc, `its checkpoint could not be restored (${reason})`);
+      return;
+    }
     if (attempt >= options.maxCrashes) {
       sidecar.halted = true;
       this.#audit(sidecar, {
@@ -519,6 +539,7 @@ export class SidecarSupervisor {
     if (sidecar.socketPath && existsSync(sidecar.socketPath)) rmSync(sidecar.socketPath, { force: true });
     sidecar.child = null;
     sidecar.client = null;
+    sidecar.workerPid = null; // dead now: a second stop must not signal whoever gets its pid
     this.#setStatus(sidecar, "stopped");
   }
 

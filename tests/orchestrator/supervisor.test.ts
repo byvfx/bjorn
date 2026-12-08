@@ -236,6 +236,22 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
     expect(run.supervisor.get("comfyui")?.status).toBe("crashed");
   });
 
+  test("a respawn whose checkpoint cannot be restored (-32004) halts at once instead of retrying", async () => {
+    let ref: string | undefined;
+    const run = setup({ checkpointRef: () => ref });
+    const sidecar = await run.supervisor.start({ dcc: "usd", command: MOCK, workfile: run.workfile });
+    ref = "chk_usd_sh010_999999"; // the session names a checkpoint the sidecar does not have
+    killTree(sidecar.workerPid!, "SIGKILL");
+    await vi.waitFor(() => expect(run.halted).toHaveLength(1), { timeout: 30_000, interval: 100 });
+    expect(run.halted[0]).toMatch(/could not be restored/);
+    expect(sidecar.status).toBe("crashed");
+    const respawns = auditLines(run).filter((line) => line.kind === "sidecar_respawn");
+    expect(respawns.at(-1)).toMatchObject({ level: "error", error_code: -32004, data: { halted: true } });
+    // One respawn tried, not one per crash until the circuit opens.
+    await new Promise((done) => setTimeout(done, 300));
+    expect(auditLines(run).filter((line) => line.method === "scene.checkpoint" && line.error_code === -32004)).toHaveLength(1);
+  });
+
   test("the circuit opens after maxCrashes crashes in the window, and nothing respawns after", async () => {
     const run = setup({ maxCrashes: 3 });
     const marker = join(run.root, "started-once");
@@ -287,6 +303,8 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
     for (const pid of pids) await vi.waitFor(() => expect(isAlive(pid)).toBe(false), { timeout: 10_000 });
     for (const socket of sockets) if (socket) expect(existsSync(socket)).toBe(false);
     expect([usd.status, nuke.status]).toEqual(["stopped", "stopped"]);
+    // No pid is kept for a process that is gone: a second shutdown signals nobody.
+    expect([usd.workerPid, nuke.workerPid]).toEqual([null, null]);
     // A stop is not a crash: nothing respawns.
     await new Promise((done) => setTimeout(done, 300));
     expect(auditLines(run).filter((line) => line.kind === "sidecar_respawn")).toEqual([]);

@@ -107,6 +107,27 @@ def _scene_from_json(data: Any) -> Scene:
     return data
 
 
+# The results the idempotency cache keeps (only these two methods are cached for -32006).
+_CACHED_RESULTS = {"scene.mutate": SceneMutateResult, "scene.checkpoint": SceneCheckpointResult}
+
+
+def _results_from_json(data: Any) -> CacheSnapshot:
+    """A checkpoint's cache entries read back from the file, refused unless each is
+    ``[method, key, seq, result]`` with a result its method gives: a replay answers it as
+    ``cached_result``, so a wrong one would break the caller."""
+    if not isinstance(data, list):
+        raise TypeError("checkpoint results are not a list")
+    for entry in data:
+        if not (isinstance(entry, list) and len(entry) == 4):
+            raise TypeError("a checkpoint result is not [method, key, seq, result]")
+        method, key, seq, result = entry
+        model = _CACHED_RESULTS.get(method) if isinstance(method, str) else None
+        if model is None or not isinstance(key, str) or type(seq) is not int:
+            raise TypeError("a checkpoint result names no cached call")
+        model.model_validate(result)  # a pydantic ValidationError is a ValueError
+    return CacheSnapshot.from_json(data)
+
+
 def _utc_now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -222,7 +243,7 @@ class MockWorker(SidecarWorker):
                     ref=item["ref"],
                     snapshot=_scene_from_json(item["snapshot"]),
                     created_at=item["created_at"],
-                    results=CacheSnapshot.from_json(item["results"]),
+                    results=_results_from_json(item["results"]),
                 )
                 for item in document["checkpoints"]
             ]
