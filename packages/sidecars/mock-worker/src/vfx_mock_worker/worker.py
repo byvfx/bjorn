@@ -3,6 +3,11 @@
 The scene is a flat table of nodes (a key, a type, params, inputs), a sublayer stack and a list
 of queued workflows. Nothing touches disk or a clock except a checkpoint's ``created_at``.
 Checkpoints live in memory too, so they do not outlive the process.
+
+Every path a request names goes through the path jail (section 6.6): the workfile, a sublayer,
+an export's output, a workflow and its input plates. An export writes nothing, but the mock
+remembers what it exported, so a second export to the same published path is refused as an
+overwrite, as is one to a published file that already exists on disk.
 """
 
 from __future__ import annotations
@@ -13,6 +18,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib import metadata
+from pathlib import Path
 from typing import Any
 
 from vfx_contracts.rpc_protocol import (
@@ -77,6 +83,10 @@ class _Checkpoint:
     that mutation's result."""
 
 
+PATH_PARAM = "file"
+"""The param whose value the mock jails as a file path (section 6.6)."""
+
+
 class MockWorker(SidecarWorker):
     def __init__(
         self,
@@ -100,9 +110,16 @@ class MockWorker(SidecarWorker):
         self._opened: Scene = _empty_scene()
         self._checkpoints: list[_Checkpoint] = []
         self._checkpoint_count = 0
+        self._exported: set[Path] = set()
+        """The paths exports have written, as the jail resolved them. A rollback or a reload
+        does not take a written file back."""
 
     async def startup(self) -> None:
         if self.config.workfile:
+            try:
+                self.jail.check_read(self.config.workfile)
+            except RpcError:
+                raise RuntimeError("--workfile is outside the allowed roots") from None
             self._open(self.config.workfile, read_only=False, reset_checkpoints=False)
 
     # --- scene.open ---
@@ -116,6 +133,7 @@ class MockWorker(SidecarWorker):
         self._opened = _empty_scene()
 
     async def scene_open(self, params: SceneOpenParams, ctx: CallContext) -> SceneOpenResult:
+        self.jail.check_read(params.workfile)
         self._open(
             params.workfile,
             read_only=bool(params.read_only),
@@ -212,10 +230,11 @@ class MockWorker(SidecarWorker):
         # The batch is atomic: it runs on a copy, and the copy replaces the scene only when
         # every op went through. A failed, timed-out or cancelled batch leaves no trace.
         work = copy.deepcopy(self._scene)
+        writes: set[Path] = set()
         outputs: list[dict[str, Any]] = []
         counts: dict[str, int] = {}
         for index, op in enumerate(params.ops):
-            output = await self._apply(work, op, index, ctx, dry_run)
+            output = await self._apply(work, writes, op, index, ctx, dry_run)
             if output is not None and not dry_run:
                 outputs.append({"op_index": index, "op": op.op, **output})
             counts[op.op] = counts.get(op.op, 0) + 1
@@ -233,6 +252,7 @@ class MockWorker(SidecarWorker):
             # those a rollback to it forgets.
             self._push_checkpoint(self._scene, ctx, explicit=False)
         self._scene = work
+        self._exported |= writes
         return SceneMutateResult(
             applied_ops=len(params.ops),
             checkpoint_ref=self._active_ref(),
@@ -241,8 +261,16 @@ class MockWorker(SidecarWorker):
         )
 
     async def _apply(  # noqa: C901 - one branch per op, nine ops
-        self, work: Scene, op: Any, index: int, ctx: CallContext, dry_run: bool
+        self,
+        work: Scene,
+        writes: set[Path],
+        op: Any,
+        index: int,
+        ctx: CallContext,
+        dry_run: bool,
     ) -> dict[str, Any] | None:
+        """Apply one op to ``work``. ``writes`` collects the paths this batch exports; they
+        count as written only once the whole batch is applied."""
         nodes: dict[str, Any] = work["nodes"]
 
         def node(key: str) -> dict[str, Any]:
@@ -252,12 +280,21 @@ class MockWorker(SidecarWorker):
                 )
             return nodes[key]
 
+        def jail_params(params: dict[str, Any]) -> None:
+            # The one param the mock knows names a file: a Read or Write node's ``file``. It
+            # cannot tell a read from a write, so the path need only be in the jail.
+            value = params.get(PATH_PARAM)
+            if isinstance(value, str):
+                self.jail.check_read(value, op_index=index)
+
         if isinstance(op, SetParamOp):
+            jail_params({op.param: op.value})
             node(op.target)["params"][op.param] = copy.deepcopy(op.value)
         elif isinstance(op, CreateNodeOp):
             key = op.name if op.parent == "/" else f"{op.parent.rstrip('/')}/{op.name}"
             if key in nodes:
                 raise RpcError(ErrorCode.DCC_SCENE_ERROR, "NODE_EXISTS", target=key, op_index=index)
+            jail_params(op.params or {})
             nodes[key] = {
                 "node_type": op.node_type,
                 "params": copy.deepcopy(op.params or {}),
@@ -282,6 +319,7 @@ class MockWorker(SidecarWorker):
                 "from_output": op.from_output,
             }
         elif isinstance(op, AddSublayerOp):
+            self.jail.check_read(op.layer_uri, op_index=index)
             if op.layer_uri in work["sublayers"]:
                 raise RpcError(
                     ErrorCode.DCC_SCENE_ERROR,
@@ -295,6 +333,10 @@ class MockWorker(SidecarWorker):
                 work["sublayers"].append(op.layer_uri)
         elif isinstance(op, ExportOp):
             node(op.target)
+            output = self.jail.check_write(
+                op.output_uri, also_written=self._exported | writes, op_index=index
+            )
+            writes.add(output)
             if not dry_run:
                 await self._work(ctx, f"export {op.target}", gpu=False)
             return self._output(artifact_uri=op.output_uri, frame_range=op.frame_range)
@@ -306,6 +348,9 @@ class MockWorker(SidecarWorker):
                 target=op.target, frame_range=op.frame_range, preview=bool(op.preview)
             )
         elif isinstance(op, QueueWorkflowOp):
+            self.jail.check_read(op.workflow_uri, op_index=index)
+            for plate in (op.input_plates or {}).values():
+                self.jail.check_read(plate, op_index=index)
             if not dry_run:
                 await self._work(ctx, f"generate {op.workflow_uri}", gpu=True)
             prompt_id = f"mock_prompt_{len(work['workflows']) + 1:06d}"

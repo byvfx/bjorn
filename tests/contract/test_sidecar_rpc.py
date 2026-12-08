@@ -13,7 +13,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
-from conftest import WORKFILE, RpcClient, meta
+from conftest import WORKFILE, RpcClient
 from pydantic import TypeAdapter, ValidationError
 from vfx_sidecar_common import ErrorCode, RpcError
 from vfx_sidecar_common.server import _params_errors
@@ -107,7 +107,12 @@ async def test_all_nine_ops_apply_in_one_batch(client: RpcClient) -> None:
         {"op": "create_node", "parent": "/", "node_type": "Merge2", "name": "Merge1"},
         {"op": "create_node", "parent": "/obj/geo1", "node_type": "null", "name": "temp_null"},
         {**ROP, "params": {"aovs": ["rgba", "Z"]}},
-        {"op": "set_param", "target": "Read_FX_Smoke", "param": "file", "value": "/fx_v014.exr"},
+        {
+            "op": "set_param",
+            "target": "Read_FX_Smoke",
+            "param": "file",
+            "value": "/plates/fx_v014.exr",
+        },
         {"op": "connect", "from": "Read_FX_Smoke", "from_output": 0, "to": "Merge1", "to_input": 1},
         {"op": "delete_node", "target": "/obj/geo1/temp_null"},
         {"op": "add_sublayer", "layer_uri": "/usd/layout_v004.usd", "position": "strongest"},
@@ -145,7 +150,7 @@ async def test_all_nine_ops_apply_in_one_batch(client: RpcClient) -> None:
     ]
     items = await scene(client)
     assert sorted(items) == ["/", "/out/karma_fx", "Merge1", "Read_FX_Smoke"]
-    assert items["Read_FX_Smoke"]["params"] == {"file": "/fx_v014.exr"}
+    assert items["Read_FX_Smoke"]["params"] == {"file": "/plates/fx_v014.exr"}
     assert items["Merge1"]["inputs"] == {"1": {"from": "Read_FX_Smoke", "from_output": 0}}
     assert items["/"]["sublayers"] == ["/usd/layout_v004.usd"]
     assert items["/"]["workflows"][0]["patches"] == [
@@ -622,7 +627,12 @@ async def test_protocol_errors(client: RpcClient) -> None:
         await client.send_line(line)
         return await client.next_unsolicited()
 
-    ping = {"jsonrpc": "2.0", "id": "p1", "method": "worker.ping", "params": {"meta": meta("k")}}
+    ping = {
+        "jsonrpc": "2.0",
+        "id": "p1",
+        "method": "worker.ping",
+        "params": {"meta": client.meta("k")},
+    }
 
     assert await reply(b"{not json") == {
         "jsonrpc": "2.0",
@@ -684,12 +694,13 @@ async def test_a_response_that_is_not_json_is_answered_as_an_internal_error(
 
 
 async def test_invalid_params_name_the_field_and_never_echo_the_value(client: RpcClient) -> None:
-    secret = "test-token-that-must-not-be-echoed"
+    secret = client.auth_token
+    assert secret
     request = {
         "jsonrpc": "2.0",
         "id": 1,
         "method": "scene.mutate",
-        "params": {"meta": {**meta("k"), "auth_token": secret, "timeout_ms": "soon"}, "ops": []},
+        "params": {"meta": {**client.meta("k"), "timeout_ms": "soon"}, "ops": []},
     }
     await client.send_line(json.dumps(request).encode())
     response = await client.next_unsolicited()

@@ -3,7 +3,10 @@
 One JSON object per line, in both directions. Each request runs as its own task, so
 ``worker.ping`` and ``worker.cancel`` are answered while a cook is in flight.
 
-Three rules live here and nowhere else:
+Four rules live here and nowhere else:
+
+- On TCP, ``meta.auth_token`` must be the process's bearer token, or the request is answered
+  ``-32600`` with detail ``UNAUTHORIZED`` (ADR-021). A Unix socket is 0600 and needs none.
 
 - One mutating call in flight per sidecar; a second fails fast with ``-32005`` (BUSY_LOCKED).
 - A mutation already applied under an ``idempotency_key`` is not applied again: the replay
@@ -17,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import enum
+import hmac
 import json
 import logging
 import os
@@ -175,6 +179,7 @@ class SidecarServer:
         self._writers: set[asyncio.StreamWriter] = set()
         self._server: asyncio.Server | None = None
         self._socket_path: str | None = None
+        self._auth_token: str | None = None
 
     @property
     def active_task_id(self) -> str | None:
@@ -184,6 +189,12 @@ class SidecarServer:
 
     async def start(self, config: SidecarConfig) -> str:
         """Listen as the config says; returns the endpoint (``unix://...`` or ``tcp://...``)."""
+        if config.socket_path:
+            self._auth_token = None  # the socket's 0600 mode keeps other users out
+        elif config.auth_token:
+            self._auth_token = config.auth_token
+        else:
+            raise RuntimeError("a sidecar on TCP needs a bearer token (VFX_SIDECAR_AUTH_TOKEN)")
         await self.worker.startup()
         if config.socket_path:
             self._server = await self._listen_unix(config.socket_path)
@@ -320,7 +331,21 @@ class SidecarServer:
             return self._error_response(request_id, RpcError(ErrorCode.INTERNAL_ERROR))
         return {"jsonrpc": "2.0", "id": request_id, "result": result}
 
+    def _authenticate(self, raw_params: Any) -> None:
+        """On TCP, ``meta.auth_token`` must be this process's token (ADR-021). Checked on the
+        raw params, before the method is looked up or the params validated, so a caller
+        without the token learns nothing about either."""
+        if self._auth_token is None:
+            return
+        meta = raw_params.get("meta") if isinstance(raw_params, dict) else None
+        sent = meta.get("auth_token") if isinstance(meta, dict) else None
+        if not isinstance(sent, str) or not hmac.compare_digest(
+            sent.encode("utf-8", "surrogatepass"), self._auth_token.encode("utf-8")
+        ):
+            raise RpcError(ErrorCode.INVALID_REQUEST, "UNAUTHORIZED")
+
     async def _call(self, method: str, raw_params: Any, send: Send) -> dict[str, Any]:
+        self._authenticate(raw_params)
         params_model = PARAMS_MODELS.get(method)
         if params_model is None:
             raise RpcError(ErrorCode.METHOD_NOT_FOUND)
@@ -328,6 +353,11 @@ class SidecarServer:
             params: Any = params_model.model_validate(raw_params)
         except ValidationError as error:
             raise RpcError(ErrorCode.INVALID_PARAMS, errors=_params_errors(error)) from None
+        if params.meta.auth_token is not None:
+            # Checked; a handler has no use for it, and one that logs its meta must not leak it.
+            params = params.model_copy(
+                update={"meta": params.meta.model_copy(update={"auth_token": None})}
+            )
         meta = params.meta
 
         if method == "worker.ping":
