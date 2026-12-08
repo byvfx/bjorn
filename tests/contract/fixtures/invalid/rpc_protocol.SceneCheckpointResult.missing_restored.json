@@ -1,0 +1,9 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "SceneCheckpointResult",
+  "why": "restored is required.",
+  "data": {
+    "checkpoint_ref": "chk_a",
+    "workfile": "/w.nk"
+  }
+}

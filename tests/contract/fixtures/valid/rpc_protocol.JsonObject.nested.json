@@ -1,0 +1,16 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonObject",
+  "why": "Any keys; the values are JSON values at any depth.",
+  "data": {
+    "a": {
+      "b": [
+        1,
+        {
+          "c": null
+        }
+      ]
+    },
+    "": "an empty key"
+  }
+}

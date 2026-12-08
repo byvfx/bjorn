@@ -1,0 +1,6 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonValue",
+  "why": "2^53: one past the largest integer TypeScript reads exactly.",
+  "data": 9007199254740992
+}

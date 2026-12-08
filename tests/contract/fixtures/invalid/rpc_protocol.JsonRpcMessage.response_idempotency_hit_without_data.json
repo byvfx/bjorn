@@ -1,0 +1,13 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonRpcMessage",
+  "why": "ADR-010: -32006 carries error.data.",
+  "data": {
+    "jsonrpc": "2.0",
+    "id": "req_02",
+    "error": {
+      "code": -32006,
+      "message": "IDEMPOTENCY_HIT"
+    }
+  }
+}

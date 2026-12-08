@@ -1,0 +1,12 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonRpcSuccessResponse",
+  "why": "A result is an open JSON value, and its numbers are bounded too.",
+  "data": {
+    "jsonrpc": "2.0",
+    "id": "req_02",
+    "result": {
+      "frame": 9007199254740992
+    }
+  }
+}

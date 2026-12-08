@@ -1,0 +1,13 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonRpcErrorResponse",
+  "why": "-32600 INVALID_REQUEST.",
+  "data": {
+    "jsonrpc": "2.0",
+    "id": "req_03",
+    "error": {
+      "code": -32600,
+      "message": "INVALID_REQUEST"
+    }
+  }
+}

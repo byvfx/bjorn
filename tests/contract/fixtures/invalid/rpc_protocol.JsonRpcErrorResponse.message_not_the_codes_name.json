@@ -1,0 +1,13 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonRpcErrorResponse",
+  "why": "error.message is the code's name.",
+  "data": {
+    "jsonrpc": "2.0",
+    "id": "req_03",
+    "error": {
+      "code": -32005,
+      "message": "The sidecar is busy"
+    }
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonRpcMessage",
+  "why": "rename_node is not one of the nine ops.",
+  "data": {
+    "jsonrpc": "2.0",
+    "id": "req_02",
+    "method": "scene.mutate",
+    "params": {
+      "meta": {
+        "trace_id": "trc_nightly_sh010_20261206",
+        "session_id": "pi_sess_nuke_sh010",
+        "idempotency_key": "sh010:comp:update_read_fx_v014",
+        "timeout_ms": 30000
+      },
+      "auto_checkpoint": true,
+      "dry_run": false,
+      "ops": [
+        {
+          "op": "rename_node",
+          "target": "a",
+          "name": "b"
+        }
+      ]
+    }
+  }
+}

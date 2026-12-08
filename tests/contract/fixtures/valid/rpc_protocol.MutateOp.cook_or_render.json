@@ -1,0 +1,14 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "MutateOp",
+  "why": "The cook_or_render op of spec section 6.2.1.",
+  "data": {
+    "op": "cook_or_render",
+    "target": "/out/karma_fx",
+    "frame_range": [
+      1001,
+      1120
+    ],
+    "preview": true
+  }
+}

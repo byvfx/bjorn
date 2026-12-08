@@ -1,0 +1,10 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "MutateOp",
+  "why": "A static export has no frame range.",
+  "data": {
+    "op": "export",
+    "target": "/World/Layout",
+    "output_uri": "/shows/TEST_SHOW/sq010/sh010/usd/sh010_layout_v004.usd"
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "schema": "app_state.v1.json",
+  "definition": "PiDccAppState",
+  "why": "A session before its sidecar has started: no pid, no checkpoints, optional fields left out.",
+  "data": {
+    "schema_version": "1.0",
+    "session_id": "pi_sess_usd_sh010",
+    "dcc": "usd",
+    "lease": {
+      "owner_id": "ws-fx-07:41822",
+      "acquired_at": "2026-12-06T08:00:00Z",
+      "heartbeat_at": "2026-12-06T08:12:40Z",
+      "ttl_sec": 60
+    },
+    "pipeline_target": {
+      "show": "TEST_SHOW",
+      "sequence": "sq010",
+      "shot": "sh010",
+      "department": "comp",
+      "workfile": "/shows/TEST_SHOW/sq010/sh010/comfy/sh010_upscale_v004.api.json",
+      "frame_range": [
+        1001,
+        1120
+      ]
+    },
+    "sidecar": {
+      "endpoint": "unix:///tmp/pi-usd-sh010.sock",
+      "pid": null,
+      "status": "stopped",
+      "last_ping_at": "2026-12-06T08:12:30Z"
+    },
+    "checkpoints": [],
+    "in_flight": [],
+    "processed_keys": {},
+    "dcc_context": {
+      "kind": "usd",
+      "root_layer_uri": "/shows/TEST_SHOW/sq010/sh010/usd/sh010.usda",
+      "sublayer_stack": [],
+      "dirty_prims": []
+    }
+  }
+}

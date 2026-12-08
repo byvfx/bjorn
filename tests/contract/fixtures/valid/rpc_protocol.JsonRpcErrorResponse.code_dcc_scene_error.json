@@ -1,0 +1,13 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonRpcErrorResponse",
+  "why": "-32001 DCC_SCENE_ERROR.",
+  "data": {
+    "jsonrpc": "2.0",
+    "id": "req_03",
+    "error": {
+      "code": -32001,
+      "message": "DCC_SCENE_ERROR"
+    }
+  }
+}

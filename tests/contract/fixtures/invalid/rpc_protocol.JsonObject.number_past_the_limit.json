@@ -1,0 +1,11 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonObject",
+  "why": "A value of the object holds a number past 2^53 - 1.",
+  "data": {
+    "frames": [
+      1,
+      9007199254740992
+    ]
+  }
+}

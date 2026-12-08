@@ -1,0 +1,11 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "SceneMutateResult",
+  "why": "applied_ops is a count.",
+  "data": {
+    "applied_ops": -1,
+    "checkpoint_ref": "chk_nuke_20261206_080512",
+    "diff_summary": "set_param x2",
+    "outputs": []
+  }
+}

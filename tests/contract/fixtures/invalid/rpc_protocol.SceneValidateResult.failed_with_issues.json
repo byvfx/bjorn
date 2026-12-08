@@ -1,0 +1,17 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "SceneValidateResult",
+  "why": "A failed validation is the error -32002, never a result.",
+  "data": {
+    "passed": false,
+    "issues": [
+      {
+        "rule": "expected_aovs",
+        "severity": "error",
+        "target": "/out/karma_fx",
+        "code": "MISSING_AOV",
+        "detail": "no node writes the AOV crypto_object"
+      }
+    ]
+  }
+}

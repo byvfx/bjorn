@@ -1,0 +1,11 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "MutateOp",
+  "why": "A target is not empty.",
+  "data": {
+    "op": "set_param",
+    "target": "",
+    "param": "file",
+    "value": "/shows/TEST_SHOW/sq010/sh010/publish/fx/fx_v014.%04d.exr"
+  }
+}

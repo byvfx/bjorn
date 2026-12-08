@@ -1,0 +1,13 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonRpcErrorResponse",
+  "why": "-32002 VALIDATION_FAILED.",
+  "data": {
+    "jsonrpc": "2.0",
+    "id": "req_03",
+    "error": {
+      "code": -32002,
+      "message": "VALIDATION_FAILED"
+    }
+  }
+}

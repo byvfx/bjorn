@@ -1,0 +1,12 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "MutateOp",
+  "why": "The create_node op of spec section 6.2.1.",
+  "data": {
+    "op": "create_node",
+    "parent": "/obj/geo1",
+    "node_type": "usdexport",
+    "name": "export_fx",
+    "params": {}
+  }
+}

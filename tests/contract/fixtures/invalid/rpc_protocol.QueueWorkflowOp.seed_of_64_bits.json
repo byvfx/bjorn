@@ -1,0 +1,19 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "QueueWorkflowOp",
+  "why": "An unsigned 64-bit ComfyUI seed: TypeScript would send a different number than it was given (OQ-005).",
+  "data": {
+    "op": "queue_workflow",
+    "workflow_uri": "/shows/TEST_SHOW/sq010/sh010/comfy/upscale.api.json",
+    "patches": [
+      {
+        "node_id": "3",
+        "input": "seed",
+        "value": 18446744073709551615
+      }
+    ],
+    "input_plates": {
+      "plate_a": "/shows/TEST_SHOW/sq010/sh010/plates/in.exr"
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonValue",
+  "why": "The bound holds at any depth, and below zero too.",
+  "data": {
+    "a": [
+      {
+        "b": -9007199254740992
+      }
+    ]
+  }
+}

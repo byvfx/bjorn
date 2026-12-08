@@ -1,0 +1,23 @@
+[project]
+name = "vfx-contracts"
+version = "0.0.0"
+description = "JSON Schemas (draft 2020-12) and pydantic v2 models for EventEnvelope v1, PiDccAppState v1 and the JSON-RPC 2.0 sidecar protocol"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.9,<3",
+    "jsonschema>=4.21",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["python/vfx_contracts"]
+
+# The schema files live beside package.json, shared with the TypeScript models. A built wheel
+# carries its own copy; a workspace (editable) install reads them in place (schemas.py).
+[tool.hatch.build.targets.wheel.force-include]
+"event_envelope.v1.json" = "vfx_contracts/schemas/event_envelope.v1.json"
+"app_state.v1.json" = "vfx_contracts/schemas/app_state.v1.json"
+"rpc_protocol.v1.json" = "vfx_contracts/schemas/rpc_protocol.v1.json"

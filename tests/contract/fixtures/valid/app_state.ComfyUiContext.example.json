@@ -1,0 +1,26 @@
+{
+  "schema": "app_state.v1.json",
+  "definition": "ComfyUiContext",
+  "why": "The comfyui context on its own.",
+  "data": {
+    "kind": "comfyui",
+    "backend_mode": "local",
+    "server_url": "http://127.0.0.1:8188",
+    "workflow_template_uri": "/shows/TEST_SHOW/sq010/sh010/comfy/upscale.api.json",
+    "active_prompt_id": "b1f5c2c0-7c1e-4d55-9d0e-2d3c6a1f0e11",
+    "loaded_models": [
+      "flux1-dev.safetensors",
+      "4x-UltraSharp.pth"
+    ],
+    "vram_free_mb": 9216,
+    "last_seed": 847291,
+    "last_output_uris": [
+      "/shows/TEST_SHOW/sq010/sh010/publish/plates/sh010_upscale_v004.1001.exr"
+    ],
+    "ocio_config_uri": "/shows/TEST_SHOW/config/ocio/aces_1.3/config.ocio",
+    "ocio_config_hash": "sha256:9f2c1e0d",
+    "input_colorspace": "ACEScg",
+    "output_colorspace": "ACEScg",
+    "auto_free_vram": true
+  }
+}

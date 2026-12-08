@@ -1,0 +1,10 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "SceneOpenResult",
+  "why": "active_checkpoint_ref is present, null when there is none.",
+  "data": {
+    "workfile": "/shows/TEST_SHOW/sq010/sh010/comp/sh010_comp_v004.nk",
+    "loaded": true,
+    "dcc": "nuke"
+  }
+}

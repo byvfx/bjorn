@@ -1,0 +1,29 @@
+{
+  "name": "vfx-agent-harness",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.26.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "^22",
+      "onFail": "download"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "bus:up": "docker compose -f infra/docker-compose.yml up -d --wait nats && docker compose -f infra/docker-compose.yml run --rm --build nats-init",
+    "bus:down": "docker compose -f infra/docker-compose.yml down"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "nats": "^2.29.3",
+    "typescript": "~5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

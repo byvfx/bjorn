@@ -1,0 +1,13 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "MutateOp",
+  "why": "frame_range is a pair.",
+  "data": {
+    "op": "cook_or_render",
+    "target": "/out/karma_fx",
+    "frame_range": [
+      1001
+    ],
+    "preview": true
+  }
+}

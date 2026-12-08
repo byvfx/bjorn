@@ -1,0 +1,63 @@
+# Lint, typecheck and the contract tests on every push to main and every pull request, except
+# one that changes only notes no test reads (the two paths lists below; keep them the same).
+# The same commands run locally (see AGENTS.md "Checks").
+#
+# The notes are the root's *.md ("*" doesn't cross a "/") and the Markdown under docs/, the spec
+# included: no test reads any of them. Markdown anywhere else still runs the checks.
+name: check
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "**"
+      - "!*.md"
+      - "!docs/**/*.md"
+  pull_request:
+    paths:
+      - "**"
+      - "!*.md"
+      - "!docs/**/*.md"
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Developed on Windows, deployed on Linux: both stay green. Linux also runs the floor
+          # of requires-python, and is the only runner that can start the NATS container.
+          - os: ubuntu-latest
+            python: "3.11"
+          - os: windows-latest
+            python: "3.12"
+    runs-on: ${{ matrix.os }}
+    env:
+      UV_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0   # no floating major tags since v8: pin a release
+      - uses: pnpm/action-setup@v6.1.1      # the pnpm version is package.json's packageManager
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install (Node)
+        run: pnpm install --frozen-lockfile
+      - name: Install (Python)
+        run: uv sync --locked
+      - name: Ruff
+        run: uv run ruff check packages tests tools
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Start NATS JetStream and bootstrap the streams
+        if: runner.os == 'Linux'
+        run: pnpm bus:up
+      - name: Tests (vitest)
+        run: pnpm test
+        env:
+          # A Windows runner has no Linux containers: the live-bus half of jetstream.test.ts is
+          # skipped there, the topology-file half still runs.
+          SKIP_NATS_TESTS: ${{ runner.os == 'Linux' && '0' || '1' }}
+      - name: Tests (pytest)
+        run: uv run pytest -q

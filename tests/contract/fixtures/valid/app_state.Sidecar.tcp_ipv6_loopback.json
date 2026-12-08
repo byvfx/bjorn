@@ -1,0 +1,11 @@
+{
+  "schema": "app_state.v1.json",
+  "definition": "Sidecar",
+  "why": "An IPv6 loopback endpoint is bracketed.",
+  "data": {
+    "endpoint": "tcp://[::1]:9400",
+    "pid": 48213,
+    "status": "warm",
+    "last_ping_at": "2026-12-06T08:12:40Z"
+  }
+}

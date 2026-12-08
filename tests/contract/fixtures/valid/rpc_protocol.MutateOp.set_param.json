@@ -1,0 +1,11 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "MutateOp",
+  "why": "The set_param op of spec section 6.2.1.",
+  "data": {
+    "op": "set_param",
+    "target": "Read_FX_Smoke",
+    "param": "file",
+    "value": "/shows/TEST_SHOW/sq010/sh010/publish/fx/fx_v014.%04d.exr"
+  }
+}

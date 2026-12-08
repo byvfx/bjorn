@@ -1,0 +1,9 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "SceneValidateResult",
+  "why": "A failed validation is the error -32002, never a result.",
+  "data": {
+    "passed": false,
+    "issues": []
+  }
+}

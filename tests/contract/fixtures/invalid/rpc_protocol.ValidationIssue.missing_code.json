@@ -1,0 +1,11 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "ValidationIssue",
+  "why": "An issue has a code.",
+  "data": {
+    "rule": "expected_aovs",
+    "severity": "error",
+    "target": "/out/karma_fx",
+    "detail": "no node writes the AOV crypto_object"
+  }
+}

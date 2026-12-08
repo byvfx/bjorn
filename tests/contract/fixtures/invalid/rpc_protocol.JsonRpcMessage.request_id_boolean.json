@@ -1,0 +1,88 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonRpcMessage",
+  "why": "A request's id is a string or an integer.",
+  "data": {
+    "jsonrpc": "2.0",
+    "id": true,
+    "method": "scene.mutate",
+    "params": {
+      "meta": {
+        "trace_id": "trc_nightly_sh010_20261206",
+        "session_id": "pi_sess_nuke_sh010",
+        "idempotency_key": "sh010:comp:update_read_fx_v014",
+        "timeout_ms": 30000
+      },
+      "auto_checkpoint": true,
+      "dry_run": false,
+      "ops": [
+        {
+          "op": "set_param",
+          "target": "Read_FX_Smoke",
+          "param": "file",
+          "value": "/shows/TEST_SHOW/sq010/sh010/publish/fx/fx_v014.%04d.exr"
+        },
+        {
+          "op": "create_node",
+          "parent": "/obj/geo1",
+          "node_type": "usdexport",
+          "name": "export_fx",
+          "params": {}
+        },
+        {
+          "op": "delete_node",
+          "target": "/obj/geo1/temp_null"
+        },
+        {
+          "op": "connect",
+          "from": "Read_FX_Smoke",
+          "from_output": 0,
+          "to": "Merge1",
+          "to_input": 1
+        },
+        {
+          "op": "add_sublayer",
+          "layer_uri": "/shows/TEST_SHOW/sq010/sh010/usd/sh010_layout_v004.usd",
+          "position": "strongest"
+        },
+        {
+          "op": "export",
+          "target": "/World/Layout",
+          "output_uri": "/shows/TEST_SHOW/sq010/sh010/usd/sh010_layout_v004.usd",
+          "frame_range": [
+            1001,
+            1120
+          ]
+        },
+        {
+          "op": "cook_or_render",
+          "target": "/out/karma_fx",
+          "frame_range": [
+            1001,
+            1120
+          ],
+          "preview": true
+        },
+        {
+          "op": "queue_workflow",
+          "workflow_uri": "/shows/TEST_SHOW/sq010/sh010/comfy/upscale.api.json",
+          "patches": [
+            {
+              "node_id": "3",
+              "input": "seed",
+              "value": 847291
+            }
+          ],
+          "input_plates": {
+            "plate_a": "/shows/TEST_SHOW/sq010/sh010/plates/in.exr"
+          }
+        },
+        {
+          "op": "free_vram",
+          "unload_models": true,
+          "free_memory": true
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "WorkerPingResult",
+  "why": "A worker that answers is warm or busy.",
+  "data": {
+    "status": "crashed",
+    "version": "0.0.0",
+    "pid": 41830,
+    "active_task_id": "tsk_000004",
+    "vram_free_mb": 9216,
+    "vram_total_mb": 24576
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "MutateOp",
+  "why": "The free_vram op of spec section 6.2.1.",
+  "data": {
+    "op": "free_vram",
+    "unload_models": true,
+    "free_memory": true
+  }
+}

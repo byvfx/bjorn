@@ -1,0 +1,17 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "SceneValidateResult",
+  "why": "A result carries no issues: a failed rule answers -32002.",
+  "data": {
+    "passed": true,
+    "issues": [
+      {
+        "rule": "expected_aovs",
+        "severity": "error",
+        "target": "/out/karma_fx",
+        "code": "MISSING_AOV",
+        "detail": "no node writes the AOV crypto_object"
+      }
+    ]
+  }
+}

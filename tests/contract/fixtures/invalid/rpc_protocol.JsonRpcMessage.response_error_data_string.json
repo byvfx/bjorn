@@ -1,0 +1,14 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonRpcMessage",
+  "why": "error.data is an object.",
+  "data": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "error": {
+      "code": -32001,
+      "message": "DCC_SCENE_ERROR",
+      "data": "bad node"
+    }
+  }
+}

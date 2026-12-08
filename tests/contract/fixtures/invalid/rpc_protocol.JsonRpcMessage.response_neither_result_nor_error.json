@@ -1,0 +1,9 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonRpcMessage",
+  "why": "A response has a result or an error.",
+  "data": {
+    "jsonrpc": "2.0",
+    "id": 1
+  }
+}

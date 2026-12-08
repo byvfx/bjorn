@@ -1,0 +1,9 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonObject",
+  "why": "An array is a JSON value but not a JSON object.",
+  "data": [
+    1,
+    2
+  ]
+}

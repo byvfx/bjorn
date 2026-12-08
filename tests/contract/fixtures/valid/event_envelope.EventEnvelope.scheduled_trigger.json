@@ -1,0 +1,48 @@
+{
+  "schema": "event_envelope.v1.json",
+  "definition": "EventEnvelope",
+  "why": "A cron-bridge trigger: no parent event, no department or workfile yet, flagged local_only.",
+  "data": {
+    "spec_version": "1.0",
+    "event_id": "evt_01JFXA0000000000000000000A",
+    "topic": "schedule.houdini.fx_cook",
+    "timestamp": "2026-12-06T02:00:00-08:00",
+    "routing": {
+      "source_agent": "cron-bridge",
+      "target_agent": "houdini_agent",
+      "mode": "pubsub"
+    },
+    "trace": {
+      "trace_id": "trc_nightly_houdini_fx_cache_20261206",
+      "hop_count": 0,
+      "max_hops": 5
+    },
+    "durability": {
+      "idempotency_key": "sh010:fx_cook:2026-12-06",
+      "session_id": "pi_sess_houdini_sh010",
+      "attempt": 1,
+      "max_attempts": 3,
+      "backoff_ms": 5000,
+      "ttl_sec": 3600
+    },
+    "pipeline": {
+      "show": "TEST_SHOW",
+      "sequence": "sq010",
+      "shot": "sh010"
+    },
+    "governance": {
+      "initiator": "schedule:nightly_houdini_fx_cache",
+      "auth_scope": [
+        "houdini:cook",
+        "usd:cache_publish"
+      ],
+      "requires_approval": false,
+      "routing_policy": "local_only",
+      "content_flags": [
+        "gore",
+        "talent_nda"
+      ]
+    },
+    "payload": {}
+  }
+}

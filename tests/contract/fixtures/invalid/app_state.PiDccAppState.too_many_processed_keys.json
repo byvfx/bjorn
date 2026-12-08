@@ -1,0 +1,879 @@
+{
+  "schema": "app_state.v1.json",
+  "definition": "PiDccAppState",
+  "why": "The replay ledger is capped at 200.",
+  "data": {
+    "schema_version": "1.0",
+    "session_id": "pi_sess_comfyui_sh010",
+    "dcc": "comfyui",
+    "lease": {
+      "owner_id": "ws-fx-07:41822",
+      "acquired_at": "2026-12-06T08:00:00Z",
+      "heartbeat_at": "2026-12-06T08:12:40Z",
+      "ttl_sec": 60
+    },
+    "pipeline_target": {
+      "show": "TEST_SHOW",
+      "sequence": "sq010",
+      "shot": "sh010",
+      "department": "comp",
+      "workfile": "/shows/TEST_SHOW/sq010/sh010/comfy/sh010_upscale_v004.api.json",
+      "frame_range": [
+        1001,
+        1120
+      ]
+    },
+    "sidecar": {
+      "endpoint": "tcp://127.0.0.1:8765",
+      "pid": 41830,
+      "status": "warm",
+      "last_ping_at": "2026-12-06T08:12:30Z"
+    },
+    "checkpoints": [
+      {
+        "checkpoint_id": "chk_comfy_v004_seed847291",
+        "kind": "comfy_workflow_json",
+        "ref": "/tmp/vfx-harness-scratch/sh010/chk_comfy_v004_seed847291.json",
+        "created_at": "2026-12-06T08:05:12Z",
+        "verified": true
+      }
+    ],
+    "in_flight": [
+      {
+        "task_id": "tsk_000004",
+        "trace_id": "trc_nightly_sh010_20261206",
+        "kind": "generate",
+        "started_at": "2026-12-06T08:12:00Z",
+        "timeout_sec": 900,
+        "status": "running"
+      }
+    ],
+    "processed_keys": {
+      "sh010:k:000": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:001": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:002": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:003": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:004": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:005": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:006": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:007": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:008": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:009": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:010": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:011": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:012": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:013": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:014": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:015": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:016": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:017": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:018": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:019": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:020": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:021": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:022": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:023": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:024": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:025": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:026": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:027": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:028": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:029": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:030": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:031": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:032": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:033": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:034": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:035": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:036": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:037": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:038": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:039": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:040": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:041": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:042": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:043": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:044": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:045": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:046": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:047": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:048": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:049": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:050": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:051": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:052": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:053": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:054": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:055": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:056": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:057": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:058": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:059": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:060": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:061": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:062": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:063": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:064": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:065": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:066": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:067": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:068": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:069": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:070": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:071": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:072": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:073": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:074": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:075": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:076": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:077": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:078": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:079": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:080": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:081": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:082": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:083": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:084": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:085": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:086": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:087": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:088": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:089": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:090": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:091": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:092": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:093": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:094": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:095": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:096": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:097": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:098": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:099": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:100": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:101": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:102": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:103": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:104": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:105": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:106": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:107": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:108": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:109": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:110": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:111": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:112": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:113": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:114": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:115": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:116": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:117": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:118": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:119": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:120": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:121": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:122": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:123": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:124": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:125": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:126": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:127": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:128": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:129": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:130": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:131": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:132": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:133": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:134": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:135": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:136": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:137": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:138": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:139": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:140": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:141": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:142": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:143": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:144": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:145": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:146": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:147": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:148": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:149": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:150": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:151": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:152": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:153": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:154": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:155": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:156": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:157": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:158": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:159": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:160": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:161": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:162": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:163": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:164": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:165": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:166": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:167": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:168": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:169": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:170": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:171": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:172": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:173": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:174": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:175": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:176": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:177": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:178": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:179": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:180": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:181": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:182": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:183": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:184": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:185": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:186": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:187": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:188": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:189": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:190": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:191": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:192": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:193": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:194": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:195": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:196": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:197": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:198": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:199": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      },
+      "sh010:k:200": {
+        "status": "completed",
+        "completed_at": "2026-12-05T03:41:09Z"
+      }
+    },
+    "dcc_context": {
+      "kind": "comfyui",
+      "backend_mode": "local",
+      "server_url": "http://127.0.0.1:8188",
+      "workflow_template_uri": "/shows/TEST_SHOW/sq010/sh010/comfy/upscale.api.json",
+      "active_prompt_id": "b1f5c2c0-7c1e-4d55-9d0e-2d3c6a1f0e11",
+      "loaded_models": [
+        "flux1-dev.safetensors",
+        "4x-UltraSharp.pth"
+      ],
+      "vram_free_mb": 9216,
+      "last_seed": 847291,
+      "last_output_uris": [
+        "/shows/TEST_SHOW/sq010/sh010/publish/plates/sh010_upscale_v004.1001.exr"
+      ],
+      "ocio_config_uri": "/shows/TEST_SHOW/config/ocio/aces_1.3/config.ocio",
+      "ocio_config_hash": "sha256:9f2c1e0d",
+      "input_colorspace": "ACEScg",
+      "output_colorspace": "ACEScg",
+      "auto_free_vram": true
+    }
+  }
+}

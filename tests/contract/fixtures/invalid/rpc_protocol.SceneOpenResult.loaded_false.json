@@ -1,0 +1,11 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "SceneOpenResult",
+  "why": "A scene.open result has loaded true; a failure is an error.",
+  "data": {
+    "workfile": "/shows/TEST_SHOW/sq010/sh010/comp/sh010_comp_v004.nk",
+    "loaded": false,
+    "dcc": "nuke",
+    "active_checkpoint_ref": null
+  }
+}

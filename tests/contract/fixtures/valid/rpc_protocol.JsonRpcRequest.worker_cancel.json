@@ -1,0 +1,19 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonRpcRequest",
+  "why": "A worker.cancel request.",
+  "data": {
+    "jsonrpc": "2.0",
+    "id": "req_01",
+    "method": "worker.cancel",
+    "params": {
+      "meta": {
+        "trace_id": "trc_nightly_sh010_20261206",
+        "session_id": "pi_sess_nuke_sh010",
+        "idempotency_key": "sh010:comp:update_read_fx_v014",
+        "timeout_ms": 30000
+      },
+      "task_id": "tsk_000004"
+    }
+  }
+}

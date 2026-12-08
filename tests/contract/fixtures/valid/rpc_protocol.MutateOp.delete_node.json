@@ -1,0 +1,9 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "MutateOp",
+  "why": "The delete_node op of spec section 6.2.1.",
+  "data": {
+    "op": "delete_node",
+    "target": "/obj/geo1/temp_null"
+  }
+}

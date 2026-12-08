@@ -1,0 +1,14 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "MutateOp",
+  "why": "No coercion: 1 is not true.",
+  "data": {
+    "op": "cook_or_render",
+    "target": "/out/karma_fx",
+    "frame_range": [
+      1001,
+      1120
+    ],
+    "preview": 1
+  }
+}

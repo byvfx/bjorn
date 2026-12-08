@@ -1,0 +1,16 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonRpcMessage",
+  "why": "ADR-010: -32006 carries error.data.cached_result.",
+  "data": {
+    "jsonrpc": "2.0",
+    "id": "req_02",
+    "error": {
+      "code": -32006,
+      "message": "IDEMPOTENCY_HIT",
+      "data": {
+        "idempotency_key": "sh010:comp:update_read_fx_v014"
+      }
+    }
+  }
+}

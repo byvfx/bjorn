@@ -1,0 +1,20 @@
+{
+  "schema": "event_envelope.v1.json",
+  "definition": "JsonValue",
+  "why": "Every kind of JSON value, with a number at each end of the range, nested.",
+  "data": {
+    "seed": 9007199254740991,
+    "list": [
+      -9007199254740991,
+      1.5,
+      null,
+      true,
+      "x",
+      {
+        "deep": [
+          0
+        ]
+      }
+    ]
+  }
+}

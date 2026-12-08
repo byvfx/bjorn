@@ -1,0 +1,10 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "MutateOp",
+  "why": "The discriminator is required.",
+  "data": {
+    "target": "Read_FX_Smoke",
+    "param": "file",
+    "value": 1
+  }
+}

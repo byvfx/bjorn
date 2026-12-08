@@ -1,0 +1,14 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonRpcMessage",
+  "why": "A progress notification names its task.",
+  "data": {
+    "jsonrpc": "2.0",
+    "method": "worker.progress",
+    "params": {
+      "percent": 37.5,
+      "frame_or_step": 1045,
+      "message": "rendering 1045/1120"
+    }
+  }
+}

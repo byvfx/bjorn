@@ -1,0 +1,10 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "MutateOp",
+  "why": "position is strongest or weakest.",
+  "data": {
+    "op": "add_sublayer",
+    "layer_uri": "/shows/TEST_SHOW/sq010/sh010/usd/sh010_layout_v004.usd",
+    "position": "middle"
+  }
+}

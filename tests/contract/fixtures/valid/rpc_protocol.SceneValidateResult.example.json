@@ -1,0 +1,9 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "SceneValidateResult",
+  "why": "A SceneValidateResult.",
+  "data": {
+    "passed": true,
+    "issues": []
+  }
+}

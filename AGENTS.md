@@ -1,0 +1,108 @@
+# Bjorn (VFX AI Agent Harness): notes for coding agents
+
+Read HANDOFF.md first: the current state between sessions (which phase is built, what the user
+decided, what is waiting on them, gotchas), kept short. The session diary is
+`docs/log/<YYYY-MM>.md`: grep it for history, don't read it whole. At the end of a session update
+HANDOFF.md in place (no diaries there) and add a dated entry at the end of the month's log.
+
+`docs/ARCHITECTURE_SPEC.md` is the single source of truth (sections 1 to 11). Build one phase of
+section 9 at a time and stop for review when its acceptance criteria pass. Never invent an RPC
+method, an envelope field or an error code: a change to the wire is an ADR row in section 10
+first, agreed with the user, then the schema, then the code.
+
+## Shape
+
+- `packages/contracts`: the wire contracts. The JSON Schemas (`*.v1.json`, draft 2020-12) are the
+  source; `src/*.ts` holds the zod models and `python/vfx_contracts/` the pydantic v2 models.
+  Each side has a `MODEL_REGISTRY` with one model per `$defs` name, and a test fails when a name
+  has no model. A contract change is always four edits: the schema, the zod model, the pydantic
+  model, and fixtures in `tests/contract/fixtures/` (at least one valid, one invalid).
+- A fixture is `{"schema", "definition", "why", "data"}`, named
+  `<schema-stem>.<Definition>.<slug>.json`. Every fixture is judged by four validators (ajv, zod,
+  jsonschema, pydantic) and all four must agree with the folder it is in.
+- `packages/sidecars/common-py` (`vfx_sidecar_common`): the NDJSON JSON-RPC server every sidecar
+  uses. It owns framing, params validation, the single-mutation lock (`-32005`), the idempotency
+  cache (`-32006`), `timeout_ms` (`-32003`), `worker.ping`/`worker.cancel` and the standard CLI
+  flags. A sidecar subclasses `SidecarWorker` and raises `RpcError`; it never writes to the
+  socket itself except through `CallContext.progress`.
+- `packages/sidecars/mock-worker` (`vfx_mock_worker`): the deterministic in-memory sidecar the
+  contract tests and (from Phase 1) the orchestrator's tests run against. Faults are injected with
+  `--fault NAME[:COUNT]` or `MOCK_WORKER_FAULTS`.
+- `infra/`: `docker-compose.yml` (NATS JetStream on 127.0.0.1 and a one-shot `nats-init`), and
+  `infra/nats/` with the stream and consumer settings as JSON files in the JetStream API's own
+  format (durations in nanoseconds). The tests read the same files.
+- `tests/contract`: vitest (`*.test.ts`) and pytest (`test_*.py`) side by side.
+- `tools/codereview`: the outside review of a pull request (see Checks): the prompt and a
+  runner for clippa's `codereview`.
+
+## Rules
+
+- Secrets (API keys, tokens, `meta.auth_token`) come from env vars or the OS keychain. Never in a
+  tracked file, a fixture, a state object, an envelope, a checkpoint or a log line. The server's
+  `-32602` data lists error locations and messages only, never the values sent.
+- Keeping the four validators in agreement:
+  - a string format is a `pattern`, never `format` (validators differ on whether they check it);
+  - character classes are spelled out (`[0-9]`, not `\d`, which matches other digits in Python);
+  - every integer is bounded by ±(2^53 − 1), and an integral float (`5.0`) is an integer. The
+    numbers inside an open JSON value are bounded too: an open value is `JsonValue` and an open
+    object `JsonObject`, never a bare `{"type": "object"}`;
+  - an optional field is left out, never `null`; a field that may be `null` is required and
+    listed in its pydantic model's `nullable`. So in Python, leave an optional keyword out
+    instead of passing `None`;
+  - every object is closed (`additionalProperties: false`, `z.strictObject`, `extra="forbid"`);
+  - a rule across fields is `if`/`then` in the schema, `superRefine` in zod and a
+    `model_validator` in pydantic, with an invalid fixture for it.
+- An error response is `{"code", "message": <the code's name>, "data"?}`; the machine-readable
+  reason is the token in `data.detail` (`NODE_NOT_FOUND`, `MISSING_AOV`). `-32006` carries
+  `data.cached_result` and the response has no `result` key (ADR-010).
+- TypeScript is run as written (no build step): relative imports end in `.ts`, and only erasable
+  syntax (no enums, no parameter properties). Python targets 3.11.
+- Commit messages are plain descriptive sentences, no prefixes.
+
+## Running things here
+
+- Node: `pnpm install`. pnpm is pinned by `packageManager`; it fetches Node 22 for the scripts
+  when the machine's own Node is another major. Python: `uv sync` (3.12 here, 3.11 is the floor
+  and what Linux CI runs).
+- The bus: `pnpm bus:up` starts NATS and creates or updates the three streams, `pnpm bus:down`
+  stops it (add `-v` to the compose command to drop its data). `NATS_PORT` and
+  `NATS_MONITOR_PORT` move the ports.
+- The mock worker by hand:
+  `uv run mock-worker --tcp-port 9400 --dcc mock --shot sh010 --scratch-dir <dir>`
+  (`--socket <path>` on Linux/macOS), then send NDJSON lines to the port.
+- This checkout may be on a network share, which has no symlinks and which Docker Desktop
+  cannot bind-mount. That is why `pnpm-workspace.yaml` uses `nodeLinker: hoisted` without linking
+  workspace packages (`@vfx-harness/contracts` resolves through `tsconfig.json` paths and the
+  vitest alias), and why `nats-init` is a built image and not a mounted folder. On the share set
+  `UV_LINK_MODE=copy`; pointing `UV_PROJECT_ENVIRONMENT` at a local folder makes pytest about
+  three times faster.
+
+## Checks
+
+- The same commands as CI (`.github/workflows/check.yml`, ubuntu + windows):
+  - `uv run ruff check packages tests tools` (version and rules pinned in `pyproject.toml`)
+  - `pnpm typecheck`
+  - `pnpm test` (needs `pnpm bus:up`; `SKIP_NATS_TESTS=1` skips the live-bus tests, and
+    `VFX_PYTHON` names the Python that runs the mock worker when it isn't `.venv`)
+  - `uv run pytest -q`
+- Code changes go through a pull request, never straight to main. Every push gets two reviews
+  (user, 2026-12-07):
+  - **Yours:** the `code-review` skill at high effort. Before the first push, on the branch
+    against main, with its findings fixed before the PR opens; on a later push, on what that
+    push adds.
+  - **DeepSeek's:** `uv run python tools/codereview/run.py --pr N` once the push is up (4 to 7
+    minutes and $0.15 for a whole phase). It sends the diff against main and the changed files to
+    one model through clippa's `codereview` and posts the review as one comment on the PR,
+    edited in place on later pushes; a push that changes no code is not reviewed again.
+  - **Qwen's as well on a big PR** (a whole phase, a new package, or a change to the sidecar
+    server's locking, caching or cancellation): `... run.py --model qwen` (about 8 minutes and
+    $0.45). It prints its review and posts nothing, since the PR keeps one review comment.
+  - Check each finding by running it, not by reading it: on PR #1 half of what three models
+    reported was wrong, stated with confidence. Fix the real ones, and put every finding and
+    what became of it in the log.
+  - The runner needs the `clippa` command with its OpenRouter key on this machine. The prompt
+    is `tools/codereview/codereview_v2.md`: keep its list of project rules in step with this
+    file. GitHub Copilot does not review this repository (a request is dropped silently).
+- Merge only when both reviews are handled, CI is green and the user says so. Green CI alone
+  isn't enough. Notes-only changes (HANDOFF.md, the log) and Dependabot PRs need no review: merge on
+  green CI where it runs and the user's word.

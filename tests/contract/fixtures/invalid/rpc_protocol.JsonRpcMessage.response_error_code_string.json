@@ -1,0 +1,13 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonRpcMessage",
+  "why": "A code is an integer.",
+  "data": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "error": {
+      "code": "-32005",
+      "message": "BUSY_LOCKED"
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonRpcMessage",
+  "why": "No coercion: \"50\" is not 50.",
+  "data": {
+    "jsonrpc": "2.0",
+    "method": "worker.progress",
+    "params": {
+      "task_id": "tsk_000004",
+      "percent": "50",
+      "frame_or_step": 1045,
+      "message": "rendering 1045/1120"
+    }
+  }
+}

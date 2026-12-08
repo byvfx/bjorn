@@ -1,0 +1,17 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "JsonRpcErrorResponse",
+  "why": "data.detail carries a machine-readable token.",
+  "data": {
+    "jsonrpc": "2.0",
+    "id": 4,
+    "error": {
+      "code": -32001,
+      "message": "DCC_SCENE_ERROR",
+      "data": {
+        "detail": "PATH_OUTSIDE_SANDBOX",
+        "target": "/etc/passwd"
+      }
+    }
+  }
+}

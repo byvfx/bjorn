@@ -1,0 +1,18 @@
+{
+  "schema": "event_envelope.v1.json",
+  "definition": "Governance",
+  "why": "A flagged shot.",
+  "data": {
+    "initiator": "schedule:nightly_houdini_fx_cache",
+    "auth_scope": [
+      "houdini:cook",
+      "usd:cache_publish"
+    ],
+    "requires_approval": false,
+    "routing_policy": "local_only",
+    "content_flags": [
+      "gore",
+      "talent_nda"
+    ]
+  }
+}
