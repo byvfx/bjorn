@@ -36,6 +36,15 @@ DEFAULT_PUBLISH_PREFIXES: tuple[str, ...] = ("*/publish/*",)
 _VERSION_FOLDER = re.compile(r"v[0-9]+", re.IGNORECASE)
 
 
+def _folder_globs(pattern: str) -> tuple[str, ...]:
+    """The folders a publish glob writes into: its folder part (``*/publish/v001`` of
+    ``*/publish/v001/*``) and anything below it (``*/publish/*`` of ``*/publish/*.usd``). A
+    glob with no folder part (``*.usd``) says nothing about where publishes live, so every
+    folder counts: a version folder anywhere above a published file is guarded."""
+    head = pattern.rpartition("/")[0]
+    return (head, head + "/*") if head else ("*",)
+
+
 def _canonical(path: str | os.PathLike[str]) -> str:
     """``realpath``, then ``normcase``: on Windows the comparison ignores case, as the file
     system does."""
@@ -63,14 +72,14 @@ class PathJail:
     ) -> None:
         self.roots: tuple[str, ...] = tuple(dict.fromkeys(_canonical(r) for r in allowed_roots))
         self.publish_prefixes: tuple[str, ...] = tuple(publish_prefixes)
-        # The folders a glob publishes into: its last segment made ``*``. A glob that names
-        # files (``*/publish/*.usd``) does not match the version folder holding them, yet a
-        # new file in an existing one is an overwrite all the same.
+        # The folders a glob publishes into. A glob that names files (``*/publish/*.usd``)
+        # does not match the version folder holding them, yet a new file in an existing one is
+        # an overwrite all the same.
         self._publish_folders: tuple[str, ...] = tuple(
             dict.fromkeys(
-                pattern.replace("\\", "/").rpartition("/")[0] + "/*"
+                folder
                 for pattern in self.publish_prefixes
-                if "/" in pattern.replace("\\", "/")
+                for folder in _folder_globs(pattern.replace("\\", "/"))
             )
         )
 

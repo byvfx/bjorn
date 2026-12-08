@@ -282,6 +282,22 @@ def test_a_glob_that_names_files_still_guards_their_version_folder(tmp_path: Pat
     jail.check_write(str(folder / "notes.txt"))
 
 
+@pytest.mark.parametrize(
+    ("glob", "version_folder"),
+    [
+        ("*.usd", "publish/fx/v001"),  # no folder part: every version folder counts
+        ("*/publish/v001/*", "publish/v001"),  # the folder part is the version folder
+    ],
+)
+def test_a_second_export_into_a_version_folder_is_refused_for_any_glob(
+    tmp_path: Path, glob: str, version_folder: str
+) -> None:
+    jail = PathJail([tmp_path], [glob])
+    first = jail.check_write(str(tmp_path / version_folder / "a.usd"))
+    with pytest.raises(RpcError, match="PUBLISH_IMMUTABLE"):
+        jail.check_write(str(tmp_path / version_folder / "b.usd"), also_written=[first])
+
+
 async def test_a_second_export_into_a_new_version_folder_is_refused(
     publisher: RpcClient, tmp_path: Path
 ) -> None:
