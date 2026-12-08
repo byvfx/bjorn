@@ -171,6 +171,16 @@ describe("cron expressions", () => {
     expect(third!.durability.idempotency_key).not.toBe(first!.durability.idempotency_key);
   });
 
+  test("a fixed-time job that several skipped minutes match is caught up once, as the first of them", () => {
+    const [twice] = compileSchedules({
+      schedules: [entry({ cron: "0,30 2 * * *", timezone: "America/Los_Angeles", idempotency_template: "{{shot}}:x:{{fire_iso_minute}}" })],
+    });
+    // 2026-03-08: 02:00 and 02:30 are both skipped; one run, at 03:00 PDT (10:00Z), keyed 02:00.
+    const spring = firesBetween([twice!], at("2026-03-08T08:00:00Z"), at("2026-03-08T12:00:00Z"));
+    expect(spring.map((fire) => new Date(fire.fireTimeMs).toISOString())).toEqual(["2026-03-08T10:00:00.000Z"]);
+    expect(envelopeFor(spring[0]!).durability.idempotency_key).toBe("sh010:x:2026-03-08T02:00");
+  });
+
   test("a key bucket that holds two of the schedule's own fires is refused", () => {
     expect(problems({ schedules: [entry({ cron: "30 1-2 * * *", idempotency_template: "{{shot}}:x:{{fire_iso_day}}" })] })).toEqual([
       'schedules.0 (tick).idempotency_template keys by {{fire_iso_day}}, but "30 1-2 * * *" fires up to 2 times in one; ' +
@@ -481,6 +491,19 @@ describe("the bridge's window", () => {
     clock.now = at("2026-12-07T12:01:05Z");
     expect(await b.tick()).toMatchObject({ published: 6, failed: false });
     expect(bus.sent[0]).toContain("2026-12-07T11:56");
+  });
+
+  test("a clock that steps back after a failed publish does not settle the retry", async () => {
+    const bus = new FakeBus();
+    bus.failOn = (count) => count === 5;
+    const clock = { now: at("2026-12-07T12:00:30Z") };
+    const b = new CronBridge({ schedules: [schedule!], publisher: bus, now: () => clock.now, onError: () => {} });
+    expect(await b.tick()).toMatchObject({ published: 4, failed: true });
+    clock.now = at("2026-12-07T11:59:00Z");
+    expect(await b.tick()).toMatchObject({ untilMs: at("2026-12-07T11:59:00Z"), failed: false });
+    clock.now = at("2026-12-07T12:05:00Z");
+    await b.tick();
+    expect(bus.sent.filter((key) => key.includes("2026-12-07T12:00"))).toHaveLength(1);
   });
 
   test("a publish that keeps failing is given up past the retry limit, with the bus's duplicate window to spare", async () => {

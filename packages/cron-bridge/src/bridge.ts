@@ -126,7 +126,9 @@ export class CronBridge {
     }
     // A clock that steps back does not move the mark back with it.
     this.#doneUntil = Math.max(this.#doneUntil ?? untilMs, untilMs);
-    this.#retryAfter = null;
+    // Settled once a window has reached past the failed minute: it was in it, or the retry limit
+    // gave it up. A clock that stepped back has not reached it yet, so the retry stays owed.
+    if (this.#retryAfter !== null && untilMs > this.#retryAfter) this.#retryAfter = null;
     return result;
   }
 
