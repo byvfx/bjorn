@@ -1,0 +1,15 @@
+{
+  "schema": "recipe.v1.json",
+  "definition": "RecipeGovernance",
+  "why": "The initiator is whoever runs the recipe, never the recipe.",
+  "data": {
+    "auth_scope": [
+      "nuke:read_update",
+      "nuke:preview_render"
+    ],
+    "requires_approval": true,
+    "routing_policy": "allow_cloud_escalation",
+    "content_flags": [],
+    "initiator": "cli:artist"
+  }
+}

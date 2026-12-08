@@ -1,0 +1,8 @@
+{
+  "schema": "agents_config.v1.json",
+  "definition": "AgentsConfig",
+  "why": "At least one agent.",
+  "data": {
+    "agents": {}
+  }
+}

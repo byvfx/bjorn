@@ -15,7 +15,7 @@ event bus. No orchestrator or agents yet.
 
 | Path | What it is |
 | :--- | :--- |
-| `packages/contracts` | JSON Schemas (the source) with matching zod and pydantic v2 models: `EventEnvelope v1`, `PiDccAppState v1`, the sidecar JSON-RPC protocol |
+| `packages/contracts` | JSON Schemas (the source) with matching zod and pydantic v2 models: `EventEnvelope v1`, `PiDccAppState v1`, the sidecar JSON-RPC protocol, and the Phase 1 config and log shapes (`agents.json`, `path_map.json`, the audit line, recipes) |
 | `packages/sidecars/common-py` | The NDJSON JSON-RPC server every sidecar is built on |
 | `packages/sidecars/mock-worker` | A deterministic in-memory sidecar with injectable faults |
 | `infra/` | NATS JetStream in Docker Compose, with its three streams as files |

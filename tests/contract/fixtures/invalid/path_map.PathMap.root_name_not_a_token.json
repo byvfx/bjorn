@@ -1,0 +1,12 @@
+{
+  "schema": "path_map.v1.json",
+  "definition": "PathMap",
+  "why": "A root name is what comes before ://, a lowercase token.",
+  "data": {
+    "roots": {
+      "Shows": {
+        "linux": "/shows"
+      }
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "schema": "audit_entry.v1.json",
+  "definition": "AuditEntry",
+  "why": "An rpc_call line says how the call ended.",
+  "data": {
+    "ts": "2026-12-06T08:12:41Z",
+    "level": "info",
+    "kind": "rpc_call",
+    "trace_id": "trc_nightly_sh010_20261206",
+    "session_id": "pi_sess_nuke_sh010",
+    "event_id": "evt_01JFX9K2M8N7Q4R5T6V8W9X0Y1",
+    "dcc": "nuke",
+    "method": "scene.mutate",
+    "idempotency_key": "sh010:comp:update_read_fx_v014",
+    "checkpoint_ref": "chk_nuke_20261206_080512",
+    "duration_ms": 418
+  }
+}

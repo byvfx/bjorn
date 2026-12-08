@@ -1,0 +1,20 @@
+{
+  "schema": "audit_entry.v1.json",
+  "definition": "AuditEntry",
+  "why": "A call can fail with no JSON-RPC code: the socket closed, the host timed out.",
+  "data": {
+    "ts": "2026-12-06T08:12:41Z",
+    "level": "error",
+    "kind": "rpc_call",
+    "trace_id": "trc_1",
+    "session_id": "pi_sess_nuke_sh010",
+    "dcc": "nuke",
+    "method": "scene.mutate",
+    "idempotency_key": "k",
+    "duration_ms": 120000,
+    "outcome": "error",
+    "data": {
+      "reason": "sidecar_exited"
+    }
+  }
+}

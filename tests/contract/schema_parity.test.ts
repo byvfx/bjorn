@@ -3,6 +3,7 @@
 // test_schema_parity.py holds pydantic and jsonschema to the same files.
 import {
   APPROVAL_TOPICS,
+  AuditKind,
   ERROR_CODES,
   MODEL_REGISTRY,
   REQUEST_METHODS,
@@ -65,6 +66,11 @@ describe("the fixtures cover the contracts", () => {
     expect(methods.sort()).toEqual([...REQUEST_METHODS].sort());
   });
 
+  test("all eight audit kinds have a valid AuditEntry fixture", () => {
+    const kinds = new Set(validFor("AuditEntry").map((f) => (f.data as { kind: string }).kind));
+    expect([...kinds].sort()).toEqual([...AuditKind.options].sort());
+  });
+
   test("all five dcc_context kinds have a valid PiDccAppState fixture", () => {
     const kinds = new Set(validFor("PiDccAppState").map((f) => (f.data as { dcc: string }).dcc));
     expect([...kinds].sort()).toEqual(["blender", "comfyui", "houdini", "nuke", "usd"]);
@@ -76,10 +82,17 @@ describe("the zod models mirror the schema files", () => {
     expect(Object.keys(MODEL_REGISTRY[file]).sort()).toEqual(definitionNames(file).sort());
   });
 
-  test("the Timestamp pattern is the same in all three schema files", () => {
-    const patterns = SCHEMA_FILES.map((file) => loadSchema(file).$defs.Timestamp?.pattern);
-    expect(new Set(patterns).size).toBe(1);
-    expect(patterns[0]).toBeTypeOf("string");
+  test("a definition in several schema files is the same in each, descriptions aside", () => {
+    const seen = new Map<string, { file: string; body: Record<string, unknown> }>();
+    for (const file of SCHEMA_FILES) {
+      for (const [name, definition] of Object.entries(loadSchema(file).$defs)) {
+        const { description: _, ...body } = definition;
+        const first = seen.get(name);
+        if (first) expect(body, `${name} in ${file} and ${first.file}`).toEqual(first.body);
+        else seen.set(name, { file, body });
+      }
+    }
+    expect(seen.has("Timestamp")).toBe(true);
   });
 
   test("ERROR_CODES is the schema's ErrorCode list, name for name", () => {

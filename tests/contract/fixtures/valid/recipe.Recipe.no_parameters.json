@@ -1,0 +1,28 @@
+{
+  "schema": "recipe.v1.json",
+  "definition": "Recipe",
+  "why": "A recipe may take no parameters.",
+  "data": {
+    "schema_version": "1.0",
+    "name": "nightly_slapcomp",
+    "description": "Update Nuke Read nodes from latest published FX/ComfyUI plates, validate AOVs, and queue dailies slapcomp.",
+    "target_agent": "nuke_agent",
+    "topic": "schedule.nuke.dailies_slapcomp",
+    "parameters": {},
+    "instructions": "Ping the worker.",
+    "validation_rules": [
+      "expected_aovs",
+      "missing_frames",
+      "frame_range_match"
+    ],
+    "governance": {
+      "auth_scope": [
+        "nuke:read_update",
+        "nuke:preview_render"
+      ],
+      "requires_approval": true,
+      "routing_policy": "allow_cloud_escalation",
+      "content_flags": []
+    }
+  }
+}

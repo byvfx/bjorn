@@ -1,0 +1,8 @@
+{
+  "schema": "path_map.v1.json",
+  "definition": "PathMap",
+  "why": "At least one root.",
+  "data": {
+    "roots": {}
+  }
+}

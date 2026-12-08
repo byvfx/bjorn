@@ -1,0 +1,20 @@
+{
+  "schema": "audit_entry.v1.json",
+  "definition": "AuditEntry",
+  "why": "ADR-017: the blocked model and the flags that blocked it.",
+  "data": {
+    "ts": "2026-12-06T08:12:40-08:00",
+    "level": "warn",
+    "trace_id": "trc_nightly_sh010_20261206",
+    "session_id": "pi_sess_nuke_sh010",
+    "kind": "cloud_escalation_blocked",
+    "dcc": "nuke",
+    "data": {
+      "blocked_model": "openrouter/anthropic/claude-sonnet-4",
+      "fallback_model": "ollama/qwen2.5-coder:32b",
+      "content_flags": [
+        "gore"
+      ]
+    }
+  }
+}

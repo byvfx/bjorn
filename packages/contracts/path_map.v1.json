@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vfx-agent-harness.invalid/contracts/path_map.v1.json",
+  "title": "path_map.json v1",
+  "description": "Logical roots and their mount on each platform, plus the path jail (spec sections 6.6 and 5.9, ADR-015, ADR-023). Read by the orchestrator from packages/orchestrator/config/path_map.json.",
+  "$ref": "#/$defs/PathMap",
+  "$defs": {
+    "NonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "Token": {
+      "description": "A lowercase name: an agent, a root, an escalation trigger.",
+      "type": "string",
+      "pattern": "^[a-z0-9_]+$"
+    },
+    "Platform": {
+      "enum": ["linux", "wsl2", "win32", "remote_serverless"]
+    },
+    "LogicalUri": {
+      "description": "`<root>://<path relative to the root>`, e.g. shows://TEST_SHOW/sq010/sh010. Segments are separated by `/`; none is `..`, empty, or holds a backslash, so a URI never leaves its root.",
+      "type": "string",
+      "pattern": "^[a-z0-9_]+://(?:(?:[^/.\\\\][^/\\\\]*|\\.|\\.[^/.\\\\][^/\\\\]*|\\.\\.[^/\\\\]+)(?:/(?:[^/.\\\\][^/\\\\]*|\\.|\\.[^/.\\\\][^/\\\\]*|\\.\\.[^/\\\\]+))*)?/?$"
+    },
+    "RootMounts": {
+      "description": "Where one root is mounted on each platform; a root names at least one.",
+      "type": "object",
+      "properties": {
+        "linux": { "$ref": "#/$defs/NonEmptyString" },
+        "wsl2": { "$ref": "#/$defs/NonEmptyString" },
+        "win32": { "$ref": "#/$defs/NonEmptyString" },
+        "remote_serverless": { "$ref": "#/$defs/NonEmptyString" }
+      },
+      "minProperties": 1,
+      "additionalProperties": false
+    },
+    "PathMap": {
+      "type": "object",
+      "properties": {
+        "roots": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/Token" },
+          "additionalProperties": { "$ref": "#/$defs/RootMounts" },
+          "minProperties": 1
+        },
+        "allowed_roots": {
+          "description": "The jail, as logical URIs. Absent: every root in `roots`.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/LogicalUri" }
+        },
+        "immutable_publish_prefixes": {
+          "description": "Write-once globs. Absent: [\"*/publish/*\"].",
+          "type": "array",
+          "items": { "$ref": "#/$defs/NonEmptyString" }
+        }
+      },
+      "required": ["roots"],
+      "additionalProperties": false
+    }
+  }
+}

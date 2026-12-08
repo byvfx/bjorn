@@ -7,6 +7,10 @@ export const SCHEMA_FILES = [
   "event_envelope.v1.json",
   "app_state.v1.json",
   "rpc_protocol.v1.json",
+  "agents_config.v1.json",
+  "path_map.v1.json",
+  "audit_entry.v1.json",
+  "recipe.v1.json",
 ] as const;
 export type SchemaFile = (typeof SCHEMA_FILES)[number];
 

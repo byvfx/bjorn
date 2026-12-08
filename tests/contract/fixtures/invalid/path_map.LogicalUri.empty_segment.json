@@ -1,0 +1,6 @@
+{
+  "schema": "path_map.v1.json",
+  "definition": "LogicalUri",
+  "why": "Two slashes in a row.",
+  "data": "shows://TEST_SHOW//sq010"
+}

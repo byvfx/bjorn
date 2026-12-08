@@ -3,12 +3,16 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "JSON Schemas (draft 2020-12) and zod models for EventEnvelope v1, PiDccAppState v1 and the JSON-RPC 2.0 sidecar protocol",
+  "description": "JSON Schemas (draft 2020-12) and zod models for EventEnvelope v1, PiDccAppState v1, the JSON-RPC 2.0 sidecar protocol, agents.json, path_map.json, the audit log line and workflow recipes",
   "exports": {
     ".": "./src/index.ts",
     "./event_envelope.v1.json": "./event_envelope.v1.json",
     "./app_state.v1.json": "./app_state.v1.json",
-    "./rpc_protocol.v1.json": "./rpc_protocol.v1.json"
+    "./rpc_protocol.v1.json": "./rpc_protocol.v1.json",
+    "./agents_config.v1.json": "./agents_config.v1.json",
+    "./path_map.v1.json": "./path_map.v1.json",
+    "./audit_entry.v1.json": "./audit_entry.v1.json",
+    "./recipe.v1.json": "./recipe.v1.json"
   },
   "dependencies": {
     "ajv": "^8.20.0",

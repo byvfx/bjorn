@@ -1,0 +1,6 @@
+{
+  "schema": "path_map.v1.json",
+  "definition": "RootMounts",
+  "why": "A root names at least one platform.",
+  "data": {}
+}

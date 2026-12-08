@@ -1,14 +1,37 @@
 // @vfx-harness/contracts: the zod models and JSON Schema validators for the three v1 contracts.
 import type { z } from "zod";
+import * as agentsConfig from "./agents_config.ts";
 import * as appState from "./app_state.ts";
+import * as auditEntry from "./audit_entry.ts";
 import * as common from "./common.ts";
 import type { SchemaFile } from "./common.ts";
 import * as eventEnvelope from "./event_envelope.ts";
+import * as pathMap from "./path_map.ts";
+import * as recipe from "./recipe.ts";
 import * as rpcProtocol from "./rpc_protocol.ts";
 
+export {
+  AgentEntry,
+  AgentsConfig,
+  LlmRef,
+} from "./agents_config.ts";
 export * from "./app_state.ts";
+export * from "./audit_entry.ts";
 export * from "./common.ts";
 export * from "./event_envelope.ts";
+export {
+  DEFAULT_PUBLISH_PREFIXES,
+  LogicalUri,
+  PathMap,
+  Platform,
+  RootMounts,
+} from "./path_map.ts";
+export {
+  ParameterType,
+  Recipe,
+  RecipeGovernance,
+  RecipeParameter,
+} from "./recipe.ts";
 export * from "./rpc_protocol.ts";
 export * from "./schemas.ts";
 
@@ -119,6 +142,45 @@ export const MODEL_REGISTRY: Record<SchemaFile, Record<string, z.ZodType>> = {
     JsonRpcErrorResponse: rpcProtocol.JsonRpcErrorResponse,
     JsonRpcResponse: rpcProtocol.JsonRpcResponse,
     JsonRpcMessage: rpcProtocol.JsonRpcMessage,
+  },
+  "agents_config.v1.json": {
+    NonEmptyString,
+    Token: agentsConfig.Token,
+    DccKind: appState.DccKind,
+    LlmRef: agentsConfig.LlmRef,
+    AgentEntry: agentsConfig.AgentEntry,
+    AgentsConfig: agentsConfig.AgentsConfig,
+  },
+  "path_map.v1.json": {
+    NonEmptyString,
+    Token: pathMap.Token,
+    Platform: pathMap.Platform,
+    LogicalUri: pathMap.LogicalUri,
+    RootMounts: pathMap.RootMounts,
+    PathMap: pathMap.PathMap,
+  },
+  "audit_entry.v1.json": {
+    NonEmptyString,
+    Timestamp,
+    JsonValue,
+    JsonObject,
+    DccKind: appState.DccKind,
+    AuditKind: auditEntry.AuditKind,
+    AuditLevel: auditEntry.AuditLevel,
+    AuditOutcome: auditEntry.AuditOutcome,
+    AuditEntry: auditEntry.AuditEntry,
+  },
+  "recipe.v1.json": {
+    NonEmptyString,
+    Token: recipe.Token,
+    Subject: eventEnvelope.Subject,
+    FrameRange,
+    RoutingPolicy: eventEnvelope.RoutingPolicy,
+    ContentFlags: eventEnvelope.ContentFlags,
+    ParameterType: recipe.ParameterType,
+    RecipeParameter: recipe.RecipeParameter,
+    RecipeGovernance: recipe.RecipeGovernance,
+    Recipe: recipe.Recipe,
   },
 };
 

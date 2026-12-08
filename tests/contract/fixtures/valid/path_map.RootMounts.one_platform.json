@@ -1,0 +1,8 @@
+{
+  "schema": "path_map.v1.json",
+  "definition": "RootMounts",
+  "why": "A root needs a mount only where it is used.",
+  "data": {
+    "win32": "Z:/shows"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "schema": "recipe.v1.json",
+  "definition": "RecipeParameter",
+  "why": "A default must be of the parameter's type.",
+  "data": {
+    "type": "int_pair",
+    "default": "1001-1120"
+  }
+}

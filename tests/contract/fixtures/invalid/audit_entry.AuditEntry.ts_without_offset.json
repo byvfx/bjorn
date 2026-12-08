@@ -1,0 +1,12 @@
+{
+  "schema": "audit_entry.v1.json",
+  "definition": "AuditEntry",
+  "why": "Timestamps carry an explicit offset.",
+  "data": {
+    "ts": "2026-12-06T08:12:40",
+    "level": "info",
+    "trace_id": "trc_nightly_sh010_20261206",
+    "session_id": "pi_sess_nuke_sh010",
+    "kind": "event_received"
+  }
+}

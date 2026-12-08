@@ -1,0 +1,13 @@
+{
+  "schema": "recipe.v1.json",
+  "definition": "RecipeParameter",
+  "why": "An int_pair has two integers.",
+  "data": {
+    "type": "int_pair",
+    "default": [
+      1001,
+      1120,
+      1
+    ]
+  }
+}

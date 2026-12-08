@@ -1,0 +1,6 @@
+{
+  "schema": "path_map.v1.json",
+  "definition": "LogicalUri",
+  "why": "A backslash is no separator here, so ..\\ cannot sneak through on win32.",
+  "data": "shows://TEST_SHOW\\..\\..\\Windows"
+}

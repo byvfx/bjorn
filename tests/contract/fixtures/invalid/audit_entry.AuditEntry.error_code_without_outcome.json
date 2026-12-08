@@ -1,0 +1,11 @@
+{
+  "schema": "audit_entry.v1.json",
+  "definition": "AuditEntry",
+  "why": "A line with an error code says the outcome was an error.",
+  "data": {
+    "ts": "2026-12-06T08:12:41Z",
+    "level": "error",
+    "kind": "sidecar_respawn",
+    "error_code": -32004
+  }
+}

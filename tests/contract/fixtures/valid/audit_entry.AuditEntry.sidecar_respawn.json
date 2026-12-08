@@ -1,0 +1,17 @@
+{
+  "schema": "audit_entry.v1.json",
+  "definition": "AuditEntry",
+  "why": "A respawn's attempt and backoff; no trace, since no event caused it.",
+  "data": {
+    "ts": "2026-12-06T08:12:40Z",
+    "level": "warn",
+    "kind": "sidecar_respawn",
+    "session_id": "pi_sess_nuke_sh010",
+    "dcc": "nuke",
+    "data": {
+      "attempt": 2,
+      "backoff_ms": 2000,
+      "pid": 4242
+    }
+  }
+}

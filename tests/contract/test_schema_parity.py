@@ -4,10 +4,13 @@ states. schema_parity.test.ts holds zod and ajv to the same files."""
 
 from __future__ import annotations
 
+from typing import get_args
+
 import pytest
 import vfx_contracts
 from conftest import Fixture, load_fixtures
 from vfx_contracts import MODEL_REGISTRY, SCHEMA_FILES, definition_names, load_schema
+from vfx_contracts.audit_entry import AuditKind
 from vfx_contracts.event_envelope import APPROVAL_TOPICS, Governance, effective_routing_policy
 from vfx_contracts.rpc_protocol import PARAMS_MODELS, REQUEST_METHODS, RESULT_MODELS, ErrorCode
 
@@ -39,9 +42,22 @@ def test_one_model_per_definition_under_the_same_name(file: str) -> None:
     assert sorted(MODEL_REGISTRY[file]) == sorted(definition_names(file))
 
 
-def test_timestamp_pattern_is_the_same_in_all_three_schema_files() -> None:
-    patterns = {load_schema(file)["$defs"]["Timestamp"]["pattern"] for file in SCHEMA_FILES}
-    assert len(patterns) == 1
+def test_a_definition_in_several_schema_files_is_the_same_in_each() -> None:
+    """Descriptions aside."""
+    seen: dict[str, tuple[str, dict[str, object]]] = {}
+    for file in SCHEMA_FILES:
+        for name, definition in load_schema(file)["$defs"].items():
+            body = {key: value for key, value in definition.items() if key != "description"}
+            if name in seen:
+                assert body == seen[name][1], (name, file, seen[name][0])
+            else:
+                seen[name] = (file, body)
+    assert "Timestamp" in seen
+
+
+def test_all_eight_audit_kinds_have_a_valid_fixture() -> None:
+    kinds = {f.data["kind"] for f in FIXTURES if f.kind == "valid" and f.definition == "AuditEntry"}
+    assert kinds == set(get_args(AuditKind))
 
 
 def test_error_code_enum_is_the_schema_list_name_for_name() -> None:

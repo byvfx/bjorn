@@ -1,0 +1,48 @@
+{
+  "schema": "recipe.v1.json",
+  "definition": "Recipe",
+  "why": "A recipe publishes to one concrete subject.",
+  "data": {
+    "schema_version": "1.0",
+    "name": "nightly_slapcomp",
+    "description": "Update Nuke Read nodes from latest published FX/ComfyUI plates, validate AOVs, and queue dailies slapcomp.",
+    "target_agent": "nuke_agent",
+    "topic": "schedule.nuke.>",
+    "parameters": {
+      "show": {
+        "type": "string",
+        "required": true
+      },
+      "sequence": {
+        "type": "string",
+        "required": true
+      },
+      "shot": {
+        "type": "string",
+        "required": true
+      },
+      "frame_range": {
+        "type": "int_pair",
+        "default": [
+          1001,
+          1120
+        ]
+      }
+    },
+    "instructions": "Inspect current Read nodes for {{show}}/{{sequence}}/{{shot}}, update paths to the latest published plates without overwriting /publish/, validate expected AOVs, and render a preview slapcomp.\n",
+    "validation_rules": [
+      "expected_aovs",
+      "missing_frames",
+      "frame_range_match"
+    ],
+    "governance": {
+      "auth_scope": [
+        "nuke:read_update",
+        "nuke:preview_render"
+      ],
+      "requires_approval": true,
+      "routing_policy": "allow_cloud_escalation",
+      "content_flags": []
+    }
+  }
+}

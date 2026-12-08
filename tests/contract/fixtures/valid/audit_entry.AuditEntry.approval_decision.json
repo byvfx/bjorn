@@ -1,0 +1,17 @@
+{
+  "schema": "audit_entry.v1.json",
+  "definition": "AuditEntry",
+  "why": "Who decided, and how.",
+  "data": {
+    "ts": "2026-12-06T08:12:40-08:00",
+    "level": "info",
+    "trace_id": "trc_nightly_sh010_20261206",
+    "session_id": "pi_sess_nuke_sh010",
+    "kind": "approval_decision",
+    "data": {
+      "approval_id": "apr_01JFX9T2U3V4W5X6Y7Z8A9B0C1",
+      "decision": "approved",
+      "decision_by": "cli:artist"
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "schema": "path_map.v1.json",
+  "definition": "LogicalUri",
+  "why": "A .. segment would leave the root.",
+  "data": "shows://TEST_SHOW/../../etc"
+}

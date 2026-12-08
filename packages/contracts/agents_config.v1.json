@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vfx-agent-harness.invalid/contracts/agents_config.v1.json",
+  "title": "agents.json v1",
+  "description": "Per-agent LLM routing, turn ceilings and sidecar launch command (spec sections 5.6 and 5.9, ADR-014, ADR-023). Read by the orchestrator from packages/orchestrator/config/agents.json.",
+  "$ref": "#/$defs/AgentsConfig",
+  "$defs": {
+    "NonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "Token": {
+      "description": "A lowercase name: an agent, a root, an escalation trigger.",
+      "type": "string",
+      "pattern": "^[a-z0-9_]+$"
+    },
+    "DccKind": {
+      "enum": ["houdini", "blender", "nuke", "usd", "comfyui"]
+    },
+    "LlmRef": {
+      "description": "A model at a provider. Both are open strings: the routing is provider-agnostic.",
+      "type": "object",
+      "properties": {
+        "provider": { "$ref": "#/$defs/NonEmptyString" },
+        "model": { "$ref": "#/$defs/NonEmptyString" }
+      },
+      "required": ["provider", "model"],
+      "additionalProperties": false
+    },
+    "AgentEntry": {
+      "type": "object",
+      "properties": {
+        "dcc": { "$ref": "#/$defs/DccKind" },
+        "primary_llm": { "$ref": "#/$defs/LlmRef" },
+        "local_fallback_llm": { "$ref": "#/$defs/LlmRef" },
+        "local_vlm": { "$ref": "#/$defs/LlmRef" },
+        "escalation_llm": { "$ref": "#/$defs/LlmRef" },
+        "escalate_on": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Token" }
+        },
+        "max_tokens_per_turn": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "max_turns_per_event": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "sidecar_cmd": {
+          "description": "The program and its arguments; the supervisor appends the section 6.1 flags.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/NonEmptyString" },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "dcc",
+        "primary_llm",
+        "local_fallback_llm",
+        "escalation_llm",
+        "escalate_on",
+        "max_tokens_per_turn",
+        "max_turns_per_event",
+        "sidecar_cmd"
+      ],
+      "additionalProperties": false
+    },
+    "AgentsConfig": {
+      "type": "object",
+      "properties": {
+        "agents": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/Token" },
+          "additionalProperties": { "$ref": "#/$defs/AgentEntry" },
+          "minProperties": 1
+        }
+      },
+      "required": ["agents"],
+      "additionalProperties": false
+    }
+  }
+}
