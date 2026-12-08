@@ -93,6 +93,8 @@ type TurnState = {
   current: string | null;
   /** Tier 2's records, newest last. */
   cycles: CycleRecord[];
+  /** A takeover's recovery (5.3) is still owed: the owner whose in_flight work it reconciles. */
+  recover_from?: string;
 };
 
 /** The event the session's run goes on for now. */
@@ -225,40 +227,47 @@ export class PiHost implements SessionHost {
     // The lease first, re-checked in the commit, and only then the recovery: the sidecar calls a
     // recovery makes are slow, and a window that long would let a second host take the same
     // expired lease. (The store has no cross-process lock, so this narrows the race, no more.)
-    let state: PiDccAppState | null;
+    const acquire = (current: PiDccAppState | null): PiDccAppState => {
+      if (current === null) {
+        return newAppState({
+          sessionId: session.sessionId,
+          dcc: session.agent.dcc,
+          envelope,
+          ownerId: this.#ownerId,
+          now,
+          leaseTtlSec: this.#leaseTtl(),
+          sidecar: this.#sidecarState(session.agent.dcc, now),
+        });
+      }
+      if (current.lease.owner_id !== this.#ownerId) {
+        if (!leaseExpired(current.lease, now)) {
+          throw new LeaseHeldError(`session ${session.sessionId} is leased to ${current.lease.owner_id}`);
+        }
+        current.lease = newLease(this.#ownerId, now, this.#leaseTtl());
+      } else {
+        current.lease.heartbeat_at = utcTimestamp(now);
+      }
+      current.pipeline_target = pipelineTargetFor(envelope, current.pipeline_target);
+      return current;
+    };
+    let state: PiDccAppState;
     try {
-      state = await this.#commitState(session, (current) => {
-        if (current === null) {
-          return newAppState({
-            sessionId: session.sessionId,
-            dcc: session.agent.dcc,
-            envelope,
-            ownerId: this.#ownerId,
-            now,
-            leaseTtlSec: this.#leaseTtl(),
-            sidecar: this.#sidecarState(session.agent.dcc, now),
-          });
-        }
-        if (current.lease.owner_id !== this.#ownerId) {
-          if (!leaseExpired(current.lease, now)) {
-            throw new LeaseHeldError(`session ${session.sessionId} is leased to ${current.lease.owner_id}`);
-          }
-          current.lease = newLease(this.#ownerId, now, this.#leaseTtl());
-        } else {
-          current.lease.heartbeat_at = utcTimestamp(now);
-        }
-        current.pipeline_target = pipelineTargetFor(envelope, current.pipeline_target);
-        return current;
-      });
+      state = await session.root.commit(async (tx) => {
+        const doc = await tx.doc(AppStateDoc);
+        const next = acquire(doc.state as PiDccAppState | null);
+        if (next !== doc.state) doc.state = next;
+        // Owed in the same commit as the lease, so a recovery that fails is tried again on the next event.
+        if (takeover && previous.in_flight.length > 0) (await tx.doc(TurnDoc)).recover_from = previous.lease.owner_id;
+        return JSON.parse(JSON.stringify(next)) as PiDccAppState;
+      }, context);
     } catch (error) {
       if (error instanceof LeaseHeldError) await this.#evict(session);
       throw error;
     }
-    if (takeover && previous !== null) {
-      await this.#recover(session, previous, envelope);
-      state = (await session.harness.snapshot(AppStateDoc, context))?.state ?? null;
-    }
-    return state;
+    const owed = (await session.harness.snapshot(TurnDoc, context))?.recover_from;
+    if (owed === undefined) return state;
+    await this.#recover(session, state, envelope, owed);
+    return (await session.harness.snapshot(AppStateDoc, context))?.state ?? null;
   }
 
   async recordKey(envelope: EventEnvelope, status: ProcessedKeyStatus): Promise<void> {
@@ -487,8 +496,12 @@ export class PiHost implements SessionHost {
   }
 
   /** 5.3: the lease ran out under another owner. Reconcile in_flight work with the sidecar. */
-  async #recover(session: OpenSession, state: PiDccAppState, envelope: EventEnvelope): Promise<void> {
-    if (state.in_flight.length === 0) return; // Pi Durable resumes the interrupted turn itself
+  async #recover(session: OpenSession, state: PiDccAppState, envelope: EventEnvelope, previousOwner: string): Promise<void> {
+    const settle = () =>
+      session.root.commit(async (tx) => {
+        delete (await tx.doc(TurnDoc)).recover_from;
+      }, context);
+    if (state.in_flight.length === 0) return settle(); // Pi Durable resumes the interrupted turn itself
     const dcc = session.agent.dcc;
     const options = (key: string) => ({
       traceId: envelope.trace.trace_id,
@@ -498,7 +511,7 @@ export class PiHost implements SessionHost {
     });
     const client = this.#options.sidecars.client(dcc);
     const ping = await client.call("worker.ping", {}, options("ping"));
-    if (ping.status === "busy") return; // still working: leave in_flight for the resumed turn
+    if (ping.status === "busy") return settle(); // still working: leave in_flight for the resumed turn
     const checkpoint = latestVerifiedCheckpoint(state);
     if (checkpoint !== undefined) {
       await client.call("scene.checkpoint", { action: "rollback", checkpoint_ref: checkpoint.checkpoint_id }, options("rollback"));
@@ -510,17 +523,20 @@ export class PiHost implements SessionHost {
       ...(checkpoint === undefined ? {} : { checkpoint_ref: checkpoint.checkpoint_id }),
       data: {
         reason: "lease_expired",
-        previous_owner: state.lease.owner_id,
+        previous_owner: previousOwner,
         in_flight: state.in_flight.map((task) => task.task_id),
         rolled_back: checkpoint !== undefined,
       },
     });
-    await this.#commitState(session, (current) => {
-      if (current === null) return current;
-      current.in_flight = [];
-      if (checkpoints !== undefined) current.checkpoints = checkpoints;
-      return current;
-    });
+    // One commit: in_flight is reconciled and the recovery no longer owed, or neither.
+    await session.root.commit(async (tx) => {
+      const doc = await tx.doc(AppStateDoc);
+      if (doc.state !== null) {
+        doc.state.in_flight = [];
+        if (checkpoints !== undefined) doc.state.checkpoints = checkpoints;
+      }
+      delete (await tx.doc(TurnDoc)).recover_from;
+    }, context);
   }
 
   async #beatAll(): Promise<void> {

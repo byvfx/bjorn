@@ -352,7 +352,7 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(run.letters).toEqual([]);
   });
 
-  test("a host that dies during a cook leaves it in flight; the next owner rolls back to the latest verified checkpoint", async () => {
+  test("a host that dies during a cook leaves it in flight; the next owner rolls back to the latest verified checkpoint, retrying a recovery that failed", async () => {
     const run = await setup(["--step-delay-ms", "300"]);
     const first = run.host({ ownerId: "host-a:1", leaseTtlSec: 60 });
     const cookFx2 = () =>
@@ -391,8 +391,35 @@ describe("PiHost", { timeout: 120_000 }, () => {
     }
 
     const later = new Date(Date.now() + 61_000);
-    const next = run.host({ ownerId: "host-b:2", leaseTtlSec: 60, now: () => later });
-    expect(await run.dispatcher(next).handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" }), 2))).toBe("completed");
+    // The new owner's first recovery fails (its ping meets a reset): the lease is taken, the
+    // recovery is still owed, and the next delivery does it.
+    let reset = true;
+    const sidecars: PiHostOptions["sidecars"] = {
+      client: (dcc) => {
+        const real = run.supervisor.client(dcc);
+        const call: typeof real.call = (method, params, options) => {
+          if (method === "worker.ping" && reset) {
+            reset = false;
+            return Promise.reject(new Error("connection reset"));
+          }
+          return real.call(method, params, options);
+        };
+        return new Proxy(real, {
+          get: (target, name) => {
+            if (name === "call") return call;
+            const value: unknown = Reflect.get(target, name);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+      },
+      get: (dcc) => run.supervisor.get(dcc),
+    };
+    const next = run.host({ ownerId: "host-b:2", leaseTtlSec: 60, now: () => later, sidecars });
+    const redelivered = () => new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" }), 2);
+    expect(await run.dispatcher(next).handle(redelivered())).toBe("retry");
+    expect(reset).toBe(false);
+    expect((await next.state(SESSION))?.lease.owner_id).toBe("host-b:2");
+    expect(await run.dispatcher(next).handle(redelivered())).toBe("completed");
     const fx = (await run.nodes()).filter((path) => path.startsWith("/obj/fx"));
     expect(fx).toEqual(["/obj/fx1", "/obj/fx2"]);
     const rollback = run.lines().find((line) => line.kind === "checkpoint_rollback" && line.data?.reason === "lease_expired");
