@@ -512,16 +512,17 @@ export class SidecarSupervisor {
 
   async #stop(sidecar: ManagedSidecar): Promise<void> {
     sidecar.generation += 1; // nothing from the old process counts as a crash now
-    // The watchdog stops; the client stays open until the active task is cancelled (5.5).
+    // The watchdog stops; the client stays open until the active task is cancelled (5.5). Its
+    // ping and cancel get no grace past their 2 s, so a hung sidecar is signalled on time.
     if (sidecar.timer) clearInterval(sidecar.timer);
     sidecar.timer = null;
     const child = sidecar.child;
     const client = sidecar.client;
     if (client && !client.closed) {
       try {
-        const ping = await client.call("worker.ping", {}, this.#callOptions(sidecar.dcc, "ping", 2_000));
+        const ping = await client.call("worker.ping", {}, { ...this.#callOptions(sidecar.dcc, "ping", 2_000), graceMs: 0 });
         if (ping.active_task_id) {
-          await client.call("worker.cancel", { task_id: ping.active_task_id }, this.#callOptions(sidecar.dcc, "cancel", 2_000));
+          await client.call("worker.cancel", { task_id: ping.active_task_id }, { ...this.#callOptions(sidecar.dcc, "cancel", 2_000), graceMs: 0 });
           // The cancel is answered first; the cancelled call's own -32001 CANCELLED follows
           // once its task unwinds. Closing now would answer that call "connection closed".
           const until = Date.now() + 2_000;

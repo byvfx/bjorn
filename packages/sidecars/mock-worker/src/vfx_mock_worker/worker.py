@@ -252,7 +252,9 @@ class MockWorker(SidecarWorker):
                 CheckpointSummary(
                     checkpoint_ref=checkpoint.ref, created_at=checkpoint.created_at, verified=True
                 )
-            workfile, count = document["workfile"], int(document["count"])
+            workfile, count = document["workfile"], document["count"]
+            if type(count) is not int:  # 1e999 parses as inf, which int() cannot take
+                raise TypeError("count")
             if workfile is not None and not isinstance(workfile, str):
                 raise TypeError("workfile")
         except FileNotFoundError:

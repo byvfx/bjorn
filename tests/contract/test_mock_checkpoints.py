@@ -110,6 +110,7 @@ def _stored(ref: Any = "ckpt_000001", snapshot: Any = None, results: Any = None)
         _stored(results=[["scene.mutate", "a", 1, {}]]),  # a cached answer no mutate gives
         _stored(results=[["scene.inspect", "a", 1, {}]]),  # a method that is never cached
         _stored(results=[["scene.mutate", "a"]]),  # an entry cut short
+        _stored().replace('"count": 1', '"count": 1e999'),  # a count that parses as inf
     ],
     ids=[
         "not-json",
@@ -119,6 +120,7 @@ def _stored(ref: Any = "ckpt_000001", snapshot: Any = None, results: Any = None)
         "invalid-result",
         "uncached-method",
         "short-entry",
+        "infinite-count",
     ],
 )
 async def test_a_corrupt_checkpoint_file_means_no_checkpoints(

@@ -134,7 +134,8 @@ describe("AuditLog", () => {
     writeFileSync(join(dir, "audit.jsonl"), `${JSON.stringify({ ts: "2026-12-06T08:00:00Z", ...rpcCall })}\n`);
     const log = new AuditLog({ dir });
     log.write(rpcCall);
-    const all = readdirSync(dir).flatMap((file) => lines(join(dir, file)));
-    expect(all).toHaveLength(2);
+    // The same day: no rotation, both lines in audit.jsonl itself.
+    expect(readdirSync(dir)).toEqual(["audit.jsonl"]);
+    expect(lines(join(dir, "audit.jsonl"))).toHaveLength(2);
   });
 });
