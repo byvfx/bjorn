@@ -42,9 +42,14 @@ function textOf(message: Extract<Message, { role: "toolResult" }>): string {
   return message.content.map((block) => (block.type === "text" ? block.text : "")).join("");
 }
 
+const shown = (value: unknown): string =>
+  typeof value === "string" ? value : value === undefined ? "" : (JSON.stringify(value) ?? "");
+
 /** The one-line digest of a pruned result, e.g. `scene.inspect(/World/FX) -> 12 items, dirty=false`. */
 export function digest(method: string, args: Record<string, unknown>, text: string, isError: boolean): string {
-  const subject = method === "scene.inspect" ? String(args.target ?? "") : (args.rules as unknown[] | undefined)?.join(",") ?? "";
+  // The model's own arguments, which a failed call may hold in any shape.
+  const value = method === "scene.inspect" ? args.target : args.rules;
+  const subject = Array.isArray(value) ? value.map(shown).join(",") : shown(value);
   if (isError) return `${method}(${subject}) -> error: ${text.split("\n")[0]?.slice(0, 160) ?? ""}`;
   let result: Record<string, unknown> | undefined;
   try {

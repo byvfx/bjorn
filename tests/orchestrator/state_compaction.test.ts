@@ -118,6 +118,23 @@ describe("compaction", () => {
     expect(messages[2]).toEqual(result("c1", "scene_inspect", inspected)); // the input is not changed
   });
 
+  test("Tier 1 digests a call the model sent with malformed arguments instead of throwing", () => {
+    const later = (n: number) => [call(`m${n}`, "scene_mutate", { ops: [] }), result(`m${n}`, "scene_mutate", "ok")];
+    const messages: Message[] = [
+      user("go"),
+      call("c1", "scene_validate", { rules: "usd_compliance" }),
+      result("c1", "scene_validate", "invalid arguments for scene.validate: rules: expected array", true),
+      call("c2", "scene_inspect", { target: { path: "/World" } }),
+      result("c2", "scene_inspect", "invalid arguments for scene.inspect: target: expected string", true),
+      ...later(1),
+      ...later(2),
+      ...later(3),
+    ];
+    const texts = (pruneToolResults(messages) ?? []).map((m) => (m.role === "toolResult" ? (m.content[0] as { text: string }).text : null));
+    expect(texts[2]).toBe("scene.validate(usd_compliance) -> error: invalid arguments for scene.validate: rules: expected array");
+    expect(texts[4]).toBe('scene.inspect({"path":"/World"}) -> error: invalid arguments for scene.inspect: target: expected string');
+  });
+
   test("a digest of an error or an unreadable result is still one line", () => {
     expect(digest("scene.validate", { rules: ["a", "b"] }, "scene.validate failed: -32002 VALIDATION_FAILED\nmore", true)).toBe(
       "scene.validate(a,b) -> error: scene.validate failed: -32002 VALIDATION_FAILED",
