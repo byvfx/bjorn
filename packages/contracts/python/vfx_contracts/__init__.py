@@ -1,4 +1,4 @@
-"""vfx_contracts: the pydantic models and JSON Schema validators for the three v1 contracts."""
+"""vfx_contracts: the pydantic models and JSON Schema validators for the v1 contracts."""
 
 from __future__ import annotations
 
@@ -7,7 +7,16 @@ from typing import Any
 
 from pydantic import TypeAdapter, ValidationError
 
-from . import _base, app_state, event_envelope, rpc_protocol
+from . import (
+    _base,
+    agents_config,
+    app_state,
+    audit_entry,
+    event_envelope,
+    path_map,
+    recipe,
+    rpc_protocol,
+)
 from .schemas import (
     SCHEMA_FILES,
     definition_names,
@@ -19,11 +28,15 @@ from .schemas import (
 __all__ = [
     "MODEL_REGISTRY",
     "SCHEMA_FILES",
+    "agents_config",
     "app_state",
+    "audit_entry",
     "definition_names",
     "event_envelope",
     "load_schema",
     "model_adapter",
+    "path_map",
+    "recipe",
     "rpc_protocol",
     "schema_validator",
     "validate_with_model",
@@ -41,6 +54,10 @@ MODEL_REGISTRY: dict[str, dict[str, Any]] = {
     "event_envelope.v1.json": _models(event_envelope, definition_names("event_envelope.v1.json")),
     "app_state.v1.json": _models(app_state, definition_names("app_state.v1.json")),
     "rpc_protocol.v1.json": _models(rpc_protocol, definition_names("rpc_protocol.v1.json")),
+    "agents_config.v1.json": _models(agents_config, definition_names("agents_config.v1.json")),
+    "path_map.v1.json": _models(path_map, definition_names("path_map.v1.json")),
+    "audit_entry.v1.json": _models(audit_entry, definition_names("audit_entry.v1.json")),
+    "recipe.v1.json": _models(recipe, definition_names("recipe.v1.json")),
 }
 """The pydantic type for every definition in every schema file, under the definition's own name.
 

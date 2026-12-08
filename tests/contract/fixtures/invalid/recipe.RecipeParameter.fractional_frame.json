@@ -1,0 +1,12 @@
+{
+  "schema": "recipe.v1.json",
+  "definition": "RecipeParameter",
+  "why": "An int_pair holds integers.",
+  "data": {
+    "type": "int_pair",
+    "default": [
+      1001.5,
+      1120
+    ]
+  }
+}

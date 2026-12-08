@@ -1,0 +1,18 @@
+{
+  "schema": "audit_entry.v1.json",
+  "definition": "AuditEntry",
+  "why": "An error code on a call that succeeded.",
+  "data": {
+    "ts": "2026-12-06T08:12:41Z",
+    "level": "info",
+    "kind": "rpc_call",
+    "trace_id": "trc_1",
+    "session_id": "pi_sess_nuke_sh010",
+    "dcc": "nuke",
+    "method": "scene.mutate",
+    "idempotency_key": "k",
+    "duration_ms": 1,
+    "outcome": "ok",
+    "error_code": -32002
+  }
+}

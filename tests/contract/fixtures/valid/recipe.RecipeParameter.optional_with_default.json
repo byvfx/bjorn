@@ -1,0 +1,10 @@
+{
+  "schema": "recipe.v1.json",
+  "definition": "RecipeParameter",
+  "why": "required: false and a default.",
+  "data": {
+    "type": "string",
+    "required": false,
+    "default": "comp"
+  }
+}

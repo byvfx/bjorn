@@ -1,0 +1,15 @@
+{
+  "schema": "path_map.v1.json",
+  "definition": "PathMap",
+  "why": "allowed_roots cannot name a directory above a root.",
+  "data": {
+    "roots": {
+      "shows": {
+        "linux": "/shows"
+      }
+    },
+    "allowed_roots": [
+      "shows://.."
+    ]
+  }
+}

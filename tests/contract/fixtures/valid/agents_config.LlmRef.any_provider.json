@@ -1,0 +1,9 @@
+{
+  "schema": "agents_config.v1.json",
+  "definition": "LlmRef",
+  "why": "Providers are open strings (ADR-014).",
+  "data": {
+    "provider": "llamacpp",
+    "model": "local/small-32k"
+  }
+}

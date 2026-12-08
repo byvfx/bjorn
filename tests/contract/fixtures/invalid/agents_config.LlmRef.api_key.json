@@ -1,0 +1,10 @@
+{
+  "schema": "agents_config.v1.json",
+  "definition": "LlmRef",
+  "why": "No key in this file: secrets come from the environment (ADR-015).",
+  "data": {
+    "provider": "openrouter",
+    "model": "anthropic/claude-sonnet-4",
+    "api_key": "sk-or-test"
+  }
+}

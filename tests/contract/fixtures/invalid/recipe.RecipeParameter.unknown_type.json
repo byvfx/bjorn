@@ -1,0 +1,9 @@
+{
+  "schema": "recipe.v1.json",
+  "definition": "RecipeParameter",
+  "why": "The types are string and int_pair.",
+  "data": {
+    "type": "float",
+    "default": "1.0"
+  }
+}

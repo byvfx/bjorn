@@ -1,0 +1,8 @@
+{
+  "schema": "path_map.v1.json",
+  "definition": "RootMounts",
+  "why": "The platforms are linux, wsl2, win32 and remote_serverless.",
+  "data": {
+    "darwin": "/Volumes/shows"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "schema": "recipe.v1.json",
+  "definition": "RecipeParameter",
+  "why": "A required parameter has no default: which would win is unsaid.",
+  "data": {
+    "type": "string",
+    "required": true,
+    "default": "comp"
+  }
+}

@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vfx-agent-harness.invalid/contracts/audit_entry.v1.json",
+  "title": "Audit log line v1",
+  "description": "One line of logs/audit.jsonl (spec sections 5.7 and 5.9, ADR-016, ADR-023). A field that does not apply is left out, never null.",
+  "$ref": "#/$defs/AuditEntry",
+  "$defs": {
+    "NonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "Timestamp": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$"
+    },
+    "JsonValue": {
+      "description": "Any JSON value. A number at any depth is within ±(2^53 − 1), so TypeScript and Python read the same number (OQ-005).",
+      "anyOf": [
+        { "type": ["null", "boolean", "string"] },
+        { "type": "number", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        { "type": "array", "items": { "$ref": "#/$defs/JsonValue" } },
+        { "$ref": "#/$defs/JsonObject" }
+      ]
+    },
+    "JsonObject": {
+      "description": "An open JSON object: any keys, each value a JsonValue.",
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/JsonValue" }
+    },
+    "DccKind": {
+      "enum": ["houdini", "blender", "nuke", "usd", "comfyui"]
+    },
+    "AuditKind": {
+      "enum": [
+        "event_received",
+        "rpc_call",
+        "checkpoint_rollback",
+        "llm_escalation",
+        "approval_decision",
+        "sidecar_respawn",
+        "dlq_routed",
+        "cloud_escalation_blocked"
+      ]
+    },
+    "AuditLevel": {
+      "enum": ["info", "warn", "error"]
+    },
+    "AuditOutcome": {
+      "enum": ["ok", "error"]
+    },
+    "AuditEntry": {
+      "type": "object",
+      "properties": {
+        "ts": { "$ref": "#/$defs/Timestamp" },
+        "level": { "$ref": "#/$defs/AuditLevel" },
+        "kind": { "$ref": "#/$defs/AuditKind" },
+        "trace_id": { "$ref": "#/$defs/NonEmptyString" },
+        "session_id": { "$ref": "#/$defs/NonEmptyString" },
+        "event_id": { "$ref": "#/$defs/NonEmptyString" },
+        "dcc": { "$ref": "#/$defs/DccKind" },
+        "method": { "$ref": "#/$defs/NonEmptyString" },
+        "idempotency_key": { "$ref": "#/$defs/NonEmptyString" },
+        "checkpoint_ref": { "$ref": "#/$defs/NonEmptyString" },
+        "duration_ms": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "outcome": { "$ref": "#/$defs/AuditOutcome" },
+        "error_code": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "data": {
+          "$ref": "#/$defs/JsonObject",
+          "description": "What is specific to one kind: the model a blocked escalation asked for, who decided an approval, a respawn's attempt and backoff, why an event was dead-lettered."
+        }
+      },
+      "required": ["ts", "level", "kind"],
+      "additionalProperties": false,
+      "dependentSchemas": {
+        "error_code": {
+          "description": "A line that carries an error code did not succeed.",
+          "properties": { "outcome": { "const": "error" } },
+          "required": ["outcome"]
+        }
+      },
+      "if": { "properties": { "kind": { "const": "rpc_call" } }, "required": ["kind"] },
+      "then": {
+        "description": "Declared again only for ajv's strict mode: the types are the ones above.",
+        "properties": {
+          "trace_id": true,
+          "session_id": true,
+          "dcc": true,
+          "method": true,
+          "idempotency_key": true,
+          "duration_ms": true,
+          "outcome": true
+        },
+        "required": [
+          "trace_id",
+          "session_id",
+          "dcc",
+          "method",
+          "idempotency_key",
+          "duration_ms",
+          "outcome"
+        ]
+      }
+    }
+  }
+}

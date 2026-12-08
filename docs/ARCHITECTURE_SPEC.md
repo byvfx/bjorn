@@ -483,8 +483,7 @@ Define per-department model routing, cost/turn ceilings, and worker launch comma
   "idempotency_key": "sh010:comp:update_read_fx_v014",
   "checkpoint_ref": "chk_nuke_20261206_080512",
   "duration_ms": 418,
-  "outcome": "ok",
-  "error_code": null
+  "outcome": "ok"
 }
 ```
 
@@ -527,15 +526,25 @@ governance:
 * `harness sessions list | inspect <session_id>`: Displays active `PiDccAppState` (`pipeline_target`, `in_flight`, latest `checkpoint_ref`).  
 * `harness approve <trace_id> [--reason "..."]` / `harness reject <trace_id> --reason "..."`: Consumes `workflow.approval_requested` from `VFX_APPROVALS` and emits `workflow.approved` or `workflow.rejected`. External webhook adapters (Discord/Kitsu) remain decoupled and MUST redact `preview_uri` media uploads whenever `content_flags` is non-empty.
 
+## **5.9 Config & Log Shapes Fixed in Phase 1 (Proposed, ADR-023)**
+
+Sections 5.6–5.8 and 6.6 show one example of each file. The Phase 1 contracts (`agents_config.v1`, `path_map.v1`, `audit_entry.v1`, `recipe.v1`) had to settle what the examples leave open. Every item is **proposed** until ADR-023 is accepted; the schemas, both model sets, and the contract tests already follow it.
+
+* **`agents_config.v1` (5.6):** `agents` maps an agent name (`^[a-z0-9_]+$`) to its entry, and holds at least one. `dcc`, `primary_llm`, `local_fallback_llm`, `escalation_llm`, `escalate_on`, `max_tokens_per_turn`, `max_turns_per_event`, and `sidecar_cmd` are required; `local_vlm` is optional. An LLM reference is `{ provider, model }`, both open strings (the routing is provider-agnostic). `dcc` is one of the five DCC kinds. `escalate_on` holds open lowercase tokens, like `content_flags`. `sidecar_cmd` has at least one element; the supervisor appends the Section 6.1 flags to it. Each `dcc` belongs to one agent (ADR-001); a schema cannot compare entries, so the loader checks it.  
+* **`path_map.v1` (6.6):** `roots` maps a root name (`^[a-z0-9_]+$`) to its mount on each platform; the platforms are `linux`, `wsl2`, `win32`, and `remote_serverless`, and a root names at least one. A logical URI is `<root>://<relative path>` (`shows://TEST_SHOW/sq010/sh010`), with `/` between segments and no segment that is `..`, empty, or holds a backslash, so a URI never leaves its root. Two optional keys carry what Section 8 says this file also holds: `allowed_roots`, a list of logical URIs (absent: every root in `roots`), and `immutable_publish_prefixes`, a list of globs (absent: `["*/publish/*"]`). The supervisor resolves both for its own platform and passes them to each sidecar as `--allowed-root` and `--publish-prefix`.  
+* **`audit_entry.v1` (5.7):** `ts`, `level` (`info` \| `warn` \| `error`), and `kind` are required. Every other field is optional and is left out when it does not apply, never `null` (so a successful call has no `error_code`); a line with an `error_code` has `outcome: "error"`. `kind: "rpc_call"` requires `trace_id`, `session_id`, `dcc`, `method`, `idempotency_key`, `duration_ms`, and `outcome` (`ok` \| `error`). What is specific to one kind (the model a blocked escalation asked for, who decided an approval, a respawn's attempt and backoff, why an event was dead-lettered) goes in one open `data` object, redacted like the rest of the line.  
+* **`recipe.v1` (5.8):** Every top-level key of the example is required. `name` is a lowercase token (`^[a-z0-9_]+$`). A parameter is `{ type, required?, default? }` with `type` `string` \| `int_pair`, a `default` must be of its `type`, and a parameter with a default is not `required: true`. `governance` holds the four fields a recipe can set; `initiator` is set by whoever runs it (`cli:<user>`, `schedule:<id>`).  
+* **`schedules.json` (5.1)** gets no contract of its own: only the cron bridge reads it, and its model lives in `packages/cron-bridge`.
+
 # **6\. Uniform JSON-RPC 2.0 Sidecar Protocol**
 
 ## **6.1 Transport & Framing**
 
-* **Transport:** Unix domain sockets created with 0600 permissions (`unix:///tmp/pi-{dcc}-{shot}.sock`) on Linux/macOS; `127.0.0.1` TCP fallback on Windows requiring a per-process bearer auth\_token passed in `meta.auth_token` (loaded from env var).  
+* **Transport:** Unix domain sockets created with 0600 permissions (`unix:///tmp/pi-{dcc}-{shot}.sock`) on Linux/macOS; `127.0.0.1` TCP fallback on Windows requiring a per-process bearer auth\_token passed in `meta.auth_token` (loaded from env var). The supervisor generates a random token for each sidecar process and passes it in the child's `VFX_SIDECAR_AUTH_TOKEN`; a sidecar on TCP does not start without that variable, and answers a request whose `meta.auth_token` is missing or different with `-32600` (`INVALID_REQUEST`), `data.detail: "UNAUTHORIZED"` (ADR-021).  
 * **Framing:** NDJSON (one JSON-RPC 2.0 object per newline).  
 * **Concurrency:** Single mutating call in flight per sidecar; concurrent mutation calls fail fast with `-32005` (`BUSY_LOCKED`).  
 * **Common `meta` Parameter:** Every request includes `{ "trace_id", "session_id", "idempotency_key", "timeout_ms" }`.  
-* **Startup CLI Flags:** Every sidecar binary/script MUST support `--socket <path>` (or `--tcp-host 127.0.0.1 --tcp-port <port>` on Windows), `--dcc <houdini|blender|nuke|usd|comfyui|mock>`, `--shot <shot_id>`, `--scratch-dir <path>`, and optional `--workfile <path>`.
+* **Startup CLI Flags:** Every sidecar binary/script MUST support `--socket <path>` (or `--tcp-host 127.0.0.1 --tcp-port <port>` on Windows), `--dcc <houdini|blender|nuke|usd|comfyui|mock>`, `--shot <shot_id>`, `--scratch-dir <path>`, and optional `--workfile <path>`, plus the two jail flags of Section 6.6, both repeatable and optional: `--allowed-root <path>` and `--publish-prefix <glob>` (ADR-022).
 
 ## **6.2 Method Surface**
 
@@ -613,8 +622,8 @@ Exact wire shape for `-32006` (`IDEMPOTENCY_HIT`):
 
 ## **6.6 Security, Path Sandboxing & Cross-OS Path Mapping**
 
-* **Path Jail (allowed\_roots):** Every sidecar MUST canonicalize (`realpath`) file paths on `scene.open`, `scene.mutate`, and `export` and reject any path outside configured `allowed_roots` (show root \+ scratch dir) with `-32001` (`DCC_SCENE_ERROR`, detail: `PATH_OUTSIDE_SANDBOX`).  
-* **Write-Once Publish Protection:** Paths matching configured immutable publish prefixes (default `*/publish/*`) MUST reject in-place overwrites of existing files or version folders. Agents must write to a new versioned path (`v005` instead of overwriting `v004`).  
+* **Path Jail (allowed\_roots):** Every sidecar MUST canonicalize (`realpath`) file paths on `scene.open`, `scene.mutate`, and `export` and reject any path outside configured `allowed_roots` (show root \+ scratch dir) with `-32001` (`DCC_SCENE_ERROR`, detail: `PATH_OUTSIDE_SANDBOX`). A sidecar's allowed roots are its `--allowed-root` flags plus its `--scratch-dir`; with no `--allowed-root` only the scratch dir is inside the jail.  
+* **Write-Once Publish Protection:** Paths matching configured immutable publish prefixes (the `--publish-prefix` flags, default `*/publish/*`) MUST reject in-place overwrites of existing files or version folders. Agents must write to a new versioned path (`v005` instead of overwriting `v004`).  
 * **Secret Hygiene:** Provider API keys (OpenRouter, Modal, Discord/Kitsu webhooks, TCP auth tokens) MUST load exclusively from environment variables or OS keychain and MUST be redacted before writing to `PiDccAppState`, NATS event envelopes, `comfy_workflow_json` checkpoints, or `logs/audit.jsonl`.  
 * **Cross-OS & Remote Path Translation (path\_map.json):** Store logical root-prefixed URIs (e.g., `shows://TEST_SHOW/sq010/sh010/...` or canonical POSIX roots) and resolve host-specific mounts via `packages/orchestrator/config/path_map.json` when crossing Windows, WSL2, Docker, and remote serverless ComfyUI workers:
 
@@ -704,7 +713,7 @@ vfx-agent-harness/
 
 ## **8.1 Pinned Toolchain**
 
-* **Control Plane & Contracts (TypeScript):** Node.js 22 LTS, `pnpm` workspaces, TypeScript 5.x (strict), `zod` (runtime models), `ajv` (JSON Schema draft 2020-12 validation), `vitest` (test runner), `nats` (NATS JetStream client).  
+* **Control Plane & Contracts (TypeScript):** Node.js 22 LTS, `pnpm` workspaces, TypeScript 5.x (strict), `zod` (runtime models), `ajv` (JSON Schema draft 2020-12 validation), `vitest` (test runner), `@nats-io/transport-node` \+ `@nats-io/jetstream` (NATS JetStream client, ADR-020).  
 * **Sidecars & Contracts (Python):** Python 3.11+, `uv` (workspace & venv management), `pydantic` v2, `jsonschema` (draft 2020-12 validation), `pytest` \+ `pytest-asyncio`.
 
 # **9\. Phased Build Plan & Implementation Checklist**
@@ -782,6 +791,10 @@ Use this checklist to track build progress. Do not advance phases until acceptan
 | **ADR-017** | 2026-12-06 | `local_only` routing lock, `content_flags`, ComfyUI black-frame validation, and webhook media redaction for mature/NDA VFX shots | TV/film VFX routinely involves nudity, gore, and strict talent NDAs; hard-blocking cloud LLM/VLM escalation, validating against silent upstream safety-checker black frames, and redacting external webhook previews prevents mid-run API refusals, MPA/NDA leaks, and Discord ToS takedowns. |
 | **ADR-018** | 2026-12-06 | Build standalone harness (no Goose fork) adopting Goose-style `recipes/*.yaml` and unified task-first `harness` CLI (`packages/cli`) | Avoids upstream merge tax and subagent/approval-mode conflicts in `block/goose` while preserving its clean workflow-first UX (declarative YAML recipes \+ `run`/`schedule`/`workers`/`sessions`/`approve` CLI verbs) on top of our VFX-native Pi Durable \+ NATS JetStream \+ JSON-RPC sidecar core. |
 | **ADR-019** | 2026-12-07 | **Proposed (awaiting review):** fix the wire-shape details Sections 3, 4, and 6 leave open, as listed in Section 6.7 (error object shape and standard JSON-RPC codes, required result fields, `scene.validate` failing with `-32002`, `scene.checkpoint` `list` output, `worker.ping`/`worker.cancel` results and sidecar-assigned `task_id`, a cancelled call answering `-32001` detail `CANCELLED`, which calls lock and which are cached, rollback and `scene.open` forgetting cached keys, sidecar-enforced `timeout_ms`, open `content_flags` tokens, absent-not-null optionals, integers bounded to ±(2^53 − 1)) | JSON Schemas and two model sets cannot be written from prose alone, and four validators (ajv, zod, jsonschema, pydantic) only agree when every such detail is stated once. Recording the choices keeps Phase 0's contracts reviewable and stops each sidecar from settling them differently. No method, envelope field, or error code is added. |
+| **ADR-020** | 2026-12-07 | The NATS client is `@nats-io/transport-node` \+ `@nats-io/jetstream` (3.x), replacing the `nats` 2.x package of Section 8.1 (amends ADR-012; closes OQ-007) | npm marks `nats` deprecated ("Package moved"). Moving before the dispatcher and the cron bridge exist means they are written once. |
+| **ADR-021** | 2026-12-07 | TCP bearer token: the supervisor generates a random token per sidecar process and passes it in `VFX_SIDECAR_AUTH_TOKEN`; a sidecar on TCP does not start without it, and answers a missing or wrong `meta.auth_token` with `-32600`, `data.detail: "UNAUTHORIZED"` (closes OQ-006) | Section 6.1 required the token but named neither the variable nor the answer. Reusing the standard "Invalid Request" code keeps the error table and every contract fixture as they are; a Unix socket needs no token because its 0600 mode already limits who can connect. |
+| **ADR-022** | 2026-12-07 | Two more standard sidecar flags, both repeatable and optional: `--allowed-root <path>` and `--publish-prefix <glob>` (amends Section 6.1) | The path jail runs inside the sidecar (6.6), but 6.1 gave it only the scratch dir. Flags show in the process list, hold nothing secret, and jail a sidecar started by hand the same way as a supervised one. |
+| **ADR-023** | 2026-12-07 | **Proposed (awaiting review):** fix the config and log shapes Sections 5.6–5.8 and 6.6 leave open, as listed in Section 5.9 (required and optional keys of `agents.json`, platforms and the two optional jail keys of `path_map.json`, the audit line's required fields and its open `data`, recipe parameter types, no contract for `schedules.json`) | Four schemas with zod and pydantic models cannot be written from one example each. Recording the choices keeps them reviewable; rejecting an item means changing the schema, both models, and their fixtures. |
 
 # **11\. Open Questions / TBD**
 
@@ -792,8 +805,8 @@ Use this checklist to track build progress. Do not advance phases until acceptan
 | **OQ-003** | Human Approval UI | CLI/TUI vs. Discord/Kitsu vs. web dashboard? \-\> **Locked: Bus-backed CLI/TUI first, Discord/Kitsu webhook adapter second** | Pipeline | Resolved (ADR-008) |
 | **OQ-004** | ComfyUI Color Pipeline | OCIO in comfyui-worker vs. nuke-worker? \-\> **Locked: Boundary OCIO in comfyui-worker (float32 EXR \+ checkpoint hash); Nuke as final comp authority** | Lookdev/Comp | Resolved (ADR-009) |
 | **OQ-005** | 64-bit ComfyUI Seeds | ComfyUI seeds are unsigned 64-bit; the contracts cap every integer (including `ComfyUiContext.last_seed` and `queue_workflow` patch values) at 2^53 − 1 so TypeScript reads them exactly. Cap generated seeds at 53 bits, or carry seeds as strings? | Lookdev/Comp | Open (decide before Phase 3) |
-| **OQ-006** | TCP `auth_token` Enforcement | 6.1 requires a bearer `meta.auth_token` on the TCP fallback, but names neither the env var the sidecar reads it from nor the error code a missing or wrong token answers. Phase 0 accepts the field, never logs or echoes it, and binds TCP to loopback only. | Architecture | Open (decide before Phase 1 security layer) |
-| **OQ-007** | `nats` npm Client | 8.1 pins the `nats` package, which upstream has deprecated in favour of the `@nats-io/*` packages. Phase 0 uses `nats` 2.x in the smoke test only. Move before the dispatcher is written? | Architecture | Open (decide before Phase 1) |
+| **OQ-006** | TCP `auth_token` Enforcement | 6.1 requires a bearer `meta.auth_token` on the TCP fallback, but names neither the env var the sidecar reads it from nor the error code a missing or wrong token answers. \-\> **Locked: env var `VFX_SIDECAR_AUTH_TOKEN`; `-32600` with detail `UNAUTHORIZED`** | Architecture | Resolved (ADR-021) |
+| **OQ-007** | `nats` npm Client | 8.1 pins the `nats` package, which upstream has deprecated in favour of the `@nats-io/*` packages. \-\> **Locked: `@nats-io/transport-node` \+ `@nats-io/jetstream`** | Architecture | Resolved (ADR-020) |
 | **OQ-008** | Cancellation Code | A call stopped by `worker.cancel` answers `-32001` (detail `CANCELLED`), because 6.5 has no code for it and `-32001` is "return to agent to self-correct". Keep, or add a dedicated code? | Architecture | Open (proposed in ADR-019) |
 | **OQ-009** | Mock Checkpoint Persistence | The mock worker keeps checkpoints in memory. Phase 1's "auto-respawns a killed mock worker, reloads its checkpoint" needs them written under `--scratch-dir`. | Architecture | Open (Phase 1 work item) |
 

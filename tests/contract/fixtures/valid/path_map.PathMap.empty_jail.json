@@ -1,0 +1,22 @@
+{
+  "schema": "path_map.v1.json",
+  "definition": "PathMap",
+  "why": "An empty allowed_roots jails everything: a read-only setup.",
+  "data": {
+    "roots": {
+      "shows": {
+        "linux": "/shows",
+        "wsl2": "/mnt/z/shows",
+        "win32": "Z:/shows",
+        "remote_serverless": "/mnt/shows"
+      },
+      "scratch": {
+        "linux": "/tmp/vfx-harness-scratch",
+        "wsl2": "/tmp/vfx-harness-scratch",
+        "win32": "C:/Temp/vfx-harness-scratch",
+        "remote_serverless": "/tmp/scratch"
+      }
+    },
+    "allowed_roots": []
+  }
+}

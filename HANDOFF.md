@@ -19,11 +19,28 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
 - **Reviews (user, 12-07):** the local `code-review` and DeepSeek on every push, Qwen as well
   on a big PR; AGENTS.md (Checks) has the rule and `tools/codereview/run.py` runs it. Copilot
   is out: this private repo drops a review request silently.
-- **Phase 1 has not started.** Start it on the user's word, on a new branch off main; its
-  kickoff prompt is spec section 12.2.
+- **Phase 1 is under way (user, 12-07), as seven PRs in this order,** each with both reviews
+  and the user's word to merge: (1) decisions + the four new contracts + the `@nats-io` client,
+  branch `phase-1/decisions-and-contracts`; (2) the sidecar security layer (path jail,
+  write-once publish, TCP token, jail flags); (3) `SidecarSupervisor`, path map and audit log;
+  (4) the Pi Durable host, dispatcher, compaction and LLM routing; (5) the cron bridge;
+  (6) the `harness` CLI, recipes and approvals; (7) the e2e acceptance tests and the section 9
+  check-offs. The kickoff prompt is spec section 12.2.
+- **Decided for Phase 1 (user, 12-07):** ADR-020 (the NATS client is `@nats-io/transport-node`
+  + `@nats-io/jetstream`; OQ-007 closed), ADR-021 (TCP token in `VFX_SIDECAR_AUTH_TOKEN`,
+  missing or wrong answers `-32600` detail `UNAUTHORIZED`; OQ-006 closed), ADR-022 (new
+  repeatable sidecar flags `--allowed-root` and `--publish-prefix`).
+- **Pi Durable is a real package:** `@earendil-works/pi-durable` (1.8.0, MIT, Node >= 22.19,
+  "experimental: the API changes without notice"). Pin it exactly. Its SQLite storage uses
+  `node:sqlite`, which this repo's Node 22.23 has. One process per storage file, no
+  cross-process locking, which is what the spec's per-session lease is for.
 
 ## Waiting on the user
 
+- **ADR-023 is proposed:** spec section 5.9 lists what the four new contracts settle that the
+  spec's examples leave open (required keys of `agents.json`, the two optional jail keys of
+  `path_map.json`, the audit line's required fields and open `data`, recipe parameter types).
+  The 5.7 example's `"error_code": null` became "left out", to keep absent-not-null.
 - **ADR-019 is still marked proposed.** The user merged Phase 0 but has not said the ADR is
   accepted; its row in section 10 changes only on their word. The spec's prose leaves wire details open that schemas
   can't. Section 6.7 lists every choice made; the contracts and tests already follow it. The ones
@@ -32,10 +49,9 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
   which are cached for `-32006`; the lock is checked before the cache, so a replay sent while
   a locking call runs answers `-32005`; the idempotency cache follows the scene (a rollback
   restores the checkpoint's keys, `scene.open` forgets them) and is lost with the process.
-- Open questions added to spec section 11: OQ-005 (64-bit ComfyUI seeds against the 2^53 − 1
-  integer cap), OQ-006 (TCP `auth_token`: no env var name or error code in the spec), OQ-007 (the
-  `nats` npm package is deprecated upstream), OQ-008 (a code for cancellation), OQ-009 (mock
-  checkpoints are in memory; Phase 1 needs them on disk).
+- Open questions in spec section 11: OQ-005 (64-bit ComfyUI seeds against the 2^53 − 1
+  integer cap), OQ-008 (a code for cancellation), OQ-009 (mock checkpoints are in memory;
+  Phase 1 needs them on disk, PR 3).
 - Three Dependabot PRs are open with green CI and need the user's word: #2 (NATS 2.12 to
   2.15), #3 (`setup-uv` 10.4.0 to 10.4.2), #4 (TypeScript 5.9.3 to 7.0.2, a major version: CI
   passes, but it changes the compiler under `pnpm typecheck`).
@@ -44,7 +60,8 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
 
 ## What is built
 
-- `packages/contracts`: three JSON Schemas with zod and pydantic mirrors, a `MODEL_REGISTRY` on
+- `packages/contracts`: seven JSON Schemas (the envelope, app state, RPC protocol, and since
+  Phase 1 `agents_config`, `path_map`, `audit_entry`, `recipe`) with zod and pydantic mirrors, a `MODEL_REGISTRY` on
   each side, and `effectiveRoutingPolicy` / `effective_routing_policy` (any content flag means
   `local_only`).
 - `packages/sidecars/common-py`: the server (lock, idempotency cache, timeout, ping, cancel,
@@ -52,13 +69,14 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
 - `packages/sidecars/mock-worker`: all nine ops on an in-memory scene, checkpoints (last 10),
   rollback, faults `validation_failed`, `cook_timeout`, `vram_oom`.
 - `infra/`: NATS 2.12 with `VFX_EVENTS`, `VFX_APPROVALS`, `VFX_DLQ`.
-- Tests: 300 in vitest, 357 in pytest (one skips on Windows: the Unix-socket test). CI runs both
+- Tests: 372 in vitest, 429 in pytest (one skips on Windows: the Unix-socket test). CI runs both
   on ubuntu (Python 3.11, with the live bus) and windows (Python 3.12, live-bus tests skipped).
 
 ## Not built yet, on purpose
 
-- The TCP `auth_token` is accepted in `meta` but not checked (Phase 1 security layer, OQ-006).
-- The path jail, write-once `/publish/`, `path_map.json` and the audit log (all Phase 1).
+- The TCP `auth_token` is accepted in `meta` but not checked (Phase 1 PR 2, ADR-021).
+- The path jail, write-once `/publish/` (PR 2); loading `path_map.json` and the audit log
+  (PR 3). Their contracts exist.
 - JetStream consumers: only `consumer-defaults.json` exists; the dispatcher creates them.
 
 ## Gotchas

@@ -1,0 +1,14 @@
+{
+  "schema": "recipe.v1.json",
+  "definition": "RecipeGovernance",
+  "why": "A recipe for a restricted shot.",
+  "data": {
+    "auth_scope": [],
+    "requires_approval": true,
+    "routing_policy": "local_only",
+    "content_flags": [
+      "nudity",
+      "talent_nda"
+    ]
+  }
+}

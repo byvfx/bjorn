@@ -1,0 +1,6 @@
+{
+  "schema": "path_map.v1.json",
+  "definition": "LogicalUri",
+  "why": "A dot file and a name of three dots are ordinary segments.",
+  "data": "shows://TEST_SHOW/.cache/..."
+}

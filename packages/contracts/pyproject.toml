@@ -1,7 +1,7 @@
 [project]
 name = "vfx-contracts"
 version = "0.0.0"
-description = "JSON Schemas (draft 2020-12) and pydantic v2 models for EventEnvelope v1, PiDccAppState v1 and the JSON-RPC 2.0 sidecar protocol"
+description = "JSON Schemas (draft 2020-12) and pydantic v2 models for EventEnvelope v1, PiDccAppState v1, the JSON-RPC 2.0 sidecar protocol, agents.json, path_map.json, the audit log line and workflow recipes"
 requires-python = ">=3.11"
 dependencies = [
     "pydantic>=2.9,<3",
@@ -21,3 +21,7 @@ packages = ["python/vfx_contracts"]
 "event_envelope.v1.json" = "vfx_contracts/schemas/event_envelope.v1.json"
 "app_state.v1.json" = "vfx_contracts/schemas/app_state.v1.json"
 "rpc_protocol.v1.json" = "vfx_contracts/schemas/rpc_protocol.v1.json"
+"agents_config.v1.json" = "vfx_contracts/schemas/agents_config.v1.json"
+"path_map.v1.json" = "vfx_contracts/schemas/path_map.v1.json"
+"audit_entry.v1.json" = "vfx_contracts/schemas/audit_entry.v1.json"
+"recipe.v1.json" = "vfx_contracts/schemas/recipe.v1.json"

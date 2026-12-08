@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vfx-agent-harness.invalid/contracts/recipe.v1.json",
+  "title": "Workflow recipe v1",
+  "description": "A recipes/*.yaml file, read as JSON after YAML parsing (spec sections 5.8 and 5.9, ADR-018, ADR-023). `harness run --recipe` and schedules.json compile it into an EventEnvelope v1.",
+  "$ref": "#/$defs/Recipe",
+  "$defs": {
+    "NonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "Token": {
+      "description": "A lowercase name: an agent, a root, an escalation trigger.",
+      "type": "string",
+      "pattern": "^[a-z0-9_]+$"
+    },
+    "Subject": {
+      "description": "A concrete NATS subject: dot-separated tokens, no wildcards or whitespace.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)*$"
+    },
+    "FrameRange": {
+      "description": "[first_frame, last_frame].",
+      "type": "array",
+      "prefixItems": [
+        { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 }
+      ],
+      "items": false,
+      "minItems": 2
+    },
+    "RoutingPolicy": {
+      "description": "ADR-017. `local_only` hard-blocks cloud LLM/VLM escalation.",
+      "enum": ["local_only", "allow_cloud_escalation"]
+    },
+    "ContentFlags": {
+      "description": "ADR-017. Any flag (e.g. nudity, gore, talent_nda) forces local-only routing and strips webhook preview media.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9_]+$"
+      }
+    },
+    "ParameterType": {
+      "enum": ["string", "int_pair"]
+    },
+    "RecipeParameter": {
+      "description": "A `default` must be of the parameter's `type`, and a parameter with a default is not `required: true`.",
+      "type": "object",
+      "properties": {
+        "type": { "$ref": "#/$defs/ParameterType" },
+        "required": { "type": "boolean" },
+        "default": { "anyOf": [{ "type": "string" }, { "$ref": "#/$defs/FrameRange" }] }
+      },
+      "required": ["type"],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "string" } }, "required": ["type"] },
+          "then": { "properties": { "default": { "type": "string" } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "int_pair" } }, "required": ["type"] },
+          "then": { "properties": { "default": { "$ref": "#/$defs/FrameRange" } } }
+        },
+        {
+          "if": { "properties": { "required": { "const": true } }, "required": ["required"] },
+          "then": { "properties": { "default": false } }
+        }
+      ]
+    },
+    "RecipeGovernance": {
+      "description": "The four governance fields a recipe sets; `initiator` is set by whoever runs it.",
+      "type": "object",
+      "properties": {
+        "auth_scope": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/NonEmptyString" }
+        },
+        "requires_approval": { "type": "boolean" },
+        "routing_policy": { "$ref": "#/$defs/RoutingPolicy" },
+        "content_flags": { "$ref": "#/$defs/ContentFlags" }
+      },
+      "required": ["auth_scope", "requires_approval", "routing_policy", "content_flags"],
+      "additionalProperties": false
+    },
+    "Recipe": {
+      "type": "object",
+      "properties": {
+        "schema_version": { "const": "1.0" },
+        "name": { "$ref": "#/$defs/Token" },
+        "description": { "$ref": "#/$defs/NonEmptyString" },
+        "target_agent": { "$ref": "#/$defs/Token" },
+        "topic": { "$ref": "#/$defs/Subject" },
+        "parameters": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/Token" },
+          "additionalProperties": { "$ref": "#/$defs/RecipeParameter" }
+        },
+        "instructions": { "$ref": "#/$defs/NonEmptyString" },
+        "validation_rules": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/NonEmptyString" }
+        },
+        "governance": { "$ref": "#/$defs/RecipeGovernance" }
+      },
+      "required": [
+        "schema_version",
+        "name",
+        "description",
+        "target_agent",
+        "topic",
+        "parameters",
+        "instructions",
+        "validation_rules",
+        "governance"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

@@ -12,11 +12,11 @@ import {
   type ConsumerConfig,
   type JetStreamClient,
   type JetStreamManager,
-  type NatsConnection,
   type StreamConfig,
-  connect,
-  headers,
-} from "nats";
+  jetstream,
+  jetstreamManager,
+} from "@nats-io/jetstream";
+import { type NatsConnection, connect, headers } from "@nats-io/transport-node";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 const url = process.env.NATS_URL ?? `nats://127.0.0.1:${process.env.NATS_PORT || "4222"}`;
@@ -97,8 +97,8 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("a live JetStream", () => {
         { cause },
       );
     }
-    jsm = await nc.jetstreamManager();
-    js = nc.jetstream();
+    jsm = await jetstreamManager(nc);
+    js = jetstream(nc);
   });
 
   afterAll(async () => {
