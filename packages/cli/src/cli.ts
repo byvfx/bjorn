@@ -187,6 +187,12 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
             const { duplicate } = await publisher.publish(envelope.topic, bytes(envelope), envelope.durability.idempotency_key);
             io.out(`${duplicate ? "already on the bus" : "published"}: ${envelope.durability.idempotency_key} (trace ${envelope.trace.trace_id})`);
           }
+          // The bridge's own key: a schedule keyed by hour or day that has run in this bucket
+          // already is dropped by the session as a duplicate. Say so, rather than seem to run.
+          if (!schedule.idempotency_template.includes("{{fire_iso_minute}}")) {
+            io.out("  it keys by hour or day: where it has run in this one already, the session drops it as a duplicate");
+            io.out("  (harness run --recipe runs a recipe again whatever its schedule did)");
+          }
           return 0;
         });
       }

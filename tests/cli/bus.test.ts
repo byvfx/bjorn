@@ -88,6 +88,47 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
     expect(envelope.durability.idempotency_key).toMatch(/^sh010:nightly_slapcomp:nuke:[0-9a-f]{26}:run$/);
   });
 
+  test("schedule run-now publishes the minute's envelopes with the bridge's keys, once", async () => {
+    const recipe = join(dir, "slapcomp.yaml");
+    const schedulesPath = join(dir, "schedules.json");
+    writeFileSync(
+      schedulesPath,
+      JSON.stringify({
+        schedules: [
+          {
+            id: `cli_test_${run}`,
+            cron: "30 7 * * 1-5",
+            timezone: "UTC",
+            overlap_policy: "queue",
+            topic,
+            target_agent: "nuke_agent",
+            session_template: "pi_sess_nuke_{{shot}}",
+            idempotency_template: "{{shot}}:{{schedule_id}}:{{fire_iso_day}}",
+            auth_scope: ["nuke:read_update", "nuke:preview_render"],
+            requires_approval: true,
+            targets: [{ show: "TEST_SHOW", sequence: "sq010", shot: "sh020" }],
+            recipe: { path: "slapcomp.yaml", parameters: { frame_range: "1001-1002" } },
+          },
+        ],
+      }),
+    );
+    writeFileSync(recipe, readFileSync(SLAPCOMP, "utf8").replace("topic: \"schedule.nuke.dailies_slapcomp\"", `topic: "${topic}"`));
+    const first = streams();
+    expect(await harness(["schedule", "run-now", `cli_test_${run}`, "--schedules", schedulesPath], first.io)).toBe(0);
+    expect(first.out[0]).toMatch(new RegExp(`^published: sh020:cli_test_${run}:[0-9]{4}-[0-9]{2}-[0-9]{2} \\(trace trc_cli_test_${run}_`));
+    expect(first.out.join("\n")).toContain("the session drops it as a duplicate");
+    const second = streams();
+    expect(await harness(["schedule", "run-now", `cli_test_${run}`, "--schedules", schedulesPath], second.io)).toBe(0);
+    expect(second.out[0]).toMatch(/^already on the bus: sh020:/);
+    const stored = await jsm.streams.getMessage("VFX_EVENTS", { last_by_subj: topic });
+    const envelope = EventEnvelope.parse(JSON.parse(new TextDecoder().decode(stored!.data)));
+    expect(envelope).toMatchObject({
+      routing: { source_agent: "cron_bridge" },
+      governance: { initiator: `schedule:cli_test_${run}` },
+      payload: { recipe: "nightly_slapcomp", parameters: { shot: "sh020", frame_range: [1001, 1002] } },
+    });
+  });
+
   test("harness approve lists the open request, answers it, and the orchestrator's consumer gets the answer", async () => {
     const trace = `trc_cli_test_${run}`;
     const approval = `apr_${run}${"0".repeat(14)}`;
