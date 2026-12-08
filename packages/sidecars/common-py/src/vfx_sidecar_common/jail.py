@@ -63,6 +63,16 @@ class PathJail:
     ) -> None:
         self.roots: tuple[str, ...] = tuple(dict.fromkeys(_canonical(r) for r in allowed_roots))
         self.publish_prefixes: tuple[str, ...] = tuple(publish_prefixes)
+        # The folders a glob publishes into: its last segment made ``*``. A glob that names
+        # files (``*/publish/*.usd``) does not match the version folder holding them, yet a
+        # new file in an existing one is an overwrite all the same.
+        self._publish_folders: tuple[str, ...] = tuple(
+            dict.fromkeys(
+                pattern.replace("\\", "/").rpartition("/")[0] + "/*"
+                for pattern in self.publish_prefixes
+                if "/" in pattern.replace("\\", "/")
+            )
+        )
 
     def resolve(self, path: str, **data: Any) -> Path:
         """The canonical form of ``path`` if it is inside an allowed root; otherwise
@@ -109,7 +119,8 @@ class PathJail:
             folder
             for form in forms
             for folder in form.parents
-            if _VERSION_FOLDER.fullmatch(folder.name) and self.is_published(folder)
+            if _VERSION_FOLDER.fullmatch(folder.name)
+            and (self.is_published(folder) or self._matches(folder, self._publish_folders))
         ]
         if any(
             taken in written or taken in holding or _exists(taken)
@@ -121,10 +132,14 @@ class PathJail:
     def is_published(self, resolved: Path) -> bool:
         """Whether a canonical path matches a publish prefix. The globs are matched against
         the path with forward slashes, in the case the file system compares in."""
+        return self._matches(resolved, self.publish_prefixes)
+
+    @staticmethod
+    def _matches(resolved: Path, patterns: Iterable[str]) -> bool:
         posix = resolved.as_posix()
         return any(
             fnmatch.fnmatchcase(posix, os.path.normcase(pattern).replace("\\", "/"))
-            for pattern in self.publish_prefixes
+            for pattern in patterns
         )
 
     @staticmethod

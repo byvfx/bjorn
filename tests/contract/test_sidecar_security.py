@@ -268,6 +268,20 @@ async def test_nothing_is_written_into_an_existing_version_folder(
     ] == 1
 
 
+def test_a_glob_that_names_files_still_guards_their_version_folder(tmp_path: Path) -> None:
+    jail = PathJail([tmp_path], ["*/publish/*.usd"])
+    folder = tmp_path / "TEST_SHOW" / "publish" / "fx" / "v001"
+    folder.mkdir(parents=True)
+    with pytest.raises(RpcError, match="PUBLISH_IMMUTABLE"):
+        jail.check_write(str(folder / "fx_v001_fix.usd"))
+    # A new version folder takes one export; one this sidecar has written into takes no more.
+    first = jail.check_write(str(folder.parent / "v002" / "a.usd"))
+    with pytest.raises(RpcError, match="PUBLISH_IMMUTABLE"):
+        jail.check_write(str(folder.parent / "v002" / "b.usd"), also_written=[first])
+    # What the glob does not name is not published, wherever it goes.
+    jail.check_write(str(folder / "notes.txt"))
+
+
 async def test_a_second_export_into_a_new_version_folder_is_refused(
     publisher: RpcClient, tmp_path: Path
 ) -> None:
