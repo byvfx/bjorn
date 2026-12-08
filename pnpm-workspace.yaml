@@ -7,3 +7,6 @@ packages:
 # resolves through the `paths` alias in tsconfig.json and vitest.config.ts.
 nodeLinker: hoisted
 hoistWorkspacePackages: false
+# protobufjs (under pi-durable) has an install script that only prints a version warning.
+allowBuilds:
+  protobufjs: false

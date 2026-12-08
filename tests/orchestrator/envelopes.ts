@@ -1,0 +1,71 @@
+// A valid EventEnvelope v1 for the orchestrator tests, changed per test through `overrides`.
+import { type EventEnvelope, EventEnvelope as Model } from "@vfx-harness/contracts";
+
+export interface EnvelopeOverrides {
+  topic?: string;
+  event_id?: string;
+  trace_id?: string;
+  key?: string;
+  session?: string;
+  target_agent?: string | null;
+  hop_count?: number;
+  attempt?: number;
+  max_attempts?: number;
+  backoff_ms?: number;
+  content_flags?: string[];
+  routing_policy?: "local_only" | "allow_cloud_escalation";
+  mode?: "pubsub" | "a2a_task";
+  payload?: Record<string, unknown>;
+}
+
+export function envelope(overrides: EnvelopeOverrides = {}): EventEnvelope {
+  const data = {
+    spec_version: "1.0",
+    event_id: overrides.event_id ?? "evt_test_0001",
+    topic: overrides.topic ?? "blender.layout.published",
+    timestamp: "2026-12-08T10:00:00Z",
+    routing: {
+      source_agent: "blender_agent",
+      ...(overrides.target_agent === null ? {} : { target_agent: overrides.target_agent ?? "usd_agent" }),
+      mode: overrides.mode ?? "pubsub",
+    },
+    trace: { trace_id: overrides.trace_id ?? "trc_test_sh010", hop_count: overrides.hop_count ?? 1, max_hops: 5 },
+    durability: {
+      idempotency_key: overrides.key ?? "sh010:layout:usd:v001:stage_layout",
+      session_id: overrides.session ?? "pi_sess_usd_sh010",
+      attempt: overrides.attempt ?? 1,
+      max_attempts: overrides.max_attempts ?? 3,
+      backoff_ms: overrides.backoff_ms ?? 5000,
+      ttl_sec: 3600,
+    },
+    pipeline: {
+      show: "TEST_SHOW",
+      sequence: "sq010",
+      shot: "sh010",
+      department: "layout",
+      workfile: "/shows/TEST_SHOW/sq010/sh010/usd/sh010_layout_v001.usda",
+    },
+    governance: {
+      initiator: "a2a:blender_agent",
+      auth_scope: ["usd:stage_read", "usd:validate"],
+      requires_approval: false,
+      routing_policy: overrides.routing_policy ?? "allow_cloud_escalation",
+      content_flags: overrides.content_flags ?? [],
+    },
+    payload:
+      overrides.payload ??
+      (overrides.mode === "a2a_task"
+        ? {
+            task_id: "a2a_test",
+            state: "submitted",
+            goal: "Stage the layout",
+            constraints: {},
+            reply_subject: "a2a.reply.blender_agent.sh010",
+            result_artifact_uri: null,
+          }
+        : { artifact_uri: "/shows/TEST_SHOW/sq010/sh010/publish/layout/sh010_layout_v001.usd" }),
+  };
+  return Model.parse(data);
+}
+
+export const bytes = (value: unknown): Uint8Array => new TextEncoder().encode(JSON.stringify(value));
