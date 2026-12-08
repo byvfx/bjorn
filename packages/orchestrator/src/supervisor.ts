@@ -99,6 +99,8 @@ export class ManagedSidecar {
   /** Why the supervisor killed it, for the crash its exit then reports. */
   killReason: string | null = null;
   missedPings = 0;
+  /** A watchdog ping is out: the next tick waits for it, so pings never overlap. */
+  pinging = false;
   timer: NodeJS.Timeout | null = null;
 
   constructor(spec: SidecarSpec, scratchDir: string) {
@@ -331,6 +333,7 @@ export class SidecarSupervisor {
     sidecar.endpoint = null;
     sidecar.missedPings = 0;
     sidecar.killReason = null;
+    sidecar.pinging = false;
 
     const listening = new Promise<string>((resolve, reject) => {
       const timer = setTimeout(
@@ -403,13 +406,17 @@ export class SidecarSupervisor {
 
   async #watch(sidecar: ManagedSidecar, generation: number): Promise<void> {
     const client = sidecar.client;
+    // Nothing to watch once it is being killed; one ping at a time, so a late answer to an
+    // earlier ping is never counted twice or after the kill.
     if (sidecar.generation !== generation || !client || this.#stopping) return;
+    if (sidecar.pinging || sidecar.killReason !== null) return;
     const options = this.#options;
     // A task in flight proves it is alive with worker.progress; ping only an idle sidecar.
     if (client.inFlight > 0 && Date.now() - client.lastProgressAt < options.pingIntervalMs * options.missedPingsLimit) {
       sidecar.missedPings = 0;
       return;
     }
+    sidecar.pinging = true;
     try {
       const ping = await client.call("worker.ping", {}, {
         ...this.#callOptions(sidecar.dcc, "ping", options.pingTimeoutMs),
@@ -431,6 +438,8 @@ export class SidecarSupervisor {
           void this.#crashed(sidecar, sidecar.killReason);
         }
       }
+    } finally {
+      sidecar.pinging = false;
     }
   }
 
