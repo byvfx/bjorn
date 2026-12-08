@@ -24,6 +24,7 @@ from vfx_contracts.rpc_protocol import (
 
 from .config import SidecarConfig
 from .idempotency import CacheSnapshot, IdempotencyCache
+from .jail import PathJail
 
 Send = Callable[[dict[str, Any]], Awaitable[None]]
 
@@ -80,6 +81,10 @@ class SidecarWorker(ABC):
 
     def __init__(self, config: SidecarConfig) -> None:
         self.config = config
+        self.jail = PathJail(config.jail_roots(), config.publish_prefixes)
+        """Every file path a request names goes through ``jail.check_read`` or
+        ``jail.check_write`` before the DCC sees it (section 6.6). That includes the paths a
+        DCC knows hide in params, such as a Write node's ``file`` knob."""
 
     async def startup(self) -> None:  # noqa: B027 - an optional hook, not an abstract method
         """Runs once before the server listens, e.g. to open ``--workfile``."""

@@ -7,6 +7,7 @@ import asyncio
 import contextlib
 import itertools
 import json
+import secrets
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -56,7 +57,14 @@ class RpcClient:
     """One connection to a sidecar. Every line it receives must be a valid JsonRpcMessage for
     both the JSON Schema and the pydantic model; a result must also fit its method's model."""
 
-    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    def __init__(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        auth_token: str | None = None,
+    ) -> None:
+        self.auth_token = auth_token
+        """Sent in every request's ``meta.auth_token``: a sidecar on TCP requires it."""
         self._reader = reader
         self._writer = writer
         self._ids = itertools.count(1)
@@ -68,7 +76,7 @@ class RpcClient:
         self._pump = asyncio.create_task(self._read())
 
     @classmethod
-    async def connect(cls, endpoint: str) -> RpcClient:
+    async def connect(cls, endpoint: str, auth_token: str | None = None) -> RpcClient:
         scheme, _, address = endpoint.partition("://")
         if scheme == "unix":
             reader, writer = await asyncio.open_unix_connection(address, limit=MAX_LINE_BYTES)
@@ -77,7 +85,12 @@ class RpcClient:
             reader, writer = await asyncio.open_connection(
                 host.strip("[]"), int(port), limit=MAX_LINE_BYTES
             )
-        return cls(reader, writer)
+        return cls(reader, writer, auth_token)
+
+    def meta(self, key: str, **meta_fields: Any) -> dict[str, Any]:
+        """The common ``meta``, with this client's token when it has one."""
+        token = {"auth_token": self.auth_token} if self.auth_token else {}
+        return {**meta(key, **meta_fields), **token}
 
     async def _read(self) -> None:
         while line := await self._reader.readline():
@@ -112,7 +125,7 @@ class RpcClient:
             "jsonrpc": "2.0",
             "id": request_id,
             "method": method,
-            "params": {"meta": meta(key, **meta_fields), **(params or {})},
+            "params": {"meta": self.meta(key, **meta_fields), **(params or {})},
         }
         self._writer.write(json.dumps(request).encode() + b"\n")
         return future
@@ -174,6 +187,9 @@ class Sidecar:
 
 
 WORKFILE = "/shows/TEST_SHOW/sq010/sh010/mock/sh010_v001.mock"
+TEST_ROOTS = ("/shows", "/usd", "/plates", "/comfy")
+"""The jail's roots for the tests' made-up paths, besides the scratch dir. Nothing is written
+under them: the mock only checks where a path resolves to."""
 
 
 @pytest.fixture
@@ -187,15 +203,29 @@ async def start_sidecar(tmp_path: Path) -> AsyncIterator[Callable[..., Any]]:
     servers: list[SidecarServer] = []
     clients: list[RpcClient] = []
 
-    async def start(*, faults: list[str] | None = None, step_delay_s: float = 0.0) -> Sidecar:
-        config = SidecarConfig(dcc="mock", shot="sh010", scratch_dir=tmp_path, tcp_port=0)
+    async def start(
+        *,
+        faults: list[str] | None = None,
+        step_delay_s: float = 0.0,
+        allowed_roots: tuple[str, ...] = TEST_ROOTS,
+        publish_prefixes: tuple[str, ...] | None = None,
+    ) -> Sidecar:
+        config = SidecarConfig(
+            dcc="mock",
+            shot="sh010",
+            scratch_dir=tmp_path / "scratch",
+            tcp_port=0,
+            allowed_roots=tuple(Path(root) for root in allowed_roots),
+            auth_token=secrets.token_urlsafe(24),
+            **({"publish_prefixes": publish_prefixes} if publish_prefixes else {}),
+        )
         worker = MockWorker(config, faults=FaultPlan(faults or []), step_delay_s=step_delay_s)
         server = SidecarServer(worker)
         endpoint = await server.start(config)
         servers.append(server)
 
         async def connect() -> RpcClient:
-            client = await RpcClient.connect(endpoint)
+            client = await RpcClient.connect(endpoint, config.auth_token)
             clients.append(client)
             return client
 

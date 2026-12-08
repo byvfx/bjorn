@@ -67,9 +67,10 @@ first, agreed with the user, then the schema, then the code.
 - The bus: `pnpm bus:up` starts NATS and creates or updates the three streams, `pnpm bus:down`
   stops it (add `-v` to the compose command to drop its data). `NATS_PORT` and
   `NATS_MONITOR_PORT` move the ports.
-- The mock worker by hand:
+- The mock worker by hand: set `VFX_SIDECAR_AUTH_TOKEN` to any string you make up, then
   `uv run mock-worker --tcp-port 9400 --dcc mock --shot sh010 --scratch-dir <dir>`
-  (`--socket <path>` on Linux/macOS), then send NDJSON lines to the port.
+  (`--socket <path>` on Linux/macOS, which needs no token), and send NDJSON lines with that
+  string in `meta.auth_token`. Paths must lie under `--scratch-dir` or an `--allowed-root`.
 - This checkout may be on a network share, which has no symlinks and which Docker Desktop
   cannot bind-mount. That is why `pnpm-workspace.yaml` uses `nodeLinker: hoisted` without linking
   workspace packages (`@vfx-harness/contracts` resolves through `tsconfig.json` paths and the

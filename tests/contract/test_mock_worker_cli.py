@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import secrets
 import stat
 import subprocess
 import sys
@@ -12,10 +13,17 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import WORKFILE, RpcClient
-from vfx_sidecar_common import SidecarConfig
+from conftest import TEST_ROOTS, WORKFILE, RpcClient
+from vfx_sidecar_common import AUTH_TOKEN_ENV, SidecarConfig
 
 WORKER = [sys.executable, "-m", "vfx_mock_worker"]
+ROOT_FLAGS = [flag for root in TEST_ROOTS for flag in ("--allowed-root", root)]
+
+
+def token_env(token: str | None = None) -> dict[str, str]:
+    """The environment without any token of the caller's, plus ``token`` when given."""
+    env = {k: v for k, v in os.environ.items() if k != AUTH_TOKEN_ENV}
+    return {**env, AUTH_TOKEN_ENV: token} if token else env
 
 
 def listening_endpoint(process: subprocess.Popen[bytes]) -> str:
@@ -35,13 +43,14 @@ async def spawn(tmp_path: Path) -> AsyncIterator[Callable[..., Any]]:
 
     async def start(transport: list[str], *flags: str, env: dict | None = None):
         command = [*WORKER, *transport, "--dcc", "mock", "--shot", "sh010"]
-        command += ["--scratch-dir", str(tmp_path), *flags]
+        command += ["--scratch-dir", str(tmp_path), *ROOT_FLAGS, *flags]
+        token = secrets.token_urlsafe(24) if "--tcp-port" in transport else None
         process = subprocess.Popen(
-            command, env={**os.environ, **(env or {})}, stderr=subprocess.PIPE
+            command, env={**token_env(token), **(env or {})}, stderr=subprocess.PIPE
         )
         processes.append(process)
         endpoint = await asyncio.wait_for(asyncio.to_thread(listening_endpoint, process), 60)
-        client = await RpcClient.connect(endpoint)
+        client = await RpcClient.connect(endpoint, token)
         clients.append(client)
         return client, endpoint
 
@@ -105,13 +114,40 @@ async def test_unix_socket_is_created_0600(spawn: Callable[..., Any], tmp_path: 
         (["--tcp-port", "0", "--fault", "disk_full"], "unknown fault 'disk_full'"),
         (["--tcp-port", "0", "--fault", "vram_oom:0"], "fault count must be a positive integer"),
         (["--tcp-port", "70000"], "--tcp-port must be between 0 and 65535"),
+        (["--tcp-port", "0", "--allowed-root", "shows"], "--allowed-root must be an absolute"),
+        (["--tcp-port", "0", "--publish-prefix", ""], "--publish-prefix must not be empty"),
     ],
 )
 def test_bad_flags_are_refused_at_startup(flags: list[str], message: str, tmp_path: Path) -> None:
     command = [*WORKER, "--dcc", "mock", "--shot", "sh010", "--scratch-dir", str(tmp_path), *flags]
-    done = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    done = subprocess.run(
+        command, capture_output=True, text=True, timeout=60, env=token_env("t0ken")
+    )
     assert done.returncode == 2
     assert message in done.stderr
+
+
+@pytest.mark.parametrize("token", [None, "", "  "])
+def test_tcp_without_a_token_does_not_start(token: str | None, tmp_path: Path) -> None:
+    command = [*WORKER, "--tcp-port", "0", "--dcc", "mock", "--shot", "sh010"]
+    command += ["--scratch-dir", str(tmp_path)]
+    env = token_env()
+    if token is not None:
+        env[AUTH_TOKEN_ENV] = token
+    done = subprocess.run(command, capture_output=True, text=True, timeout=60, env=env)
+    assert done.returncode == 2
+    assert f"--tcp-port needs the bearer token in {AUTH_TOKEN_ENV}" in done.stderr
+
+
+def test_a_workfile_outside_the_jail_stops_startup(tmp_path: Path) -> None:
+    command = [*WORKER, "--tcp-port", "0", "--dcc", "mock", "--shot", "sh010"]
+    command += ["--scratch-dir", str(tmp_path / "scratch"), "--workfile", str(tmp_path / "x.hip")]
+    done = subprocess.run(
+        command, capture_output=True, text=True, timeout=60, env=token_env("t0ken")
+    )
+    assert done.returncode == 1
+    assert "--workfile is outside the allowed roots" in done.stderr
+    assert "t0ken" not in done.stderr
 
 
 def test_dcc_flag_takes_the_six_documented_values(tmp_path: Path) -> None:

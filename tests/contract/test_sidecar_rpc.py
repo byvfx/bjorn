@@ -13,7 +13,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
-from conftest import WORKFILE, RpcClient, meta
+from conftest import WORKFILE, RpcClient
 from pydantic import TypeAdapter, ValidationError
 from vfx_sidecar_common import ErrorCode, RpcError
 from vfx_sidecar_common.server import _params_errors
@@ -622,7 +622,12 @@ async def test_protocol_errors(client: RpcClient) -> None:
         await client.send_line(line)
         return await client.next_unsolicited()
 
-    ping = {"jsonrpc": "2.0", "id": "p1", "method": "worker.ping", "params": {"meta": meta("k")}}
+    ping = {
+        "jsonrpc": "2.0",
+        "id": "p1",
+        "method": "worker.ping",
+        "params": {"meta": client.meta("k")},
+    }
 
     assert await reply(b"{not json") == {
         "jsonrpc": "2.0",
@@ -684,12 +689,13 @@ async def test_a_response_that_is_not_json_is_answered_as_an_internal_error(
 
 
 async def test_invalid_params_name_the_field_and_never_echo_the_value(client: RpcClient) -> None:
-    secret = "test-token-that-must-not-be-echoed"
+    secret = client.auth_token
+    assert secret
     request = {
         "jsonrpc": "2.0",
         "id": 1,
         "method": "scene.mutate",
-        "params": {"meta": {**meta("k"), "auth_token": secret, "timeout_ms": "soon"}, "ops": []},
+        "params": {"meta": {**client.meta("k"), "timeout_ms": "soon"}, "ops": []},
     }
     await client.send_line(json.dumps(request).encode())
     response = await client.next_unsolicited()

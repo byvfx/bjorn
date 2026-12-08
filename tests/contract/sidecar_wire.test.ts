@@ -2,6 +2,7 @@
 // are Python. This spawns the real mock worker and reads what it sends with the zod models,
 // so the two sets of models are held to each other and not only to the fixtures.
 import { type ChildProcess, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { type Socket, createConnection } from "node:net";
 import { tmpdir } from "node:os";
@@ -25,6 +26,8 @@ const python =
   process.env.VFX_PYTHON ??
   (process.platform === "win32" ? ".venv/Scripts/python.exe" : ".venv/bin/python");
 const WORKFILE = "/shows/TEST_SHOW/sq010/sh010/mock/sh010_v001.mock";
+/** The worker's bearer token on TCP (ADR-021): made per run, as the supervisor makes one. */
+const AUTH_TOKEN = randomBytes(24).toString("base64url");
 
 /**
  * The port the worker logs once it listens. It is started with `--tcp-port 0`, so that line is
@@ -71,7 +74,12 @@ class WireClient {
     });
   }
 
-  call(method: RequestMethod, key: string, params: object = {}): Promise<JsonRpcResponse> {
+  call(
+    method: RequestMethod,
+    key: string,
+    params: object = {},
+    authToken: string | null = AUTH_TOKEN,
+  ): Promise<JsonRpcResponse> {
     const request = JsonRpcRequest.parse({
       jsonrpc: "2.0",
       id: this.nextId++,
@@ -82,6 +90,7 @@ class WireClient {
           session_id: "pi_sess_mock_sh010",
           idempotency_key: key,
           timeout_ms: 10_000,
+          ...(authToken === null ? {} : { auth_token: authToken }),
         },
         ...params,
       },
@@ -117,8 +126,12 @@ describe("the mock worker, read with the zod models", () => {
     worker = spawn(
       python,
       ["-m", "vfx_mock_worker", "--tcp-port", "0", "--dcc", "mock", "--shot", "sh010"]
-        .concat(["--scratch-dir", scratch, "--step-delay-ms", "150"]),
-      { stdio: ["ignore", "ignore", "pipe"] },
+        .concat(["--scratch-dir", scratch, "--step-delay-ms", "150"])
+        .concat(["--allowed-root", "/shows", "--allowed-root", "/comfy"]),
+      {
+        stdio: ["ignore", "ignore", "pipe"],
+        env: { ...process.env, VFX_SIDECAR_AUTH_TOKEN: AUTH_TOKEN },
+      },
     );
     socket = await connect(await listeningPort(worker));
     client = new WireClient(socket);
@@ -132,6 +145,17 @@ describe("the mock worker, read with the zod models", () => {
 
   const rop = { op: "create_node", parent: "/out", node_type: "karma", name: "karma_fx" };
   const cook = { op: "cook_or_render", target: "/out/karma_fx", frame_range: [1001, 1120] };
+
+  test("a request without the token, or with another, is -32600 UNAUTHORIZED", async () => {
+    for (const token of [null, `${AUTH_TOKEN}x`]) {
+      const response = await client.call("worker.ping", "ping", {}, token);
+      expect(JsonRpcErrorResponse.parse(response).error).toEqual({
+        code: ERROR_CODES.INVALID_REQUEST,
+        message: "INVALID_REQUEST",
+        data: { detail: "UNAUTHORIZED" },
+      });
+    }
+  });
 
   test("scene.open initializes the session", async () => {
     const opened = await client.result("scene.open", "open", { workfile: WORKFILE });
