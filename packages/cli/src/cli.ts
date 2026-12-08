@@ -4,8 +4,15 @@ import { userInfo } from "node:os";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { type JetStreamClient, type JetStreamManager, jetstream, jetstreamManager } from "@nats-io/jetstream";
-import { type NatsConnection, connect } from "@nats-io/transport-node";
+import {
+  JetStreamApiError,
+  type JetStreamClient,
+  JetStreamError,
+  type JetStreamManager,
+  jetstream,
+  jetstreamManager,
+} from "@nats-io/jetstream";
+import { type NatsConnection, NoRespondersError, PermissionViolationError, RequestError, connect } from "@nats-io/transport-node";
 import {
   RecipeError,
   ScheduleConfigError,
@@ -265,6 +272,22 @@ async function withBus(
   }
   try {
     return await run({ nc, js: jetstream(nc), jsm: await jetstreamManager(nc) });
+  } catch (error) {
+    // The bus answered but refused: JetStream off, a stream not created, a subject no stream
+    // takes, a permission. One line; the server's message carries no credentials. A publish to a
+    // subject no stream takes throws JetStreamNotEnabled, which the package does not export.
+    const refused =
+      error instanceof JetStreamError ||
+      error instanceof JetStreamApiError ||
+      error instanceof RequestError ||
+      error instanceof PermissionViolationError ||
+      error instanceof NoRespondersError ||
+      (error instanceof Error && error.name === "JetStreamNotEnabled");
+    if (refused) {
+      io.err(`harness: the bus refused it: ${error.message} (are the streams set up? \`pnpm bus:up\` creates them)`);
+      return 2;
+    }
+    throw error;
   } finally {
     await nc.close();
   }

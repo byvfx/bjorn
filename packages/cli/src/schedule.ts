@@ -99,8 +99,14 @@ export function entryFor(options: AddOptions, schedulesPath: string): ScheduleEn
  * it before anything is written, and it is replaced in one rename.
  */
 export function addSchedule(schedulesPath: string, entry: ScheduleEntry): Schedule[] {
-  const document = JSON.parse(readFileSync(schedulesPath, "utf8")) as { schedules: unknown[] };
-  if (!Array.isArray(document.schedules)) throw new ScheduleConfigError(schedulesPath, ["schedules: not a list"]);
+  let document: { schedules: unknown[] };
+  try {
+    document = JSON.parse(readFileSync(schedulesPath, "utf8")) as { schedules: unknown[] };
+  } catch (error) {
+    // A file that is missing or not JSON: one line, as loadSchedules says it.
+    throw new ScheduleConfigError(schedulesPath, [(error as Error).message]);
+  }
+  if (document === null || typeof document !== "object" || !Array.isArray(document.schedules)) throw new ScheduleConfigError(schedulesPath, ["schedules: not a list"]);
   document.schedules.push(entry);
   const schedules = compileSchedules(document, schedulesPath, dirname(resolve(schedulesPath)));
   const temporary = `${schedulesPath}.${process.pid}.tmp`;

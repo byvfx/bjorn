@@ -176,6 +176,17 @@ describe("Dispatcher", () => {
     expect(await queue.dispatcher.handle(new Message(envelope()))).toBe("completed");
   });
 
+  test("a call held for approval is not work in flight: the next tick runs (ADR-025)", async () => {
+    const tick = () => envelope({ topic: "schedule.usd.asset_validate", key: "sh010:usd_validate:2026-12-08T11" });
+    const queue = setup({ overlapPolicy: () => "queue" });
+    const state = stateWith();
+    state.in_flight.push({ task_id: "t", trace_id: "trc", kind: "export", started_at: "2026-12-08T10:00:00Z", timeout_sec: 86400, status: "awaiting_approval" });
+    queue.host.state = state;
+    const message = new Message(tick());
+    expect(await queue.dispatcher.handle(message)).toBe("completed");
+    expect(queue.host.turns).toHaveLength(1);
+  });
+
   test("a failed turn is naked with backoff_ms * attempt, then dead-lettered at max_attempts", async () => {
     const { host, dispatcher, letters, lines } = setup();
     host.turn = async () => {

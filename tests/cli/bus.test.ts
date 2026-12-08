@@ -88,6 +88,17 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
     expect(envelope.durability.idempotency_key).toMatch(/^sh010:nightly_slapcomp:nuke:[0-9a-f]{26}:run$/);
   });
 
+  test("a bus that refuses the publish (no stream takes the topic) is one line and exit 2, not a stack", async () => {
+    const recipe = join(dir, "nowhere.yaml");
+    writeFileSync(recipe, readFileSync(SLAPCOMP, "utf8").replace("topic: \"schedule.nuke.dailies_slapcomp\"", `topic: "nowhere.cli_test_${run}.slapcomp"`));
+    const { io, out, err } = streams();
+    const argv = ["run", "--recipe", recipe, "--param", "show=TEST_SHOW", "--param", "sequence=sq010", "--param", "shot=sh010", "--param", "frame_range=1001-1010"];
+    expect(await harness(argv, io)).toBe(2);
+    expect(out).toEqual([]);
+    expect(err).toHaveLength(1);
+    expect(err[0]).toMatch(/^harness: the bus refused it: .*pnpm bus:up/);
+  });
+
   test("schedule run-now publishes the minute's envelopes with the bridge's keys, once", async () => {
     const recipe = join(dir, "slapcomp.yaml");
     const schedulesPath = join(dir, "schedules.json");

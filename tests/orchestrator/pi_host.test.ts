@@ -623,6 +623,48 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(decisions(run)).toEqual(["requested", "approved"]);
   });
 
+  test("an approval whose resume turn another event finishes after a crash leaves nothing held to expire", async () => {
+    const run = await setup();
+    let now = new Date();
+    const start = now.getTime();
+    const first = gated(run, { ownerId: "host-a:1", leaseTtlSec: 60, approvalTtlSec: 3600 });
+    let reached = () => {};
+    const hung = new Promise<void>((done) => (reached = done));
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+      // The resume turn's request never answers: the host is gone before it does.
+      (_context, options) =>
+        new Promise((_resolve, reject) => {
+          reached();
+          options?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+        }),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 exported"))),
+      step(run, () => fauxAssistantMessage(fauxText("next event done"))),
+      step(run, () => fauxAssistantMessage(fauxText("a later event done"))),
+    ]);
+    await first.dispatcher.handle(new Message_(envelope({ requires_approval: true })));
+    const dying = first.dispatcher.handle(decide(first.requests[0]!, "approved"));
+    await hung;
+    expect(await run.nodes()).toContain("/obj/fx1"); // the held export ran before the resume turn
+    await first.host.close();
+    await dying.catch(() => {});
+
+    // The next owner gets another event first: it drains the decision's turn, then runs its own.
+    now = new Date(start + 61_000);
+    const next = run.host({ ownerId: "host-b:2", leaseTtlSec: 60, now: () => now, approvals: { publish: async () => {} } });
+    const dispatcher = run.dispatcher(next);
+    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" })))).toBe("completed");
+    const approvedKey = `${String(first.requests[0]!.payload.approval_id)}:approved`;
+    expect((await next.state(SESSION))?.processed_keys[approvedKey]?.status).toBe("completed");
+
+    // Past the request's expiry, the next event finds nothing held: no "expired" for a call that ran.
+    now = new Date(start + 2 * 3600_000);
+    expect(await dispatcher.handle(new Message_(envelope({ key: "sh010:layout:usd:v001:third", event_id: "evt_test_0003" })))).toBe("completed");
+    expect(decisions(run)).toEqual(["requested", "approved"]);
+    expect(run.lines().filter((line) => line.method === "scene.mutate")).toHaveLength(1);
+  });
+
   test("a request nobody decides expires: the call is dropped and a late approval runs nothing", async () => {
     const run = await setup();
     let now = new Date("2026-12-08T10:00:00Z");

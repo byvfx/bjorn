@@ -454,9 +454,9 @@ export class PiHost implements SessionHost {
 
   /**
    * Run the event's turn to its end. `content` replaces the event's own prompt (a resumed
-   * session is told what was approved); `drop` is a held call the finished event settles.
+   * session is told what was approved).
    */
-  async #runEvent(session: OpenSession, envelope: EventEnvelope, resume?: { content: string; drop: string }): Promise<void> {
+  async #runEvent(session: OpenSession, envelope: EventEnvelope, resume?: { content: string }): Promise<void> {
     const key = envelope.durability.idempotency_key;
     const pending = await this.#admit(session, envelope);
     session.triggers = new TriggerCounter();
@@ -474,7 +474,7 @@ export class PiHost implements SessionHost {
         : await session.root.submit({ type: "input", content: resume?.content ?? prompt(envelope), requestId }, context);
     const settled = await this.#redoAfterRestarts(session, key, await submission.wait(context));
     if (settled.status === "done") {
-      await this.#finish(session, key, "completed", resume?.drop);
+      await this.#finish(session, key, "completed");
       return;
     }
     const placed = settled.type === "input" ? settled.entry !== undefined : pending.placed === true;
@@ -546,7 +546,7 @@ export class PiHost implements SessionHost {
       ran,
       `Carry on with event ${held.key} from there: finish what it still needs, then answer with what you did.`,
     ].join("\n");
-    await this.#runEvent(session, envelope, { content, drop: id });
+    await this.#runEvent(session, envelope, { content });
   }
 
   /** A decision that runs nothing: drop the held call and its in_flight entry, record the key. */
@@ -636,7 +636,7 @@ export class PiHost implements SessionHost {
     return state === undefined || state.pid === null ? undefined : `${state.pid}@${state.endpoint}`;
   }
 
-  async #finish(session: OpenSession, key: string, status: ProcessedKeyStatus, dropHeld?: string): Promise<void> {
+  async #finish(session: OpenSession, key: string, status: ProcessedKeyStatus): Promise<void> {
     const pending = (await session.harness.snapshot(TurnDoc, context))?.pending[key];
     // An event that changed the scene ends on a checkpoint of its result, so no later rollback
     // undoes it. Its key is the event's: a retry of this step makes no second one.
@@ -658,8 +658,11 @@ export class PiHost implements SessionHost {
     await session.root.commit(async (tx) => {
       const turns = await tx.doc(TurnDoc);
       delete turns.pending[key];
-      // In the commit that records the decision's key: a crash leaves both or neither.
-      if (dropHeld !== undefined) delete turns.held?.[dropHeld];
+      // An approval's resume turn done, however it got finished (its own run, or another event
+      // draining it after a crash): its held call goes in the commit that records the key.
+      for (const held of Object.values(turns.held ?? {})) {
+        if (`${held.approval_id}:approved` === key) delete turns.held?.[held.approval_id];
+      }
       const doc = await tx.doc(AppStateDoc);
       if (doc.state !== null) {
         const entry: ProcessedKey = { status, completed_at: utcTimestamp(now) };

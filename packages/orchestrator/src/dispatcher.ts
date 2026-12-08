@@ -115,7 +115,10 @@ export class Dispatcher {
         return "duplicate";
       }
       // 4. A schedule tick while work is in flight.
-      if (envelope.topic.startsWith("schedule.") && state !== null && state.in_flight.length > 0) {
+      // A call held for approval (ADR-025) is not work in flight: it waits for a person, perhaps
+      // for a day, and the next run of the shot must not queue or skip behind it.
+      const working = state?.in_flight.some((task) => task.status !== "awaiting_approval") ?? false;
+      if (envelope.topic.startsWith("schedule.") && working) {
         if ((this.#options.overlapPolicy?.(envelope) ?? "skip") === "queue") {
           message.nak(this.#options.queueDelayMs ?? 15_000);
           return "queued";

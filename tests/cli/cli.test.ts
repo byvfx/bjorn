@@ -300,6 +300,13 @@ describe("scheduled recipes (schedules.json `recipe`)", () => {
     expect(() => entryFor({ ...options, targets: ["TEST_SHOW/sh010"] }, schedulesPath)).toThrow(/show\/sequence\/shot/);
     expect(readFileSync(schedulesPath, "utf8")).toBe(after);
     expect(after).not.toBe(before);
+
+    // A file that is missing or not JSON is a ScheduleConfigError (one line, exit 2), not a stack.
+    expect(() => addSchedule(join(dir, "none.json"), entry)).toThrow(ScheduleConfigError);
+    writeFileSync(join(dir, "broken.json"), "{ not json");
+    expect(() => addSchedule(join(dir, "broken.json"), entry)).toThrow(ScheduleConfigError);
+    writeFileSync(join(dir, "null.json"), "null");
+    expect(() => addSchedule(join(dir, "null.json"), entry)).toThrow(/schedules: not a list/);
   });
 });
 
