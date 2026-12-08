@@ -60,7 +60,7 @@ export class ScheduleConfigError extends Error {
  * The fire time, bucketed, as wall-clock time in the schedule's timezone: what a studio means
  * by "the 01:00 run of 7 December". On the autumn change a local hour happens twice, and both
  * render the same bucket, so the second is a duplicate: a daily 01:30 job runs once, and an
- * hourly job keyed by `fire_iso_hour` runs 23 times that day. Key by `fire_iso_minute` with a
+ * hourly job keyed by `fire_iso_hour` runs 24 times in that 25-hour day. Key by `fire_iso_minute` with a
  * schedule in UTC for a job that must run every hour regardless.
  */
 const FIRE_VARIABLES = ["fire_iso_day", "fire_iso_hour", "fire_iso_minute"] as const;

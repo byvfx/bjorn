@@ -26,14 +26,11 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
   (4) the Pi Durable host, dispatcher, compaction and LLM routing; (5) the cron bridge;
   (6) the `harness` CLI, recipes and approvals; (7) the e2e acceptance tests and the section 9
   check-offs. The kickoff prompt is spec section 12.2.
-- **Phase 1 progress (12-08):** PRs 1 to 3 (#6, #7, #8) merged to main. PR 4's #9 was merged
-  into PR 3's branch after that branch had gone to main, so it never landed: **#10** brings PR 4
-  (Pi Durable host, dispatcher, compaction, LLM routing) to main, CI green, waiting on the
-  user's word. PR 5, the cron bridge, is **#11** (branch `phase-1/cron-bridge`), opened against
-  main so it can't land in a merged base; until #10 merges, its diff on GitHub shows PR 4 too
-  (the reviews use `--base origin/phase-1/pi-durable-dispatcher`). My review, Qwen and
-  DeepSeek are done and their findings fixed and logged. Merge #10 first, then #11. Next: PR 6,
-  the `harness` CLI, recipes and approvals, after the user's go-ahead.
+- **Phase 1 progress (12-08):** PRs 1 to 4 merged to main (#6, #7, #8, and #10, which brought
+  PR 4 after #9 had been merged into an already-merged base). PR 5, the cron bridge, is **#11**
+  (branch `phase-1/cron-bridge`) against main, with my review, Qwen and DeepSeek done and
+  their findings fixed and logged; it waits on the user's word. PR 6, the `harness` CLI,
+  recipes and approvals, is under way (user, 12-08: "merged 10, keep going").
 - **Decided for Phase 1 (user, 12-07):** ADR-020 (the NATS client is `@nats-io/transport-node`
   + `@nats-io/jetstream`; OQ-007 closed), ADR-021 (TCP token in `VFX_SIDECAR_AUTH_TOKEN`,
   missing or wrong answers `-32600` detail `UNAUTHORIZED`; OQ-006 closed), ADR-022 (new

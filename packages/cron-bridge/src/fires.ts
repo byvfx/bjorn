@@ -49,7 +49,10 @@ function localMinutes(time: WallClock): number {
  * and a time the jump skipped matches; otherwise null. As in vixie cron, only a job set for a
  * time of day (no `*` in the minute or hour) is caught up, once, right after the gap; one with
  * a wildcard there just runs at its next time. The caught-up run keys by the time it was set
- * for, so an hourly-keyed `30 2,3 * * *` still runs twice.
+ * for, so an hourly-keyed `30 2,3 * * *` still runs twice. When the first minute after the
+ * gap is one of the job's own times (`0 2,3 * * *`), it runs once, as that time: a second
+ * envelope in the same minute would need another event_id and trace_id scheme for a case this
+ * rare.
  */
 function firesAt(schedule: Schedule, minuteMs: number): "now" | WallClock | null {
   const now = wallClockOf(minuteMs, schedule.timezone);
