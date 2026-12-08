@@ -12,12 +12,22 @@ _Entry = tuple[int, dict[str, Any]]
 
 
 class CacheSnapshot:
-    """The cache's entries at one moment, to keep beside a checkpoint. Opaque."""
+    """The cache's entries at one moment, to keep beside a checkpoint. Opaque, but it can be
+    written to disk and read back with :meth:`to_json` and :meth:`from_json`, so a checkpoint
+    that outlives its process keeps its keys."""
 
     __slots__ = ("__weakref__", "_entries")
 
     def __init__(self, entries: OrderedDict[_Key, _Entry]) -> None:
         self._entries = entries
+
+    def to_json(self) -> list[list[Any]]:
+        """``[[method, key, seq, result], ...]``, oldest first."""
+        return [[m, k, seq, copy.deepcopy(r)] for (m, k), (seq, r) in self._entries.items()]
+
+    @classmethod
+    def from_json(cls, data: list[list[Any]]) -> CacheSnapshot:
+        return cls(OrderedDict(((m, k), (seq, r)) for m, k, seq, r in data))
 
 
 class IdempotencyCache:

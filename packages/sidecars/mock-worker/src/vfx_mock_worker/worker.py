@@ -1,8 +1,12 @@
 """A deterministic sidecar with the scene in memory: the stand-in for a real DCC in CI.
 
 The scene is a flat table of nodes (a key, a type, params, inputs), a sublayer stack and a list
-of queued workflows. Nothing touches disk or a clock except a checkpoint's ``created_at``.
-Checkpoints live in memory too, so they do not outlive the process.
+of queued workflows. The scene lives in memory and is gone when the process is. The checkpoints
+are also written to ``mock-checkpoints.json`` in ``--scratch-dir`` after every call that changes
+them (OQ-009), with the idempotency keys each one holds: a respawned mock that opens the same
+workfile has them back, and a rollback to one restores its scene and its keys, as a real DCC's
+checkpoint file on disk would. Nothing else touches disk, and nothing reads a clock except a
+checkpoint's ``created_at``.
 
 Every path a request names goes through the path jail (section 6.6): the workfile, a sublayer,
 an export's output, a workflow and its input plates. An export writes nothing, but the mock
@@ -14,6 +18,10 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import json
+import logging
+import math
+import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -21,6 +29,8 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any
 
+from pydantic import TypeAdapter
+from vfx_contracts._base import MAX_SAFE_INT, JsonObject
 from vfx_contracts.rpc_protocol import (
     AddSublayerOp,
     CheckpointSummary,
@@ -55,6 +65,10 @@ from vfx_sidecar_common import (
 
 from .faults import Fault, FaultPlan
 
+log = logging.getLogger("vfx_mock_worker")
+
+CHECKPOINT_FILE = "mock-checkpoints.json"
+"""In ``--scratch-dir``: the checkpoints of one workfile, with their idempotency keys."""
 MAX_CHECKPOINTS = 10
 """The rollback stack's cap, as in PiDccAppState.checkpoints."""
 DEFAULT_INSPECT_LIMIT = 100
@@ -66,6 +80,90 @@ Scene = dict[str, Any]
 
 def _empty_scene() -> Scene:
     return {"nodes": {}, "sublayers": [], "workflows": []}
+
+
+# Params and workflows are open JSON objects: each number within ±(2^53 − 1), as on the wire.
+_JSON_OBJECT: TypeAdapter[dict[str, Any]] = TypeAdapter(JsonObject)
+
+
+def _is_json_object(value: Any) -> bool:
+    try:
+        _JSON_OBJECT.validate_python(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _refuse_constant(name: str) -> Any:
+    raise ValueError(f"{name} is not JSON")
+
+
+def _finite_float(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):  # 1e999
+        raise ValueError("a number too large for a float")
+    return value
+
+
+def _is_node(node: Any) -> bool:
+    """The shape ``create_node`` gives a node."""
+    return (
+        isinstance(node, dict)
+        and set(node) == {"node_type", "params", "inputs"}
+        and isinstance(node["node_type"], str)
+        and _is_json_object(node["params"])
+        and isinstance(node["inputs"], dict)
+        and all(_is_input(source) for source in node["inputs"].values())
+    )
+
+
+def _is_input(source: Any) -> bool:
+    """The shape ``connect`` gives a node's input."""
+    return (
+        isinstance(source, dict)
+        and set(source) == {"from", "from_output"}
+        and isinstance(source["from"], str)
+        and type(source["from_output"]) is int
+        and 0 <= source["from_output"] <= MAX_SAFE_INT
+    )
+
+
+def _scene_from_json(data: Any) -> Scene:
+    """A scene read back from the checkpoint file, refused unless it has the shape
+    ``_empty_scene`` gives (a rollback to anything else would break every later call)."""
+    if not (
+        isinstance(data, dict)
+        and set(data) == {"nodes", "sublayers", "workflows"}
+        and isinstance(data["nodes"], dict)
+        and all(_is_node(node) for node in data["nodes"].values())
+        and isinstance(data["sublayers"], list)
+        and all(isinstance(layer, str) for layer in data["sublayers"])
+        and isinstance(data["workflows"], list)
+        and all(_is_json_object(workflow) for workflow in data["workflows"])
+    ):
+        raise TypeError("a checkpoint snapshot is not a scene")
+    return data
+
+
+# The results the idempotency cache keeps (only these two methods are cached for -32006).
+_CACHED_RESULTS = {"scene.mutate": SceneMutateResult, "scene.checkpoint": SceneCheckpointResult}
+
+
+def _results_from_json(data: Any) -> CacheSnapshot:
+    """A checkpoint's cache entries read back from the file, refused unless each is
+    ``[method, key, seq, result]`` with a result its method gives: a replay answers it as
+    ``cached_result``, so a wrong one would break the caller."""
+    if not isinstance(data, list):
+        raise TypeError("checkpoint results are not a list")
+    for entry in data:
+        if not (isinstance(entry, list) and len(entry) == 4):
+            raise TypeError("a checkpoint result is not [method, key, seq, result]")
+        method, key, seq, result = entry
+        model = _CACHED_RESULTS.get(method) if isinstance(method, str) else None
+        if model is None or not isinstance(key, str) or type(seq) is not int:
+            raise TypeError("a checkpoint result names no cached call")
+        model.model_validate(result)  # a pydantic ValidationError is a ValueError
+    return CacheSnapshot.from_json(data)
 
 
 def _utc_now() -> str:
@@ -109,7 +207,11 @@ class MockWorker(SidecarWorker):
         self._scene: Scene = _empty_scene()
         self._opened: Scene = _empty_scene()
         self._checkpoints: list[_Checkpoint] = []
+        self._checkpoints_of: str | None = None
+        """The workfile the checkpoints belong to."""
         self._checkpoint_count = 0
+        self._store = Path(config.scratch_dir) / CHECKPOINT_FILE
+        self._load_checkpoints()
         self._exported: set[Path] = set()
         """The paths exports have written, as the jail resolved them. A rollback or a reload
         does not take a written file back."""
@@ -125,8 +227,9 @@ class MockWorker(SidecarWorker):
     # --- scene.open ---
 
     def _open(self, workfile: str, *, read_only: bool, reset_checkpoints: bool) -> None:
-        if reset_checkpoints or workfile != self._workfile:
+        if reset_checkpoints or workfile != self._checkpoints_of:
             self._checkpoints.clear()  # another file's checkpoints restore nothing here
+            self._checkpoints_of = workfile
         self._workfile = workfile
         self._read_only = read_only
         self._scene = _empty_scene()  # a reload: what was not checkpointed is gone
@@ -144,6 +247,77 @@ class MockWorker(SidecarWorker):
             loaded=True,
             dcc=self.config.dcc,
             active_checkpoint_ref=self._active_ref(),
+        )
+
+    # --- the checkpoint file (OQ-009) ---
+
+    def committed(self) -> None:
+        self._save_checkpoints()
+
+    def _save_checkpoints(self) -> None:
+        document = {
+            "workfile": self._checkpoints_of,
+            "count": self._checkpoint_count,
+            "checkpoints": [
+                {
+                    "ref": checkpoint.ref,
+                    "created_at": checkpoint.created_at,
+                    "snapshot": checkpoint.snapshot,
+                    "results": checkpoint.results.to_json(),
+                }
+                for checkpoint in self._checkpoints
+            ],
+        }
+        self._store.parent.mkdir(parents=True, exist_ok=True)
+        partial = self._store.with_name(self._store.name + ".tmp")
+        partial.write_text(json.dumps(document), encoding="utf-8")
+        os.replace(partial, self._store)  # a kill mid-write leaves the previous file whole
+
+    def _load_checkpoints(self) -> None:
+        try:
+            # Only JSON: NaN, Infinity and numbers past a float's range are refused here.
+            document = json.loads(
+                self._store.read_text(encoding="utf-8"),
+                parse_constant=_refuse_constant,
+                parse_float=_finite_float,
+            )
+            checkpoints = [
+                _Checkpoint(
+                    ref=item["ref"],
+                    snapshot=_scene_from_json(item["snapshot"]),
+                    created_at=item["created_at"],
+                    results=_results_from_json(item["results"]),
+                )
+                for item in document["checkpoints"]
+            ]
+            for checkpoint in checkpoints:
+                # What the list answer will say about it must be valid, or none of it is used.
+                CheckpointSummary(
+                    checkpoint_ref=checkpoint.ref, created_at=checkpoint.created_at, verified=True
+                )
+            workfile, count = document["workfile"], document["count"]
+            if type(count) is not int:  # 1e999 parses as inf, which int() cannot take
+                raise TypeError("count")
+            # Oldest first, each ref once: a rollback finds a ref by its first match.
+            refs = [c.ref for c in checkpoints]
+            if len(set(refs)) != len(refs) or refs != sorted(refs, key=lambda ref: (len(ref), ref)):
+                raise ValueError("checkpoint refs repeat or are out of order")
+            # The next ref is count + 1: below a stored one's number it would repeat that ref.
+            if any(int(c.ref.rsplit("_", 1)[-1]) > count for c in checkpoints if c.ref.rsplit("_", 1)[-1].isdigit()):
+                raise ValueError("count is below a stored checkpoint's number")
+            if workfile is not None and not isinstance(workfile, str):
+                raise TypeError("workfile")
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            # RecursionError: JSON nested deeper than the parser recurses.
+            # A rollback to one of them now answers -32004, as a corrupt checkpoint should.
+            log.error("could not read %s; starting without checkpoints", self._store)
+            return
+        self._checkpoints, self._checkpoints_of, self._checkpoint_count = (
+            checkpoints,
+            workfile,
+            count,
         )
 
     def _require_scene(self) -> str:

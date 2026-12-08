@@ -27,7 +27,13 @@ first, agreed with the user, then the schema, then the code.
   socket itself except through `CallContext.progress`.
 - `packages/sidecars/mock-worker` (`vfx_mock_worker`): the deterministic in-memory sidecar the
   contract tests and (from Phase 1) the orchestrator's tests run against. Faults are injected with
-  `--fault NAME[:COUNT]` or `MOCK_WORKER_FAULTS`.
+  `--fault NAME[:COUNT]` or `MOCK_WORKER_FAULTS`. Its checkpoints, with their idempotency keys,
+  are written to `mock-checkpoints.json` in `--scratch-dir`, so a respawned mock has them back.
+- `packages/orchestrator` (TypeScript, Phase 1): `SidecarSupervisor` (spawns each sidecar with the
+  6.1 flags and a fresh token, pings, respawns with backoff and rolls back to the latest
+  checkpoint, reaps the process tree), `SidecarClient`, `PathResolver` for
+  `config/path_map.json`, the `AuditLog` (`logs/audit.jsonl`, rotated daily) and the `Redactor`
+  every line goes through. Its tests are in `tests/orchestrator`.
 - `infra/`: `docker-compose.yml` (NATS JetStream on 127.0.0.1 and a one-shot `nats-init`), and
   `infra/nats/` with the stream and consumer settings as JSON files in the JetStream API's own
   format (durations in nanoseconds). The tests read the same files.
