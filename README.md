@@ -35,7 +35,7 @@ pnpm bus:up        # NATS JetStream on 127.0.0.1:4222, streams created
 ## Checks
 
 ```sh
-uv run ruff check packages tests
+uv run ruff check packages tests tools
 pnpm typecheck
 pnpm test          # vitest; the live-bus tests need `pnpm bus:up`
 uv run pytest -q

@@ -17,17 +17,14 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
   local high-effort `code-review` before the first push (10 findings, fixed), then on 12-07 by
   three models through `clippa codereview` (5 real findings of 10, fixed, with a local
   `code-review` of those fixes). Its five items are checked off in spec section 9.
-- **Copilot does not review this repo:** a review request on the PR is accepted and silently
-  dropped (the repo is private). The second reviewer is being decided: see the next section.
+- **Reviews (user, 12-07):** the local `code-review` and DeepSeek on every push, Qwen as well
+  on a big PR; AGENTS.md (Checks) has the rule and `tools/codereview/run.py` runs it. Copilot
+  is out: this private repo drops a review request silently.
 - **Phase 1 has not started and must not start until the user has reviewed Phase 0.** Its
   kickoff prompt is spec section 12.2.
 
 ## Waiting on the user
 
-- **The review process.** AGENTS.md still names Copilot as the second reviewer. The user said on
-  12-07 that the local `code-review` plus DeepSeek "should be fine" and wants to discuss it
-  before anything is written down. The 12-07 log entry has the three models' time, cost and
-  hit rate, and the command that runs `clippa codereview` on this repo.
 - **ADR-019 is proposed, not accepted.** The spec's prose leaves wire details open that schemas
   can't. Section 6.7 lists every choice made; the contracts and tests already follow it. The ones
   most worth a look: a failed `scene.validate` answers `-32002` (never `passed: false`); a

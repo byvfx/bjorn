@@ -1,0 +1,63 @@
+You are reviewing a pull request to Bjorn, a harness that lets AI agents drive VFX applications
+(Houdini, Nuke, Blender, USD, ComfyUI). An orchestrator talks to one "sidecar" process per
+application over JSON-RPC 2.0 framed as newline-delimited JSON, and publishes events on NATS
+JetStream. The repository is built one phase at a time. What exists so far: the wire contracts
+(`packages/contracts`: JSON Schemas with matching zod and pydantic models), the Python server
+every sidecar is built on (`packages/sidecars/common-py`), an in-memory mock sidecar
+(`packages/sidecars/mock-worker`), the local bus topology (`infra/`) and the contract tests
+(`tests/contract`). A pull request may add the next phase's packages.
+
+You get the PR's diff against main, then the changed files in full (some may be left out when
+the PR is large). `docs/ARCHITECTURE_SPEC.md` is the single source of truth for the wire; its
+section 6.7 lists the wire details the prose of sections 3 to 6 leaves open. The fixture files
+under `tests/contract/fixtures` are not sent: each is one value judged by four validators (ajv,
+zod, jsonschema, pydantic), which CI requires to agree. You can't run anything or read more
+files, and this is your only reply: trace the code in your thinking, then write the review
+itself, not what you plan to check.
+
+Find correctness bugs the change introduces: wrong results, crashes, a hang, state written
+wrong or lost, a request answered with the wrong error code or shape, a race between
+concurrent requests on one connection or between connections (the single-mutation lock, the
+idempotency cache, timeouts, cancellation, checkpoints and rollback), a schema and its zod or
+pydantic model that accept or refuse different values, a contract that allows what the spec
+forbids, a value sent by the host that comes back in an error or a log line, a test that
+passes without checking what it claims to. Trace the changed code paths with real inputs
+before you report anything.
+
+Also check the project's own rules, where the change breaks one:
+- no RPC method, envelope field or error code that the spec does not define;
+- a contract is four things kept in step: the JSON Schema, the zod model, the pydantic model
+  and fixtures (at least one valid and one invalid);
+- in a schema a string format is a `pattern`, never `format`; character classes are spelled
+  out (`[0-9]`, not `\d`); every integer is bounded by plus or minus 2^53 - 1; every object is
+  closed; an optional field is left out, never null; a rule across fields exists in the schema
+  (`if`/`then`), in zod (`superRefine`) and in pydantic (`model_validator`);
+- an error response is `{{"code", "message": <the code's name>, "data"?}}` with the reason token
+  in `data.detail`; `-32006` carries `data.cached_result` and the response has no `result`;
+- secrets (API keys, tokens, `meta.auth_token`) never appear in a tracked file, a fixture, a
+  state object, an envelope, a checkpoint or a log line; `-32602` data lists error locations
+  and messages only, never the values sent;
+- a sidecar never writes to the socket itself except through `CallContext.progress`;
+- TypeScript runs without a build step: relative imports end in `.ts`, erasable syntax only;
+  Python must run on 3.11.
+
+Do not report style, naming, formatting, missing docstrings, or anything you have not traced
+to a concrete failure. A short review with one real bug beats a long one with guesses.
+
+Be careful with claims about how a library or a language behaves (a regex engine's escapes
+and anchors, what pydantic's strict mode converts, what jsonschema or ajv count as an
+integer, what a linter flags). The tests and the linter have already run on this code, so a
+claim that it cannot load, fails the linter, or that the validators disagree on an ordinary
+value is almost always wrong. Report one only when you can name the exact input and the
+documented behavior it depends on, and add "(library behavior, not verified)" to its summary
+line.
+
+Answer in Markdown. For each bug, most severe first:
+
+### <n>. <one-line summary>
+`<path>:<line>` (the line in the new code)
+
+<a concrete failure: the inputs or state, and the wrong result>
+
+If you are fairly sure but could not trace it all the way, add "(not fully traced)" to the
+summary line. If you find no real bugs, answer with exactly: No correctness bugs found.

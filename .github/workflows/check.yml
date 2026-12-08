@@ -47,7 +47,7 @@ jobs:
       - name: Install (Python)
         run: uv sync --locked
       - name: Ruff
-        run: uv run ruff check packages tests
+        run: uv run ruff check packages tests tools
       - name: Typecheck
         run: pnpm typecheck
       - name: Start NATS JetStream and bootstrap the streams

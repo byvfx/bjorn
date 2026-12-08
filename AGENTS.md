@@ -32,6 +32,8 @@ first, agreed with the user, then the schema, then the code.
   `infra/nats/` with the stream and consumer settings as JSON files in the JetStream API's own
   format (durations in nanoseconds). The tests read the same files.
 - `tests/contract`: vitest (`*.test.ts`) and pytest (`test_*.py`) side by side.
+- `tools/codereview`: the outside review of a pull request (see Checks): the prompt and a
+  runner for clippa's `codereview`.
 
 ## Rules
 
@@ -76,15 +78,29 @@ first, agreed with the user, then the schema, then the code.
 ## Checks
 
 - The same commands as CI (`.github/workflows/check.yml`, ubuntu + windows):
-  - `uv run ruff check packages tests` (version and rules pinned in `pyproject.toml`)
+  - `uv run ruff check packages tests tools` (version and rules pinned in `pyproject.toml`)
   - `pnpm typecheck`
   - `pnpm test` (needs `pnpm bus:up`; `SKIP_NATS_TESTS=1` skips the live-bus tests, and
     `VFX_PYTHON` names the Python that runs the mock worker when it isn't `.venv`)
   - `uv run pytest -q`
-- Code changes go through a pull request, never straight to main. Before the first push run the
-  `code-review` skill at high effort on the branch against main and fix what it finds. Then ask
-  for Copilot's review (`gh pr edit N --add-reviewer @copilot`), check each finding against the
-  code, and handle it. Later pushes: run `code-review` again on what the push adds.
-- Merge only when the review is handled, CI is green and the user says so. Green CI alone isn't
-  enough. Notes-only changes (HANDOFF.md, the log) and Dependabot PRs need no review: merge on
+- Code changes go through a pull request, never straight to main. Every push gets two reviews
+  (user, 2026-12-07):
+  - **Yours:** the `code-review` skill at high effort. Before the first push, on the branch
+    against main, with its findings fixed before the PR opens; on a later push, on what that
+    push adds.
+  - **DeepSeek's:** `uv run python tools/codereview/run.py --pr N` once the push is up (4 to 7
+    minutes and $0.15 for a whole phase). It sends the diff against main and the changed files to
+    one model through clippa's `codereview` and posts the review as one comment on the PR,
+    edited in place on later pushes; a push that changes no code is not reviewed again.
+  - **Qwen's as well on a big PR** (a whole phase, a new package, or a change to the sidecar
+    server's locking, caching or cancellation): `... run.py --model qwen` (about 8 minutes and
+    $0.45). It prints its review and posts nothing, since the PR keeps one review comment.
+  - Check each finding by running it, not by reading it: on PR #1 half of what three models
+    reported was wrong, stated with confidence. Fix the real ones, and put every finding and
+    what became of it in the log.
+  - The runner needs the `clippa` command with its OpenRouter key on this machine. The prompt
+    is `tools/codereview/codereview_v2.md`: keep its list of project rules in step with this
+    file. GitHub Copilot does not review this repository (a request is dropped silently).
+- Merge only when both reviews are handled, CI is green and the user says so. Green CI alone
+  isn't enough. Notes-only changes (HANDOFF.md, the log) and Dependabot PRs need no review: merge on
   green CI where it runs and the user's word.
