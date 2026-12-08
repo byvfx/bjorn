@@ -1,0 +1,171 @@
+// schedules.json (spec 5.1): the model and the loader. Section 5.9 gives it no contract of its
+// own, since only the bridge reads it; the zod model here is its only definition.
+import { readFileSync } from "node:fs";
+import { ContentFlags, RoutingPolicy, Subject } from "@vfx-harness/contracts";
+import { z } from "zod";
+import { CronExpression, CronSyntaxError, checkTimeZone, wallClock } from "./cron.ts";
+
+const Token = z.string().regex(/^[a-z0-9_]+$/);
+const NonEmpty = z.string().min(1);
+
+export const OverlapPolicy = z.enum(["skip", "queue"]);
+export type OverlapPolicy = z.infer<typeof OverlapPolicy>;
+
+/** One shot a schedule runs for; the two governance keys override the defaults for it (5.1). */
+export const ScheduleTarget = z.strictObject({
+  show: NonEmpty,
+  sequence: NonEmpty,
+  shot: NonEmpty,
+  routing_policy: RoutingPolicy.optional(),
+  content_flags: ContentFlags.optional(),
+});
+export type ScheduleTarget = z.infer<typeof ScheduleTarget>;
+
+export const ScheduleEntry = z.strictObject({
+  id: Token,
+  cron: NonEmpty,
+  timezone: NonEmpty,
+  overlap_policy: OverlapPolicy,
+  topic: Subject.refine((topic) => topic.startsWith("schedule."), "a schedule's topic starts with schedule."),
+  target_agent: Token,
+  session_template: NonEmpty,
+  idempotency_template: NonEmpty,
+  auth_scope: z.array(NonEmpty),
+  requires_approval: z.boolean(),
+  targets: z.array(ScheduleTarget).min(1),
+});
+export type ScheduleEntry = z.infer<typeof ScheduleEntry>;
+
+export const SchedulesFile = z.strictObject({ schedules: z.array(ScheduleEntry) });
+export type SchedulesFile = z.infer<typeof SchedulesFile>;
+
+/** A schedule with its cron expression compiled. */
+export interface Schedule extends ScheduleEntry {
+  readonly expression: CronExpression;
+}
+
+export class ScheduleConfigError extends Error {
+  override name = "ScheduleConfigError";
+  readonly problems: readonly string[];
+
+  constructor(source: string, problems: readonly string[]) {
+    super(`${source}: ${problems.join("; ")}`);
+    this.problems = problems;
+  }
+}
+
+// --- templates ---
+
+/** The fire time, bucketed, as wall-clock time in the schedule's timezone. */
+const FIRE_VARIABLES = ["fire_iso_day", "fire_iso_hour", "fire_iso_minute"] as const;
+const TARGET_VARIABLES = ["show", "sequence", "shot", "schedule_id"] as const;
+const PLACEHOLDER = /\{\{([^{}]*)\}\}/g;
+
+export type TemplateValues = Record<(typeof FIRE_VARIABLES)[number] | (typeof TARGET_VARIABLES)[number], string>;
+
+function placeholders(template: string): string[] {
+  return [...template.matchAll(PLACEHOLDER)].map((match) => match[1] ?? "");
+}
+
+/** What is wrong with a template: unknown names, stray braces, a missing or forbidden fire bucket. */
+function templateProblems(template: string, field: string, fire: "required" | "forbidden"): string[] {
+  const problems: string[] = [];
+  const names = placeholders(template);
+  const known: readonly string[] = [...FIRE_VARIABLES, ...TARGET_VARIABLES];
+  for (const name of names) {
+    if (!known.includes(name)) problems.push(`${field} uses {{${name}}}, which is not one of ${known.join(", ")}`);
+  }
+  if (/[{}]/.test(template.replace(PLACEHOLDER, ""))) problems.push(`${field} has a brace outside a {{placeholder}}`);
+  const usesFire = names.some((name) => (FIRE_VARIABLES as readonly string[]).includes(name));
+  if (fire === "required" && !usesFire) {
+    // Without one every tick has the same key, and processed_keys would drop all but the first.
+    problems.push(`${field} must use a fire bucket (${FIRE_VARIABLES.join(", ")})`);
+  }
+  if (fire === "forbidden" && usesFire) {
+    // A session is the shot's one owner (section 1): a new id per tick would be a new session.
+    problems.push(`${field} must not use a fire bucket`);
+  }
+  return problems;
+}
+
+export function renderTemplate(template: string, values: TemplateValues): string {
+  return template.replace(PLACEHOLDER, (_, name: keyof TemplateValues) => values[name]);
+}
+
+const pad = (value: number) => String(value).padStart(2, "0");
+
+export function templateValues(schedule: ScheduleEntry, target: ScheduleTarget, fireTimeMs: number): TemplateValues {
+  const time = wallClock(fireTimeMs, schedule.timezone);
+  const day = `${time.year}-${pad(time.month)}-${pad(time.day)}`;
+  return {
+    show: target.show,
+    sequence: target.sequence,
+    shot: target.shot,
+    schedule_id: schedule.id,
+    fire_iso_day: day,
+    fire_iso_hour: `${day}T${pad(time.hour)}`,
+    fire_iso_minute: `${day}T${pad(time.hour)}:${pad(time.minute)}`,
+  };
+}
+
+// --- loading ---
+
+/** Validate a parsed schedules.json; `source` names it in errors. */
+export function compileSchedules(document: unknown, source = "schedules.json"): Schedule[] {
+  const parsed = SchedulesFile.safeParse(document);
+  if (!parsed.success) {
+    throw new ScheduleConfigError(
+      source,
+      parsed.error.issues.map((issue) => `${issue.path.join(".") || "(top)"}: ${issue.message}`),
+    );
+  }
+  const problems: string[] = [];
+  const schedules: Schedule[] = [];
+  const ids = new Set<string>();
+  for (const [index, entry] of parsed.data.schedules.entries()) {
+    const at = `schedules.${index} (${entry.id})`;
+    if (ids.has(entry.id)) problems.push(`${at}: the id is used twice`);
+    ids.add(entry.id);
+    let expression: CronExpression | null = null;
+    try {
+      expression = new CronExpression(entry.cron);
+    } catch (error) {
+      if (!(error instanceof CronSyntaxError)) throw error;
+      problems.push(`${at}.cron: ${error.message}`);
+    }
+    try {
+      checkTimeZone(entry.timezone);
+    } catch {
+      problems.push(`${at}.timezone: "${entry.timezone}" is not an IANA timezone`);
+    }
+    problems.push(...templateProblems(entry.idempotency_template, `${at}.idempotency_template`, "required"));
+    problems.push(...templateProblems(entry.session_template, `${at}.session_template`, "forbidden"));
+    if (expression !== null) schedules.push({ ...entry, expression });
+  }
+  if (problems.length === 0) {
+    // Two targets that render one key for the same tick would make one of them a duplicate.
+    const sample = Date.UTC(2026, 0, 1, 0, 0);
+    const owners = new Map<string, string>();
+    for (const schedule of schedules) {
+      for (const target of schedule.targets) {
+        const key = renderTemplate(schedule.idempotency_template, templateValues(schedule, target, sample));
+        const owner = `${schedule.id} for ${target.show}/${target.sequence}/${target.shot}`;
+        const other = owners.get(key);
+        if (other !== undefined) problems.push(`${owner} and ${other} render the same idempotency key "${key}"`);
+        owners.set(key, owner);
+      }
+    }
+  }
+  if (problems.length > 0) throw new ScheduleConfigError(source, problems);
+  return schedules;
+}
+
+export function loadSchedules(path: string): Schedule[] {
+  let document: unknown;
+  try {
+    document = JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    throw new ScheduleConfigError(path, [(error as Error).message]);
+  }
+  return compileSchedules(document, path);
+}

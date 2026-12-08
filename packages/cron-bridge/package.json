@@ -1,0 +1,15 @@
+{
+  "name": "@vfx-harness/cron-bridge",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The stateless cron-to-bus bridge: schedules.json ticks published to VFX_EVENTS as EventEnvelope v1",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@nats-io/jetstream": "^3.5.0",
+    "@nats-io/transport-node": "^3.5.0",
+    "zod": "^4.6.7"
+  }
+}

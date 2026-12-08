@@ -1,0 +1,423 @@
+// The cron bridge without a bus (spec 5.1, 5.3): cron matching, schedules.json, the envelope a
+// tick becomes, the lookback window, and the overlap policy it gives the dispatcher.
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { EventEnvelope } from "@vfx-harness/contracts";
+import { afterEach, describe, expect, test } from "vitest";
+import {
+  CronBridge,
+  CronExpression,
+  CronSyntaxError,
+  type Publisher,
+  ScheduleConfigError,
+  type ScheduleEntry,
+  compileSchedules,
+  envelopeFor,
+  firesBetween,
+  loadSchedules,
+  overlapPolicyFor,
+  wallClock,
+} from "../../packages/cron-bridge/src/index.ts";
+import {
+  AuditLog,
+  type BusMessage,
+  Dispatcher,
+  type SessionHost,
+  newAppState,
+} from "../../packages/orchestrator/src/index.ts";
+
+const SCHEDULES = fileURLToPath(new URL("../../packages/cron-bridge/schedules.json", import.meta.url));
+const at = (iso: string) => Date.parse(iso);
+const MINUTE = 60_000;
+
+function entry(overrides: Partial<ScheduleEntry> = {}): ScheduleEntry {
+  return {
+    id: "tick",
+    cron: "* * * * *",
+    timezone: "UTC",
+    overlap_policy: "skip",
+    topic: "schedule.usd.tick",
+    target_agent: "usd_agent",
+    session_template: "pi_sess_usd_{{shot}}",
+    idempotency_template: "{{shot}}:tick:{{fire_iso_minute}}",
+    auth_scope: ["usd:stage_read"],
+    requires_approval: false,
+    targets: [{ show: "TEST_SHOW", sequence: "sq010", shot: "sh010" }],
+    ...overrides,
+  };
+}
+
+const problems = (document: unknown): string[] => {
+  try {
+    compileSchedules(document);
+  } catch (error) {
+    if (error instanceof ScheduleConfigError) return [...error.problems];
+    throw error;
+  }
+  return [];
+};
+
+describe("cron expressions", () => {
+  const clock = (iso: string, timeZone = "UTC") => wallClock(at(iso), timeZone);
+
+  test("fields, lists, ranges and steps", () => {
+    const every15 = new CronExpression("*/15 9-17 * * 1-5");
+    expect(every15.matches(clock("2026-12-07T09:45:00Z"))).toBe(true); // a Monday
+    expect(every15.matches(clock("2026-12-07T09:44:00Z"))).toBe(false);
+    expect(every15.matches(clock("2026-12-07T18:00:00Z"))).toBe(false);
+    expect(every15.matches(clock("2026-12-06T10:00:00Z"))).toBe(false); // a Sunday
+    const list = new CronExpression("0,30 1,13 1-7/3 6,12 *");
+    expect(list.matches(clock("2026-12-04T13:30:00Z"))).toBe(true);
+    expect(list.matches(clock("2026-12-05T13:30:00Z"))).toBe(false); // 1-7/3 is 1, 4, 7
+  });
+
+  test("7 is Sunday as well as 0", () => {
+    expect(new CronExpression("0 0 * * 7").matches(clock("2026-12-06T00:00:00Z"))).toBe(true);
+    expect(new CronExpression("0 0 * * 0").matches(clock("2026-12-06T00:00:00Z"))).toBe(true);
+  });
+
+  test("with both day fields restricted either matches (vixie cron); with one, only it", () => {
+    const either = new CronExpression("0 0 1 * 1"); // the 1st, or a Monday
+    expect(either.matches(clock("2026-12-01T00:00:00Z"))).toBe(true); // a Tuesday, the 1st
+    expect(either.matches(clock("2026-12-07T00:00:00Z"))).toBe(true); // a Monday
+    expect(either.matches(clock("2026-12-08T00:00:00Z"))).toBe(false);
+    const mondays = new CronExpression("0 0 */1 * 1"); // a star with a step is still a star
+    expect(mondays.matches(clock("2026-12-01T00:00:00Z"))).toBe(false);
+  });
+
+  test.each([
+    ["0 1 * *", /4 fields/],
+    ["60 * * * *", /minute: 60 is outside 0-59/],
+    ["* 24 * * *", /hour: 24/],
+    ["* * 0 * *", /day of month: 0/],
+    ["* * * 13 *", /month: 13/],
+    ["* * * * 8", /day of week: 8/],
+    ["5-1 * * * *", /runs backwards/],
+    ["*/0 * * * *", /step/],
+    ["5/15 * * * *", /write "5-59\/15"/],
+    ["MON * * * *", /not a number/],
+    ["1,,2 * * * *", /not a value/],
+  ])("%s is refused", (source, message) => {
+    expect(() => new CronExpression(source)).toThrow(CronSyntaxError);
+    expect(() => new CronExpression(source)).toThrow(message);
+  });
+
+  test("a local minute skipped by the spring change does not fire; one repeated in autumn fires twice", () => {
+    const [schedule] = compileSchedules({
+      schedules: [entry({ cron: "30 1-2 * * *", timezone: "America/Los_Angeles", idempotency_template: "{{shot}}:x:{{fire_iso_day}}" })],
+    });
+    // 2026-03-08: 02:00 PST becomes 03:00 PDT, so 02:30 never happens; 01:30 does.
+    const spring = firesBetween([schedule!], at("2026-03-08T08:00:00Z"), at("2026-03-08T12:00:00Z"));
+    expect(spring.map((fire) => new Date(fire.fireTimeMs).toISOString())).toEqual(["2026-03-08T09:30:00.000Z"]);
+    // 2026-11-01: 02:00 PDT becomes 01:00 PST, so 01:30 happens twice, and 02:30 once.
+    const autumn = firesBetween([schedule!], at("2026-11-01T07:00:00Z"), at("2026-11-01T12:00:00Z"));
+    expect(autumn.map((fire) => new Date(fire.fireTimeMs).toISOString())).toEqual([
+      "2026-11-01T08:30:00.000Z",
+      "2026-11-01T09:30:00.000Z",
+      "2026-11-01T10:30:00.000Z",
+    ]);
+    // A day bucket makes the two 01:30s one event: the second is a duplicate on the bus.
+    const [first, second] = autumn.map((fire) => envelopeFor(fire));
+    expect(first!.durability.idempotency_key).toBe(second!.durability.idempotency_key);
+    expect(first!.event_id).not.toBe(second!.event_id);
+  });
+});
+
+describe("schedules.json", () => {
+  test("the shipped file is the spec's 5.1 example and loads", () => {
+    const schedules = loadSchedules(SCHEDULES);
+    expect(schedules.map((schedule) => schedule.id)).toEqual([
+      "nightly_blender_layout_check",
+      "nightly_houdini_fx_cache",
+      "hourly_usd_compliance",
+      "nightly_comfyui_lookdev_plates",
+      "morning_nuke_slapcomp",
+    ]);
+  });
+
+  test.each([
+    [{ schedules: [entry({ cron: "0 25 * * *" })] }, /\.cron: hour: 25/],
+    [{ schedules: [entry({ timezone: "Mars/Olympus" })] }, /not an IANA timezone/],
+    [{ schedules: [entry({ idempotency_template: "{{shot}}:x:{{fire_iso_week}}" })] }, /\{\{fire_iso_week\}\}, which is not one of/],
+    [{ schedules: [entry({ idempotency_template: "{{shot}}:x" })] }, /must use a fire bucket/],
+    [{ schedules: [entry({ idempotency_template: "{{shot}:x:{{fire_iso_day}}" })] }, /brace outside/],
+    [{ schedules: [entry({ session_template: "pi_sess_{{fire_iso_day}}" })] }, /session_template must not use a fire bucket/],
+    [{ schedules: [entry(), entry()] }, /the id is used twice/],
+    [{ schedules: [entry({ topic: "usd.tick" })] }, /starts with schedule\./],
+    [{ schedules: [entry({ targets: [] })] }, /targets/],
+    [{ schedules: [{ ...entry(), extra: 1 }] }, /extra/],
+    [{ schedules: [entry({ overlap_policy: "drop" as "skip" })] }, /overlap_policy/],
+    [
+      {
+        schedules: [
+          entry({
+            idempotency_template: "{{shot}}:x:{{fire_iso_day}}",
+            targets: [
+              { show: "A", sequence: "sq010", shot: "sh010" },
+              { show: "B", sequence: "sq010", shot: "sh010" },
+            ],
+          }),
+        ],
+      },
+      /render the same idempotency key "sh010:x:2026-01-01"/,
+    ],
+  ])("refused: %#", (document, message) => {
+    expect(problems(document).join("\n")).toMatch(message);
+  });
+
+  test("a file that is not JSON names its path", () => {
+    const dir = mkdtempSync(join(tmpdir(), "vfx-sched-"));
+    try {
+      expect(() => loadSchedules(join(dir, "missing.json"))).toThrow(/missing\.json/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("a tick as an envelope", () => {
+  const schedules = loadSchedules(SCHEDULES);
+
+  test("a day of the shipped schedules: each tick once, at its local time", () => {
+    // Monday 2026-12-07 in Los Angeles (PST, UTC-8): 08:00Z to 08:00Z.
+    const fires = firesBetween(schedules, at("2026-12-07T08:00:00Z"), at("2026-12-08T08:00:00Z"));
+    const count = (id: string) => fires.filter((fire) => fire.schedule.id === id).length;
+    expect(count("hourly_usd_compliance")).toBe(24);
+    for (const id of ["nightly_blender_layout_check", "nightly_houdini_fx_cache", "nightly_comfyui_lookdev_plates", "morning_nuke_slapcomp"]) {
+      expect(count(id)).toBe(1);
+    }
+    const nuke = fires.find((fire) => fire.schedule.id === "morning_nuke_slapcomp")!;
+    expect(new Date(nuke.fireTimeMs).toISOString()).toBe("2026-12-07T15:30:00.000Z");
+    // Saturday: no slapcomp (1-5).
+    const saturday = firesBetween(schedules, at("2026-12-12T08:00:00Z"), at("2026-12-13T08:00:00Z"));
+    expect(saturday.some((fire) => fire.schedule.id === "morning_nuke_slapcomp")).toBe(false);
+  });
+
+  test("the 01:00 layout sweep, field by field, and the same again when evaluated again", () => {
+    const [fire] = firesBetween(
+      schedules.filter((schedule) => schedule.id === "nightly_blender_layout_check"),
+      at("2026-12-07T08:59:00Z"),
+      at("2026-12-07T09:00:00Z"),
+    );
+    const envelope = envelopeFor(fire!);
+    expect(EventEnvelope.safeParse(envelope).success).toBe(true);
+    expect(envelope).toMatchObject({
+      topic: "schedule.blender.layout_sweep",
+      timestamp: "2026-12-07T09:00:00Z",
+      routing: { source_agent: "cron_bridge", target_agent: "blender_agent", mode: "pubsub" },
+      trace: { trace_id: "trc_nightly_blender_layout_check_sh010_20261207T0900Z", hop_count: 0, max_hops: 5 },
+      durability: {
+        idempotency_key: "sh010:layout_sweep:2026-12-07T01", // the local hour, not 09 UTC
+        session_id: "pi_sess_blender_sh010",
+        attempt: 1,
+        max_attempts: 3,
+        backoff_ms: 5000,
+        ttl_sec: 3600,
+      },
+      pipeline: { show: "TEST_SHOW", sequence: "sq010", shot: "sh010" },
+      governance: {
+        initiator: "schedule:nightly_blender_layout_check",
+        auth_scope: ["blender:read", "usd:export"],
+        requires_approval: false,
+        routing_policy: "allow_cloud_escalation",
+        content_flags: [],
+      },
+      payload: {},
+    });
+    expect(envelope.event_id).toMatch(/^evt_[0-9a-f]{26}$/);
+    expect(JSON.stringify(envelopeFor(fire!))).toBe(JSON.stringify(envelope));
+  });
+
+  test("a target's routing_policy and content_flags override the defaults", () => {
+    const [schedule] = compileSchedules({
+      schedules: [entry({ targets: [{ show: "S", sequence: "q", shot: "sh020", routing_policy: "local_only", content_flags: ["gore"] }] })],
+    });
+    const [fire] = firesBetween([schedule!], at("2026-12-07T09:59:00Z"), at("2026-12-07T10:00:00Z"));
+    expect(envelopeFor(fire!).governance).toMatchObject({ routing_policy: "local_only", content_flags: ["gore"] });
+  });
+
+  test("a window takes the minutes after its start and up to its end; a day is the longest", () => {
+    const [schedule] = compileSchedules({ schedules: [entry()] });
+    const times = firesBetween([schedule!], at("2026-12-07T10:00:00Z"), at("2026-12-07T10:03:00Z")).map((fire) => fire.fireTimeMs);
+    expect(times).toEqual([at("2026-12-07T10:01:00Z"), at("2026-12-07T10:02:00Z"), at("2026-12-07T10:03:00Z")]);
+    expect(firesBetween([schedule!], at("2026-12-07T10:00:30Z"), at("2026-12-07T10:00:59Z"))).toEqual([]);
+    expect(() => firesBetween([schedule!], 0, 24 * 60 * MINUTE + 1)).toThrow(RangeError);
+  });
+});
+
+/** A bus that remembers every Nats-Msg-Id, as JetStream does within its duplicate window. */
+class FakeBus implements Publisher {
+  readonly seen = new Set<string>();
+  readonly sent: string[] = [];
+  failOn: ((count: number) => boolean) | null = null;
+  calls = 0;
+
+  async publish(subject: string, data: Uint8Array, msgId: string): Promise<{ duplicate: boolean }> {
+    this.calls += 1;
+    if (this.failOn?.(this.calls)) throw new Error("no responders");
+    EventEnvelope.parse(JSON.parse(new TextDecoder().decode(data)));
+    const duplicate = this.seen.has(msgId);
+    this.seen.add(msgId);
+    if (!duplicate) this.sent.push(msgId);
+    return { duplicate };
+  }
+}
+
+describe("the bridge's window", () => {
+  const [schedule] = compileSchedules({ schedules: [entry()] }); // every minute
+  const minuteKey = (iso: string) => `sh010:tick:${iso}`;
+
+  function bridge(bus: FakeBus, clock: { now: number }) {
+    return new CronBridge({ schedules: [schedule!], publisher: bus, now: () => clock.now });
+  }
+
+  test("a start publishes the last five minutes; later ticks only what is new", async () => {
+    const bus = new FakeBus();
+    const clock = { now: at("2026-12-07T12:00:30Z") };
+    const first = bridge(bus, clock);
+    expect(await first.tick()).toMatchObject({ published: 5, duplicates: 0, failed: false });
+    expect(bus.sent).toEqual(["11:56", "11:57", "11:58", "11:59", "12:00"].map((t) => minuteKey(`2026-12-07T${t}`)));
+    clock.now = at("2026-12-07T12:00:50Z");
+    expect(await first.tick()).toMatchObject({ published: 0, duplicates: 0 });
+    clock.now = at("2026-12-07T12:02:10Z");
+    expect(await first.tick()).toMatchObject({ published: 2, duplicates: 0 });
+  });
+
+  test("a restart publishes the lookback again and the bus drops it; ticks older than it are lost", async () => {
+    const bus = new FakeBus();
+    const clock = { now: at("2026-12-07T12:02:10Z") };
+    await bridge(bus, clock).tick();
+    expect(await bridge(bus, clock).tick()).toMatchObject({ published: 0, duplicates: 5 });
+    // Down for ten minutes: 12:03 to 12:07 are past the lookback (5.3), 12:08 to 12:12 are not.
+    clock.now = at("2026-12-07T12:12:00Z");
+    const back = bridge(bus, clock);
+    expect(await back.tick()).toMatchObject({ published: 5, duplicates: 0 });
+    expect(bus.sent.slice(-5)).toEqual(["12:08", "12:09", "12:10", "12:11", "12:12"].map((t) => minuteKey(`2026-12-07T${t}`)));
+  });
+
+  test("a failed publish keeps the window for the next tick", async () => {
+    const bus = new FakeBus();
+    bus.failOn = (count) => count === 3;
+    const clock = { now: at("2026-12-07T12:00:30Z") };
+    const errors: string[] = [];
+    const reporting = new CronBridge({ schedules: [schedule!], publisher: bus, now: () => clock.now, onError: (e) => errors.push(e.message) });
+    expect(await reporting.tick()).toMatchObject({ published: 2, failed: true });
+    expect(errors).toEqual(["no responders"]);
+    expect(await reporting.tick()).toMatchObject({ published: 3, duplicates: 2, failed: false });
+    expect(bus.sent).toHaveLength(5);
+  });
+
+  test("a clock that steps back publishes nothing twice and nothing early", async () => {
+    const bus = new FakeBus();
+    const clock = { now: at("2026-12-07T12:10:00Z") };
+    const b = bridge(bus, clock);
+    await b.tick();
+    clock.now = at("2026-12-07T12:05:00Z");
+    expect(await b.tick()).toMatchObject({ published: 0, duplicates: 0 });
+    clock.now = at("2026-12-07T12:11:00Z");
+    expect(await b.tick()).toMatchObject({ published: 1, duplicates: 0 });
+  });
+
+  test("start ticks until stop, and a hook that throws stops nothing", async () => {
+    const bus = new FakeBus();
+    const b = new CronBridge({
+      schedules: [schedule!],
+      publisher: bus,
+      intervalMs: 10,
+      now: () => at("2026-12-07T12:00:30Z"),
+      onPublished: () => {
+        throw new Error("a broken logger");
+      },
+    });
+    const warnings: string[] = [];
+    const warn = (warning: Error) => warnings.push(warning.message);
+    process.on("warning", warn);
+    try {
+      b.start();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await b.stop();
+    } finally {
+      process.off("warning", warn);
+    }
+    expect(bus.sent).toHaveLength(5);
+    expect(bus.calls).toBe(5); // later ticks had nothing new
+    const calls = bus.calls;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(bus.calls).toBe(calls);
+  });
+});
+
+describe("the overlap policy the dispatcher gets (5.2 step 4)", () => {
+  const schedules = loadSchedules(SCHEDULES);
+  const policy = overlapPolicyFor(schedules);
+  const tick = (id: string) => {
+    const schedule = schedules.find((s) => s.id === id)!;
+    return envelopeFor({ schedule, target: schedule.targets[0]!, fireTimeMs: at("2026-12-07T11:30:00Z") });
+  };
+
+  test("found through the initiator; skip for anything else", () => {
+    expect(policy(tick("nightly_comfyui_lookdev_plates"))).toBe("queue");
+    expect(policy(tick("nightly_blender_layout_check"))).toBe("skip");
+    const adHoc = tick("nightly_comfyui_lookdev_plates");
+    expect(policy({ ...adHoc, governance: { ...adHoc.governance, initiator: "cli:td" } })).toBe("skip");
+    expect(policy({ ...adHoc, governance: { ...adHoc.governance, initiator: "schedule:gone" } })).toBe("skip");
+  });
+
+  test("a queued schedule waits 15 s while work is in flight; a skipped one is recorded and acked", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "vfx-overlap-"));
+    try {
+      const recorded: string[] = [];
+      const host: SessionHost = {
+        async prepare(envelope) {
+          const state = newAppState({
+            sessionId: envelope.durability.session_id,
+            dcc: "comfyui",
+            envelope,
+            ownerId: "host:1",
+            now: new Date("2026-12-07T11:30:00Z"),
+            leaseTtlSec: 120,
+            sidecar: { endpoint: "tcp://127.0.0.1:1", pid: null, status: "busy", last_ping_at: "2026-12-07T11:30:00Z" },
+          });
+          state.in_flight.push({ task_id: "t", trace_id: "trc", kind: "cook", started_at: "2026-12-07T11:00:00Z", timeout_sec: 600, status: "running" });
+          return state;
+        },
+        async recordKey(envelope, status) {
+          recorded.push(`${envelope.durability.idempotency_key}=${status}`);
+        },
+        async runTurn() {
+          throw new Error("no turn while work is in flight");
+        },
+      };
+      const dispatcher = new Dispatcher({
+        host,
+        deadLetters: { publish: async () => {} },
+        audit: new AuditLog({ dir }),
+        overlapPolicy: policy,
+      });
+      const message = (envelope: EventEnvelope) => {
+        const calls: string[] = [];
+        const bus: BusMessage = {
+          subject: envelope.topic,
+          data: new TextEncoder().encode(JSON.stringify(envelope)),
+          deliveryCount: 1,
+          ack: () => calls.push("ack"),
+          nak: (delay) => calls.push(`nak:${delay}`),
+          working: () => calls.push("working"),
+          term: () => calls.push("term"),
+        };
+        return { bus, calls };
+      };
+      const queued = message(tick("nightly_comfyui_lookdev_plates"));
+      expect(await dispatcher.handle(queued.bus)).toBe("queued");
+      expect(queued.calls).toEqual(["nak:15000"]);
+      const skipped = message(tick("nightly_blender_layout_check"));
+      expect(await dispatcher.handle(skipped.bus)).toBe("skipped");
+      expect(skipped.calls).toEqual(["ack"]);
+      expect(recorded).toEqual(["sh010:layout_sweep:2026-12-07T03=skipped"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

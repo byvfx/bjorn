@@ -213,6 +213,18 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
+  packages/cron-bridge:
+    dependencies:
+      '@nats-io/jetstream':
+        specifier: ^3.5.0
+        version: 3.5.0
+      '@nats-io/transport-node':
+        specifier: ^3.5.0
+        version: 3.5.0
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
   packages/orchestrator:
     dependencies:
       '@earendil-works/chord':
