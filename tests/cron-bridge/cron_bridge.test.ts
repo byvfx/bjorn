@@ -234,6 +234,7 @@ describe("schedules.json", () => {
       {
         schedules: [
           entry({
+            cron: "0 6 * * *",
             idempotency_template: "{{shot}}:x:{{fire_iso_day}}",
             targets: [
               { show: "A", sequence: "sq010", shot: "sh010" },
@@ -246,7 +247,12 @@ describe("schedules.json", () => {
     ],
     [
       // The same key in two timezones: at most instants they share a day, whatever one sample says.
-      { schedules: [entry({ id: "utc", idempotency_template: "{{shot}}:qc:{{fire_iso_day}}" }), entry({ id: "la", timezone: "America/Los_Angeles", idempotency_template: "{{shot}}:qc:{{fire_iso_day}}" })] },
+      {
+        schedules: [
+          entry({ id: "utc", cron: "0 6 * * *", idempotency_template: "{{shot}}:qc:{{fire_iso_day}}" }),
+          entry({ id: "la", cron: "0 6 * * *", timezone: "America/Los_Angeles", idempotency_template: "{{shot}}:qc:{{fire_iso_day}}" }),
+        ],
+      },
       /la for TEST_SHOW\/sq010\/sh010 and utc for TEST_SHOW\/sq010\/sh010 render the same idempotency key "sh010:qc:<day>"; put \{\{schedule_id\}\}/,
     ],
     [
