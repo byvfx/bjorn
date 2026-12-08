@@ -40,8 +40,13 @@ export interface ConsumeOptions {
   js: JetStreamClient;
   jsm: JetStreamManager;
   dispatcher: Dispatcher;
-  /** The durable consumer's name on VFX_EVENTS. */
+  /** The durable consumer's name on the stream. */
   durable: string;
+  /**
+   * VFX_EVENTS by default; VFX_APPROVALS for the decisions that resume a held call (ADR-025),
+   * with `filterSubjects` naming `workflow.approved` and `workflow.rejected`.
+   */
+  stream?: string;
   /** infra/nats/consumer-defaults.json: explicit acks, ack_wait, max_deliver (5.4). */
   consumerConfig: Partial<ConsumerConfig>;
   filterSubjects?: string[];
@@ -56,19 +61,20 @@ export interface ConsumeOptions {
  */
 export async function consumeEvents(options: ConsumeOptions): Promise<void> {
   const { js, jsm, dispatcher, durable, signal } = options;
+  const stream = options.stream ?? "VFX_EVENTS";
   const config: Partial<ConsumerConfig> = { ...options.consumerConfig, durable_name: durable };
   if (options.filterSubjects !== undefined) config.filter_subjects = options.filterSubjects;
   // `add` refuses a durable that exists with another config ("consumer already exists"), so a
   // change to consumer-defaults.json would stop the orchestrator starting: update that one.
-  const existing = await jsm.consumers.info("VFX_EVENTS", durable).catch(() => null);
+  const existing = await jsm.consumers.info(stream, durable).catch(() => null);
   if (existing === null) {
-    await jsm.consumers.add("VFX_EVENTS", config);
+    await jsm.consumers.add(stream, config);
   } else {
     const { durable_name: _name, ...changes } = config;
-    await jsm.consumers.update("VFX_EVENTS", durable, changes);
+    await jsm.consumers.update(stream, durable, changes);
   }
   if (signal?.aborted) return;
-  const consumer = await js.consumers.get("VFX_EVENTS", durable);
+  const consumer = await js.consumers.get(stream, durable);
   const maxConcurrent = options.maxConcurrent ?? 5;
   const messages = await consumer.consume({ max_messages: maxConcurrent });
   const stop = () => void messages.stop();

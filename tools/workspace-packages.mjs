@@ -7,6 +7,8 @@ import { registerHooks } from "node:module";
 
 const PACKAGES = {
   "@vfx-harness/contracts": new URL("../packages/contracts/src/index.ts", import.meta.url).href,
+  "@vfx-harness/cron-bridge": new URL("../packages/cron-bridge/src/index.ts", import.meta.url).href,
+  "@vfx-harness/orchestrator": new URL("../packages/orchestrator/src/index.ts", import.meta.url).href,
 };
 
 registerHooks({

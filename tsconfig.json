@@ -15,7 +15,9 @@
     "skipLibCheck": true,
     "types": ["node"],
     "paths": {
-      "@vfx-harness/contracts": ["./packages/contracts/src/index.ts"]
+      "@vfx-harness/contracts": ["./packages/contracts/src/index.ts"],
+      "@vfx-harness/cron-bridge": ["./packages/cron-bridge/src/index.ts"],
+      "@vfx-harness/orchestrator": ["./packages/orchestrator/src/index.ts"]
     }
   },
   "include": ["packages/*/src/**/*.ts", "tests/**/*.ts", "vitest.config.ts"]

@@ -4,7 +4,8 @@
 import { createHash } from "node:crypto";
 import { EventEnvelope, type RoutingPolicy } from "@vfx-harness/contracts";
 import { type WallClock, wallClock as wallClockOf } from "./cron.ts";
-import { type OverlapPolicy, type Schedule, type ScheduleTarget, renderTemplate, templateValues } from "./schedules.ts";
+import { recipePayload } from "./recipes.ts";
+import { type OverlapPolicy, type Schedule, type ScheduleTarget, recipeValues, renderTemplate, templateValues } from "./schedules.ts";
 
 export const MINUTE_MS = 60_000;
 /** A window longer than this is a mistake (a clock far off, a bad argument), not a lookback. */
@@ -100,9 +101,19 @@ export function fireTimestamp(fireTimeMs: number): string {
   return new Date(fireTimeMs).toISOString().replace(/\.[0-9]{3}Z$/, "Z");
 }
 
-/** The tick as an envelope; `durability.idempotency_key` is also its `Nats-Msg-Id`. */
+/**
+ * The tick as an envelope; `durability.idempotency_key` is also its `Nats-Msg-Id`. A schedule
+ * that runs a recipe carries the recipe's payload, and its routing and content flags join the
+ * target's: `local_only` from either wins, and the flags are the two lists together.
+ */
 export function envelopeFor(fire: Fire, defaults: EnvelopeDefaults = ENVELOPE_DEFAULTS): EventEnvelope {
   const { schedule, target, fireTimeMs } = fire;
+  const recipe = schedule.definition;
+  const routing =
+    target.routing_policy === "local_only" || recipe?.governance.routing_policy === "local_only"
+      ? "local_only"
+      : (target.routing_policy ?? recipe?.governance.routing_policy ?? defaults.routingPolicy);
+  const flags = [...new Set([...(recipe?.governance.content_flags ?? []), ...(target.content_flags ?? [])])];
   const values = templateValues(schedule, target, fireTimeMs, fire.skippedLocal);
   const timestamp = fireTimestamp(fireTimeMs);
   const digest = createHash("sha256")
@@ -133,10 +144,10 @@ export function envelopeFor(fire: Fire, defaults: EnvelopeDefaults = ENVELOPE_DE
       initiator: `schedule:${schedule.id}`, // 5.9: whoever runs it, schedule:<id> for a tick
       auth_scope: schedule.auth_scope,
       requires_approval: schedule.requires_approval,
-      routing_policy: target.routing_policy ?? defaults.routingPolicy,
-      content_flags: target.content_flags ?? [],
+      routing_policy: routing,
+      content_flags: flags,
     },
-    payload: {},
+    payload: recipe === undefined ? {} : recipePayload(recipe, recipeValues(schedule, recipe, target)),
   });
 }
 

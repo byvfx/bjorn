@@ -1,0 +1,17 @@
+{
+  "name": "@vfx-harness/cli",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The task-first harness CLI: recipes run, schedules managed, sessions inspected, approvals decided",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@earendil-works/chord": "1.8.0",
+    "@earendil-works/pi-ai": "1.8.0",
+    "@earendil-works/pi-durable": "1.8.0",
+    "@nats-io/jetstream": "^3.5.0",
+    "@nats-io/transport-node": "^3.5.0"
+  }
+}

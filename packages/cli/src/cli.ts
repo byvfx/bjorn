@@ -1,0 +1,254 @@
+// harness: the task-first CLI (spec 5.8, ADR-018, ADR-025). Every command returns an exit code;
+// nothing here exits the process, so tests drive it as a function.
+import { userInfo } from "node:os";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { type JetStreamClient, type JetStreamManager, jetstream, jetstreamManager } from "@nats-io/jetstream";
+import { type NatsConnection, connect } from "@nats-io/transport-node";
+import {
+  RecipeError,
+  ScheduleConfigError,
+  jetStreamPublisher,
+  loadRecipe,
+  loadSchedules,
+  printableNatsUrl,
+  resolveParameters,
+} from "@vfx-harness/cron-bridge";
+import { Agents, AgentsConfigError } from "@vfx-harness/orchestrator";
+import { ApprovalError, chooseRequest, decide, describeRequest, openRequests, readApprovals } from "./approve.ts";
+import { parseParams, recipeEnvelope } from "./run.ts";
+import { addSchedule, entryFor, fireNow, scheduleLine } from "./schedule.ts";
+import { SessionError, listSessionIds, readSession, sessionDetail, sessionLine } from "./sessions.ts";
+
+const repo = (path: string) => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
+
+export const USAGE = `usage:
+  harness run --recipe <path> [--param name=value ...] [--session <id>]
+  harness schedule list
+  harness schedule add <recipe> --cron "<expr>" --target show/sequence/shot [--target ...]
+                       [--timezone <IANA>] [--overlap skip|queue] [--param name=value ...] [--id <id>]
+  harness schedule run-now <schedule_id>
+  harness sessions list | inspect <session_id>
+  harness approve [<trace_id>] [--approval <id>] [--reason "..."]
+  harness reject <trace_id> --reason "..." [--approval <id>]
+
+  --agents <path>     agents.json (default packages/orchestrator/config/agents.json, or HARNESS_AGENTS)
+  --schedules <path>  schedules.json (default packages/cron-bridge/schedules.json, or HARNESS_SCHEDULES)
+  --sessions <dir>    the orchestrator's session stores (default data/sessions, or HARNESS_SESSIONS)
+  NATS_URL or NATS_PORT say where the bus is; HARNESS_USER names you (default: your login).`;
+
+/** Where the CLI writes; a test passes its own. */
+export interface Io {
+  out(line: string): void;
+  err(line: string): void;
+  env: Readonly<Record<string, string | undefined>>;
+  now(): Date;
+}
+
+export const processIo: Io = {
+  out: (line) => console.log(line),
+  err: (line) => console.error(line),
+  env: process.env,
+  now: () => new Date(),
+};
+
+class UsageError extends Error {
+  override name = "UsageError";
+}
+
+/** The errors a person can act on: one line, exit 2. Anything else is a bug and is thrown. */
+const KNOWN = [UsageError, RecipeError, ScheduleConfigError, AgentsConfigError, ApprovalError, SessionError];
+
+export async function harness(argv: readonly string[], io: Io = processIo): Promise<number> {
+  try {
+    return await dispatch(argv, io);
+  } catch (error) {
+    if (KNOWN.some((kind) => error instanceof kind)) {
+      io.err(`harness: ${(error as Error).message}`);
+      if (error instanceof UsageError) io.err(USAGE);
+      return 2;
+    }
+    throw error;
+  }
+}
+
+const OPTIONS = {
+  recipe: { type: "string" },
+  param: { type: "string", multiple: true },
+  session: { type: "string" },
+  cron: { type: "string" },
+  target: { type: "string", multiple: true },
+  timezone: { type: "string" },
+  overlap: { type: "string" },
+  id: { type: "string" },
+  approval: { type: "string" },
+  reason: { type: "string" },
+  agents: { type: "string" },
+  schedules: { type: "string" },
+  sessions: { type: "string" },
+  help: { type: "boolean", short: "h" },
+} as const;
+
+function parse(argv: readonly string[]) {
+  try {
+    return parseArgs({ args: [...argv], allowPositionals: true, options: OPTIONS });
+  } catch (error) {
+    // An unknown flag, or one missing its value: node's message, as a usage error.
+    throw new UsageError((error as Error).message);
+  }
+}
+
+async function dispatch(argv: readonly string[], io: Io): Promise<number> {
+  const { values, positionals } = parse(argv);
+  const option = (name: "recipe" | "session" | "cron" | "timezone" | "overlap" | "id" | "approval" | "reason" | "agents" | "schedules" | "sessions") =>
+    values[name];
+  const list = (name: "param" | "target") => values[name] ?? [];
+  const [command, verb, argument] = positionals;
+  if (values.help === true) {
+    io.out(USAGE);
+    return 0;
+  }
+  if (command === undefined) throw new UsageError("no command");
+  const agentsPath = option("agents") ?? io.env.HARNESS_AGENTS ?? repo("packages/orchestrator/config/agents.json");
+  const schedulesPath = option("schedules") ?? io.env.HARNESS_SCHEDULES ?? repo("packages/cron-bridge/schedules.json");
+  const sessionsDir = option("sessions") ?? io.env.HARNESS_SESSIONS ?? repo("data/sessions");
+  const user = io.env.HARNESS_USER ?? userInfo().username;
+  const dccOf = (agent: string) => {
+    const found = Agents.load(agentsPath).get(agent);
+    if (found === undefined) throw new UsageError(`no agent ${agent} in ${agentsPath}`);
+    return found.dcc;
+  };
+
+  switch (command) {
+    case "run": {
+      const path = option("recipe");
+      if (path === undefined) throw new UsageError("run needs --recipe <path>");
+      const recipe = loadRecipe(path);
+      const parameters = resolveParameters(recipe, parseParams(list("param")));
+      const session = option("session");
+      const envelope = recipeEnvelope(recipe, parameters, {
+        dcc: dccOf(recipe.target_agent),
+        user,
+        now: io.now(),
+        ...(session === undefined ? {} : { session }),
+      });
+      return withBus(io, async ({ js }) => {
+        await jetStreamPublisher(js).publish(envelope.topic, bytes(envelope), envelope.durability.idempotency_key);
+        io.out(`published ${envelope.event_id} on ${envelope.topic}`);
+        io.out(`  trace ${envelope.trace.trace_id}, session ${envelope.durability.session_id}, key ${envelope.durability.idempotency_key}`);
+        if (envelope.governance.requires_approval) {
+          io.out(`  an export or final render in it waits for approval: harness approve ${envelope.trace.trace_id}`);
+        }
+        return 0;
+      });
+    }
+    case "schedule": {
+      if (verb === "list") {
+        for (const schedule of loadSchedules(schedulesPath)) io.out(scheduleLine(schedule, io.now()));
+        return 0;
+      }
+      if (verb === "add") {
+        if (argument === undefined) throw new UsageError("schedule add needs a recipe path");
+        const cron = option("cron");
+        if (cron === undefined) throw new UsageError('schedule add needs --cron "<expr>"');
+        const overlap = option("overlap") ?? "skip";
+        if (overlap !== "skip" && overlap !== "queue") throw new UsageError("--overlap is skip or queue");
+        const recipe = loadRecipe(argument);
+        const id = option("id");
+        const entry = entryFor(
+          {
+            recipe,
+            recipePath: argument,
+            dcc: dccOf(recipe.target_agent),
+            cron,
+            timezone: option("timezone") ?? "UTC",
+            overlap,
+            targets: list("target"),
+            parameters: parseParams(list("param")),
+            ...(id === undefined ? {} : { id }),
+          },
+          schedulesPath,
+        );
+        const schedules = addSchedule(schedulesPath, entry);
+        const added = schedules.find((schedule) => schedule.id === entry.id)!;
+        io.out(`added ${entry.id} to ${schedulesPath}`);
+        io.out(`  ${scheduleLine(added, io.now())}`);
+        io.out("  a running cron bridge reads schedules.json at start: restart it to pick this up");
+        return 0;
+      }
+      if (verb === "run-now") {
+        if (argument === undefined) throw new UsageError("schedule run-now needs a schedule id");
+        const schedule = loadSchedules(schedulesPath).find((candidate) => candidate.id === argument);
+        if (schedule === undefined) throw new UsageError(`no schedule ${argument} in ${schedulesPath}`);
+        const envelopes = fireNow(schedule, io.now());
+        return withBus(io, async ({ js }) => {
+          const publisher = jetStreamPublisher(js);
+          for (const envelope of envelopes) {
+            const { duplicate } = await publisher.publish(envelope.topic, bytes(envelope), envelope.durability.idempotency_key);
+            io.out(`${duplicate ? "already on the bus" : "published"}: ${envelope.durability.idempotency_key} (trace ${envelope.trace.trace_id})`);
+          }
+          return 0;
+        });
+      }
+      throw new UsageError(`schedule ${verb ?? ""}: list, add or run-now`);
+    }
+    case "sessions": {
+      if (verb === "list") {
+        const ids = listSessionIds(sessionsDir);
+        if (ids.length === 0) io.out(`no sessions in ${sessionsDir}`);
+        for (const id of ids) io.out(sessionLine(id, await readSession(sessionsDir, id), io.now()));
+        return 0;
+      }
+      if (verb === "inspect") {
+        if (argument === undefined) throw new UsageError("sessions inspect needs a session id");
+        io.out(sessionDetail(argument, await readSession(sessionsDir, argument), io.now()));
+        return 0;
+      }
+      throw new UsageError(`sessions ${verb ?? ""}: list or inspect`);
+    }
+    case "approve":
+    case "reject": {
+      const decision = command === "approve" ? "approved" : "rejected";
+      const trace = verb;
+      const reason = option("reason") ?? null;
+      if (trace === undefined && decision === "rejected") throw new UsageError("reject needs a trace id");
+      return withBus(io, async ({ js, jsm }) => {
+        const envelopes = await readApprovals(js, jsm);
+        if (trace === undefined) {
+          const open = openRequests(envelopes, io.now());
+          io.out(open.length === 0 ? "no open approval requests" : "open approval requests (harness approve <trace_id>):");
+          for (const request of open) io.out(`  ${describeRequest(request)}`);
+          return 0;
+        }
+        const request = chooseRequest(envelopes, trace, io.now(), option("approval"));
+        const sent = await decide(js, request, decision, `cli:${user}`, reason, io.now());
+        io.out(`${decision} ${String(sent.payload.approval_id)} for trace ${trace}: ${String(sent.payload.action_summary)}`);
+        return 0;
+      });
+    }
+    default:
+      throw new UsageError(`unknown command ${command}`);
+  }
+}
+
+const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
+
+/** Connect, run, close. An unreachable bus is one line and exit 2, with any password hidden. */
+async function withBus(
+  io: Io,
+  run: (bus: { nc: NatsConnection; js: JetStreamClient; jsm: JetStreamManager }) => Promise<number>,
+): Promise<number> {
+  const url = io.env.NATS_URL ?? `nats://127.0.0.1:${io.env.NATS_PORT || "4222"}`;
+  let nc: NatsConnection;
+  try {
+    nc = await connect({ servers: url, timeout: 5000, reconnect: false });
+  } catch (error) {
+    io.err(`harness: NATS is not reachable at ${printableNatsUrl(url)} (${(error as Error).message}): run \`pnpm bus:up\`, or set NATS_URL`);
+    return 2;
+  }
+  try {
+    return await run({ nc, js: jetstream(nc), jsm: await jetstreamManager(nc) });
+  } finally {
+    await nc.close();
+  }
+}

@@ -1,9 +1,11 @@
 // schedules.json (spec 5.1): the model and the loader. Section 5.9 gives it no contract of its
 // own, since only the bridge reads it; the zod model here is its only definition.
 import { readFileSync } from "node:fs";
-import { ContentFlags, RoutingPolicy, Subject } from "@vfx-harness/contracts";
+import { dirname, resolve } from "node:path";
+import { ContentFlags, type Recipe, RoutingPolicy, Subject } from "@vfx-harness/contracts";
 import { z } from "zod";
 import { CronExpression, CronSyntaxError, type WallClock, checkTimeZone, wallClock } from "./cron.ts";
+import { PIPELINE_PARAMETERS, type ParameterValues, RecipeError, loadRecipe, resolveParameters } from "./recipes.ts";
 
 const Token = z.string().regex(/^[a-z0-9_]+$/);
 const NonEmpty = z.string().min(1);
@@ -21,6 +23,20 @@ export const ScheduleTarget = z.strictObject({
 });
 export type ScheduleTarget = z.infer<typeof ScheduleTarget>;
 
+const SafeInt = z.number().int().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER);
+
+/**
+ * The recipe a schedule runs (ADR-025): its path, relative to schedules.json, and the values of
+ * its parameters other than show, sequence and shot, which each target gives. Each tick then
+ * carries what `harness run` would: the recipe's name, its filled instructions, its parameters
+ * and its validation rules.
+ */
+export const ScheduleRecipe = z.strictObject({
+  path: NonEmpty,
+  parameters: z.record(Token, z.union([NonEmpty, z.tuple([SafeInt, SafeInt])])).optional(),
+});
+export type ScheduleRecipe = z.infer<typeof ScheduleRecipe>;
+
 export const ScheduleEntry = z.strictObject({
   id: Token,
   cron: NonEmpty,
@@ -33,15 +49,69 @@ export const ScheduleEntry = z.strictObject({
   auth_scope: z.array(NonEmpty),
   requires_approval: z.boolean(),
   targets: z.array(ScheduleTarget).min(1),
+  recipe: ScheduleRecipe.optional(),
 });
 export type ScheduleEntry = z.infer<typeof ScheduleEntry>;
 
 export const SchedulesFile = z.strictObject({ schedules: z.array(ScheduleEntry) });
 export type SchedulesFile = z.infer<typeof SchedulesFile>;
 
-/** A schedule with its cron expression compiled. */
+/** A schedule with its cron expression compiled, and its recipe read when it names one. */
 export interface Schedule extends ScheduleEntry {
   readonly expression: CronExpression;
+  readonly definition?: Recipe;
+}
+
+/**
+ * The recipe's parameter values for one target: the schedule's own, and show, sequence and
+ * shot from the target for those the recipe declares.
+ */
+export function recipeValues(schedule: ScheduleEntry, definition: Recipe, target: ScheduleTarget): ParameterValues {
+  const given: Record<string, unknown> = { ...schedule.recipe?.parameters };
+  for (const name of PIPELINE_PARAMETERS) {
+    if (Object.hasOwn(definition.parameters, name)) given[name] = target[name];
+  }
+  return resolveParameters(definition, given);
+}
+
+const sameSet = (a: readonly string[], b: readonly string[]) =>
+  new Set(a).size === new Set(b).size && a.every((item) => b.includes(item));
+
+/** Read the entry's recipe, and what in the entry disagrees with it. */
+function readRecipe(entry: ScheduleEntry, at: string, baseDir: string): { definition?: Recipe; problems: string[] } {
+  if (entry.recipe === undefined) return { problems: [] };
+  let definition: Recipe;
+  try {
+    definition = loadRecipe(resolve(baseDir, entry.recipe.path));
+  } catch (error) {
+    if (!(error instanceof RecipeError)) throw error;
+    return { problems: [`${at}.recipe: ${error.message}`] };
+  }
+  const problems: string[] = [];
+  // The entry says what the dispatcher and the gate read; the recipe must say the same.
+  if (entry.topic !== definition.topic) problems.push(`${at}.topic: the recipe's topic is ${definition.topic}`);
+  if (entry.target_agent !== definition.target_agent) {
+    problems.push(`${at}.target_agent: the recipe's agent is ${definition.target_agent}`);
+  }
+  if (entry.requires_approval !== definition.governance.requires_approval) {
+    problems.push(`${at}.requires_approval: the recipe says ${definition.governance.requires_approval}`);
+  }
+  if (!sameSet(entry.auth_scope, definition.governance.auth_scope)) {
+    problems.push(`${at}.auth_scope: the recipe's is ${JSON.stringify(definition.governance.auth_scope)}`);
+  }
+  const pipeline = Object.keys(entry.recipe.parameters ?? {}).filter((name) => (PIPELINE_PARAMETERS as readonly string[]).includes(name));
+  if (pipeline.length > 0) problems.push(`${at}.recipe.parameters: ${pipeline.join(", ")} come from each target`);
+  if (problems.length === 0) {
+    for (const target of entry.targets) {
+      try {
+        recipeValues(entry, definition, target);
+      } catch (error) {
+        if (!(error instanceof RecipeError)) throw error;
+        problems.push(`${at}.recipe for ${target.show}/${target.sequence}/${target.shot}: ${error.message}`);
+      }
+    }
+  }
+  return { definition, problems };
 }
 
 export class ScheduleConfigError extends Error {
@@ -122,8 +192,11 @@ export function templateValues(
 
 // --- loading ---
 
-/** Validate a parsed schedules.json; `source` names it in errors. */
-export function compileSchedules(document: unknown, source = "schedules.json"): Schedule[] {
+/**
+ * Validate a parsed schedules.json; `source` names it in errors, and a recipe path is read
+ * relative to `baseDir` (the file's folder; the working directory when not given).
+ */
+export function compileSchedules(document: unknown, source = "schedules.json", baseDir = process.cwd()): Schedule[] {
   const parsed = SchedulesFile.safeParse(document);
   if (!parsed.success) {
     throw new ScheduleConfigError(
@@ -152,7 +225,11 @@ export function compileSchedules(document: unknown, source = "schedules.json"): 
     }
     problems.push(...templateProblems(entry.idempotency_template, `${at}.idempotency_template`, "required"));
     problems.push(...templateProblems(entry.session_template, `${at}.session_template`, "forbidden"));
-    if (expression !== null) schedules.push({ ...entry, expression });
+    const recipe = readRecipe(entry, at, baseDir);
+    problems.push(...recipe.problems);
+    if (expression !== null) {
+      schedules.push(recipe.definition === undefined ? { ...entry, expression } : { ...entry, expression, definition: recipe.definition });
+    }
   }
   if (problems.length === 0) {
     // Two targets whose keys can be equal would make one of them a duplicate. The fire buckets
@@ -204,5 +281,5 @@ export function loadSchedules(path: string): Schedule[] {
   } catch (error) {
     throw new ScheduleConfigError(path, [(error as Error).message]);
   }
-  return compileSchedules(document, path);
+  return compileSchedules(document, path, dirname(resolve(path)));
 }

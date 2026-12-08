@@ -1,6 +1,7 @@
 // @vfx-harness/orchestrator: the control plane (spec sections 4, 5, 6.6 and 7).
 export * from "./agents.ts";
 export * from "./app_state.ts";
+export * from "./approvals.ts";
 export * from "./audit_log.ts";
 export * from "./bus.ts";
 export * from "./compaction.ts";

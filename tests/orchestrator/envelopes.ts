@@ -16,6 +16,7 @@ export interface EnvelopeOverrides {
   routing_policy?: "local_only" | "allow_cloud_escalation";
   mode?: "pubsub" | "a2a_task";
   payload?: Record<string, unknown>;
+  requires_approval?: boolean;
 }
 
 export function envelope(overrides: EnvelopeOverrides = {}): EventEnvelope {
@@ -48,7 +49,7 @@ export function envelope(overrides: EnvelopeOverrides = {}): EventEnvelope {
     governance: {
       initiator: "a2a:blender_agent",
       auth_scope: ["usd:stage_read", "usd:validate"],
-      requires_approval: false,
+      requires_approval: overrides.requires_approval ?? false,
       routing_policy: overrides.routing_policy ?? "allow_cloud_escalation",
       content_flags: overrides.content_flags ?? [],
     },
