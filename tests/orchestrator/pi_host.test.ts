@@ -1,0 +1,510 @@
+// The Pi Durable host against the real mock worker, with scripted models standing in for Ollama
+// and OpenRouter: a turn's mutation reaches the sidecar once, a replayed key is a no-op, escalation
+// follows sidecar errors and is hard-blocked for a flagged shot, and a host that dies mid-turn is
+// picked up by another without the mutation applied twice.
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import type { Message, Model } from "@earendil-works/pi-ai";
+import { createModels } from "@earendil-works/pi-ai/models";
+import {
+  type FauxResponseStep,
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxText,
+  fauxToolCall,
+} from "@earendil-works/pi-ai/providers/faux";
+import { AuditEntry, PiDccAppState } from "@vfx-harness/contracts";
+import { afterEach, describe, expect, test } from "vitest";
+import {
+  Agents,
+  AuditLog,
+  type BusMessage,
+  Dispatcher,
+  PiHost,
+  type PiHostOptions,
+  SidecarSupervisor,
+} from "../../packages/orchestrator/src/index.ts";
+import { bytes, envelope } from "./envelopes.ts";
+
+const python = resolve(
+  process.env.VFX_PYTHON ?? (process.platform === "win32" ? ".venv/Scripts/python.exe" : ".venv/bin/python"),
+);
+const MOCK = [python, "-m", "vfx_mock_worker"];
+const KEY = "sh010:layout:usd:v001:stage_layout";
+const KEY2 = "sh010:layout:usd:v001:cook_fx";
+const SESSION = "pi_sess_usd_sh010";
+
+const agents = Agents.from({
+  agents: {
+    usd_agent: {
+      dcc: "usd",
+      primary_llm: { provider: "ollama", model: "primary-14b" },
+      local_fallback_llm: { provider: "ollama", model: "fallback-32b" },
+      escalation_llm: { provider: "openrouter", model: "cloud-model" },
+      escalate_on: ["dcc_scene_error_twice", "a2a_negotiation"],
+      max_tokens_per_turn: 512,
+      max_turns_per_event: 6,
+      sidecar_cmd: MOCK,
+    },
+    // Never run here: it is what a misrouted event names.
+    houdini_agent: {
+      dcc: "houdini",
+      primary_llm: { provider: "ollama", model: "primary-14b" },
+      local_fallback_llm: { provider: "ollama", model: "fallback-32b" },
+      escalation_llm: { provider: "openrouter", model: "cloud-model" },
+      escalate_on: [],
+      max_tokens_per_turn: 512,
+      max_turns_per_event: 6,
+      sidecar_cmd: MOCK,
+    },
+  },
+});
+
+class Message_ implements BusMessage {
+  readonly subject = "blender.layout.published";
+  readonly data: Uint8Array;
+  readonly deliveryCount: number;
+  readonly calls: string[] = [];
+  constructor(data: unknown, deliveryCount = 1) {
+    this.data = bytes(data);
+    this.deliveryCount = deliveryCount;
+  }
+  ack = () => void this.calls.push("ack");
+  nak = (delay?: number) => void this.calls.push(`nak:${delay}`);
+  working = () => void this.calls.push("working");
+  term = (reason?: string) => void this.calls.push(`term:${reason}`);
+}
+
+interface Seen {
+  model: string;
+  messages: Message[];
+}
+
+interface Run {
+  root: string;
+  supervisor: SidecarSupervisor;
+  audit: AuditLog;
+  seen: Seen[];
+  ollama: ReturnType<typeof fauxProvider>;
+  openrouter: ReturnType<typeof fauxProvider>;
+  hosts: PiHost[];
+  /** What was dead-lettered, as `<reason> <detail>`. */
+  letters: string[];
+  host(options?: Partial<PiHostOptions>): PiHost;
+  dispatcher(host: PiHost): Dispatcher;
+  lines(): AuditEntry[];
+  nodes(): Promise<string[]>;
+}
+const runs: Run[] = [];
+
+afterEach(async () => {
+  for (const run of runs.splice(0)) {
+    for (const host of run.hosts) await host.close();
+    await run.supervisor.shutdown();
+    rmSync(run.root, { recursive: true, force: true });
+  }
+});
+
+async function setup(workerFlags: string[] = []): Promise<Run> {
+  const root = mkdtempSync(join(tmpdir(), "vfx-host-"));
+  const audit = new AuditLog({ dir: join(root, "logs") });
+  const supervisor = new SidecarSupervisor({
+    shot: "sh010",
+    scratchRoot: join(root, "scratch"),
+    socketDir: root,
+    jailFlags: ["--allowed-root", join(root, "shows")],
+    audit,
+    pingIntervalMs: 60_000,
+  });
+  await supervisor.start({ dcc: "usd", command: [...MOCK, ...workerFlags], workfile: join(root, "shows", "sh010_layout_v001.usda") });
+  const ollama = fauxProvider({ provider: "ollama", models: [{ id: "primary-14b" }, { id: "fallback-32b" }] });
+  const openrouter = fauxProvider({ provider: "openrouter", models: [{ id: "cloud-model" }] });
+  const models = createModels();
+  models.setProvider(ollama.provider);
+  models.setProvider(openrouter.provider);
+  const run: Run = {
+    root,
+    supervisor,
+    audit,
+    seen: [],
+    ollama,
+    openrouter,
+    hosts: [],
+    letters: [],
+    host: (options = {}) => {
+      const host = new PiHost({ agents, models, sidecars: supervisor, dataDir: join(root, "sessions"), audit, ...options });
+      run.hosts.push(host);
+      return host;
+    },
+    dispatcher: (host) =>
+      new Dispatcher({
+        host,
+        audit,
+        deadLetters: { publish: async (_message, reason, detail) => void run.letters.push(`${reason} ${JSON.stringify(detail)}`) },
+      }),
+    lines: () =>
+      readFileSync(audit.path, "utf8")
+        .trimEnd()
+        .split("\n")
+        .map((line) => AuditEntry.parse(JSON.parse(line))),
+    nodes: async () => {
+      const result = await supervisor
+        .client("usd")
+        .call("scene.inspect", { target: "/" }, { traceId: "t", sessionId: "s", idempotencyKey: `look:${Date.now()}`, timeoutMs: 5000 });
+      return result.items.map((item) => String(item.path)).sort();
+    },
+  };
+  runs.push(run);
+  return run;
+}
+
+/** A scripted model answer that also records which model was asked and what it saw. */
+function step(run: Run, answer: () => ReturnType<typeof fauxAssistantMessage>): FauxResponseStep {
+  return (context, _options, _state, model: Model<string>) => {
+    run.seen.push({ model: `${model.provider}/${model.id}`, messages: [...context.messages] });
+    return answer();
+  };
+}
+const toolUse = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
+  fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
+const createFx = () => toolUse("scene_mutate", { ops: [{ op: "create_node", parent: "/obj", node_type: "null", name: "fx1" }] });
+const systemText = (seen: Seen | undefined) =>
+  (seen?.messages ?? [])
+    .filter((m) => (m.role as string) === "system")
+    .map((m) => JSON.stringify(m))
+    .join("");
+
+describe("PiHost", { timeout: 120_000 }, () => {
+  test("a turn drives the sidecar, records its key and cycle, and a replay of the key is a no-op", async () => {
+    const run = await setup();
+    const host = run.host();
+    const dispatcher = run.dispatcher(host);
+    run.ollama.setResponses([step(run, createFx), step(run, () => fauxAssistantMessage(fauxText("staged fx1")))]);
+
+    const message = new Message_(envelope());
+    expect(await dispatcher.handle(message)).toBe("completed");
+    expect(message.calls.at(-1)).toBe("ack");
+    expect(await run.nodes()).toContain("/obj/fx1");
+
+    const state = await host.state("pi_sess_usd_sh010");
+    expect(PiDccAppState.safeParse(state).success).toBe(true);
+    expect(state?.processed_keys[KEY]?.status).toBe("completed");
+    expect(state?.lease.owner_id).toBe(host.ownerId);
+    // The sidecar's stack: the snapshot before the mutate, then the event's own checkpoint of its result.
+    expect(state?.checkpoints).toHaveLength(2);
+    expect(state?.checkpoints.every((checkpoint) => checkpoint.verified)).toBe(true);
+    const created = run.lines().filter((line) => line.method === "scene.checkpoint" && line.idempotency_key === `${KEY}:event_checkpoint`);
+    expect(created).toHaveLength(1);
+
+    // The model ran on the primary with the pinned invariants (Tier 3) in its system prompt.
+    expect(run.seen.map((s) => s.model)).toEqual(["ollama/primary-14b", "ollama/primary-14b"]);
+    expect(systemText(run.seen[0])).toContain("vfx_invariants");
+    expect(systemText(run.seen[0])).toContain("auth_scope: usd:stage_read, usd:validate");
+
+    // The sidecar call carried the event's trace and a key built from the event key and the call.
+    const mutate = run.lines().find((line) => line.kind === "rpc_call" && line.method === "scene.mutate");
+    expect(mutate).toMatchObject({ trace_id: "trc_test_sh010", session_id: "pi_sess_usd_sh010", outcome: "ok" });
+    expect(mutate?.idempotency_key?.startsWith(`${KEY}:`)).toBe(true);
+
+    const replay = new Message_(envelope(), 2);
+    expect(await dispatcher.handle(replay)).toBe("duplicate");
+    expect(replay.calls).toEqual(["ack"]);
+    expect(run.ollama.state.callCount).toBe(2);
+
+    // Another process, while this one holds the lease, backs off and leaves the session alone.
+    const other = run.host({ ownerId: "other-host:2" });
+    expect(await run.dispatcher(other).handle(new Message_(envelope({ key: KEY2 })))).toBe("lease_held");
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("nothing to do")))]);
+    const frames = { artifact_uri: "/shows/TEST_SHOW/sq010/sh010/publish/fx/sh010_fx_v002.usd", frame_range: [1001, 1120] };
+    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, payload: frames })))).toBe("completed");
+    const after = await host.state(SESSION);
+    expect(after?.lease.owner_id).toBe(host.ownerId);
+    // The pinned target follows the latest event, not the session's first.
+    expect(after?.pipeline_target.frame_range).toEqual([1001, 1120]);
+  });
+
+  test("a mutate that meets another call's lock (-32005) is backed off and retried, not reported as failed", async () => {
+    const run = await setup(["--step-delay-ms", "300"]);
+    const dispatcher = run.dispatcher(run.host());
+    run.ollama.setResponses([step(run, createFx), step(run, () => fauxAssistantMessage(fauxText("staged fx1")))]);
+    // A cook started outside the turn holds the single-mutation lock for a while.
+    const cook = run.supervisor.client("usd").call(
+      "scene.mutate",
+      { ops: [{ op: "create_node", parent: "/obj", node_type: "null", name: "busy" }, { op: "cook_or_render", target: "/obj/busy" }] },
+      { traceId: "t", sessionId: "s", idempotencyKey: "outside-cook", timeoutMs: 30_000 },
+    );
+    await new Promise((done) => setTimeout(done, 100));
+    expect(await dispatcher.handle(new Message_(envelope()))).toBe("completed");
+    await cook;
+    expect(await run.nodes()).toContain("/obj/fx1");
+    const mutates = run.lines().filter((line) => line.method === "scene.mutate" && line.session_id === SESSION);
+    expect(mutates[0]?.error_code).toBe(-32005);
+    expect(mutates.at(-1)?.outcome).toBe("ok");
+    // The model was handed the result, not the lock error.
+    const toolResult = JSON.stringify(run.seen.at(-1)?.messages.at(-1));
+    expect(toolResult).not.toContain("failed");
+  });
+
+  test("the event checkpoint waits out a lock held as long as a cook, not only rpcTimeoutMs", async () => {
+    const run = await setup(["--step-delay-ms", "500"]);
+    const dispatcher = run.dispatcher(run.host({ rpcTimeoutMs: 800 }));
+    let cook: Promise<unknown> = Promise.resolve();
+    run.ollama.setResponses([
+      step(run, createFx),
+      // The turn is done; a cook started elsewhere takes the lock (about 2 s) just before #finish.
+      async () => {
+        cook = run.supervisor.client("usd").call(
+          "scene.mutate",
+          { ops: [{ op: "create_node", parent: "/obj", node_type: "null", name: "busy" }, { op: "cook_or_render", target: "/obj/busy" }] },
+          { traceId: "t", sessionId: "s", idempotencyKey: "outside-cook", timeoutMs: 30_000 },
+        );
+        await new Promise((done) => setTimeout(done, 100));
+        return fauxAssistantMessage(fauxText("staged fx1"));
+      },
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope()))).toBe("completed");
+    await cook;
+    const created = run.lines().filter((line) => line.method === "scene.checkpoint" && line.idempotency_key === `${KEY}:event_checkpoint`);
+    expect(created[0]?.error_code).toBe(-32005);
+    expect(created.at(-1)?.outcome).toBe("ok");
+  });
+
+  test("every mutate of a turn is its own call: two in one message and one after are all applied", async () => {
+    const run = await setup();
+    const dispatcher = run.dispatcher(run.host());
+    const create = (name: string) => fauxToolCall("scene_mutate", { ops: [{ op: "create_node", parent: "/obj", node_type: "null", name }] });
+    run.ollama.setResponses([
+      step(run, () => fauxAssistantMessage([create("a"), create("b")], { stopReason: "toolUse" })),
+      step(run, () => fauxAssistantMessage(create("c"), { stopReason: "toolUse" })),
+      step(run, () => fauxAssistantMessage(fauxText("made a, b and c"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope()))).toBe("completed");
+    expect((await run.nodes()).filter((path) => /^\/obj\/[abc]$/.test(path))).toEqual(["/obj/a", "/obj/b", "/obj/c"]);
+    const keys = run.lines().filter((line) => line.method === "scene.mutate").map((line) => line.idempotency_key);
+    expect(new Set(keys).size).toBe(3);
+  });
+
+  test("a sidecar that restarts mid-event (its scene rolled back) has the model redo the event's changes", async () => {
+    const run = await setup();
+    const dispatcher = run.dispatcher(run.host());
+    run.ollama.setResponses([
+      step(run, createFx),
+      // The sidecar crashes and is respawned: its handshake rolls back to before fx1.
+      async (context, _options, _state, model: Model<string>) => {
+        await run.supervisor.restart("usd");
+        run.seen.push({ model: `${model.provider}/${model.id}`, messages: [...context.messages] });
+        return fauxAssistantMessage(fauxText("staged fx1"));
+      },
+      step(run, createFx),
+      step(run, () => fauxAssistantMessage(fauxText("staged fx1 again"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope()))).toBe("completed");
+    expect(await run.nodes()).toContain("/obj/fx1");
+    expect(JSON.stringify(run.seen[2]?.messages.at(-1))).toContain("restarted");
+    expect(run.lines().filter((line) => line.method === "scene.mutate" && line.session_id === SESSION)).toHaveLength(2);
+  });
+
+  test("an event naming another agent is refused for a session already open, as for one not open yet", async () => {
+    const run = await setup();
+    const host = run.host();
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("staged")))]);
+    expect(await run.dispatcher(host).handle(new Message_(envelope()))).toBe("completed");
+    // The session id names usd: refused by the dcc check.
+    const misrouted = envelope({ key: KEY2, target_agent: "houdini_agent" });
+    await expect(host.prepare(misrouted)).rejects.toThrow("houdini_agent drives houdini, not the usd session");
+    // A session id that names no dcc: refused because the open session is another agent's.
+    const plain = "sess_sh010_custom";
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("staged")))]);
+    expect(await run.dispatcher(host).handle(new Message_(envelope({ session: plain })))).toBe("completed");
+    const other = envelope({ session: plain, key: KEY2, target_agent: "houdini_agent" });
+    await expect(host.prepare(other)).rejects.toThrow("is usd_agent's, not houdini_agent's");
+    expect(run.ollama.state.callCount).toBe(2);
+  });
+
+  test("close() also closes a session that is still opening, and refuses new ones", async () => {
+    const run = await setup();
+    const host = run.host();
+    const opening = host.prepare(envelope());
+    await host.close();
+    await opening.catch(() => {});
+    expect(await host.state(SESSION)).toBeNull();
+    await expect(host.prepare(envelope())).rejects.toThrow("closed");
+  });
+
+  test("a failed event waiting for its retry does not take over the next event's calls", async () => {
+    const run = await setup();
+    const dispatcher = run.dispatcher(run.host());
+    const look = () => toolUse("scene_inspect", { target: "/" });
+    // max_turns_per_event is 6: the run ends unanswered and the event is naked for a retry.
+    run.ollama.setResponses(Array.from({ length: 6 }, () => step(run, look)));
+    const failing = new Message_(envelope({ event_id: "evt_a", trace_id: "trc_a" }));
+    expect(await dispatcher.handle(failing)).toBe("retry");
+    expect(failing.calls).toEqual(["nak:5000"]);
+
+    run.ollama.setResponses([step(run, look), step(run, () => fauxAssistantMessage(fauxText("done")))]);
+    const next = envelope({ event_id: "evt_b", trace_id: "trc_b", key: KEY2, content_flags: ["talent_nda"] });
+    expect(await dispatcher.handle(new Message_(next))).toBe("completed");
+    const inspects = run.lines().filter((line) => line.method === "scene.inspect" && line.session_id === SESSION);
+    expect(inspects.at(-1)).toMatchObject({ trace_id: "trc_b" });
+    expect(inspects.at(-1)?.idempotency_key?.startsWith(`${KEY2}:`)).toBe(true);
+    expect(systemText(run.seen.at(-1))).toContain("Current event evt_b, trace trc_b.");
+  });
+
+  test("two scene errors escalate to the cloud model on an open shot", async () => {
+    const run = await setup();
+    const dispatcher = run.dispatcher(run.host());
+    const missing = () => toolUse("scene_inspect", { target: "/obj/missing" });
+    run.ollama.setResponses([step(run, missing), step(run, missing)]);
+    run.openrouter.setResponses([step(run, () => fauxAssistantMessage(fauxText("handled")))]);
+    expect(await dispatcher.handle(new Message_(envelope()))).toBe("completed");
+    expect(run.seen.map((s) => s.model)).toEqual(["ollama/primary-14b", "ollama/primary-14b", "openrouter/cloud-model"]);
+    const escalation = run.lines().find((line) => line.kind === "llm_escalation");
+    expect(escalation?.data).toMatchObject({ trigger: "dcc_scene_error_twice", model: "openrouter/cloud-model" });
+  });
+
+  test("a flagged shot never reaches the cloud model: blocked, logged, and run on local_fallback_llm", async () => {
+    const run = await setup();
+    const dispatcher = run.dispatcher(run.host());
+    const missing = () => toolUse("scene_inspect", { target: "/obj/missing" });
+    run.ollama.setResponses([step(run, missing), step(run, missing), step(run, () => fauxAssistantMessage(fauxText("handled")))]);
+    expect(await dispatcher.handle(new Message_(envelope({ content_flags: ["gore"] })))).toBe("completed");
+    expect(run.seen.map((s) => s.model)).toEqual(["ollama/primary-14b", "ollama/primary-14b", "ollama/fallback-32b"]);
+    expect(run.openrouter.state.callCount).toBe(0);
+    const blocked = run.lines().filter((line) => line.kind === "cloud_escalation_blocked");
+    expect(blocked).toHaveLength(1);
+    expect(blocked[0]).toMatchObject({ level: "warn", trace_id: "trc_test_sh010", session_id: "pi_sess_usd_sh010" });
+    expect(blocked[0]?.data).toMatchObject({ requested: "openrouter/cloud-model", routed_to: "ollama/fallback-32b", content_flags: ["gore"] });
+    expect(run.lines().some((line) => line.kind === "llm_escalation")).toBe(false);
+  });
+
+  test("an A2A task starts escalated; local_only starts it on the fallback instead", async () => {
+    const run = await setup();
+    const dispatcher = run.dispatcher(run.host());
+    run.openrouter.setResponses([step(run, () => fauxAssistantMessage(fauxText("negotiated")))]);
+    expect(await dispatcher.handle(new Message_(envelope({ mode: "a2a_task" })))).toBe("completed");
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("negotiated locally")))]);
+    const local = envelope({ mode: "a2a_task", routing_policy: "local_only", key: "sh010:layout:usd:v001:other" });
+    expect(await dispatcher.handle(new Message_(local))).toBe("completed");
+    expect(run.seen.map((s) => s.model)).toEqual(["openrouter/cloud-model", "ollama/fallback-32b"]);
+  });
+
+  test("a host that dies mid-turn is taken over once its lease runs out, without applying the mutation twice", async () => {
+    const run = await setup();
+    const first = run.host({ ownerId: "host-a:1", leaseTtlSec: 60 });
+    let reached = () => {};
+    const hung = new Promise<void>((done) => (reached = done));
+    run.ollama.setResponses([
+      step(run, createFx),
+      // The second request never answers: the host is gone before it does.
+      (_context, options) =>
+        new Promise((_resolve, reject) => {
+          reached();
+          options?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+        }),
+      step(run, () => fauxAssistantMessage(fauxText("staged fx1"))),
+    ]);
+    const dying = run.dispatcher(first).handle(new Message_(envelope()));
+    await hung;
+    expect(await run.nodes()).toContain("/obj/fx1");
+    await first.close();
+    await dying.catch(() => {});
+
+    // Another process, while the lease is still live, must wait.
+    const live = run.host({ ownerId: "host-b:2", leaseTtlSec: 60 });
+    expect(await run.dispatcher(live).handle(new Message_(envelope(), 2))).toBe("lease_held");
+    await live.close();
+
+    // Once it has run out, it takes the session over and finishes the same turn.
+    const later = new Date(Date.now() + 61_000);
+    const second = run.host({ ownerId: "host-b:2", leaseTtlSec: 60, now: () => later });
+    const message = new Message_(envelope(), 3);
+    expect(await run.dispatcher(second).handle(message)).toBe("completed");
+    expect(message.calls.at(-1)).toBe("ack");
+    expect((await run.nodes()).filter((path) => path.startsWith("/obj/fx"))).toEqual(["/obj/fx1"]);
+    const state = await second.state("pi_sess_usd_sh010");
+    expect(state?.lease.owner_id).toBe("host-b:2");
+    expect(state?.processed_keys[KEY]?.status).toBe("completed");
+    expect(run.lines().filter((line) => line.method === "scene.mutate")).toHaveLength(1);
+    expect(run.letters).toEqual([]);
+  });
+
+  test("a host that dies during a cook leaves it in flight; the next owner rolls back to the latest verified checkpoint, retrying a recovery that failed", async () => {
+    const run = await setup(["--step-delay-ms", "300"]);
+    const first = run.host({ ownerId: "host-a:1", leaseTtlSec: 60 });
+    const cookFx2 = () =>
+      toolUse("scene_mutate", {
+        ops: [
+          { op: "create_node", parent: "/obj", node_type: "null", name: "fx2" },
+          { op: "cook_or_render", target: "/obj/fx2" },
+        ],
+      });
+    run.ollama.setResponses([
+      step(run, createFx),
+      step(run, () => toolUse("scene_validate", { rules: ["usd_compliance"] })),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 staged and validated"))),
+      step(run, cookFx2),
+      step(run, () => fauxAssistantMessage(fauxText("fx2 cooked"))),
+    ]);
+    expect(await run.dispatcher(first).handle(new Message_(envelope()))).toBe("completed");
+    const verified = (await first.state(SESSION))?.checkpoints.at(-1);
+    expect(verified?.verified).toBe(true); // the first event's own checkpoint, with fx1 in it
+
+    // The second event's cook reports progress; the host goes down right then.
+    let progressed = () => {};
+    const cooking = new Promise<void>((done) => (progressed = done));
+    const second = new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" }));
+    second.working = () => void progressed();
+    const dying = run.dispatcher(first).handle(second);
+    await cooking;
+    expect((await first.state(SESSION))?.in_flight).toMatchObject([{ kind: "cook", status: "running" }]);
+    await first.close();
+    await dying.catch(() => {});
+    const client = run.supervisor.client("usd");
+    for (let i = 0; i < 100; i++) {
+      const ping = await client.call("worker.ping", {}, { traceId: "t", sessionId: "s", idempotencyKey: `p${i}`, timeoutMs: 5000 });
+      if (ping.status === "warm") break;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+
+    const later = new Date(Date.now() + 61_000);
+    // The new owner's first recovery fails (its ping meets a reset): the lease is taken, the
+    // recovery is still owed, and the next delivery does it.
+    let reset = true;
+    const sidecars: PiHostOptions["sidecars"] = {
+      client: (dcc) => {
+        const real = run.supervisor.client(dcc);
+        const call: typeof real.call = (method, params, options) => {
+          if (method === "worker.ping" && reset) {
+            reset = false;
+            return Promise.reject(new Error("connection reset"));
+          }
+          return real.call(method, params, options);
+        };
+        return new Proxy(real, {
+          get: (target, name) => {
+            if (name === "call") return call;
+            const value: unknown = Reflect.get(target, name);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+      },
+      get: (dcc) => run.supervisor.get(dcc),
+    };
+    const next = run.host({ ownerId: "host-b:2", leaseTtlSec: 60, now: () => later, sidecars });
+    const redelivered = () => new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" }), 2);
+    expect(await run.dispatcher(next).handle(redelivered())).toBe("retry");
+    expect(reset).toBe(false);
+    expect((await next.state(SESSION))?.lease.owner_id).toBe("host-b:2");
+    expect(await run.dispatcher(next).handle(redelivered())).toBe("completed");
+    const fx = (await run.nodes()).filter((path) => path.startsWith("/obj/fx"));
+    expect(fx).toEqual(["/obj/fx1", "/obj/fx2"]);
+    const rollback = run.lines().find((line) => line.kind === "checkpoint_rollback" && line.data?.reason === "lease_expired");
+    expect(rollback).toMatchObject({ checkpoint_ref: verified?.checkpoint_id, session_id: SESSION });
+    expect(rollback?.data).toMatchObject({ previous_owner: "host-a:1", rolled_back: true });
+    const state = await next.state(SESSION);
+    expect(state?.in_flight).toEqual([]);
+    expect(state?.processed_keys[KEY2]?.status).toBe("completed");
+    expect(run.letters).toEqual([]);
+  });
+});

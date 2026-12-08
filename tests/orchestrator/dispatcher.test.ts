@@ -1,0 +1,222 @@
+// The session dispatcher (spec 5.2) against a scripted host and bus message.
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { AuditEntry, type EventEnvelope, type PiDccAppState, type ProcessedKeyStatus } from "@vfx-harness/contracts";
+import { afterEach, describe, expect, test } from "vitest";
+import {
+  AuditLog,
+  type BusMessage,
+  Dispatcher,
+  type DispatcherOptions,
+  LeaseHeldError,
+  type SessionHost,
+  newAppState,
+} from "../../packages/orchestrator/src/index.ts";
+import { bytes, envelope } from "./envelopes.ts";
+
+class Message implements BusMessage {
+  readonly subject: string;
+  readonly data: Uint8Array;
+  readonly deliveryCount: number;
+  readonly calls: string[] = [];
+  constructor(data: unknown, deliveryCount = 1, subject = "blender.layout.published") {
+    this.subject = subject;
+    this.data = data instanceof Uint8Array ? data : bytes(data);
+    this.deliveryCount = deliveryCount;
+  }
+  ack(): void {
+    this.calls.push("ack");
+  }
+  nak(delayMs?: number): void {
+    this.calls.push(`nak:${delayMs}`);
+  }
+  working(): void {
+    this.calls.push("working");
+  }
+  term(reason?: string): void {
+    this.calls.push(`term:${reason}`);
+  }
+}
+
+class Host implements SessionHost {
+  state: PiDccAppState | null = null;
+  recorded: [string, ProcessedKeyStatus][] = [];
+  turns: string[] = [];
+  turn: (envelope: EventEnvelope, signals: { working: () => void }) => Promise<void> = async () => {};
+  prepareError: Error | null = null;
+
+  async prepare(e: EventEnvelope): Promise<PiDccAppState | null> {
+    if (this.prepareError) throw this.prepareError;
+    return this.state ?? null;
+  }
+  async recordKey(e: EventEnvelope, status: ProcessedKeyStatus): Promise<void> {
+    this.recorded.push([e.durability.idempotency_key, status]);
+  }
+  async runTurn(e: EventEnvelope, signals: { working: () => void }): Promise<void> {
+    this.turns.push(e.durability.idempotency_key);
+    await this.turn(e, signals);
+  }
+}
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function setup(options: Partial<DispatcherOptions> = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "vfx-disp-"));
+  dirs.push(dir);
+  const audit = new AuditLog({ dir });
+  const host = new Host();
+  const letters: { subject: string; reason: string; detail: unknown }[] = [];
+  const dispatcher = new Dispatcher({
+    host,
+    audit,
+    deadLetters: { publish: async (message, reason, detail) => void letters.push({ subject: message.subject, reason, detail }) },
+    ...options,
+  });
+  const lines = () =>
+    readFileSync(audit.path, "utf8")
+      .trimEnd()
+      .split("\n")
+      .map((line) => AuditEntry.parse(JSON.parse(line)));
+  return { host, dispatcher, letters, lines };
+}
+
+function stateWith(key?: string, inFlight = false): PiDccAppState {
+  const s = newAppState({
+    sessionId: "pi_sess_usd_sh010",
+    dcc: "usd",
+    envelope: envelope(),
+    ownerId: "host:1",
+    now: new Date("2026-12-08T10:00:00Z"),
+    leaseTtlSec: 120,
+    sidecar: { endpoint: "tcp://127.0.0.1:1", pid: null, status: "warm", last_ping_at: "2026-12-08T10:00:00Z" },
+  });
+  if (key) s.processed_keys[key] = { status: "completed", completed_at: "2026-12-08T10:00:00Z" };
+  if (inFlight) {
+    s.in_flight.push({ task_id: "t", trace_id: "trc", kind: "cook", started_at: "2026-12-08T10:00:00Z", timeout_sec: 60, status: "running" });
+  }
+  return s;
+}
+
+describe("Dispatcher", () => {
+  test("an event runs one turn, gets working() from progress, and is acked", async () => {
+    const { host, dispatcher, lines } = setup();
+    host.turn = async (_e, signals) => signals.working();
+    const message = new Message(envelope());
+    expect(await dispatcher.handle(message)).toBe("completed");
+    expect(message.calls).toEqual(["working", "ack"]);
+    expect(lines().map((line) => line.kind)).toEqual(["event_received"]);
+    expect(lines()[0]).toMatchObject({ trace_id: "trc_test_sh010", session_id: "pi_sess_usd_sh010" });
+  });
+
+  test("hop_count over max_hops is dead-lettered without a turn (6 hops halt at 5)", async () => {
+    const { host, dispatcher, letters, lines } = setup();
+    const message = new Message(envelope({ hop_count: 6 }));
+    expect(await dispatcher.handle(message)).toBe("dead_lettered");
+    expect(host.turns).toEqual([]);
+    expect(message.calls).toEqual(["term:max_hops_exceeded"]);
+    expect(letters).toEqual([{ subject: "blender.layout.published", reason: "max_hops_exceeded", detail: { hop_count: 6, max_hops: 5 } }]);
+    expect(lines().at(-1)).toMatchObject({ kind: "dlq_routed", level: "error", trace_id: "trc_test_sh010" });
+    expect(await dispatcher.handle(new Message(envelope({ hop_count: 5 })))).toBe("completed");
+  });
+
+  test("a message that is not an envelope is dead-lettered", async () => {
+    const { dispatcher, letters } = setup();
+    expect(await dispatcher.handle(new Message(new TextEncoder().encode("{not json")))).toBe("dead_lettered");
+    expect(await dispatcher.handle(new Message({ spec_version: "1.0" }))).toBe("dead_lettered");
+    expect(letters.map((letter) => letter.reason)).toEqual(["invalid_envelope", "invalid_envelope"]);
+  });
+
+  test("a second message for a busy session is naked with its backoff; other sessions go on", async () => {
+    const { host, dispatcher } = setup();
+    let release = () => {};
+    host.turn = (e) =>
+      e.durability.session_id === "pi_sess_usd_sh010" ? new Promise<void>((done) => (release = done)) : Promise.resolve();
+    const first = dispatcher.handle(new Message(envelope()));
+    await new Promise((done) => setTimeout(done, 10));
+    const again = new Message(envelope({ key: "sh010:layout:usd:v001:other", backoff_ms: 2500 }));
+    expect(await dispatcher.handle(again)).toBe("busy");
+    expect(again.calls).toEqual(["nak:2500"]);
+    const other = new Message(envelope({ session: "pi_sess_usd_sh020", key: "sh020:layout:usd:v001:stage_layout" }));
+    expect(await dispatcher.handle(other)).toBe("completed");
+    release();
+    expect(await first).toBe("completed");
+    expect(dispatcher.activeSessions.size).toBe(0);
+  });
+
+  test("a key already in processed_keys is acked without a turn", async () => {
+    const { host, dispatcher } = setup();
+    host.state = stateWith("sh010:layout:usd:v001:stage_layout");
+    const message = new Message(envelope());
+    expect(await dispatcher.handle(message)).toBe("duplicate");
+    expect(message.calls).toEqual(["ack"]);
+    expect(host.turns).toEqual([]);
+  });
+
+  test("a schedule tick while work is in flight: skip records the key and acks, queue naks 15 s", async () => {
+    const tick = () => envelope({ topic: "schedule.usd.asset_validate", key: "sh010:usd_validate:2026-12-08T10" });
+    const skip = setup();
+    skip.host.state = stateWith(undefined, true);
+    const skipped = new Message(tick());
+    expect(await skip.dispatcher.handle(skipped)).toBe("skipped");
+    expect(skipped.calls).toEqual(["ack"]);
+    expect(skip.host.recorded).toEqual([["sh010:usd_validate:2026-12-08T10", "skipped"]]);
+
+    const queue = setup({ overlapPolicy: () => "queue" });
+    queue.host.state = stateWith(undefined, true);
+    const queued = new Message(tick());
+    expect(await queue.dispatcher.handle(queued)).toBe("queued");
+    expect(queued.calls).toEqual(["nak:15000"]);
+    expect(queue.host.turns).toEqual([]);
+
+    // A bus event (not schedule.*) is not held back by in-flight work.
+    expect(await queue.dispatcher.handle(new Message(envelope()))).toBe("completed");
+  });
+
+  test("a failed turn is naked with backoff_ms * attempt, then dead-lettered at max_attempts", async () => {
+    const { host, dispatcher, letters, lines } = setup();
+    host.turn = async () => {
+      throw new Error("the model is down");
+    };
+    const first = new Message(envelope({ backoff_ms: 1000 }), 1);
+    expect(await dispatcher.handle(first)).toBe("retry");
+    expect(first.calls).toEqual(["nak:1000"]);
+    const second = new Message(envelope({ backoff_ms: 1000 }), 2);
+    expect(await dispatcher.handle(second)).toBe("retry");
+    expect(second.calls).toEqual(["nak:2000"]);
+    const third = new Message(envelope({ backoff_ms: 1000 }), 3);
+    expect(await dispatcher.handle(third)).toBe("dead_lettered");
+    expect(third.calls).toEqual(["term:max_attempts_exceeded"]);
+    expect(letters[0]).toMatchObject({ reason: "max_attempts_exceeded", detail: { attempt: 3, error: "the model is down" } });
+    expect(host.recorded).toEqual([["sh010:layout:usd:v001:stage_layout", "failed"]]);
+    expect(lines().filter((line) => line.outcome === "error")).toHaveLength(2);
+    // An envelope republished at attempt 2 counts from there.
+    expect(await dispatcher.handle(new Message(envelope({ attempt: 3 }), 1))).toBe("dead_lettered");
+  });
+
+  test("a lease held by another live host naks without counting as a failure", async () => {
+    const { host, dispatcher, letters } = setup();
+    host.prepareError = new LeaseHeldError("leased to other:2");
+    const message = new Message(envelope({ backoff_ms: 700 }), 3);
+    expect(await dispatcher.handle(message)).toBe("lease_held");
+    expect(message.calls).toEqual(["nak:700"]);
+    expect(letters).toEqual([]);
+  });
+
+  test("when the dead-letter queue cannot be reached the message is naked, not lost", async () => {
+    const { dispatcher } = setup({
+      deadLetters: {
+        publish: async () => {
+          throw new Error("no bus");
+        },
+      },
+      defaultBackoffMs: 900,
+    });
+    const message = new Message(envelope({ hop_count: 9 }));
+    expect(await dispatcher.handle(message)).toBe("retry");
+    expect(message.calls).toEqual(["nak:900"]);
+  });
+});
