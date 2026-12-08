@@ -235,6 +235,30 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(toolResult).not.toContain("failed");
   });
 
+  test("the event checkpoint waits out a lock held as long as a cook, not only rpcTimeoutMs", async () => {
+    const run = await setup(["--step-delay-ms", "500"]);
+    const dispatcher = run.dispatcher(run.host({ rpcTimeoutMs: 800 }));
+    let cook: Promise<unknown> = Promise.resolve();
+    run.ollama.setResponses([
+      step(run, createFx),
+      // The turn is done; a cook started elsewhere takes the lock (about 2 s) just before #finish.
+      async () => {
+        cook = run.supervisor.client("usd").call(
+          "scene.mutate",
+          { ops: [{ op: "create_node", parent: "/obj", node_type: "null", name: "busy" }, { op: "cook_or_render", target: "/obj/busy" }] },
+          { traceId: "t", sessionId: "s", idempotencyKey: "outside-cook", timeoutMs: 30_000 },
+        );
+        await new Promise((done) => setTimeout(done, 100));
+        return fauxAssistantMessage(fauxText("staged fx1"));
+      },
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope()))).toBe("completed");
+    await cook;
+    const created = run.lines().filter((line) => line.method === "scene.checkpoint" && line.idempotency_key === `${KEY}:event_checkpoint`);
+    expect(created[0]?.error_code).toBe(-32005);
+    expect(created.at(-1)?.outcome).toBe("ok");
+  });
+
   test("an event naming another agent is refused for a session already open, as for one not open yet", async () => {
     const run = await setup();
     const host = run.host();

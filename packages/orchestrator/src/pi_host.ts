@@ -393,11 +393,12 @@ export class PiHost implements SessionHost {
     let eventCheckpoint: string | undefined;
     let checkpoints: Checkpoint[] | undefined;
     if (status === "completed" && pending?.mutated === true) {
-      // Through #request: another call's lock (-32005) is waited out, not taken for a failed turn.
+      // Through #request: another call's lock (-32005) is waited out, not taken for a failed turn,
+      // for as long as a mutate may hold it, since a create waits on the same lock.
       const created = await this.#request(session, "scene.checkpoint", { action: "create" }, {
         traceId: pending.trace_id,
         idempotencyKey: `${key}:event_checkpoint`,
-        timeoutMs: this.#options.rpcTimeoutMs ?? 30_000,
+        timeoutMs: this.#options.mutateTimeoutMs ?? 600_000,
         signal: undefined,
       });
       eventCheckpoint = created.result.checkpoint_ref ?? undefined;
