@@ -603,6 +603,26 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(await run.nodes()).not.toContain("/obj/fx1");
   });
 
+  test("a held call is not work in flight to a new owner: no rollback, and the approval still runs it", async () => {
+    const run = await setup();
+    const { requests, dispatcher } = gated(run, { ownerId: "host-a:1", leaseTtlSec: 60 });
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 exported"))),
+    ]);
+    await dispatcher.handle(new Message_(envelope({ requires_approval: true })));
+    // The first owner is gone; the next takes the lease when the decision comes.
+    const later = new Date(Date.now() + 61_000);
+    const next = run.host({ ownerId: "host-b:2", leaseTtlSec: 60, now: () => later, approvals: { publish: async () => {} } });
+    expect(await run.dispatcher(next).handle(decide(requests[0]!, "approved"))).toBe("completed");
+    expect((await next.state(SESSION))?.lease.owner_id).toBe("host-b:2");
+    expect(run.lines().filter((line) => line.kind === "checkpoint_rollback")).toEqual([]);
+    expect(await run.nodes()).toContain("/obj/fx1");
+    expect((await next.state(SESSION))?.in_flight).toEqual([]);
+    expect(decisions(run)).toEqual(["requested", "approved"]);
+  });
+
   test("a request nobody decides expires: the call is dropped and a late approval runs nothing", async () => {
     const run = await setup();
     let now = new Date("2026-12-08T10:00:00Z");

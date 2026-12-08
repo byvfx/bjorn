@@ -227,6 +227,9 @@ const RESTART_NOTICE = [
   "The changes you made earlier in this event are gone. Inspect the scene, make them again, then answer with what you did.",
 ].join(" ");
 
+/** The in_flight work a sidecar was given: a call held for approval never reached one. */
+const sent = (tasks: PiDccAppState["in_flight"]) => tasks.filter((task) => task.status !== "awaiting_approval");
+
 const LONG_OPS: Readonly<Record<string, InFlightKind>> = {
   cook_or_render: "cook",
   export: "export",
@@ -320,7 +323,7 @@ export class PiHost implements SessionHost {
         const next = acquire(doc.state as PiDccAppState | null);
         if (next !== doc.state) doc.state = next;
         // Owed in the same commit as the lease, so a recovery that fails is tried again on the next event.
-        if (takeover && previous.in_flight.length > 0) (await tx.doc(TurnDoc)).recover_from = previous.lease.owner_id;
+        if (takeover && sent(previous.in_flight).length > 0) (await tx.doc(TurnDoc)).recover_from = previous.lease.owner_id;
         return JSON.parse(JSON.stringify(next)) as PiDccAppState;
       }, context);
     } catch (error) {
@@ -751,7 +754,8 @@ export class PiHost implements SessionHost {
       session.root.commit(async (tx) => {
         delete (await tx.doc(TurnDoc)).recover_from;
       }, context);
-    if (state.in_flight.length === 0) return settle(); // Pi Durable resumes the interrupted turn itself
+    const running = sent(state.in_flight);
+    if (running.length === 0) return settle(); // Pi Durable resumes the interrupted turn itself
     const dcc = session.agent.dcc;
     const options = (key: string) => ({
       traceId: envelope.trace.trace_id,
@@ -774,7 +778,7 @@ export class PiHost implements SessionHost {
       data: {
         reason: "lease_expired",
         previous_owner: previousOwner,
-        in_flight: state.in_flight.map((task) => task.task_id),
+        in_flight: running.map((task) => task.task_id),
         rolled_back: checkpoint !== undefined,
       },
     });
@@ -782,7 +786,8 @@ export class PiHost implements SessionHost {
     await session.root.commit(async (tx) => {
       const doc = await tx.doc(AppStateDoc);
       if (doc.state !== null) {
-        doc.state.in_flight = [];
+        // A call held for approval was never sent, so there is nothing of it to reconcile: it stays.
+        doc.state.in_flight = doc.state.in_flight.filter((task) => task.status === "awaiting_approval");
         if (checkpoints !== undefined) doc.state.checkpoints = checkpoints;
       }
       delete (await tx.doc(TurnDoc)).recover_from;
