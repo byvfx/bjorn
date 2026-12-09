@@ -212,11 +212,6 @@ requests from collaborators only, set 12-08). The spec,
   draft `tx.doc()` returns is dead after its commit (copy out with JSON, not `structuredClone`);
   a faux tool call needs `stopReason: "toolUse"`; opening a store to write recovers its tasks,
   so look at a lease with `readOnly: true` first.
-- A test that fails now and then on the Windows runner (seen 12-09 on a notes-only push of
-  #22): "an onState hook that throws neither kills a healthy sidecar nor stops a respawn" in
-  `tests/orchestrator/supervisor.test.ts` sleeps one second and wants more than four pings
-  at a 100 ms interval; a slow runner answered exactly four. Run the job again. The fix is to
-  wait for the fifth ping (`vi.waitFor`) instead of sleeping.
 - Since #22 a sidecar's scratch dir is `<scratch root>/<session_id>_<hash>`. A folder named
   `<dcc>-<show>_<sequence>_<shot>_<hash>` is from before and can be deleted (its checkpoints
   are not read any more).
