@@ -123,7 +123,10 @@ duplicate.
 **Not lost, not doubled.** The handoff is published before the event's own key is recorded. A
 host that dies in between publishes it again when the event is retried, and the bus drops the
 duplicate. A handoff that cannot be published fails the event's try: the retry finds the turn
-already answered and publishes without running the model or the sidecar again. After
+already answered and publishes without running the model or the sidecar again. The failure is
+that event's alone: where the next event of the session finishes a crashed event's turn first
+(see [Crash recovery](#crash-recovery)) and the handoff fails then, the next event still runs,
+and the crashed event's own retry publishes. After
 `max_attempts` the event is [dead-lettered](event-bus.md#dead-letters). The event's cycle
 record gets `emitted_topic`.
 

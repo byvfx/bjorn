@@ -1776,6 +1776,51 @@ describe("handoffs (6.9, ADR-029)", { timeout: 120_000 }, () => {
     expect(run.letters).toEqual([]);
   });
 
+  test("a crashed event's handoff that fails when the next event finishes its turn is not that event's failure", async () => {
+    const run = await setup();
+    let reached = () => {};
+    const hung = new Promise<void>((done) => (reached = done));
+    const first = handing(run, { ownerId: "host-a:1", leaseTtlSec: 60 });
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      (_context, options) =>
+        new Promise((_resolve, reject) => {
+          reached();
+          options?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+        }),
+      step(run, said("fx exported")),
+      step(run, create("fx2")),
+      step(run, said("fx2 staged")),
+    ]);
+    const crashed = envelope({ backoff_ms: 1 });
+    const dying = first.dispatcher.handle(new Message_(crashed));
+    await hung;
+    await first.host.close();
+    await dying.catch(() => {});
+
+    // The next owner gets another event first, with the bus down for the handoff.
+    let down = true;
+    const later = new Date(Date.now() + 61_000);
+    const second = handing(run, { ownerId: "host-b:2", leaseTtlSec: 60, now: () => later }, async () => {
+      if (down) throw new Error("the bus is down");
+    });
+    const next = new Message_(envelope({ key: KEY2, event_id: "evt_test_0002", max_attempts: 1 }));
+    expect(await second.dispatcher.handle(next)).toBe("completed");
+    let state = await second.host.state(SESSION);
+    expect(state?.processed_keys[KEY2]?.status).toBe("completed");
+    expect(state?.processed_keys[KEY]).toBeUndefined();
+    expect(run.letters).toEqual([]);
+
+    // The crashed event's own redelivery publishes it, with no turn run again.
+    down = false;
+    const asked = run.ollama.state.callCount;
+    expect(await second.dispatcher.handle(new Message_(crashed, 2))).toBe("completed");
+    expect(run.ollama.state.callCount).toBe(asked);
+    state = await second.host.state(SESSION);
+    expect(state?.processed_keys[KEY]?.status).toBe("completed");
+    expect(second.published.map((handoff) => handoff.trace.parent_event_id)).toEqual(["evt_test_0001", "evt_test_0001"]);
+  });
+
   test("a host given handoffs it cannot publish is refused, not left to drop them", async () => {
     const run = await setup();
     const { agents: withHandoff } = handing(run);

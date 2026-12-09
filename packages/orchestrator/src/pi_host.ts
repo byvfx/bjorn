@@ -220,6 +220,11 @@ export class TurnFailedError extends Error {
   override name = "TurnFailedError";
 }
 
+/** An event's turn is answered and its handoff could not be published (6.9): the event's own try fails. */
+export class HandoffNotPublishedError extends TurnFailedError {
+  override name = "HandoffNotPublishedError";
+}
+
 export interface PiHostOptions {
   agents: Agents;
   /** The pi-ai catalog holding every model agents.json names (`createAgentModels`). */
@@ -954,7 +959,16 @@ export class PiHost implements SessionHost {
       const submission = await session.harness.submission(record.id, context);
       const waited = await submission?.wait(context);
       const settled = waited === undefined ? undefined : await this.#redoAfterRestarts(session, other, waited);
-      if (settled?.status === "done") await this.#finish(session, other, "completed");
+      if (settled?.status !== "done") continue;
+      try {
+        await this.#finish(session, other, "completed");
+      } catch (error) {
+        // Its handoff is its own to publish (6.9): the event that drained it is not failed for
+        // it. The key stays unrecorded, so its own redelivery finds the turn answered and
+        // publishes.
+        if (!(error instanceof HandoffNotPublishedError)) throw error;
+        process.emitWarning(`${error.message}: left to the event's own retry`);
+      }
     }
     if (moved) await this.#openWorkfile(session, workfile, traceId);
   }
@@ -1115,7 +1129,7 @@ export class PiHost implements SessionHost {
         await publisher.publish(envelope);
         topics.push(envelope.topic);
       } catch (error) {
-        throw new TurnFailedError(`the handoff ${handoff.recipe.name} of ${key} was not published: ${(error as Error).message}`);
+        throw new HandoffNotPublishedError(`the handoff ${handoff.recipe.name} of ${key} was not published: ${(error as Error).message}`);
       }
     }
     return topics;
