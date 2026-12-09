@@ -1,6 +1,7 @@
-// The session dispatcher (spec section 5.2): one bus message at a time per session, the hop
-// ceiling, the processed_keys no-op, the schedule overlap policy, the turn, and retry with
-// backoff into the dead-letter queue.
+// The session dispatcher (spec sections 5.2 and 5.11): one bus message at a time per session, the
+// hop ceiling, the processed_keys no-op, the schedule overlap policy, the turn, and retry with
+// backoff into the dead-letter queue. A try that failed is counted here; a message handed back
+// because its session is busy is not (ADR-028).
 import { EventEnvelope, type JsonObject, type PiDccAppState, type ProcessedKeyStatus } from "@vfx-harness/contracts";
 import type { AuditInput, AuditLog } from "./audit_log.ts";
 
@@ -29,8 +30,9 @@ export class LeaseHeldError extends Error {
 }
 
 /**
- * Thrown by the host while another session's work holds the sidecar the event needs on another
- * workfile (one sidecar serves every session of its DCC): naked like a busy session.
+ * Thrown by the host while a call still under way holds the lock of the session's sidecar past
+ * the wait of the `scene.open` the event needs (-32005): handed back like a busy session, and
+ * no more counted as a failure than the lock is (6.5).
  */
 export class SidecarBusyError extends Error {
   override name = "SidecarBusyError";
@@ -38,8 +40,11 @@ export class SidecarBusyError extends Error {
 
 /** The agent sessions, as the dispatcher drives them (the Pi Durable host). */
 export interface SessionHost {
-  /** Open the session and take its lease; the state, or `null` for a session not started yet. */
-  prepare(envelope: EventEnvelope): Promise<PiDccAppState | null>;
+  /**
+   * Open the session and take its lease; the state, or `null` for a session not started yet.
+   * `working` extends the message's ack wait while this waits (a lock, a recovery).
+   */
+  prepare(envelope: EventEnvelope, signals: { working: () => void }): Promise<PiDccAppState | null>;
   /** Record a key that ends without a turn (an overlap skip, a dead letter). */
   recordKey(envelope: EventEnvelope, status: ProcessedKeyStatus): Promise<void>;
   /** Run the agent's turn for the event and commit the session's state with the key recorded. */
@@ -58,7 +63,19 @@ export interface DispatcherOptions {
   queueDelayMs?: number;
   /** The redelivery delay when the dead-letter queue cannot be reached. */
   defaultBackoffMs?: number;
+  /**
+   * The consumer's `max_deliver` (5.4): on a message's last delivery, what would be handed back
+   * to the bus is dead-lettered instead, since the bus would deliver it no more and drop it
+   * without a word. Left out: no delivery is taken for the last.
+   */
+  maxDeliver?: number;
 }
+
+/** A busy or lease-held hand-back waits `backoff_ms` times the delivery count, within these. */
+const HAND_BACK_MIN_MS = 1_000;
+const HAND_BACK_MAX_MS = 60_000;
+/** Failure counts kept at most: a message naked for a retry and never delivered again leaves one. */
+const MAX_COUNTED = 10_000;
 
 export type Outcome =
   | "dead_lettered"
@@ -73,6 +90,11 @@ export type Outcome =
 export class Dispatcher {
   readonly #options: DispatcherOptions;
   readonly #busy = new Set<string>();
+  /**
+   * Tries that failed, by session and idempotency key, until the message is acked or
+   * dead-lettered. In memory: a restart forgets them, and the event gets its tries again.
+   */
+  readonly #failures = new Map<string, number>();
 
   constructor(options: DispatcherOptions) {
     this.#options = options;
@@ -99,10 +121,7 @@ export class Dispatcher {
     }
     // 2. One message per session at a time; the other sessions are never held up.
     const session = durability.session_id;
-    if (this.#busy.has(session)) {
-      message.nak(durability.backoff_ms);
-      return "busy";
-    }
+    if (this.#busy.has(session)) return this.#handBack(message, envelope, "busy");
     this.#busy.add(session);
     try {
       return await this.#process(message, envelope);
@@ -113,14 +132,24 @@ export class Dispatcher {
 
   async #process(message: BusMessage, envelope: EventEnvelope): Promise<Outcome> {
     const { durability } = envelope;
-    const attempt = durability.attempt + message.deliveryCount - 1;
-    this.#write(envelope, { level: "info", kind: "event_received", data: { topic: envelope.topic, attempt } });
+    // The tries that failed, not the bus's deliveries: a hand-back is no try (5.11).
+    const counted = `${durability.session_id}\n${durability.idempotency_key}`;
+    const attempt = durability.attempt + (this.#failures.get(counted) ?? 0);
+    const settled = <T extends Outcome>(outcome: T): T => {
+      this.#failures.delete(counted);
+      return outcome;
+    };
+    this.#write(envelope, {
+      level: "info",
+      kind: "event_received",
+      data: { topic: envelope.topic, attempt, delivery: message.deliveryCount },
+    });
     try {
       // 3. A key already processed is a no-op.
-      const state = await this.#options.host.prepare(envelope);
+      const state = await this.#options.host.prepare(envelope, { working: () => message.working() });
       if (state !== null && Object.hasOwn(state.processed_keys, durability.idempotency_key)) {
         message.ack();
-        return "duplicate";
+        return settled("duplicate");
       }
       // 4. A schedule tick while work is in flight.
       // A call held for approval (ADR-025) is not work in flight: it waits for a person, perhaps
@@ -128,38 +157,32 @@ export class Dispatcher {
       const working = state?.in_flight.some((task) => task.status !== "awaiting_approval") ?? false;
       if (envelope.topic.startsWith("schedule.") && working) {
         if ((this.#options.overlapPolicy?.(envelope) ?? "skip") === "queue") {
-          message.nak(this.#options.queueDelayMs ?? 15_000);
-          return "queued";
+          return await this.#handBack(message, envelope, "queued");
         }
         await this.#options.host.recordKey(envelope, "skipped");
         message.ack();
-        return "skipped";
+        return settled("skipped");
       }
       // 5. The turn; worker.progress extends the ack wait.
       await this.#options.host.runTurn(envelope, { working: () => message.working() });
       message.ack();
-      return "completed";
+      return settled("completed");
     } catch (error) {
-      if (error instanceof LeaseHeldError) {
-        message.nak(durability.backoff_ms);
-        return "lease_held";
-      }
-      if (error instanceof SidecarBusyError) {
-        message.nak(durability.backoff_ms);
-        return "busy";
-      }
+      if (error instanceof LeaseHeldError) return this.#handBack(message, envelope, "lease_held");
+      if (error instanceof SidecarBusyError) return this.#handBack(message, envelope, "busy");
       // 6. Back off, then the dead-letter queue.
       const reason = (error as Error).message;
       if (attempt >= durability.max_attempts) {
-        if (!(await this.#deadLetter(message, envelope, "max_attempts_exceeded", { attempt, error: reason }))) {
-          return "retry";
-        }
-        try {
-          await this.#options.host.recordKey(envelope, "failed");
-        } catch {
-          // The dead letter is what matters; the key may stay unrecorded.
-        }
-        return "dead_lettered";
+        return (await this.#giveUp(message, envelope, "max_attempts_exceeded", { attempt, error: reason }))
+          ? settled("dead_lettered")
+          : "retry";
+      }
+      this.#failures.delete(counted); // set again below: the newest count is the last to be dropped
+      this.#failures.set(counted, attempt - durability.attempt + 1);
+      if (this.#failures.size > MAX_COUNTED) this.#failures.delete(this.#failures.keys().next().value!);
+      if (this.#lastDelivery(message)) {
+        const detail = { deliveries: message.deliveryCount, outcome: "retry", attempt, error: reason };
+        return (await this.#giveUp(message, envelope, "max_deliveries_exceeded", detail)) ? settled("dead_lettered") : "retry";
       }
       this.#write(envelope, {
         level: "warn",
@@ -170,6 +193,50 @@ export class Dispatcher {
       message.nak(durability.backoff_ms * attempt);
       return "retry";
     }
+  }
+
+  /** The bus delivers this message no more after this delivery (`max_deliver`, 5.4). */
+  #lastDelivery(message: BusMessage): boolean {
+    const max = this.#options.maxDeliver;
+    return max !== undefined && max > 0 && message.deliveryCount >= max;
+  }
+
+  /**
+   * Hand a message back to the bus for later, which is no failed try: its session is busy with
+   * another event or its sidecar's lock, another process holds its lease, or a schedule tick
+   * queues behind work in flight. Each busy or lease-held hand-back waits longer than the last,
+   * so a long cook costs few deliveries. On the last delivery it is dead-lettered instead.
+   */
+  async #handBack(message: BusMessage, envelope: EventEnvelope, outcome: "busy" | "lease_held" | "queued"): Promise<Outcome> {
+    const { durability } = envelope;
+    if (this.#lastDelivery(message)) {
+      const detail = { deliveries: message.deliveryCount, outcome };
+      // A session leased to another process is that process's to write: the key is not recorded.
+      if (!(await this.#giveUp(message, envelope, "max_deliveries_exceeded", detail, outcome !== "lease_held"))) return "retry";
+      this.#failures.delete(`${durability.session_id}\n${durability.idempotency_key}`);
+      return "dead_lettered";
+    }
+    const delayMs =
+      outcome === "queued"
+        ? (this.#options.queueDelayMs ?? 15_000)
+        : Math.min(Math.max(durability.backoff_ms * message.deliveryCount, HAND_BACK_MIN_MS), HAND_BACK_MAX_MS);
+    message.nak(delayMs);
+    return outcome;
+  }
+
+  /**
+   * Dead-letter an event that gets no more tries and, with `record`, record its key as failed;
+   * false when the queue could not be reached.
+   */
+  async #giveUp(message: BusMessage, envelope: EventEnvelope, reason: string, detail: JsonObject, record = true): Promise<boolean> {
+    if (!(await this.#deadLetter(message, envelope, reason, detail))) return false;
+    if (!record) return true;
+    try {
+      await this.#options.host.recordKey(envelope, "failed");
+    } catch {
+      // The dead letter is what matters; the key may stay unrecorded.
+    }
+    return true;
   }
 
   #read(message: BusMessage): EventEnvelope | null {

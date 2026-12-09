@@ -1,4 +1,4 @@
-// The session dispatcher (spec 5.2) against a scripted host and bus message.
+// The session dispatcher (spec 5.2, 5.11) against a scripted host and bus message.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +11,7 @@ import {
   type DispatcherOptions,
   LeaseHeldError,
   type SessionHost,
+  SidecarBusyError,
   newAppState,
 } from "../../packages/orchestrator/src/index.ts";
 import { bytes, envelope } from "./envelopes.ts";
@@ -45,8 +46,11 @@ class Host implements SessionHost {
   turns: string[] = [];
   turn: (envelope: EventEnvelope, signals: { working: () => void }) => Promise<void> = async () => {};
   prepareError: Error | null = null;
+  /** Called by `prepare` with the signals it was given. */
+  preparing: (signals: { working: () => void }) => void = () => {};
 
-  async prepare(e: EventEnvelope): Promise<PiDccAppState | null> {
+  async prepare(e: EventEnvelope, signals: { working: () => void }): Promise<PiDccAppState | null> {
+    this.preparing(signals);
     if (this.prepareError) throw this.prepareError;
     return this.state ?? null;
   }
@@ -130,7 +134,7 @@ describe("Dispatcher", () => {
     expect(letters.map((letter) => letter.reason)).toEqual(["invalid_envelope", "invalid_envelope"]);
   });
 
-  test("a second message for a busy session is naked with its backoff; other sessions go on", async () => {
+  test("a second message for a busy session is handed back with its backoff; other sessions go on", async () => {
     const { host, dispatcher } = setup();
     let release = () => {};
     host.turn = (e) =>
@@ -140,6 +144,15 @@ describe("Dispatcher", () => {
     const again = new Message(envelope({ key: "sh010:layout:usd:v001:other", backoff_ms: 2500 }));
     expect(await dispatcher.handle(again)).toBe("busy");
     expect(again.calls).toEqual(["nak:2500"]);
+    // Each hand-back waits longer than the last: backoff_ms times the delivery, 1 s to 60 s.
+    const waits = async (backoff_ms: number, delivery: number) => {
+      const message = new Message(envelope({ key: "sh010:layout:usd:v001:other", backoff_ms }), delivery);
+      expect(await dispatcher.handle(message)).toBe("busy");
+      return message.calls;
+    };
+    expect(await waits(2500, 3)).toEqual(["nak:7500"]);
+    expect(await waits(2500, 200)).toEqual(["nak:60000"]);
+    expect(await waits(0, 7)).toEqual(["nak:1000"]);
     const other = new Message(envelope({ session: "pi_sess_usd_sh020", key: "sh020:layout:usd:v001:stage_layout" }));
     expect(await dispatcher.handle(other)).toBe("completed");
     release();
@@ -213,8 +226,121 @@ describe("Dispatcher", () => {
     host.prepareError = new LeaseHeldError("leased to other:2");
     const message = new Message(envelope({ backoff_ms: 700 }), 3);
     expect(await dispatcher.handle(message)).toBe("lease_held");
-    expect(message.calls).toEqual(["nak:700"]);
+    expect(message.calls).toEqual(["nak:2100"]);
     expect(letters).toEqual([]);
+  });
+
+  test("hand-backs are not tries: after many deliveries a failing event still gets max_attempts of them (ADR-028)", async () => {
+    const { host, dispatcher, letters, lines } = setup();
+    const event = () => envelope({ backoff_ms: 1000 });
+    // Deliveries 1 to 6: another process holds the lease, then the session's sidecar is locked.
+    host.prepareError = new LeaseHeldError("leased to other:2");
+    for (let delivery = 1; delivery <= 3; delivery++) expect(await dispatcher.handle(new Message(event(), delivery))).toBe("lease_held");
+    host.prepareError = new SidecarBusyError("the usd sidecar of pi_sess_usd_sh010 is still locked");
+    for (let delivery = 4; delivery <= 6; delivery++) {
+      const message = new Message(event(), delivery);
+      expect(await dispatcher.handle(message)).toBe("busy");
+      expect(message.calls).toEqual([`nak:${1000 * delivery}`]);
+    }
+    expect(letters).toEqual([]);
+    // Deliveries 7 to 9 fail: tries 1, 2 and 3, whatever the bus counted.
+    host.prepareError = null;
+    host.turn = async () => {
+      throw new Error("the model is down");
+    };
+    const seventh = new Message(event(), 7);
+    expect(await dispatcher.handle(seventh)).toBe("retry");
+    expect(seventh.calls).toEqual(["nak:1000"]);
+    const eighth = new Message(event(), 8);
+    expect(await dispatcher.handle(eighth)).toBe("retry");
+    expect(eighth.calls).toEqual(["nak:2000"]);
+    expect(await dispatcher.handle(new Message(event(), 9))).toBe("dead_lettered");
+    expect(letters).toMatchObject([{ reason: "max_attempts_exceeded", detail: { attempt: 3 } }]);
+    expect(lines().filter((line) => line.kind === "event_received" && line.outcome !== "error").map((line) => line.data)).toContainEqual(
+      { topic: "blender.layout.published", attempt: 1, delivery: 7 },
+    );
+    // Dead-lettered: the count is forgotten, and the same key sent again starts at try 1.
+    const again = new Message(event(), 1);
+    expect(await dispatcher.handle(again)).toBe("retry");
+    expect(again.calls).toEqual(["nak:1000"]);
+  });
+
+  test("a failure of one event counts against no other: the count is by session and key", async () => {
+    const { host, dispatcher } = setup();
+    host.turn = async (e) => {
+      if (e.durability.idempotency_key.endsWith(":bad")) throw new Error("no");
+    };
+    const bad = () => new Message(envelope({ key: "sh010:layout:usd:v001:bad", backoff_ms: 1000 }));
+    expect(await dispatcher.handle(bad())).toBe("retry");
+    expect(await dispatcher.handle(bad())).toBe("retry");
+    // Another key of the session, and the same key in another session, are at their first try.
+    expect(await dispatcher.handle(new Message(envelope()))).toBe("completed");
+    host.turn = async () => {
+      throw new Error("no");
+    };
+    const elsewhere = new Message(envelope({ session: "pi_sess_usd_sh020", key: "sh010:layout:usd:v001:bad", backoff_ms: 1000 }));
+    expect(await dispatcher.handle(elsewhere)).toBe("retry");
+    expect(elsewhere.calls).toEqual(["nak:1000"]);
+  });
+
+  test("on the bus's last delivery a hand-back or a retry is dead-lettered instead of dropped (ADR-028)", async () => {
+    const hold = setup({ maxDeliver: 4 });
+    hold.host.prepareError = new LeaseHeldError("leased to other:2");
+    const early = new Message(envelope(), 3);
+    expect(await hold.dispatcher.handle(early)).toBe("lease_held");
+    const last = new Message(envelope(), 4);
+    expect(await hold.dispatcher.handle(last)).toBe("dead_lettered");
+    expect(last.calls).toEqual(["term:max_deliveries_exceeded"]);
+    expect(hold.letters).toEqual([
+      { subject: "blender.layout.published", reason: "max_deliveries_exceeded", detail: { deliveries: 4, outcome: "lease_held" } },
+    ]);
+    // The session is another process's to write: the key is not recorded here.
+    expect(hold.host.recorded).toEqual([]);
+    expect(hold.lines().at(-1)).toMatchObject({ kind: "dlq_routed", data: { reason: "max_deliveries_exceeded", deliveries: 4 } });
+
+    // Busy behind another event of its session, on the last delivery.
+    const busy = setup({ maxDeliver: 4 });
+    let release = () => {};
+    busy.host.turn = () => new Promise<void>((done) => (release = done));
+    const running = busy.dispatcher.handle(new Message(envelope()));
+    await new Promise((done) => setTimeout(done, 10));
+    const behind = new Message(envelope({ key: "sh010:layout:usd:v001:other" }), 4);
+    expect(await busy.dispatcher.handle(behind)).toBe("dead_lettered");
+    expect(busy.letters).toMatchObject([{ reason: "max_deliveries_exceeded", detail: { outcome: "busy" } }]);
+    expect(busy.host.recorded).toEqual([["sh010:layout:usd:v001:other", "failed"]]);
+    release();
+    await running;
+
+    // A queued tick and a failed first try, each on the last delivery.
+    const queue = setup({ maxDeliver: 4, overlapPolicy: () => "queue" });
+    queue.host.state = stateWith(undefined, true);
+    const tick = new Message(envelope({ topic: "schedule.usd.asset_validate", key: "sh010:usd_validate:2026-12-08T10" }), 4);
+    expect(await queue.dispatcher.handle(tick)).toBe("dead_lettered");
+    expect(queue.letters).toMatchObject([{ reason: "max_deliveries_exceeded", detail: { outcome: "queued" } }]);
+    const fail = setup({ maxDeliver: 4 });
+    fail.host.turn = async () => {
+      throw new Error("the model is down");
+    };
+    const failed = new Message(envelope(), 4);
+    expect(await fail.dispatcher.handle(failed)).toBe("dead_lettered");
+    expect(fail.letters).toMatchObject([
+      { reason: "max_deliveries_exceeded", detail: { deliveries: 4, outcome: "retry", attempt: 1, error: "the model is down" } },
+    ]);
+
+    // A turn that completes on the last delivery is acked like any other.
+    const fine = setup({ maxDeliver: 4 });
+    const done = new Message(envelope(), 4);
+    expect(await fine.dispatcher.handle(done)).toBe("completed");
+    expect(done.calls).toEqual(["ack"]);
+    expect(fine.letters).toEqual([]);
+  });
+
+  test("prepare gets the working signal, so a wait in it extends the ack wait", async () => {
+    const { host, dispatcher } = setup();
+    host.preparing = (signals) => signals.working();
+    const message = new Message(envelope());
+    expect(await dispatcher.handle(message)).toBe("completed");
+    expect(message.calls).toEqual(["working", "ack"]);
   });
 
   test("when the dead-letter queue cannot be reached the message is naked, not lost", async () => {

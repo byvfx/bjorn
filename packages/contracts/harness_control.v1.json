@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://vfx-agent-harness.invalid/contracts/harness_control.v1.json",
   "title": "harness control v1",
-  "description": "`harness workers status | ping | restart` over core NATS request/reply on `harness.control.workers.<verb>` (spec section 5.10, ADR-026). The CLI sends a WorkersRequest; every orchestrator that serves the request's target answers with one WorkersReply.",
+  "description": "`harness workers status | ping | restart` over core NATS request/reply on `harness.control.workers.<verb>` (spec sections 5.10 and 5.11, ADR-026, ADR-027). The CLI sends a WorkersRequest; every orchestrator that serves the request's target answers with one WorkersReply. A sidecar belongs to one session, so a worker is named by its `session_id`.",
   "$defs": {
     "NonEmptyString": {
       "type": "string",
@@ -23,7 +23,7 @@
       "type": "object",
       "properties": {
         "endpoint": {
-          "description": "unix:///tmp/pi-{dcc}-{shot}.sock or tcp://127.0.0.1:port",
+          "description": "unix:///tmp/pi-{session}_{hash}.sock or tcp://127.0.0.1:port",
           "type": "string",
           "pattern": "^(unix|tcp)://[^\\n\\r\\u2028\\u2029]+$"
         },
@@ -55,7 +55,7 @@
       "additionalProperties": false
     },
     "WorkersRequest": {
-      "description": "`restart` names both a `dcc` and a `target`; `status` and `ping` may name either or neither.",
+      "description": "`restart` names both a `dcc` and a `target`; `status` and `ping` may name either or neither. A `session_id` narrows any verb to that session's sidecar.",
       "type": "object",
       "properties": {
         "spec_version": { "const": "1.0" },
@@ -66,7 +66,11 @@
           "$ref": "#/$defs/NonEmptyString"
         },
         "dcc": { "$ref": "#/$defs/DccKind" },
-        "target": { "$ref": "#/$defs/ControlTarget" }
+        "target": { "$ref": "#/$defs/ControlTarget" },
+        "session_id": {
+          "description": "The session whose sidecar is meant (ADR-027). A restart of a DCC with several sidecars needs it.",
+          "$ref": "#/$defs/NonEmptyString"
+        }
       },
       "required": ["spec_version", "verb", "request_id", "initiator"],
       "additionalProperties": false,
@@ -88,10 +92,14 @@
       "else": { "properties": { "detail": true, "ms": false }, "required": ["detail"] }
     },
     "Worker": {
-      "description": "One supervised sidecar. `ping` is there only in a reply to `ping`.",
+      "description": "One supervised sidecar, which serves one session (ADR-027). `ping` is there only in a reply to `ping`.",
       "type": "object",
       "properties": {
         "dcc": { "$ref": "#/$defs/DccKind" },
+        "session_id": {
+          "description": "The session the sidecar serves.",
+          "$ref": "#/$defs/NonEmptyString"
+        },
         "sidecar": { "$ref": "#/$defs/Sidecar" },
         "halted": {
           "description": "Its circuit is open: it crashed too often, or its scene could not be restored, and it is not respawned until a restart.",
@@ -105,14 +113,14 @@
         },
         "ping": { "$ref": "#/$defs/PingOutcome" }
       },
-      "required": ["dcc", "sidecar", "halted", "crashes"],
+      "required": ["dcc", "session_id", "sidecar", "halted", "crashes"],
       "additionalProperties": false
     },
     "ControlErrorData": {
       "type": "object",
       "properties": {
         "detail": {
-          "description": "The machine-readable reason: VERB_MISMATCH, NO_SUCH_WORKER, RESTART_FAILED, SHUTTING_DOWN.",
+          "description": "The machine-readable reason: VERB_MISMATCH, NO_SUCH_WORKER, AMBIGUOUS_WORKER, RESTART_FAILED, SHUTTING_DOWN.",
           "type": "string",
           "pattern": "^[A-Z][A-Z0-9_]*$"
         }

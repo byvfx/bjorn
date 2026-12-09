@@ -81,7 +81,7 @@ export function holdsLock(method: RequestMethod, params: unknown): boolean {
   return method === "scene.checkpoint" && (params as { action?: string }).action !== "list";
 }
 
-/** `unix:///tmp/pi-nuke-sh010.sock` or `tcp://127.0.0.1:9400` (`tcp://[::1]:9400`). */
+/** `unix:///tmp/pi-<session>_<hash>.sock` or `tcp://127.0.0.1:9400` (`tcp://[::1]:9400`). */
 export function parseEndpoint(endpoint: string): { path: string } | { host: string; port: number } {
   if (endpoint.startsWith("unix://")) return { path: endpoint.slice("unix://".length) };
   const match = /^tcp:\/\/\[?([^\]]+?)\]?:([0-9]+)$/.exec(endpoint);

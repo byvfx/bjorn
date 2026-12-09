@@ -74,7 +74,8 @@ The agent for an event is `routing.target_agent`, looked up in `agents.json`. Wi
 host reads the DCC from an id of the form `pi_sess_<dcc>_...`. An event whose agent drives a
 different DCC than the session's is refused. The convention `harness run` and
 `harness schedule add` use is `pi_sess_<dcc>_<show>_<sequence>_<shot>`: one session per DCC per
-shot.
+shot, the agent's own. `harness run --session <id>` names another, which gets
+[a sidecar of its own](#a-sessions-workfile).
 
 Each session's agent has four tools, one per scene method except `scene.open`:
 `scene_inspect`, `scene_validate`, `scene_mutate` and `scene_checkpoint`. Each tool call becomes one
@@ -91,7 +92,7 @@ events and anything that is not a valid envelope. In order:
 1. **Parse.** A message that is not a valid envelope is dead-lettered as `invalid_envelope`.
 2. **Hop ceiling.** `hop_count > max_hops` is dead-lettered as `max_hops_exceeded`.
 3. **One message per session.** If the session already has a message in progress, this one is
-   handed back with a delay of `backoff_ms`. Other sessions are never held up.
+   [handed back](#handed-back-is-not-failed). Other sessions are never held up.
 4. **Prepare.** An `event_received` audit line is written, then the host opens the session and
    takes its lease.
 5. **Duplicate check.** If the event's key is in `processed_keys`, the message is acknowledged
@@ -101,26 +102,53 @@ events and anything that is not a valid envelope. In order:
    `overlap_policy` from `schedules.json` and finds the schedule by the event's
    `schedule:<id>` initiator; an event from no known schedule, or a `schedules.json` that does
    not load, gets `skip`): `skip` records the key as
-   skipped and acknowledges, `queue` hands the message back for 15 seconds. A call waiting for
-   approval does not count as work in flight.
+   skipped and acknowledges, `queue` [hands the message back](#handed-back-is-not-failed) for
+   15 seconds. A call waiting for approval does not count as work in flight.
 7. **The turn.** The host runs the agent's turn and commits the state with the key recorded.
    The message is acknowledged.
-8. **Failure.** A failure in steps 4 to 7 is handed back with a delay of
-   `backoff_ms × attempt`. When the attempt reaches `max_attempts`, the message is
+8. **Failure.** A failure in steps 4 to 7 is a failed try: the message is handed back with a
+   delay of `backoff_ms × attempt`. When the attempt reaches `max_attempts`, the message is
    dead-lettered as `max_attempts_exceeded` and the key is recorded as failed.
 
-The attempt number is `durability.attempt` plus the bus's delivery count minus one. Dead
-letters are described in [Event bus](event-bus.md#dead-letters).
+Dead letters are described in [Event bus](event-bus.md#dead-letters).
 
-!!! note "Open question"
-    Handing a message back because the session is busy, queued or leased elsewhere, or
-    because another session is using the sidecar on another workfile, still counts as a
-    delivery on the bus. With `max_deliver: 3`, a message handed back twice during a long
-    cook gets one real try, and one handed back three times is dropped by the bus with no
-    dead letter. Decided and not built: a larger `max_deliver`, with failures counted apart
-    from these redeliveries.
+### Handed back is not failed
+
+The attempt number is `durability.attempt` plus the tries of that event that failed in this
+orchestrator process. It is not the bus's delivery count (ADR-028). The dispatcher keeps the
+count in memory, per session and key, and forgets it when the message is acknowledged or
+dead-lettered. An orchestrator that restarts gives a waiting event its tries again.
+
+Three things hand a message back without counting a try:
+
+| Why | Wait before the bus delivers it again |
+| :--- | :--- |
+| The session is busy with another event, or a cook of its own still holds the sidecar's lock when `scene.open` has waited 120 seconds | `backoff_ms` × the delivery count, at least 1 second, at most 60 |
+| Another orchestrator process holds the session's lease | The same |
+| A schedule tick is queued behind work in flight | 15 seconds |
+
+A redelivery after a host died mid-turn is not a failed try either.
+
+The bus still counts every delivery, and stops at `max_deliver`, which is 250: a backstop,
+about four hours behind a busy session. On that last delivery, a message the dispatcher would
+hand back once more (or retry) is dead-lettered as `max_deliveries_exceeded` and its key
+recorded as failed, so the bus does not drop it without a trace. (The key is not recorded when
+another process holds the session's lease: the session is that process's to write.)
+
+!!! note "Open"
+    A message whose last delivery ends with the host dying, or with the dead-letter stream out
+    of reach, is dropped by the bus with only JetStream's own advisory. Events are not expired by `ttl_sec`. A failed event whose
+    session finished another event before the retry cannot be continued, and fails each
+    retry until it is dead-lettered.
 
 ## A session's workfile
+
+Every session has a sidecar of its own (ADR-027). An agent's own session of the shot gets its
+sidecar when the orchestrator starts. Any other session gets one at its first event that needs
+a scene, and one whose sidecar failed to start has it started at its next event (a start that
+fails is a failed try of that event). A sidecar runs until the orchestrator stops: an idle
+session's is not stopped, and nothing caps the sessions of a shot. Each one beyond an agent's
+own is one more DCC process, and one more licence where the DCC has them.
 
 A session's workfile is the latest one an event named in `pipeline.workfile`; it is kept in
 `pipeline_target` and an event that names none works in it. Before a turn, the host has the
@@ -132,12 +160,15 @@ verified checkpoint when there is one. Opening the workfile that is already open
 - A workfile the sidecar refuses (outside the jail, or under a root with no mount on this
   platform) does not become the session's: the session keeps the one it had.
 - An approval request, a rejection, and an approval whose call is no longer held run nothing in
-  a scene, so they open no workfile. An approved call runs in the workfile it was held in.
+  a scene, so they open no workfile and start no sidecar. An approved call runs in the workfile
+  it was held in.
 - A real open drops whatever no checkpoint holds. If an unfinished event had changed the
   scene, the host tells the model so and asks it to redo the changes, as after a respawn.
-- A shot has one sidecar per DCC. A session uses it from the start of its event to the end of
-  its turn, and an event of another session that needs another workfile meanwhile is handed
-  back as busy. `scene.open` waits out a cook's lock (`-32005`) without failing the event.
+- Only a session's own events change which workfile its sidecar has open. Two sessions that
+  name the same workfile each work on their own copy in memory, with their own checkpoints:
+  neither sees the other's changes until one is exported or published.
+- `scene.open` waits out a cook's lock (`-32005`) for up to 120 seconds without failing the
+  event. After that the event is handed back as busy, which is not a failed try.
 - Until an event has named a workfile, nothing is opened: `harness run` and the schedules
   name none, so a session that has only seen those has no scene, and the mock worker answers
   its scene calls `NO_SCENE_OPEN`.
@@ -212,17 +243,18 @@ Scene listings fill a context window quickly. The host applies three tiers:
 
 ## The supervisor
 
-`SidecarSupervisor` owns every sidecar process of one shot. An orchestrator has one.
+`SidecarSupervisor` owns every sidecar process of one shot, one per session. An orchestrator
+has one.
 
 **Start.** It runs the command it is given (an agent's `sidecar_cmd` from `agents.json`) with
 the [standard flags](sidecar-protocol.md) appended: a Unix socket on Linux and macOS, loopback TCP
-with a fresh random token on Windows, a scratch directory `<scratch root>/<dcc>-<instance>`, and
+with a fresh random token on Windows, a scratch directory `<scratch root>/<session_id>_<hash>`, and
 the jail flags it was given (the [path map](security.md#cross-os-path-mapping) produces them).
-The instance is the shot's name unless the supervisor is given another. The orchestrator gives
-`<show>_<sequence>_<shot>_<hash>`, the hash taken over the three names, so two shots with the
-same name in different sequences share neither a scratch directory nor a socket. A socket is
-`pi-<dcc>-<instance>.sock` in the system's temporary directory, named by a hash of the
-instance instead when the path would be too long to bind.
+The hash is taken over the session id and the supervisor's instance, which is the shot's name
+unless the supervisor is given another. The orchestrator gives `<show>_<sequence>_<shot>_<hash>`,
+so neither two sessions of a shot nor two shots with the same name in different sequences share
+a scratch directory or a socket. A socket is `pi-<session_id>_<hash>.sock` in the system's
+temporary directory, named by a hash alone when the path would be too long to bind.
 Variables that look like secrets are removed from the child's environment. The supervisor
 waits up to 60 seconds for the sidecar to log where it listens, connects, and runs a
 handshake: `worker.ping`, then, if it was given a workfile, `scene.open` and a rollback to the
@@ -240,7 +272,8 @@ and its handshake puts the scene back. Five crashes within ten minutes open the 
 sidecar is halted and the `onHalt` hook is called so a TD can be told. A respawn whose rollback
 fails with `-32004` halts at once, since trying again would only fail the same way. Each
 respawn and halt is a `sidecar_respawn` audit line. The orchestrator's hook prints a line that
-names the halted sidecar and the `harness workers restart` command that starts it again.
+names the halted sidecar, its session, and the `harness workers restart` command that starts
+it again. Crashes are counted per sidecar, so they halt one session and no other.
 
 **Restart.** `restart` kills one sidecar and starts it again at once, without the backoff. It
 clears a halt and the crash count, and runs the same handshake as a respawn.

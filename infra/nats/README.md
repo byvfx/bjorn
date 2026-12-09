@@ -7,7 +7,7 @@ The streams and consumer settings of spec section 5.4 (ADR-011), as files:
 | `streams/VFX_EVENTS.json` | `schedule.>`, `houdini.>`, `blender.>`, `nuke.>`, `usd.>`, `comfyui.>`, `a2a.>`; kept 7 days; `duplicate_window` 15 minutes |
 | `streams/VFX_APPROVALS.json` | `workflow.approval_requested`, `workflow.approved`, `workflow.rejected`; kept 7 days; `duplicate_window` 15 minutes |
 | `streams/VFX_DLQ.json` | `dlq.>`; kept 30 days |
-| `consumer-defaults.json` | every durable pull consumer: explicit acks, `ack_wait` 120 seconds, `max_deliver` 3 |
+| `consumer-defaults.json` | every durable pull consumer: explicit acks, `ack_wait` 120 seconds, `max_deliver` 250 (a backstop: the dispatcher counts failed tries itself, ADR-028) |
 | `bootstrap.sh` | what the `nats-init` service runs: creates or updates the streams |
 
 The files are in the JetStream API's own format, so durations are nanoseconds:

@@ -14,7 +14,7 @@ page describes it as it stands in the code.
 | Dispatcher | Takes each delivered message, checks the envelope and its hop count, lets one message per session run at a time, and acknowledges, retries or dead-letters it. |
 | Pi Durable host | Owns the agent sessions. It opens the session an event names, takes its lease, runs the agent's turn, and commits the session's typed state with the turn. |
 | Sidecar supervisor | Owns the sidecar processes: spawn, health check, respawn with backoff, restore the last checkpoint, reap on shutdown. |
-| Sidecar workers | One process per DCC per shot. Each holds a scene open and answers the same JSON-RPC 2.0 methods. |
+| Sidecar workers | One process per session: one per DCC per shot, and one more for each extra session. Each holds a scene open and answers the same JSON-RPC 2.0 methods. |
 | Approval gate | Part of the host. On an event marked `requires_approval`, it holds the calls that export, queue a workflow or render for final until a person approves them over the bus. |
 
 ## The flow of one event

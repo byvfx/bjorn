@@ -1,5 +1,6 @@
-// SidecarSupervisor against the real mock worker (spec 5.5): handshake, respawn with the
-// checkpoint reloaded, the watchdog, the circuit breaker, and reaping on shutdown.
+// SidecarSupervisor against the real mock worker (spec 5.5, 5.11): handshake, respawn with the
+// checkpoint reloaded, the watchdog, the circuit breaker, a sidecar per session, and reaping on
+// shutdown.
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -21,6 +22,8 @@ const python = resolve(
   process.env.VFX_PYTHON ?? (process.platform === "win32" ? ".venv/Scripts/python.exe" : ".venv/bin/python"),
 );
 const MOCK = [python, "-m", "vfx_mock_worker"];
+/** A DCC's own session of the shot: the session a spec with no `sessionId` starts a sidecar for. */
+const own = (dcc: DccKind) => `pi_sess_${dcc}_sh010`;
 
 interface Run {
   root: string;
@@ -78,7 +81,7 @@ function auditLines(run: Run): AuditEntry[] {
 const node = (name: string) => ({ op: "create_node", parent: "/obj", node_type: "null", name }) as const;
 
 async function nodes(run: Run, dcc: DccKind): Promise<string[]> {
-  const result = await run.supervisor.client(dcc).call("scene.inspect", { target: "/" }, call("inspect"));
+  const result = await run.supervisor.client(own(dcc)).call("scene.inspect", { target: "/" }, call("inspect"));
   return result.items.map((item) => String(item.path)).sort();
 }
 
@@ -92,7 +95,7 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
     expect(sidecar.endpoint).toMatch(process.platform === "win32" ? /^tcp:\/\/127\.0\.0\.1:[0-9]+$/ : /^unix:\/\//);
     for (const state of run.states) expect(Sidecar.safeParse(state).success).toBe(true);
     expect(run.states.at(-1)?.status).toBe("warm");
-    const ping = await run.supervisor.client("usd").call("worker.ping", {}, call("ping"));
+    const ping = await run.supervisor.client(own("usd")).call("worker.ping", {}, call("ping"));
     expect(ping.pid).toBe(sidecar.workerPid);
     // The handshake's calls are in the audit log, and its token is not. A fresh scratch dir has
     // no checkpoints, so nothing is rolled back.
@@ -114,12 +117,12 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
     failing = true;
     const warned = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
     try {
-      const applied = await run.supervisor.client("usd").call("scene.mutate", { ops: [node("a")] }, call("a"));
+      const applied = await run.supervisor.client(own("usd")).call("scene.mutate", { ops: [node("a")] }, call("a"));
       expect(applied.applied_ops).toBe(1);
       expect(String(warned.mock.calls[0]?.[0])).toMatch(/audit line for scene\.mutate: ENOSPC/);
       // The supervisor's own lines (sidecar_respawn, checkpoint_rollback) fail too: it recovers.
       // The newest checkpoint is the one taken before "b".
-      await run.supervisor.client("usd").call("scene.mutate", { ops: [node("b")] }, call("b"));
+      await run.supervisor.client(own("usd")).call("scene.mutate", { ops: [node("b")] }, call("b"));
       const oldPid = sidecar.workerPid!;
       killTree(oldPid, "SIGKILL");
       await vi.waitFor(
@@ -188,7 +191,7 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
         },
       });
       const sidecar = await run.supervisor.start({ dcc: "usd", command: [...MOCK, "--step-delay-ms", "50"], workfile: run.workfile });
-      const client = run.supervisor.client("usd");
+      const client = run.supervisor.client(own("usd"));
 
       // worker.progress is read in the socket's line listener, where a throw was uncaught.
       await client.call("scene.mutate", { ops: [{ op: "create_node", parent: "/out", node_type: "rop", name: "r" }] }, call("rop"));
@@ -222,13 +225,13 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
   test("a call sent as the stop begins is cancelled, not cut off, and no client is handed out after", async () => {
     const run = setup();
     await run.supervisor.start({ dcc: "usd", command: [...MOCK, "--step-delay-ms", "200"], workfile: run.workfile });
-    const client = run.supervisor.client("usd");
+    const client = run.supervisor.client(own("usd"));
     await client.call("scene.mutate", { ops: [{ op: "create_node", parent: "/out", node_type: "rop", name: "r" }] }, call("rop"));
     // The stop's ping goes out first and finds no task; the cook, on a client the host already
     // holds, takes the lock just after it.
     const stopped = run.supervisor.shutdown();
     const cook = client.call("scene.mutate", { ops: [{ op: "cook_or_render", target: "/out/r" }] }, call("cook"));
-    expect(() => run.supervisor.client("usd")).toThrow(/stopping/);
+    expect(() => run.supervisor.client(own("usd"))).toThrow(/stopping/);
     await expect(cook).rejects.toMatchObject({ code: -32001, data: { detail: "CANCELLED" } });
     await stopped;
   });
@@ -284,8 +287,8 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
     });
     while (!ready) {
       try {
-        run.supervisor.client("usd");
-        if (!ready) early.push(run.supervisor.get("usd")?.status ?? "none");
+        run.supervisor.client(own("usd"));
+        if (!ready) early.push(run.supervisor.get(own("usd"))?.status ?? "none");
       } catch {
         // not ready: refused
       }
@@ -293,19 +296,19 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
     }
     await starting;
     expect(early).toEqual([]);
-    expect(() => run.supervisor.client("usd")).not.toThrow();
+    expect(() => run.supervisor.client(own("usd"))).not.toThrow();
   });
 
   test("a first start finds an earlier run's checkpoints: restored, or dropped when the session has none", async () => {
     const first = setup();
     await first.supervisor.start({ dcc: "usd", command: MOCK, workfile: first.workfile });
-    await first.supervisor.client("usd").call("scene.mutate", { ops: [node("a")] }, call("a"));
-    await first.supervisor.client("usd").call("scene.mutate", { ops: [node("b")] }, call("b"));
+    await first.supervisor.client(own("usd")).call("scene.mutate", { ops: [node("a")] }, call("a"));
+    await first.supervisor.client(own("usd")).call("scene.mutate", { ops: [node("b")] }, call("b"));
     await first.supervisor.shutdown();
     // The same scratch dir and workfile (jailed under the first run's root): the next run of this shot.
     const same = { scratchRoot: join(first.root, "scratch"), jailFlags: ["--allowed-root", join(first.root, "shows")] };
     const checkpoints = async (run: Run) =>
-      (await run.supervisor.client("usd").call("scene.checkpoint", { action: "list" }, call(`list-${Date.now()}`))).checkpoints ?? [];
+      (await run.supervisor.client(own("usd")).call("scene.checkpoint", { action: "list" }, call(`list-${Date.now()}`))).checkpoints ?? [];
 
     // A new orchestrator, no session state given: the newest verified checkpoint, as on a respawn.
     const restored = setup(same);
@@ -327,7 +330,7 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
   test("a killed sidecar is respawned, reopens its workfile and rolls back to its newest checkpoint", async () => {
     const run = setup();
     const sidecar = await run.supervisor.start({ dcc: "usd", command: MOCK, workfile: run.workfile });
-    const client = run.supervisor.client("usd");
+    const client = run.supervisor.client(own("usd"));
     await client.call("scene.mutate", { ops: [node("a")] }, call("a"));
     await client.call("scene.mutate", { ops: [node("b")] }, call("b"));
     const oldPid = sidecar.workerPid!;
@@ -343,7 +346,7 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
     expect(run.states.map((state) => state.status)).toContain("crashed");
     // The newest checkpoint was taken before "b": the scene and the keys agree on that.
     expect(await nodes(run, "usd")).toEqual(["/", "/obj/a"]);
-    const again = run.supervisor.client("usd");
+    const again = run.supervisor.client(own("usd"));
     expect((await again.request("scene.mutate", { ops: [node("a")] }, call("a"))).replayed).toBe(true);
     expect((await again.request("scene.mutate", { ops: [node("b")] }, call("b"))).replayed).toBe(false);
 
@@ -390,7 +393,7 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
     const respawns = auditLines(run).filter((line) => line.kind === "sidecar_respawn");
     expect(respawns[0]?.data).toMatchObject({ reason: "3 missed pings", attempt: 1 });
     expect(respawns.at(-1)).toMatchObject({ level: "error", outcome: "error", data: { circuit_open: true } });
-    expect(run.supervisor.get("comfyui")?.status).toBe("crashed");
+    expect(run.supervisor.get(own("comfyui"))?.status).toBe("crashed");
   });
 
   test("a respawn whose checkpoint cannot be restored (-32004) halts at once instead of retrying", async () => {
@@ -413,28 +416,28 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
     let ref: string | null | undefined = null;
     const run = setup({ checkpointRef: () => ref });
     await run.supervisor.start({ dcc: "usd", command: MOCK });
-    await run.supervisor.attach("usd", run.workfile);
+    await run.supervisor.attach(own("usd"), run.workfile);
     const opens = () => auditLines(run).filter((line) => line.method === "scene.open").length;
     expect(opens()).toBe(1);
-    await run.supervisor.attach("usd", run.workfile); // open: a no-op
+    await run.supervisor.attach(own("usd"), run.workfile); // open: a no-op
     expect(opens()).toBe(1);
     // A second workfile opens, but its checkpoint cannot be restored (-32004).
     ref = "chk_usd_sh010_999999";
     const second = join(run.root, "shows", "sh010_v002.usda");
-    const failed = await run.supervisor.attach("usd", second).catch((error: unknown) => error);
+    const failed = await run.supervisor.attach(own("usd"), second).catch((error: unknown) => error);
     expect(failed).toMatchObject({ code: -32004 });
     expect(attachReplacedScene(failed)).toBe(true); // opened, then not restored: the scene was replaced
-    expect(run.supervisor.get("usd")?.workfile).toBe(second); // a respawn opens it again
+    expect(run.supervisor.get(own("usd"))?.workfile).toBe(second); // a respawn opens it again
     // A workfile outside the jail is refused by scene.open itself: the scene is as it was.
-    const refused = await run.supervisor.attach("usd", join(run.root, "elsewhere.usda")).catch((error: unknown) => error);
+    const refused = await run.supervisor.attach(own("usd"), join(run.root, "elsewhere.usda")).catch((error: unknown) => error);
     expect(refused).toMatchObject({ code: -32001 });
     expect(attachReplacedScene(refused)).toBe(false);
-    expect(run.supervisor.get("usd")?.workfile).toBe(second);
-    await expect(run.supervisor.attach("usd", second)).rejects.toMatchObject({ code: -32004 });
+    expect(run.supervisor.get(own("usd"))?.workfile).toBe(second);
+    await expect(run.supervisor.attach(own("usd"), second)).rejects.toMatchObject({ code: -32004 });
     expect(opens()).toBe(4); // v001, v002, the refused one, v002 again
     ref = undefined; // the newest verified checkpoint: none yet, so nothing to restore
-    await run.supervisor.attach("usd", second);
-    await run.supervisor.attach("usd", second);
+    await run.supervisor.attach(own("usd"), second);
+    await run.supervisor.attach(own("usd"), second);
     expect(opens()).toBe(5);
   });
 
@@ -474,7 +477,7 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
     const pids = [usd.workerPid!, nuke.workerPid!, usd.child!.pid!, nuke.child!.pid!];
     const sockets = [usd.socketPath, nuke.socketPath];
     // A long cook in flight when the shutdown comes.
-    const client = run.supervisor.client("usd");
+    const client = run.supervisor.client(own("usd"));
     await client.call("scene.mutate", { ops: [{ op: "create_node", parent: "/out", node_type: "rop", name: "r" }] }, call("rop"));
     const cook = client.call("scene.mutate", { ops: [{ op: "cook_or_render", target: "/out/r" }] }, call("cook"));
     cook.catch(() => {});
@@ -534,17 +537,17 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
     await expect(
       run.supervisor.start({ dcc: "houdini", command: [python, "-c", "import sys; sys.exit(4)"] }),
     ).rejects.toThrow(/exited \(4\) before it listened/);
-    expect(run.supervisor.get("houdini")).toBeUndefined();
+    expect(run.supervisor.get(own("houdini"))).toBeUndefined();
     expect(auditLines(run).filter((line) => line.kind === "sidecar_respawn")).toEqual([]);
     // One that fails before it spawns anything leaves nothing registered either.
     await expect(run.supervisor.start({ dcc: "houdini", command: [] })).rejects.toThrow(/sidecar_cmd is empty/);
-    expect(run.supervisor.get("houdini")).toBeUndefined();
+    expect(run.supervisor.get(own("houdini"))).toBeUndefined();
   });
 
   test("worker.progress goes to the call that holds the lock, not to a read beside it", async () => {
     const run = setup();
     await run.supervisor.start({ dcc: "usd", command: [...MOCK, "--step-delay-ms", "200"], workfile: run.workfile });
-    const client = run.supervisor.client("usd");
+    const client = run.supervisor.client(own("usd"));
     await client.call("scene.mutate", { ops: [{ op: "create_node", parent: "/out", node_type: "rop", name: "r" }] }, call("rop"));
     const cooked: number[] = [];
     const inspected: number[] = [];
@@ -591,11 +594,84 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
     expect(sidecar.halted).toBe(true);
   });
 
+  test("each session has its own sidecar: its process, scratch dir, scene and checkpoints (ADR-027)", async () => {
+    const run = setup();
+    const alt = "pi_sess_usd_lookdev_alt";
+    const second = join(run.root, "shows", "sh010_v002.usda");
+    const first = await run.supervisor.start({ dcc: "usd", command: MOCK, workfile: run.workfile });
+    const other = await run.supervisor.start({ dcc: "usd", command: MOCK, workfile: second, sessionId: alt });
+    expect(run.supervisor.sidecars().map((sidecar) => [sidecar.dcc, sidecar.sessionId])).toEqual([["usd", own("usd")], ["usd", alt]]);
+    expect(run.supervisor.get(alt)).toBe(other);
+    expect(other.workerPid).not.toBe(first.workerPid);
+    expect(other.scratchDir).not.toBe(first.scratchDir);
+    expect(other.endpoint).not.toBe(first.endpoint);
+    // A session has one sidecar.
+    await expect(run.supervisor.start({ dcc: "usd", command: MOCK, sessionId: alt })).rejects.toThrow(/has a sidecar already/);
+
+    const inspect = async (sessionId: string) =>
+      (await run.supervisor.client(sessionId).call("scene.inspect", { target: "/" }, { ...call(`inspect-${sessionId}`), sessionId }))
+        .items.map((item) => String(item.path)).sort();
+    await run.supervisor.client(own("usd")).call("scene.mutate", { ops: [node("a")] }, call("a"));
+    await run.supervisor.client(alt).call("scene.mutate", { ops: [node("b")] }, { ...call("b"), sessionId: alt });
+    await run.supervisor.client(alt).call("scene.mutate", { ops: [node("c")] }, { ...call("c"), sessionId: alt });
+    expect(await inspect(own("usd"))).toEqual(["/", "/obj/a"]);
+    expect(await inspect(alt)).toEqual(["/", "/obj/b", "/obj/c"]);
+
+    // One crashes: it alone is respawned, with the scene its own newest checkpoint held (the
+    // mock takes one before each mutation, so the one before "c").
+    const before = other.workerPid!;
+    killTree(before, "SIGKILL");
+    // Up again as another process (the pid is null while it respawns, and "warm" until the crash is seen).
+    await vi.waitFor(() => expect([other.status, typeof other.workerPid, other.workerPid === before]).toEqual(["warm", "number", false]), {
+      timeout: 20_000,
+      interval: 50,
+    });
+    expect(await inspect(alt)).toEqual(["/", "/obj/b"]);
+    expect(first.crashes).toEqual([]);
+    expect(run.supervisor.recentCrashes(alt)).toBe(1);
+    expect(run.supervisor.recentCrashes(own("usd"))).toBe(0);
+    const respawns = auditLines(run).filter((line) => line.kind === "sidecar_respawn");
+    expect(respawns.map((line) => line.session_id)).toEqual([alt]);
+    // The supervisor's own calls carry the session of the sidecar they go to.
+    const opens = auditLines(run).filter((line) => line.method === "scene.open");
+    expect(new Set(opens.map((line) => line.session_id))).toEqual(new Set([own("usd"), alt]));
+
+    // One session opens another workfile: only its own scene is replaced.
+    const third = join(run.root, "shows", "sh010_v003.usda");
+    expect(await run.supervisor.attach(alt, third)).toBe(true);
+    expect(other.workfile).toBe(third);
+    expect(first.workfile).toBe(run.workfile);
+    expect(await inspect(own("usd"))).toEqual(["/", "/obj/a"]);
+    expect(await inspect(alt)).toEqual(["/"]);
+  });
+
+  test("ensure starts a session's sidecar once, however many ask, and again after a start that failed", async () => {
+    const run = setup();
+    const alt = "pi_sess_usd_lookdev_alt";
+    const spec = { dcc: "usd" as const, command: MOCK, sessionId: alt };
+    const [a, b] = await Promise.all([run.supervisor.ensure(spec), run.supervisor.ensure(spec)]);
+    expect(a).toBe(b);
+    expect(run.supervisor.sidecars()).toHaveLength(1);
+    expect(await run.supervisor.ensure(spec)).toBe(a);
+    expect(a.status).toBe("warm");
+    // The session is usd's: its sidecar is not handed out as another DCC's.
+    await expect(run.supervisor.ensure({ ...spec, dcc: "nuke" })).rejects.toThrow(/has a usd sidecar, not a nuke one/);
+    // With no session named, a DCC's own session of the shot.
+    expect((await run.supervisor.ensure({ dcc: "nuke", command: MOCK })).sessionId).toBe(own("nuke"));
+
+    // A start that fails leaves nothing behind, so the next ensure tries again.
+    const broken = { dcc: "houdini" as const, command: [python, "-c", "import sys; sys.exit(4)"], sessionId: "pi_sess_houdini_alt" };
+    await expect(run.supervisor.ensure(broken)).rejects.toThrow("exited (4) before it listened");
+    expect(run.supervisor.get(broken.sessionId)).toBeUndefined();
+    const mended = await run.supervisor.ensure({ ...broken, command: MOCK });
+    expect(mended.status).toBe("warm");
+  });
+
   test("restart after shutdown is refused and spawns nothing", async () => {
     const run = setup();
     const usd = await run.supervisor.start({ dcc: "usd", command: MOCK });
     await run.supervisor.shutdown();
-    await expect(run.supervisor.restart("usd")).rejects.toThrow(/shutting down/);
+    await expect(run.supervisor.restart(own("usd"))).rejects.toThrow(/shutting down/);
     expect(usd.child).toBeNull();
     expect(usd.status).toBe("stopped");
   });

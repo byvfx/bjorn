@@ -173,12 +173,12 @@ the held call is the orchestrator's job. [Approvals](approvals.md) describes the
 ## harness workers
 
 ```sh
-pnpm harness workers status [<dcc>] [--target show/sequence/shot]
-pnpm harness workers ping [<dcc>] [--target show/sequence/shot]
-pnpm harness workers restart <dcc> --target show/sequence/shot
+pnpm harness workers status [<dcc>] [--target show/sequence/shot] [--session <id>]
+pnpm harness workers ping [<dcc>] [--target show/sequence/shot] [--session <id>]
+pnpm harness workers restart <dcc> --target show/sequence/shot [--session <id>]
 ```
 
-Asks the running orchestrators about the sidecars they supervise. The command sends one
+Asks the running orchestrators about the sidecars they supervise, one per session. The command sends one
 `WorkersRequest` of the [`harness_control.v1` contract](contracts.md#the-harness-control-contract) on the
 subject `harness.control.workers.<verb>`. This is plain NATS request and reply: no stream is
 involved and nothing is stored. Every orchestrator that serves the target answers with one
@@ -189,6 +189,7 @@ every running orchestrator answers.
 | :--- | :--- |
 | `<dcc>` | `houdini`, `blender`, `nuke`, `usd` or `comfyui`. Optional for `status` and `ping`, which then cover every sidecar. Required for `restart`. |
 | `--target show/sequence/shot` | The shot whose orchestrator is asked. Three non-empty parts, given once. Required for `restart`, so that one command cannot restart every shot's worker. |
+| `--session <id>` | The one session whose sidecar is meant. With a `<dcc>` too, the session must be that DCC's. Required for `restart` when the shot has several sidecars of the DCC. |
 
 The request carries a fresh id (`ctl_` and 26 hex digits) and the initiator `cli:<user>`.
 
@@ -206,24 +207,28 @@ also clears a halted sidecar's open circuit and its crash count.
   that answer is an error, it stops there instead of waiting out a restart.
 - The answer comes when the sidecar is up again. The command waits up to 120 seconds.
 - Two restarts of one sidecar at the same time are one restart.
-- It acts only on a sidecar the orchestrator supervises. A sidecar that failed to start with
-  the orchestrator is not supervised, and the answer is `NO_SUCH_WORKER`: start the
-  orchestrator again.
+- A restart drops whatever no checkpoint holds, so it restarts one sidecar. When the shot has
+  several sidecars of the DCC (a second session from `harness run --session`), the command
+  lists them, prints `harness: <target> has several <dcc> sidecars: name one with --session <id>`
+  and exits 2. An orchestrator asked directly answers `AMBIGUOUS_WORKER`.
+- It acts only on a sidecar the orchestrator supervises. A sidecar that failed to start is
+  not supervised, and the answer is `NO_SUCH_WORKER`: its session's next event starts it.
 
 ### Output
 
 One line per sidecar per orchestrator, on stdout. These two are from the CLI's tests:
 
 ```text
-S/q/h (host:7) usd: warm, pid 4242, last ping 2026-12-08T10:00:00Z, ping ok in 3 ms
-S/q/h (host:7) nuke: HALTED, last ping 2026-12-08T10:00:00Z, 5 crashes in the window, ping failed: NOT_RUNNING
+S/q/h (host:7) usd (pi_sess_usd_S_q_h): warm, pid 4242, last ping 2026-12-08T10:00:00Z, ping ok in 3 ms
+S/q/h (host:7) nuke (nuke_alt): HALTED, last ping 2026-12-08T10:00:00Z, 5 crashes in the window, ping failed: NOT_RUNNING
 ```
 
 | Part | Meaning |
 | :--- | :--- |
 | `S/q/h` | The shot the answering orchestrator serves. |
 | `(host:7)` | The orchestrator's id, `<host>:<pid>`. |
-| `usd:` | The sidecar's DCC. |
+| `usd` | The sidecar's DCC. |
+| `(pi_sess_usd_S_q_h)` | The session the sidecar belongs to. |
 | `warm` | The sidecar's status: `warm`, `busy`, `crashed` or `stopped`. `HALTED` stands in its place when the circuit is open: the sidecar crashed too often, or its scene could not be restored, and it is not respawned until a `restart`. |
 | `pid 4242` | The sidecar's process id. Left out when there is none. |
 | `last ping ...` | When the supervisor's own watchdog `worker.ping` was last answered or, before the first answer, when the supervisor took the sidecar on. |

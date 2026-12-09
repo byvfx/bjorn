@@ -16,7 +16,7 @@ import { type Io, harness } from "../../packages/cli/src/cli.ts";
 import { listSessionIds } from "../../packages/cli/src/sessions.ts";
 import { askWorkers, workersRequest } from "../../packages/cli/src/workers.ts";
 import { printableNatsUrl } from "../../packages/cron-bridge/src/index.ts";
-import { Agents, AuditLog, type RunningOrchestrator, durableNames, startOrchestrator } from "../../packages/orchestrator/src/index.ts";
+import { Agents, AuditLog, type RunningOrchestrator, durableNames, shotSessionId, startOrchestrator } from "../../packages/orchestrator/src/index.ts";
 import { bytes, envelope } from "./envelopes.ts";
 
 const url = process.env.NATS_URL ?? `nats://127.0.0.1:${process.env.NATS_PORT || "4222"}`;
@@ -147,18 +147,42 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("one shot's orchestrator on
     const status = streams();
     expect(await harness(["workers", "status", "--target", shot], status.io)).toBe(0);
     expect(status.err).toEqual([]);
-    expect(status.out).toEqual([expect.stringMatching(new RegExp(`^${shot} \\(test:${run}\\) usd: warm, pid [0-9]+, last ping `))]);
+    const own = shotSessionId("usd", target);
+    expect(status.out).toEqual([expect.stringMatching(new RegExp(`^${shot} \\(test:${run}\\) usd \\(${own}\\): warm, pid [0-9]+, last ping `))]);
     const pid = /pid ([0-9]+)/.exec(status.out[0]!)![1];
 
     // Without a target every orchestrator answers: this one among them.
     const everyone = streams();
     expect(await harness(["workers", "ping"], everyone.io)).toBe(0);
-    expect(everyone.out.filter((line) => line.startsWith(`${shot} `))).toEqual([expect.stringMatching(/usd: warm, .*, ping ok in [0-9]+ ms$/)]);
+    expect(everyone.out.filter((line) => line.startsWith(`${shot} `))).toEqual([expect.stringMatching(/usd \(pi_sess_usd_[^)]+\): warm, .*, ping ok in [0-9]+ ms$/)]);
 
     const restart = streams();
     expect(await harness(["workers", "restart", "usd", "--target", shot], restart.io)).toBe(0);
-    expect(restart.out).toEqual([expect.stringMatching(new RegExp(`^${shot} \\(test:${run}\\) usd: warm, pid [0-9]+`))]);
+    expect(restart.out).toEqual([expect.stringMatching(new RegExp(`^${shot} \\(test:${run}\\) usd \\(${own}\\): warm, pid [0-9]+`))]);
     expect(restart.out[0]).not.toContain(`pid ${pid},`);
+
+    // A second session of the DCC has a sidecar of its own (ADR-027): a restart must say which.
+    const alt = "pi_sess_usd_lookdev_alt";
+    await orchestrator.supervisor.start({ dcc: "usd", command: [python, "-m", "vfx_mock_worker"], sessionId: alt });
+    const both = streams();
+    expect(await harness(["workers", "status", "usd", "--target", shot], both.io)).toBe(0);
+    expect(both.out.map((line) => /usd \(([^)]+)\)/.exec(line)?.[1])).toEqual([own, alt]);
+    const pids = both.out.map((line) => /pid ([0-9]+)/.exec(line)![1]);
+    const unnamed = streams();
+    expect(await harness(["workers", "restart", "usd", "--target", shot], unnamed.io)).toBe(2);
+    expect(unnamed.out).toHaveLength(2); // the two it could mean
+    expect(unnamed.err).toEqual([`harness: ${shot} has several usd sidecars: name one with --session <id>`]);
+    const named = streams();
+    expect(await harness(["workers", "restart", "usd", "--target", shot, "--session", alt], named.io)).toBe(0);
+    expect(named.out).toEqual([expect.stringMatching(new RegExp(`usd \\(${alt}\\): warm, pid [0-9]+`))]);
+    expect(named.out[0]).not.toContain(`pid ${pids[1]},`);
+    // The other session's was left alone, and --session narrows status and ping too.
+    const one = streams();
+    expect(await harness(["workers", "ping", "--target", shot, "--session", own], one.io)).toBe(0);
+    expect(one.out).toEqual([expect.stringMatching(new RegExp(`usd \\(${own}\\): warm, pid ${pids[0]}, .*ping ok`))]);
+    const nobody = streams();
+    expect(await harness(["workers", "status", "--target", shot, "--session", "pi_sess_usd_nobody"], nobody.io)).toBe(1);
+    expect(nobody.out).toEqual([`${shot} (test:${run}): INVALID_PARAMS NO_SUCH_WORKER`]);
 
     const missing = streams();
     expect(await harness(["workers", "status", "nuke", "--target", shot], missing.io)).toBe(1);

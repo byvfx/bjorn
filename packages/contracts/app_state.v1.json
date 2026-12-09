@@ -60,7 +60,7 @@
       "type": "object",
       "properties": {
         "endpoint": {
-          "description": "unix:///tmp/pi-{dcc}-{shot}.sock or tcp://127.0.0.1:port",
+          "description": "unix:///tmp/pi-{session}_{hash}.sock or tcp://127.0.0.1:port",
           "type": "string",
           "pattern": "^(unix|tcp)://[^\\n\\r\\u2028\\u2029]+$"
         },

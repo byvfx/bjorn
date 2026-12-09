@@ -1,5 +1,6 @@
-// The Pi Durable host (spec sections 4, 5.2, 5.3, 5.6 and 7): one Pi Durable session per
-// `durability.session_id`, each in its own SQLite file, driving its DCC sidecar through four tools.
+// The Pi Durable host (spec sections 4, 5.2, 5.3, 5.6, 5.11 and 7): one Pi Durable session per
+// `durability.session_id`, each in its own SQLite file, driving its own DCC sidecar (ADR-027)
+// through four tools.
 // It keeps PiDccAppState in a session document, holds the session's lease, runs each event as a
 // submission deduplicated by its idempotency key, and routes every model call through LlmRouter.
 import { randomUUID } from "node:crypto";
@@ -70,20 +71,27 @@ import { LeaseHeldError, type SessionHost, SidecarBusyError } from "./dispatcher
 import { LlmRouter, type Route, type RouteContext, RoutingError, TriggerCounter, llmName } from "./llm_routing.ts";
 import { PathMapError, type PathResolver } from "./path_map.ts";
 import { type ParamsOf, RpcCallError, type SidecarClient } from "./sidecar_client.ts";
-import { attachReplacedScene, sameHostPath } from "./supervisor.ts";
+import { attachReplacedScene } from "./supervisor.ts";
 
 const context = BACKGROUND_CONTEXT;
 
-/** The sidecars, as the host reaches them (`SidecarSupervisor` is one). */
+/** The sidecars, one per session (ADR-027), as the host reaches them (`SidecarSupervisor` is one). */
 export interface SidecarAccess {
-  client(dcc: DccKind): SidecarClient;
-  get(dcc: DccKind): { state(): Sidecar } | undefined;
+  /** The client of a session's sidecar; throws while it has none that is up. */
+  client(sessionId: string): SidecarClient;
+  get(sessionId: string): { state(): Sidecar } | undefined;
+  /**
+   * Starts the session's sidecar when it has none: a session other than its DCC's own gets one
+   * at its first event that needs a scene, and one whose start failed is tried again. Without it
+   * a session has the sidecar it was started with, or none.
+   */
+  ensure?(spec: { dcc: DccKind; command: readonly string[]; sessionId: string }): Promise<unknown>;
   /**
    * Opens the session's workfile in its sidecar, kept for its respawns (`SidecarSupervisor`):
    * true when it opened it, false when it was open already. Without it the sidecar works on
    * whatever scene it has open.
    */
-  attach?(dcc: DccKind, workfile: string, sessionId?: string): Promise<boolean>;
+  attach?(sessionId: string, workfile: string): Promise<boolean>;
 }
 
 /** What the host remembers of an event until its submission settles. */
@@ -198,6 +206,12 @@ export interface PiHostOptions {
   /** How long a scene.mutate may run (a cook, a render); other calls get `rpcTimeoutMs`. */
   mutateTimeoutMs?: number;
   rpcTimeoutMs?: number;
+  /**
+   * How long a session's `scene.open` waits out a lock a call of its own still holds (a cook
+   * that outlived its turn) before the event is handed back as busy. Default 120 s, the
+   * supervisor's own timeout for the call.
+   */
+  openWaitMs?: number;
   settings?: HarnessSettings;
   now?: () => Date;
   /**
@@ -223,6 +237,14 @@ interface OpenSession {
   working: (() => void) | null;
   triggers: TriggerCounter;
   route: Route | null;
+  /** The sidecar process whose checkpoints the state last listed (`<pid>@<endpoint>`). */
+  listedOn?: string;
+  /**
+   * The workfile was opened again and the unfinished events that changed the scene are not yet
+   * marked to redo their changes: kept until the mark is committed, so a commit that fails is
+   * made again at the session's next event.
+   */
+  reopenOwed?: boolean;
 }
 
 const SESSION_ID = /^[A-Za-z0-9_.-]+$/;
@@ -235,7 +257,7 @@ const actionOf = (key: string): string => key.slice(key.lastIndexOf(":") + 1) ||
 const BUSY_BACKOFF_MS = 1_000;
 const BUSY_BACKOFF_MAX_MS = 5_000;
 
-/** How long an attach waits out a lock another call holds: the supervisor's own scene.open timeout. */
+/** How long an attach waits out a lock a call still holds, unless `openWaitMs` says: the supervisor's own scene.open timeout. */
 const OPEN_TIMEOUT_MS = 120_000;
 /** Restarts under one event the model is asked to redo; past that the event fails and retries. */
 const MAX_REDOS = 2;
@@ -294,8 +316,6 @@ export class PiHost implements SessionHost {
   readonly #ownerId: string;
   readonly #sessions = new Map<string, OpenSession>();
   readonly #opening = new Map<string, Promise<OpenSession>>();
-  /** Each DCC's sidecar: the workfile this host last opened in it, and the sessions using it now. */
-  readonly #scenes = new Map<DccKind, { workfile: string | undefined; users: Map<string, number>; listedFor?: string }>();
   /** Keeps the lease of every open session alive, between events too, until it is closed. */
   #heartbeat: ReturnType<typeof setInterval> | null = null;
   #closed = false;
@@ -331,8 +351,18 @@ export class PiHost implements SessionHost {
     return agent;
   }
 
-  async prepare(envelope: EventEnvelope): Promise<PiDccAppState | null> {
+  async prepare(envelope: EventEnvelope, signals?: { working: () => void }): Promise<PiDccAppState | null> {
     const session = await this.#open(envelope);
+    // A wait in here (a lock, a recovery) extends the bus message's ack wait, as a turn's does.
+    session.working = signals?.working ?? null;
+    try {
+      return await this.#prepare(session, envelope);
+    } finally {
+      session.working = null;
+    }
+  }
+
+  async #prepare(session: OpenSession, envelope: EventEnvelope): Promise<PiDccAppState | null> {
     const now = this.#now();
     const previous = (await session.harness.snapshot(AppStateDoc, context))?.state ?? null;
     if (previous !== null && previous.dcc !== session.agent.dcc) {
@@ -349,15 +379,19 @@ export class PiHost implements SessionHost {
     // expired lease. (The store has no cross-process lock, so this narrows the race, no more.)
     const acquire = (current: PiDccAppState | null, quiet: boolean): PiDccAppState => {
       if (current === null) {
-        return newAppState({
+        const fresh = newAppState({
           sessionId: session.sessionId,
           dcc: session.agent.dcc,
           envelope,
           ownerId: this.#ownerId,
           now,
           leaseTtlSec: this.#leaseTtl(),
-          sidecar: this.#sidecarState(session.agent.dcc, now),
+          sidecar: this.#sidecarState(session, now),
         });
+        // An event that runs nothing moves the session nowhere, a new one neither: a decision that
+        // is a store's first event names the workfile of a request this session never made.
+        if (quiet) fresh.pipeline_target.workfile = "unset";
+        return fresh;
       }
       if (current.lease.owner_id !== this.#ownerId) {
         if (!leaseExpired(current.lease, now)) {
@@ -390,39 +424,34 @@ export class PiHost implements SessionHost {
       throw error;
     }
     // A duplicate the dispatcher acks, a rejection, a request or an approval that finds nothing to
-    // run runs nothing in a scene: no sidecar holds it up, even one another session uses, and a
-    // recovery waits for the next event. What ran out of time is dropped all the same.
+    // run runs nothing in a scene: it starts no sidecar and waits for none, and a recovery waits
+    // for the next event. What ran out of time is dropped all the same.
     if (Object.hasOwn(state.processed_keys, envelope.durability.idempotency_key) || quiet) {
       return await this.#settleOwed(session, state, envelope, now, false);
     }
     // The scene comes first (6.2: scene.open on the session's attach): a recovery or a turn on a
     // sidecar with no workfile open would meet NO_SCENE_OPEN. The workfile is the latest an
     // event named; "unset" when none has.
-    const release = this.#holdScene(session);
+    const workfile = state.pipeline_target.workfile;
     try {
-      const workfile = state.pipeline_target.workfile;
-      try {
-        await this.#openWorkfile(session, workfile, envelope.trace.trace_id);
-      } catch (error) {
-        // A workfile the sidecar refuses is not the session's: the next event that names none (a
-        // recipe's) goes on with the one it had. One it could not open for now (busy, a rollback
-        // that failed) stays, and the event is tried again.
-        const had = previous?.pipeline_target.workfile ?? "unset";
-        // Refused by scene.open itself: one opened whose rollback then failed is the sidecar's now.
-        if (refusedWorkfile(error) && !attachReplacedScene(error) && had !== workfile) {
-          await this.#commitState(session, (current) => {
-            if (current !== null && current.pipeline_target.workfile === workfile) current.pipeline_target.workfile = had;
-            return current;
-          });
-        }
-        throw error;
+      await this.#openWorkfile(session, workfile, envelope.trace.trace_id);
+    } catch (error) {
+      // A workfile the sidecar refuses is not the session's: the next event that names none (a
+      // recipe's) goes on with the one it had. One it could not open for now (busy, a rollback
+      // that failed) stays, and the event is tried again.
+      const had = previous?.pipeline_target.workfile ?? "unset";
+      // Refused by scene.open itself: one opened whose rollback then failed is the sidecar's now.
+      if (refusedWorkfile(error) && !attachReplacedScene(error) && had !== workfile) {
+        await this.#commitState(session, (current) => {
+          if (current !== null && current.pipeline_target.workfile === workfile) current.pipeline_target.workfile = had;
+          return current;
+        });
       }
-      // An open lists the workfile's own checkpoints into the state: a recovery rolls back to one.
-      state = (await session.harness.snapshot(AppStateDoc, context))?.state ?? state;
-      return await this.#settleOwed(session, state, envelope, now);
-    } finally {
-      release();
+      throw error;
     }
+    // An open lists the workfile's own checkpoints into the state: a recovery rolls back to one.
+    state = (await session.harness.snapshot(AppStateDoc, context))?.state ?? state;
+    return await this.#settleOwed(session, state, envelope, now);
   }
 
   /** What `prepare` owes once the scene is open: expired holds dropped, an earlier owner's work recovered. */
@@ -484,110 +513,95 @@ export class PiHost implements SessionHost {
   }
 
   /**
-   * Mark the session as using its DCC's sidecar (one sidecar serves every session of its DCC in
-   * this process) until the returned release: while it does, no other session may open another
-   * workfile in it. A session uses it from its `prepare` to its turn's end.
-   */
-  #holdScene(session: OpenSession): () => void {
-    const dcc = session.agent.dcc;
-    let scene = this.#scenes.get(dcc);
-    if (scene === undefined) this.#scenes.set(dcc, (scene = { workfile: undefined, users: new Map() }));
-    const held = scene;
-    held.users.set(session.sessionId, (held.users.get(session.sessionId) ?? 0) + 1);
-    return () => {
-      const count = (held.users.get(session.sessionId) ?? 1) - 1;
-      if (count > 0) held.users.set(session.sessionId, count);
-      else held.users.delete(session.sessionId);
-    };
-  }
-
-  /**
-   * Open `workfile` (a logical URI or a host path) in the session's sidecar (6.2), a no-op while
-   * it is open. Refused with SidecarBusyError while another session uses the sidecar on another
-   * workfile; "unset" (no event has named one) works on whatever is open.
+   * The session's own sidecar (ADR-027), started here when the session has none, with `workfile`
+   * (a logical URI or a host path) open in it (6.2). A no-op while it is open; "unset" (no event
+   * has named one) opens none, so the sidecar has the scene it had, or none. A sidecar whose lock
+   * a call still holds when the open's wait is over is busy (SidecarBusyError), not failed.
    */
   async #openWorkfile(session: OpenSession, workfile: string, traceId: string): Promise<void> {
-    const attach = this.#options.sidecars.attach;
-    if (attach === undefined || workfile === "unset") return;
-    const dcc = session.agent.dcc;
-    const sent = this.#options.paths?.hostPaths(workfile) ?? workfile;
-    const scene = this.#scenes.get(dcc);
-    const others = [...(scene?.users.keys() ?? [])].filter((id) => id !== session.sessionId);
-    if (scene !== undefined && !sameHostPath(scene.workfile, sent) && others.length > 0) {
-      throw new SidecarBusyError(`the ${dcc} sidecar is in use by ${others.join(", ")} on another workfile`);
+    const { sidecars } = this.#options;
+    const { dcc } = session.agent;
+    // A first start takes as long as the DCC takes to come up: the message is not redelivered meanwhile.
+    if (sidecars.ensure !== undefined && sidecars.get(session.sessionId) === undefined) session.working?.();
+    await sidecars.ensure?.({ dcc, command: session.agent.sidecar_cmd, sessionId: session.sessionId });
+    let opened = false;
+    if (sidecars.attach !== undefined && workfile !== "unset") {
+      const sent = this.#options.paths?.hostPaths(workfile) ?? workfile;
+      try {
+        opened = await this.#attach(session, sent);
+      } catch (error) {
+        // Opened (or perhaps opened: no answer), then its checkpoint not restored: the scene was
+        // replaced all the same. A refused or busy open left it as it was.
+        if (attachReplacedScene(error)) {
+          session.reopenOwed = true;
+          await this.#markReopened(session).catch(() => {}); // still owed: the next event marks
+        }
+        throw error;
+      }
+      if (opened) session.reopenOwed = true;
     }
-    // Claimed before the open, so a session that comes meanwhile sees the workfile it will have.
-    if (scene !== undefined) scene.workfile = sent;
-    try {
-      // scene.open takes the single-mutation lock: met while a cook holds it (-32005), it is
-      // backed off and tried again until the open's own timeout, and counts as no failure (6.5).
-      const deadline = Date.now() + OPEN_TIMEOUT_MS;
-      let opened: boolean;
-      for (let tries = 1; ; tries++) {
-        try {
-          opened = await attach.call(this.#options.sidecars, dcc, sent, session.sessionId);
-          break;
-        } catch (error) {
-          const wait = Math.min(BUSY_BACKOFF_MS * tries, BUSY_BACKOFF_MAX_MS);
-          const locked = error instanceof RpcCallError && error.code === ERROR_CODES.BUSY_LOCKED && !attachReplacedScene(error);
-          if (!locked || Date.now() + wait >= deadline) throw error;
-          session.working?.();
-          await new Promise((done) => setTimeout(done, wait));
-        }
+    if (session.reopenOwed === true) await this.#markReopened(session);
+    if (sidecars.attach === undefined || workfile === "unset") return;
+    // The state's checkpoints are the sidecar's stack: listed again after an open, and when the
+    // sidecar is another process than the one last listed (a respawn keeps only what it can restore).
+    const on = this.#sidecarIdentity(session) ?? "?";
+    if (opened || session.listedOn !== on) {
+      const checkpoints = await this.#listCheckpoints(session, traceId);
+      if (checkpoints !== undefined) {
+        await this.#commitState(session, (current) => {
+          if (current !== null) current.checkpoints = checkpoints;
+          return current;
+        });
+        session.listedOn = on;
       }
-      if (opened) await this.#markReopened(dcc);
-      // The state's checkpoints are the sidecar's stack: listed again after an open, when another
-      // session used the sidecar since this one last listed it (it opened this workfile, or changed
-      // it), or when the sidecar is another process (a respawn keeps only what it can restore).
-      const lister = `${session.sessionId} on ${this.#sidecarIdentity(dcc) ?? "?"}`;
-      if (opened || scene?.listedFor !== lister) {
-        const checkpoints = await this.#listCheckpoints(session, traceId);
-        if (checkpoints !== undefined) {
-          await this.#commitState(session, (current) => {
-            if (current !== null) current.checkpoints = checkpoints;
-            return current;
-          });
-          if (scene !== undefined) scene.listedFor = lister;
-        }
-      }
-    } catch (error) {
-      if (scene !== undefined && scene.workfile === sent) scene.workfile = undefined; // not known now
-      // Opened (or perhaps opened: no answer), then its checkpoint not restored: the scene was
-      // replaced all the same. A refused or busy open left it as it was.
-      if (attachReplacedScene(error)) await this.#markReopened(dcc);
-      throw error;
     }
   }
 
   /**
-   * A workfile was opened in the DCC's sidecar, which drops whatever no checkpoint holds: every
-   * unfinished event of its sessions here that changed the scene has its changes redone.
+   * `scene.open` through the supervisor. It takes the single-mutation lock: met while a call of
+   * this session still holds it (-32005: a cook that outlived its turn), it is backed off and
+   * tried again until the open's own timeout. After that the event is handed back as busy, which
+   * no more counts as a failure than the lock does (6.5, 5.11).
    */
-  async #markReopened(dcc: DccKind): Promise<void> {
-    for (const session of [...this.#sessions.values()]) {
-      if (session.agent.dcc !== dcc) continue;
-      // Each on its own: a session closed meanwhile (taken over) must not cost the rest their mark.
+  async #attach(session: OpenSession, workfile: string): Promise<boolean> {
+    const deadline = Date.now() + (this.#options.openWaitMs ?? OPEN_TIMEOUT_MS);
+    for (let tries = 1; ; tries++) {
       try {
-        await session.root.commit(async (tx) => {
-          for (const entry of Object.values((await tx.doc(TurnDoc)).pending)) {
-            if (entry.mutated === true) entry.reopened = true;
-          }
-        }, context);
+        return await this.#options.sidecars.attach!(session.sessionId, workfile);
       } catch (error) {
-        if (this.#sessions.get(session.sessionId) === session) throw error;
+        const locked = error instanceof RpcCallError && error.code === ERROR_CODES.BUSY_LOCKED && !attachReplacedScene(error);
+        if (!locked) throw error;
+        const wait = Math.min(BUSY_BACKOFF_MS * tries, BUSY_BACKOFF_MAX_MS);
+        if (Date.now() + wait >= deadline) {
+          throw new SidecarBusyError(`the ${session.agent.dcc} sidecar of ${session.sessionId} is still locked by a call under way`);
+        }
+        session.working?.();
+        await new Promise((done) => setTimeout(done, wait));
       }
     }
+  }
+
+  /**
+   * The session's workfile was opened again, which drops whatever no checkpoint holds: each of
+   * its unfinished events that changed the scene has its changes redone. Owed until committed.
+   */
+  async #markReopened(session: OpenSession): Promise<void> {
+    await session.root.commit(async (tx) => {
+      for (const entry of Object.values((await tx.doc(TurnDoc)).pending)) {
+        if (entry.mutated === true) entry.reopened = true;
+      }
+    }, context);
+    session.reopenOwed = false;
   }
 
   async runTurn(envelope: EventEnvelope, signals: { working: () => void }): Promise<void> {
     const session = await this.#open(envelope);
     session.working = signals.working;
-    const release = this.#holdScene(session);
     try {
-      // The scene again: another session may have used the sidecar since this event's prepare.
-      // A rejection, a request or an approval that finds nothing to run needs none, nor the drain
-      // of a crashed turn, which needs its own workfile: that waits for the session's next event,
-      // so no sidecar holds these up. (Judged as `prepare` judged it: nothing was held since.)
+      // The scene again: a no-op when `prepare` just opened it, and the sidecar's start for a
+      // host driven without one. A rejection, a request or an approval that finds nothing to run
+      // needs none, nor the drain of a crashed turn, which needs its own workfile: that waits for
+      // the session's next event. (Judged as `prepare` judged it: nothing was held since.)
       if (!runsNothing(envelope, (await session.harness.snapshot(TurnDoc, context))?.held)) {
         const workfile = (await session.harness.snapshot(AppStateDoc, context))?.state?.pipeline_target.workfile ?? "unset";
         await this.#openWorkfile(session, workfile, envelope.trace.trace_id);
@@ -602,7 +616,6 @@ export class PiHost implements SessionHost {
         await this.#runEvent(session, envelope);
       }
     } finally {
-      release();
       session.working = null;
     }
   }
@@ -830,7 +843,7 @@ export class PiHost implements SessionHost {
       if (pending === undefined) return settled;
       let redo = pending.redo;
       if (redo === undefined) {
-        const now = this.#sidecarIdentity(session.agent.dcc);
+        const now = this.#sidecarIdentity(session);
         const restarted = pending.sidecar !== undefined && now !== undefined && pending.sidecar !== now;
         if (pending.mutated !== true || !(restarted || pending.reopened === true)) return settled;
         const next = (pending.restarts ?? 0) + 1;
@@ -861,8 +874,8 @@ export class PiHost implements SessionHost {
     return settled;
   }
 
-  #sidecarIdentity(dcc: DccKind): string | undefined {
-    const state = this.#options.sidecars.get(dcc)?.state();
+  #sidecarIdentity(session: OpenSession): string | undefined {
+    const state = this.#options.sidecars.get(session.sessionId)?.state();
     return state === undefined || state.pid === null ? undefined : `${state.pid}@${state.endpoint}`;
   }
 
@@ -900,7 +913,7 @@ export class PiHost implements SessionHost {
         recordProcessedKey(doc.state, key, entry);
         if (checkpoints !== undefined) doc.state.checkpoints = checkpoints;
         doc.state.lease.heartbeat_at = utcTimestamp(now);
-        doc.state.sidecar = this.#sidecarState(session.agent.dcc, now, doc.state.sidecar);
+        doc.state.sidecar = this.#sidecarState(session, now, doc.state.sidecar);
       }
       const cycle: CycleRecord = { event_id: pending?.event_id ?? key, action: actionOf(key), status };
       if (eventCheckpoint !== undefined) cycle.checkpoint_ref = eventCheckpoint;
@@ -989,14 +1002,13 @@ export class PiHost implements SessionHost {
       }, context);
     const running = sent(state.in_flight);
     if (running.length === 0) return settle(); // Pi Durable resumes the interrupted turn itself
-    const dcc = session.agent.dcc;
     const options = (key: string) => ({
       traceId: envelope.trace.trace_id,
       sessionId: session.sessionId,
       idempotencyKey: `recover:${session.sessionId}:${key}:${Date.now()}`,
       timeoutMs: this.#options.rpcTimeoutMs ?? 30_000,
     });
-    const client = this.#options.sidecars.client(dcc);
+    const client = this.#options.sidecars.client(session.sessionId);
     const ping = await client.call("worker.ping", {}, options("ping"));
     if (ping.status === "busy") return settle(); // still working: leave in_flight for the resumed turn
     const checkpoint = latestVerifiedCheckpoint(state);
@@ -1347,7 +1359,7 @@ export class PiHost implements SessionHost {
     params: ParamsOf<M>,
     call: { traceId: string; idempotencyKey: string; timeoutMs: number; signal: AbortSignal | undefined },
   ) {
-    const client = this.#options.sidecars.client(session.agent.dcc);
+    const client = this.#options.sidecars.client(session.sessionId);
     const deadline = Date.now() + call.timeoutMs;
     // The sidecar's jail sees host paths only (6.6); the model may name logical URIs.
     const sent = this.#options.paths?.hostPaths(params) ?? params;
@@ -1399,7 +1411,7 @@ export class PiHost implements SessionHost {
     const artifact = mutated ? artifactOf(result) : undefined;
     if (!mutated && !stackChanged) return;
     const checkpoints = stackChanged ? await this.#listCheckpoints(session, event.trace_id) : undefined;
-    const sidecar = mutated ? this.#sidecarIdentity(session.agent.dcc) : undefined;
+    const sidecar = mutated ? this.#sidecarIdentity(session) : undefined;
     await session.root.commit(async (tx) => {
       const doc = await tx.doc(AppStateDoc);
       if (doc.state !== null && checkpoints !== undefined) doc.state.checkpoints = checkpoints;
@@ -1414,7 +1426,7 @@ export class PiHost implements SessionHost {
   /** The sidecar's own rollback stack (it says which checkpoints are verified), as PiDccAppState holds it. */
   async #listCheckpoints(session: OpenSession, traceId: string): Promise<Checkpoint[] | undefined> {
     try {
-      const result = await this.#options.sidecars.client(session.agent.dcc).call(
+      const result = await this.#options.sidecars.client(session.sessionId).call(
         "scene.checkpoint",
         { action: "list" },
         {
@@ -1458,9 +1470,9 @@ export class PiHost implements SessionHost {
     };
   }
 
-  #sidecarState(dcc: DccKind, now: Date, previous?: Sidecar): Sidecar {
+  #sidecarState(session: OpenSession, now: Date, previous?: Sidecar): Sidecar {
     return (
-      this.#options.sidecars.get(dcc)?.state() ??
+      this.#options.sidecars.get(session.sessionId)?.state() ??
       previous ?? { endpoint: "tcp://127.0.0.1:0", pid: null, status: "stopped", last_ping_at: utcTimestamp(now) }
     );
   }

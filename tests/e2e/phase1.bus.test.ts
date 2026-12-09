@@ -153,7 +153,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 1 acceptance on a li
     );
 
   /** The shot's orchestrator in this process. */
-  const startShot = async (shot: ShotDir, agents: Record<string, unknown>) => {
+  const startShot = async (shot: ShotDir, agents: Record<string, unknown>, consumer: Partial<ConsumerConfig> = {}) => {
     const models = createModels();
     models.setProvider(ollama.provider);
     models.setProvider(openrouter.provider);
@@ -163,7 +163,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 1 acceptance on a li
       models,
       nc,
       // Only what is published from here on: the dev bus's history is not this test's.
-      consumerConfig: { ...consumerDefaults, deliver_policy: "new" },
+      consumerConfig: { ...consumerDefaults, deliver_policy: "new", ...consumer },
       dataDir: shot.sessions,
       scratchRoot: shot.resolver.mount("scratch"),
       jailFlags: shot.resolver.sidecarFlags(),
@@ -237,7 +237,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 1 acceptance on a li
   const processed = async (sessions: string, session: string, key: string) => (await readSession(sessions, session))?.processed_keys[key]?.status;
   const nodesOf = async (orchestrator: RunningOrchestrator, dcc: DccKind) => {
     const result = await orchestrator.supervisor
-      .client(dcc)
+      .client(orchestrator.supervisor.ownSession(dcc))
       .call("scene.inspect", { target: "/" }, { traceId: "trc_e2e_look", sessionId: "e2e", idempotencyKey: `look:${randomUUID()}`, timeoutMs: 10_000 });
     return result.items.map((item) => String(item.path)).sort();
   };
@@ -396,7 +396,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 1 acceptance on a li
     });
     const checkpoint = (await orchestrator.host.state(shot.session("usd")))?.checkpoints.at(-1);
     expect(checkpoint?.verified).toBe(true);
-    const sidecar = orchestrator.supervisor.get("usd")!;
+    const sidecar = orchestrator.supervisor.get(shot.session("usd"))!;
     const pid = sidecar.workerPid!;
 
     killTree(pid, "SIGKILL");
@@ -408,7 +408,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 1 acceptance on a li
 
     const status = streams();
     expect(await harness(["workers", "status", "--target", `${shot.target.show}/sq010/sh010`], status.io)).toBe(0);
-    expect(status.out).toEqual([expect.stringMatching(new RegExp(`usd: warm, pid ${sidecar.workerPid}, .*1 crash`))]);
+    expect(status.out).toEqual([expect.stringMatching(new RegExp(`usd [(][^)]+[)]: warm, pid ${sidecar.workerPid}, .*1 crash`))]);
   });
 
   test(`3. ${process.platform === "win32" ? "stop (Ctrl+C's path; Windows sends no SIGTERM)" : "SIGTERM"} to the orchestrator reaps every sidecar process and socket`, async () => {
@@ -465,7 +465,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 1 acceptance on a li
     ]);
     expect(asked.slice(before)).toEqual([...Array(2).fill("ollama/primary-14b"), ...Array(4).fill("openrouter/cloud-model")]);
     // The session's workfile, opened as this host's path.
-    expect(orchestrator.supervisor.get("usd")?.workfile).toBe(shot.workfile("usd", "sh010_layout_v001.usda"));
+    expect(orchestrator.supervisor.get(shot.session("usd"))?.workfile).toBe(shot.workfile("usd", "sh010_layout_v001.usda"));
     // A refused batch changed nothing: only the one that went through made fx1.
     expect((await nodesOf(orchestrator, "usd")).filter((path) => path.startsWith("/obj/fx"))).toEqual(["/obj/fx1"]);
     expect(readFileSync(published("v001"), "utf8")).toBe("#usda 1.0\n");
@@ -576,6 +576,76 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 1 acceptance on a li
       ...(await approvals("workflow.approved")).map(({ envelope }) => ["decision", JSON.stringify(envelope)]),
     ];
     for (const [where, text] of places) for (const value of secrets) expect(text!.includes(value), `a secret in ${where}`).toBe(false);
+  });
+
+  test("ADR-027: a second session of the shot gets a sidecar of its own at its first event, and harness workers lists both", async () => {
+    const shot = shotFor("sessions");
+    const orchestrator = await startShot(shot, { usd_agent: agent("usd") });
+    const topic = shot.topic("usd", "sessions");
+    const alt = `pi_sess_usd_${run}_lookdev`;
+    expect(orchestrator.supervisor.sidecars().map((sidecar) => sidecar.sessionId)).toEqual([shot.session("usd")]);
+    // Each session's turn makes a node of its own name: whichever asks first, the scenes differ.
+    const made: string[] = [];
+    const makeOne = answer(() => {
+      made.push(`fx${made.length + 1}`);
+      return fauxAssistantMessage(fauxToolCall("scene_mutate", { ops: [node(made.at(-1)!)] as never }), { stopReason: "toolUse" });
+    });
+    ollama.setResponses([makeOne, say("staged"), makeOne, say("staged")]);
+    const keys = { own: `sh010:layout:usd:${run}:own`, alt: `sh010:layout:usd:${run}:alt` };
+    const workfile = shot.workfile("usd", "sh010_layout_v001.usda");
+    await publish(topic, envelope({ event_id: `evt_${run}_own`, trace_id: `trc_${run}_own`, topic, key: keys.own, session: shot.session("usd"), shot: shot.target, workfile }));
+    await vi.waitFor(async () => expect((await orchestrator.host.state(shot.session("usd")))?.processed_keys[keys.own]?.status).toBe("completed"), {
+      timeout: 30_000,
+      interval: 100,
+    });
+    await publish(topic, envelope({ event_id: `evt_${run}_alt`, trace_id: `trc_${run}_alt`, topic, key: keys.alt, session: alt, shot: shot.target, workfile }));
+    await vi.waitFor(async () => expect((await orchestrator.host.state(alt))?.processed_keys[keys.alt]?.status).toBe("completed"), {
+      timeout: 60_000,
+      interval: 100,
+    });
+    // One workfile named by both, and each has its own copy of it: fx1 in one, fx2 in the other.
+    const paths = async (sessionId: string) =>
+      (await orchestrator.supervisor.client(sessionId).call("scene.inspect", { target: "/" }, { traceId: "trc_e2e_look", sessionId, idempotencyKey: `look:${randomUUID()}`, timeoutMs: 10_000 }))
+        .items.map((item) => String(item.path)).filter((path) => path.startsWith("/obj/fx"));
+    expect(await paths(shot.session("usd"))).toEqual(["/obj/fx1"]);
+    expect(await paths(alt)).toEqual(["/obj/fx2"]);
+    const status = streams();
+    expect(await harness(["workers", "status", "--target", `${shot.target.show}/sq010/sh010`], status.io)).toBe(0);
+    expect(status.out.map((line) => /usd \(([^)]+)\): warm/.exec(line)?.[1])).toEqual([shot.session("usd"), alt]);
+    expect(new Set(status.out.map((line) => /pid ([0-9]+)/.exec(line)?.[1])).size).toBe(2);
+  });
+
+  test("ADR-028: an event still failing on the bus's last delivery is dead-lettered as max_deliveries_exceeded, not dropped", async () => {
+    const shot = shotFor("deliveries");
+    const orchestrator = await startShot(shot, { usd_agent: agent("usd") }, { max_deliver: 2 });
+    const topic = shot.topic("usd", "deliveries");
+    const key = `sh010:layout:usd:${run}:refused`;
+    const before = asked.length;
+    // A workfile outside the jail: scene.open refuses it, each try, before any model is asked.
+    const outside = join(tmpdir(), `vfx-e2e-outside-${run}`, "x.usda");
+    await publish(
+      topic,
+      envelope({ event_id: `evt_${run}_refused`, trace_id: `trc_${run}_refused`, topic, key, session: shot.session("usd"), shot: shot.target, workfile: outside, max_attempts: 5, backoff_ms: 300 }),
+    );
+    const dead = await vi.waitFor(
+      async () => {
+        const stored = await jsm.streams.getMessage("VFX_DLQ", { last_by_subj: `dlq.${topic}` });
+        if (stored === null) throw new Error("nothing dead-lettered yet");
+        return EventEnvelope.parse(JSON.parse(decode(stored.data)));
+      },
+      { timeout: 30_000, interval: 200 },
+    );
+    expect(dead.durability.idempotency_key).toBe(key);
+    // Two of its five tries were made: the bus would deliver it no more, so it was not left to drop.
+    const routed = shot.lines().filter((line) => line.kind === "dlq_routed");
+    expect(routed).toMatchObject([{ data: { reason: "max_deliveries_exceeded", deliveries: 2, outcome: "retry", attempt: 2 } }]);
+    const tries = shot.lines().filter((line) => line.kind === "event_received" && line.idempotency_key === key);
+    expect(tries.map((line) => line.data?.delivery)).toContain(2);
+    await vi.waitFor(async () => expect((await orchestrator.host.state(shot.session("usd")))?.processed_keys[key]?.status).toBe("failed"), {
+      timeout: 10_000,
+      interval: 100,
+    });
+    expect(asked.length).toBe(before);
   });
 
   test("7. a flagged shot never reaches the cloud model: blocked, logged, run on local_fallback_llm, and its webhook has no preview", async () => {

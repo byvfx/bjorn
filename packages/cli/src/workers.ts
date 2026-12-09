@@ -1,4 +1,4 @@
-// harness workers status|ping|restart (spec 5.10, ADR-026): a harness_control.v1 WorkersRequest
+// harness workers status|ping|restart (spec 5.10, 5.11, ADR-026, ADR-027): a harness_control.v1 WorkersRequest
 // on `harness.control.workers.<verb>`, and the replies of every orchestrator that serves the
 // target, collected for a quiet spell.
 import type { NatsConnection } from "@nats-io/transport-node";
@@ -37,7 +37,7 @@ export function waitFor(request: WorkersRequest): Wait {
   }
 }
 
-export function workersRequest(verb: Verb, user: string, dcc?: DccKind, target?: ControlTarget): WorkersRequest {
+export function workersRequest(verb: Verb, user: string, dcc?: DccKind, target?: ControlTarget, sessionId?: string): WorkersRequest {
   return WorkersRequest.parse({
     spec_version: "1.0",
     verb,
@@ -45,6 +45,7 @@ export function workersRequest(verb: Verb, user: string, dcc?: DccKind, target?:
     initiator: `cli:${user}`,
     ...(dcc === undefined ? {} : { dcc }),
     ...(target === undefined ? {} : { target }),
+    ...(sessionId === undefined ? {} : { session_id: sessionId }),
   });
 }
 
@@ -82,7 +83,7 @@ export async function askWorkers(
 
 function workerLine(worker: Worker): string {
   const { sidecar } = worker;
-  const parts = [`${worker.dcc}: ${worker.halted ? "HALTED" : sidecar.status}`];
+  const parts = [`${worker.dcc} (${worker.session_id}): ${worker.halted ? "HALTED" : sidecar.status}`];
   if (sidecar.pid !== null) parts.push(`pid ${sidecar.pid}`);
   parts.push(`last ping ${sidecar.last_ping_at}`);
   if (worker.crashes > 0) parts.push(`${worker.crashes} crash${worker.crashes === 1 ? "" : "es"} in the window`);
