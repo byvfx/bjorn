@@ -113,10 +113,17 @@ export class ManagedSidecar {
   /** A stop is under way: no client is handed out, so no call starts after its drain. */
   stopping = false;
   timer: NodeJS.Timeout | null = null;
+  /** The workfile its handshake opens: the spec's, or the one a session attached since. */
+  workfile: string | undefined;
+  /** The generation whose handshake or attach opened `workfile`; -1 for none. */
+  opened = -1;
+  /** An attach under way: a second one waits for it. */
+  attaching: Promise<void> | null = null;
 
   constructor(spec: SidecarSpec, scratchDir: string) {
     this.spec = spec;
     this.scratchDir = scratchDir;
+    this.workfile = spec.workfile;
   }
 
   get dcc(): DccKind {
@@ -236,6 +243,25 @@ export class SidecarSupervisor {
     this.#sidecars.set(spec.dcc, sidecar);
     await this.#launch(sidecar, { respawn: false });
     return sidecar;
+  }
+
+  /**
+   * Open a session's workfile in its running sidecar (section 6.2: `scene.open` on the session's
+   * attach, then a rollback to the newest verified checkpoint) and keep it as the sidecar's, so
+   * every respawn opens it again. A no-op while that workfile is open; one that cannot be
+   * opened (outside the jail, say) throws and is not kept, so a respawn does not fail on it.
+   */
+  async attach(dcc: DccKind, workfile: string): Promise<void> {
+    const sidecar = this.#sidecars.get(dcc);
+    if (!sidecar) throw new SupervisorError(`no ${dcc} sidecar is supervised`);
+    while (sidecar.attaching !== null) await sidecar.attaching.catch(() => {});
+    if (sidecar.workfile === workfile && sidecar.opened === sidecar.generation) return;
+    const client = this.client(dcc);
+    const generation = sidecar.generation;
+    sidecar.attaching = this.#openScene(sidecar, client, workfile, generation, "session_attach").finally(() => {
+      sidecar.attaching = null;
+    });
+    await sidecar.attaching;
   }
 
   /** Kill a sidecar and start it again now (`harness workers restart`), without the backoff. */
@@ -456,15 +482,33 @@ export class SidecarSupervisor {
     const ping = await client.call("worker.ping", {}, this.#callOptions(sidecar.dcc, "ping"));
     sidecar.workerPid = ping.pid;
     sidecar.lastPingAt = utcTimestamp(this.#now());
-    if (sidecar.spec.workfile === undefined) return;
+    if (sidecar.workfile === undefined) return;
+    await this.#openScene(sidecar, client, sidecar.workfile, sidecar.generation, respawn ? "sidecar_respawn" : "sidecar_start");
+  }
+
+  /** `scene.open`, then a rollback to the checkpoint `checkpointRef` names or the newest verified. */
+  async #openScene(
+    sidecar: ManagedSidecar,
+    client: SidecarClient,
+    workfile: string,
+    generation: number,
+    reason: "sidecar_start" | "sidecar_respawn" | "session_attach",
+  ): Promise<void> {
     let ref = this.#options.checkpointRef?.(sidecar.dcc);
-    const open = ref === null ? { workfile: sidecar.spec.workfile, reset_checkpoints: true } : { workfile: sidecar.spec.workfile };
+    const open = ref === null ? { workfile, reset_checkpoints: true } : { workfile };
     await client.call("scene.open", open, this.#callOptions(sidecar.dcc, "open", 120_000));
+    // Opened: from here a respawn opens it again, even if the rollback below fails. It counts as
+    // open (an attach of it a no-op) only once the rollback is done too, so a failed one is retried.
+    const current = sidecar.generation === generation;
+    if (current) sidecar.workfile = workfile;
     if (ref === undefined) {
       const listed = await client.call("scene.checkpoint", { action: "list" }, this.#callOptions(sidecar.dcc, "list"));
       ref = listed.checkpoints?.filter((checkpoint) => checkpoint.verified).at(-1)?.checkpoint_ref ?? null;
     }
-    if (!ref) return;
+    if (!ref) {
+      if (current) sidecar.opened = generation;
+      return;
+    }
     const started = Date.now();
     const rolled = await client.call(
       "scene.checkpoint",
@@ -477,8 +521,9 @@ export class SidecarSupervisor {
       checkpoint_ref: rolled.checkpoint_ref ?? ref,
       duration_ms: Date.now() - started,
       outcome: "ok",
-      data: { reason: respawn ? "sidecar_respawn" : "sidecar_start" },
+      data: { reason },
     });
+    if (current && sidecar.generation === generation) sidecar.opened = generation;
   }
 
   async #watch(sidecar: ManagedSidecar, generation: number): Promise<void> {

@@ -37,6 +37,9 @@ first, agreed with the user, then the schema, then the code.
   together and `src/main.ts` runs it: `pnpm orchestrator --target show/sequence/shot`, one process
   per shot (ADR-026), which also answers `harness workers` (`src/control.ts`) over core NATS.
   Its tests are in `tests/orchestrator`; `*.bus.test.ts` there need the bus.
+- `tests/e2e`: Phase 1's acceptance on the assembled system (`phase1.bus.test.ts`, needs the
+  bus): orchestrators in process, and in a process of their own (`orchestrator_child.ts`) where
+  a test kills or signals one, with the mock worker and pi-ai's faux models.
 - `infra/`: `docker-compose.yml` (NATS JetStream on 127.0.0.1 and a one-shot `nats-init`), and
   `infra/nats/` with the stream and consumer settings as JSON files in the JetStream API's own
   format (durations in nanoseconds). The tests read the same files.

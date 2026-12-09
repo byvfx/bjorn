@@ -135,7 +135,10 @@ async function setup(workerFlags: string[] = []): Promise<Run> {
     hosts: [],
     letters: [],
     host: (options = {}) => {
-      const host = new PiHost({ agents, models, sidecars: supervisor, dataDir: join(root, "sessions"), audit, ...options });
+      // The sidecar has its workfile open from the start: the envelopes' own (outside the jail)
+      // is not attached here. The orchestrator's tests, and the one below, attach.
+      const sidecars: PiHostOptions["sidecars"] = { client: (dcc) => supervisor.client(dcc), get: (dcc) => supervisor.get(dcc) };
+      const host = new PiHost({ agents, models, sidecars, dataDir: join(root, "sessions"), audit, ...options });
       run.hosts.push(host);
       return host;
     },
@@ -305,6 +308,41 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(await run.nodes()).toContain("/obj/fx1");
     expect(JSON.stringify(run.seen[2]?.messages.at(-1))).toContain("restarted");
     expect(run.lines().filter((line) => line.method === "scene.mutate" && line.session_id === SESSION)).toHaveLength(2);
+  });
+
+  test("a session opens its event's workfile in the sidecar (6.2), keeps it for later events, and a respawn opens it again", async () => {
+    const run = await setup();
+    const workfile = join(run.root, "shows", "TEST_SHOW", "sh010_layout_v002.usda");
+    const dispatcher = run.dispatcher(run.host({ sidecars: run.supervisor }));
+    run.ollama.setResponses([step(run, createFx), step(run, () => fauxAssistantMessage(fauxText("staged fx1")))]);
+    expect(await dispatcher.handle(new Message_(envelope({ workfile })))).toBe("completed");
+    const opens = () => run.lines().filter((line) => line.method === "scene.open").length;
+    const attached = run.lines().filter((line) => line.kind === "checkpoint_rollback" && line.data?.reason === "session_attach");
+    expect(opens()).toBe(2); // the start's own workfile, then the session's
+    expect(attached).toEqual([]); // a workfile new to the sidecar has no checkpoint to restore
+    expect(run.supervisor.get("usd")?.workfile).toBe(workfile);
+    // An event that names none (a recipe's) keeps the session's: nothing is opened again.
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("nothing to do")))]);
+    const bare = envelope({ key: KEY2, event_id: "evt_test_0002" });
+    delete bare.pipeline.workfile;
+    expect(await dispatcher.handle(new Message_(bare))).toBe("completed");
+    expect(opens()).toBe(2);
+    // A respawn opens it and restores the event's own checkpoint, with fx1 in it.
+    await run.supervisor.restart("usd");
+    expect(opens()).toBe(3);
+    expect(await run.nodes()).toContain("/obj/fx1");
+    // A workfile outside the jail is refused, and the sidecar keeps the one it had.
+    // Its one answer is the fourth event's: the third never reaches the model.
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("the fourth event")))]);
+    const outside = envelope({ key: "sh010:layout:usd:v001:third", event_id: "evt_test_0003", workfile: join(tmpdir(), "not-a-root", "x.usda") });
+    expect(await dispatcher.handle(new Message_(outside))).toBe("retry");
+    expect(run.supervisor.get("usd")?.workfile).toBe(workfile);
+    expect(run.ollama.state.callCount).toBe(3);
+    // Nor does the session: its next event that names no workfile runs on the one it had.
+    expect((await run.hosts[0]!.state(SESSION))?.pipeline_target.workfile).toBe(workfile);
+    const next = envelope({ key: "sh010:layout:usd:v001:fourth", event_id: "evt_test_0004" });
+    delete next.pipeline.workfile;
+    expect(await dispatcher.handle(new Message_(next))).toBe("completed");
   });
 
   test("an event naming another agent is refused for a session already open, as for one not open yet", async () => {

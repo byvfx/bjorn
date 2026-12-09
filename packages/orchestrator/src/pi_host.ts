@@ -68,6 +68,7 @@ import { utcTimestamp, type AuditInput, type AuditLog } from "./audit_log.ts";
 import { type CycleRecord, cycleSummary, pinnedInvariants, pruneToolResults } from "./compaction.ts";
 import { LeaseHeldError, type SessionHost } from "./dispatcher.ts";
 import { LlmRouter, type Route, type RouteContext, RoutingError, TriggerCounter, llmName } from "./llm_routing.ts";
+import type { PathResolver } from "./path_map.ts";
 import { type ParamsOf, RpcCallError, type SidecarClient } from "./sidecar_client.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -76,6 +77,11 @@ const context = BACKGROUND_CONTEXT;
 export interface SidecarAccess {
   client(dcc: DccKind): SidecarClient;
   get(dcc: DccKind): { state(): Sidecar } | undefined;
+  /**
+   * Opens the session's workfile in its sidecar, kept for its respawns (`SidecarSupervisor`).
+   * Without it the sidecar works on whatever scene it has open.
+   */
+  attach?(dcc: DccKind, workfile: string): Promise<void>;
 }
 
 /** What the host remembers of an event until its submission settles. */
@@ -195,6 +201,11 @@ export interface PiHostOptions {
   approvals?: ApprovalPublisher;
   /** How long a request stays open: `expires_at`. Default 24 hours. */
   approvalTtlSec?: number;
+  /**
+   * path_map.json: a logical URI (`shows://…`) in a call's params or the session's workfile is
+   * sent to the sidecar as this host's path (6.6). Without it, sent as it is.
+   */
+  paths?: PathResolver;
 }
 
 interface OpenSession {
@@ -335,6 +346,26 @@ export class PiHost implements SessionHost {
     } catch (error) {
       if (error instanceof LeaseHeldError) await this.#evict(session);
       throw error;
+    }
+    // The scene comes first (6.2: scene.open on the session's attach): a recovery or a turn on a
+    // sidecar with no workfile open would meet NO_SCENE_OPEN. The workfile is the latest an
+    // event named; "unset" when none has.
+    const workfile = state.pipeline_target.workfile;
+    if (workfile !== "unset") {
+      try {
+        await this.#options.sidecars.attach?.(session.agent.dcc, this.#options.paths?.hostPaths(workfile) ?? workfile);
+      } catch (error) {
+        // A workfile that cannot be opened is not the session's: the next event that names none
+        // (a recipe's) goes on with the one it had, not with this one.
+        const had = previous?.pipeline_target.workfile ?? "unset";
+        if (had !== workfile) {
+          await this.#commitState(session, (current) => {
+            if (current !== null && current.pipeline_target.workfile === workfile) current.pipeline_target.workfile = had;
+            return current;
+          });
+        }
+        throw error;
+      }
     }
     const turns = await session.harness.snapshot(TurnDoc, context);
     // The decision being handled is left for #runDecision, which judges it by when it was made.
@@ -1133,8 +1164,10 @@ export class PiHost implements SessionHost {
   ) {
     const client = this.#options.sidecars.client(session.agent.dcc);
     const deadline = Date.now() + call.timeoutMs;
+    // The sidecar's jail sees host paths only (6.6); the model may name logical URIs.
+    const sent = this.#options.paths?.hostPaths(params) ?? params;
     for (let tries = 1; ; tries++) {
-      const request = client.request(method, params, {
+      const request = client.request(method, sent, {
         traceId: call.traceId,
         sessionId: session.sessionId,
         idempotencyKey: call.idempotencyKey,

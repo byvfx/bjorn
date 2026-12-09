@@ -26,13 +26,14 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
   (4) the Pi Durable host, dispatcher, compaction and LLM routing; (5) the cron bridge;
   (6) the `harness` CLI, recipes and approvals; (7) the e2e acceptance tests and the section 9
   check-offs. The kickoff prompt is spec section 12.2.
-- **Phase 1 progress (12-08):** PRs 1 to 6 merged to main (#6, #7, #8, #10, #11 the cron
-  bridge, #17 the CLI, recipes and approval gate). **PR 6b is #18** (branch
-  `phase-1/harness-workers`): the `harness_control.v1` contract, `harness workers
-  status|ping|restart` and `pnpm orchestrator --target show/sequence/shot` (ADR-026, decided
-  12-08: one process per shot, a sequence later; restart needs `--target`). My review's,
-  Qwen's and DeepSeek's findings are fixed and logged; it waits on the user's word. Last: PR 7
-  (e2e acceptance, section 9 check-offs).
+- **Phase 1 progress (12-08):** PRs 1 to 6b merged to main (#6, #7, #8, #10, #11 the cron
+  bridge, #17 the CLI, recipes and approval gate, #18 `harness workers` and `pnpm orchestrator
+  --target show/sequence/shot`, ADR-026: one process per shot, a sequence later). **PR 7**
+  (branch `phase-1/e2e-acceptance`): `tests/e2e`, every Phase 1 item checked off in section 9,
+  and two gaps the tests found, fixed: the orchestrator never opened a workfile (now
+  `SidecarSupervisor.attach` when a session attaches, 5.5) and never translated logical URIs
+  (now `PathResolver.hostPaths` on every sidecar call, 6.6). It waits on its reviews and the
+  user's word; then Phase 1 stops for review before Phase 2.
 - **Session ids carry show and sequence now:** `pi_sess_<dcc>_<show>_<sequence>_<shot>` for
   `harness run`, the shipped schedules and the orchestrator's supervisor (fixed in #17).
 - **Decided for Phase 1 (user, 12-07):** ADR-020 (the NATS client is `@nats-io/transport-node`
@@ -84,6 +85,11 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
 - **Also from PR 6b (Qwen):** `pi_sess_<dcc>_<show>_<sequence>_<shot>` joins with `_`, which a
   name may hold, so `a_b/c/d` and `a/b_c/d` name one session. Scratch dirs, sockets and durables
   carry a hash now; the session id is #17's convention, so changing it is the user's call.
+- **From PR 7, where a workfile comes from:** a session's workfile is the latest an event named
+  in `pipeline.workfile`. `harness run --recipe` and the cron bridge name none (recipe.v1 and
+  schedules.json have no field for one), so a shot whose first event is a recipe or a schedule
+  has no scene open, and its scene calls answer `NO_SCENE_OPEN`. Adding a workfile (template) to
+  recipe.v1 or schedules.json is a contract change, so an ADR first: the user's call.
 - Where the checkout lives. It is on a network share (`G:`), which costs symlinks, Docker bind
   mounts and speed (see Gotchas). A local drive would remove all three.
 - **ADR-024 is proposed (12-08), notes only:** Bjorn is to orchestrate the user's own tools too.
@@ -120,15 +126,20 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
   workspace packages resolve by name through `tsconfig.json` paths, the vitest alias and
   `tools/workspace-packages.mjs`: add a new package to all three. `pnpm cron-bridge [--once]`
   runs the bridge.
-- #18 (not on main yet): `harness_control.v1`, `WorkerControl` (`control.ts`),
-  `startOrchestrator` and `main.ts` (`pnpm orchestrator --target ...`), `harness workers`.
-- Tests on #18: 606 in vitest (one skipped), 519 in pytest (four skipped). CI runs both on
-  ubuntu (Python 3.11, with the live bus) and windows (Python 3.12, live-bus tests skipped).
+- #18: `harness_control.v1`, `WorkerControl` (`control.ts`), `startOrchestrator` and `main.ts`
+  (`pnpm orchestrator --target ...`), `harness workers`.
+- PR 7 (not on main yet): `tests/e2e` (the seven acceptance criteria on a live bus; the
+  kill-mid-turn and SIGTERM tests run the orchestrator as a child process),
+  `SidecarSupervisor.attach`, `PathResolver.hostPaths`, `OrchestratorOptions.leaseTtlSec` and
+  `paths`.
+- CI runs vitest and pytest on ubuntu (Python 3.11, with the live bus, so the e2e tests run
+  there) and windows (Python 3.12, live-bus tests skipped).
 
 ## Not built yet, on purpose
 
-- The e2e acceptance tests and section 9's Phase 1 check-offs (PR 7). One orchestrator process
-  for a whole sequence (ADR-026: later).
+- One orchestrator process for a whole sequence (ADR-026: later).
+- A real orchestrator restart waits out its sessions' leases (120 s) before it takes them over:
+  a new process is a new owner. The e2e test sets `leaseTtlSec: 5`.
 - Agent harness optimization (user, 12-08: in the plans, not in Phase 1). Four issues: #12
   (full agent traces per `trace_id`, to check before Phase 2), #13 (a scored eval set on real
   local models), #14 (a scene digest before the first model call), #15 (a Meta-Harness style
