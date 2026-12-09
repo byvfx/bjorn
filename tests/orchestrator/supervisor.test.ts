@@ -155,13 +155,14 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
       // Before the fix the start itself threw, from the "warm" report, with no watchdog installed.
       const sidecar = await run.supervisor.start({ dcc: "usd", command: MOCK, workfile: run.workfile });
       const pid = sidecar.workerPid!;
-      // Every answered ping reports a status, and every report throws: more than three missed pings'
-      // worth of intervals, and the sidecar is the same process.
-      await new Promise((done) => setTimeout(done, 1_000));
+      // Every answered ping reports a status, and every report throws: after four of the watchdog's
+      // pings, one more than it lets a sidecar miss, the sidecar is the same process. Waited for,
+      // not slept for: a slow machine answers fewer pings in a second (the Windows runner, once).
+      const pings = () => auditLines(run).filter((line) => line.method === "worker.ping").length;
+      const started = pings();
+      await vi.waitFor(() => expect(pings()).toBeGreaterThanOrEqual(started + 4), { timeout: 10_000, interval: 50 });
       expect(sidecar.workerPid).toBe(pid);
       expect(auditLines(run).filter((line) => line.kind === "sidecar_respawn")).toEqual([]);
-      const pings = auditLines(run).filter((line) => line.method === "worker.ping").length;
-      expect(pings).toBeGreaterThan(4);
 
       // A crash reports "crashed" from #crashed, which nothing awaits: the respawn still happens.
       killTree(pid, "SIGKILL");
