@@ -1749,6 +1749,33 @@ describe("handoffs (6.9, ADR-029)", { timeout: 120_000 }, () => {
     expect(state?.processed_keys[KEY2]?.status).toBe("completed");
   });
 
+  test("a handoff still owed by an earlier event costs the next event of the session nothing", async () => {
+    const run = await setup();
+    let down = true;
+    const { host, published, dispatcher } = handing(run, {}, async () => {
+      if (down) throw new Error("the bus is down");
+    });
+    run.ollama.setResponses([step(run, () => exportFx(run)), step(run, said("fx exported")), step(run, create("fx2")), step(run, said("fx2 staged"))]);
+    expect(await dispatcher.handle(new Message_(envelope({ backoff_ms: 1 })))).toBe("retry");
+    // The next event does not take the first one's handoff on: the drain is for turns a crash
+    // left unanswered, and this one is answered. It runs, and the first stays owed to its own retry.
+    const second = new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" }));
+    expect(await dispatcher.handle(second)).toBe("completed");
+    let state = await host.state(SESSION);
+    expect(state?.processed_keys[KEY2]?.status).toBe("completed");
+    expect(state?.processed_keys[KEY]).toBeUndefined();
+    expect(await run.nodes()).toContain("/obj/fx2");
+
+    down = false;
+    expect(await dispatcher.handle(new Message_(envelope({ backoff_ms: 1 }), 2))).toBe("completed");
+    state = await host.state(SESSION);
+    expect(state?.processed_keys[KEY]?.status).toBe("completed");
+    // Tried by the first event and published by its retry: the second event never tried it.
+    expect(published.map((handoff) => handoff.trace.parent_event_id)).toEqual(["evt_test_0001", "evt_test_0001"]);
+    expect(run.lines().filter((line) => line.method === "scene.mutate")).toHaveLength(2);
+    expect(run.letters).toEqual([]);
+  });
+
   test("a host given handoffs it cannot publish is refused, not left to drop them", async () => {
     const run = await setup();
     const { agents: withHandoff } = handing(run);

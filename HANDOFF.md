@@ -87,8 +87,9 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Waiting on the user
 
-- **Phase 2's PR 2 to merge**, on the user's word, once both reviews are handled and CI is
-  green. It carries the two amendments to ADR-029's text named above.
+- **Phase 2's PR 2 to merge** (https://github.com/byvfx/bjorn/pull/27): both reviews are
+  handled. On the user's word, with CI green on the last push. It carries the two amendments
+  to ADR-029's text named above.
 - **An audit line for a published handoff?** The audit log has none: `AuditKind` has no kind
   for it and a new one is a contract change (an ADR row first). Today the next agent's
   `event_received` line, in the same trace, is the record. Not proposed yet.
