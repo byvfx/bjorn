@@ -7,13 +7,13 @@ who reads each one. The last section says where secrets may and may not live.
 
 | File | Format | Read by |
 | :--- | :--- | :--- |
-| `packages/orchestrator/config/agents.json` | `agents_config.v1` contract | The orchestrator library, and the `harness` CLI to find an agent's DCC |
-| `packages/orchestrator/config/path_map.json` | `path_map.v1` contract | The orchestrator's `PathResolver` |
-| `packages/cron-bridge/schedules.json` | zod model in the cron bridge | The cron bridge and `harness schedule` |
+| `packages/orchestrator/config/agents.json` | `agents_config.v1` contract | The orchestrator, for its agents, their models and the sidecars it starts, and the `harness` CLI to find an agent's DCC |
+| `packages/orchestrator/config/path_map.json` | `path_map.v1` contract | The orchestrator's `PathResolver`, for each sidecar's jail flags and scratch folder |
+| `packages/cron-bridge/schedules.json` | zod model in the cron bridge | The cron bridge, `harness schedule`, and the orchestrator for each schedule's overlap policy |
 | `recipes/*.yaml` | `recipe.v1` contract | `harness run`, and a schedule that names a recipe |
 | `infra/docker-compose.yml` | Docker Compose | `pnpm bus:up` and `pnpm bus:down` |
 | `infra/nats/streams/*.json` | JetStream stream config | The `nats-init` container, and the tests |
-| `infra/nats/consumer-defaults.json` | JetStream consumer config | The tests. It is the config the orchestrator's consumer loop is meant to be given. |
+| `infra/nats/consumer-defaults.json` | JetStream consumer config | The orchestrator, for its two durable consumers, and the tests |
 
 The first, second and fourth are checked against their [contracts](contracts.md) when loaded:
 an unknown key or a missing required key refuses the file.
@@ -61,7 +61,10 @@ providers: `ollama` at `http://127.0.0.1:11434/v1`, which needs no key, and `ope
 !!! note "Planned"
     The shipped file is the design's example. Its `sidecar_cmd` values name workers that are
     not built yet (`usd-worker`, `houdini-worker`, `blender-worker`, `nuke-worker`,
-    `comfyui-worker`). Only the mock worker exists.
+    `comfyui-worker`). Only the mock worker exists, so `pnpm orchestrator` with the shipped
+    file starts no sidecar and exits. Give it an agents file whose `sidecar_cmd` starts the mock
+    worker, as in
+    [Getting started](getting-started.md#start-the-orchestrator-for-one-shot).
 
 ## path_map.json
 
@@ -95,8 +98,13 @@ shipped file:
 
 The resolver picks the platform itself: `win32` on Windows, `wsl2` on Linux under WSL2 (seen
 from `WSL_DISTRO_NAME` or the kernel release), otherwise `linux`. macOS has no column and must
-be given a platform explicitly. The resolver turns the two optional keys into `--allowed-root`
-and `--publish-prefix` flags for each sidecar. See [Security](security.md).
+be given a platform explicitly. `pnpm orchestrator` gives none, so it refuses to start on
+macOS. The resolver turns the two optional keys into `--allowed-root` and `--publish-prefix`
+flags for each sidecar. See [Security](security.md).
+
+The orchestrator also takes its scratch root from this file: the mount of the root named
+`scratch` on the platform, or `vfx-harness-scratch` in the OS temp folder when the file has no
+such mount.
 
 ## schedules.json and recipes
 
@@ -117,18 +125,103 @@ The files are in the JetStream API's own format, so durations are nanoseconds: `
 is 15 minutes. After editing a stream file, run `pnpm bus:up` again. See
 [Event bus](event-bus.md).
 
+## The orchestrator
+
+```sh
+pnpm orchestrator --target <show>/<sequence>/<shot> [--agents <path>] [--path-map <path>] \
+  [--schedules <path>] [--sessions <dir>] [--logs <dir>]
+```
+
+One process serves one shot. Like `harness`, it is a pnpm script that runs the TypeScript
+source (`packages/orchestrator/src/main.ts`) with Node.
+
+| Flag | Default | Meaning |
+| :--- | :--- | :--- |
+| `--target <show>/<sequence>/<shot>` | None. Required. | The shot this process serves: three non-empty parts. |
+| `--agents <path>` | `packages/orchestrator/config/agents.json` | The agents file. |
+| `--path-map <path>` | `packages/orchestrator/config/path_map.json` | The path map. |
+| `--schedules <path>` | `packages/cron-bridge/schedules.json` | The schedules file, read only for each schedule's `overlap_policy`. A file that does not load is reported, and every schedule is treated as `skip`. |
+| `--sessions <dir>` | `data/sessions` | Where the session stores are written. |
+| `--logs <dir>` | `logs` | Where `audit.jsonl` is written. |
+
+The defaults are in the repository, wherever the command is typed. A relative path on the
+command line resolves against `INIT_CWD`, the folder the command was typed in. `NATS_URL`, or
+`NATS_PORT` with the host `127.0.0.1`, says where the bus is. The entry point does not read
+the `HARNESS_*` variables: its files are set by flags only. The path map reads
+`WSL_DISTRO_NAME`, and the model catalog reads `OPENROUTER_API_KEY` when a request to
+`openrouter` is made.
+
+### What it starts
+
+1. It loads the files above, builds the model catalog and connects to the bus. A provider in
+   `agents.json` other than `ollama` and `openrouter` has no settings and refuses the start.
+2. It starts one sidecar per agent in `agents.json`: the agent's `sidecar_cmd`, then the
+   transport flags, `--dcc`, `--shot`, `--scratch-dir`, and the path map's `--allowed-root`
+   and `--publish-prefix` flags. On Windows the transport is loopback TCP on a free port
+   (`--tcp-host 127.0.0.1 --tcp-port 0`) with a token the supervisor generates. Elsewhere it
+   is `--socket` with a Unix socket in the OS temp folder. A sidecar has 60 seconds to say
+   where it listens.
+3. A sidecar that does not start is reported on stderr and left out until the orchestrator is
+   started again. If none starts, the orchestrator exits.
+4. It opens the Pi Durable host on the sessions folder and answers `harness workers` on
+   `harness.control.workers.*`.
+5. It creates, or updates, two durable consumers from `infra/nats/consumer-defaults.json`: one
+   on `VFX_EVENTS`, and one on `VFX_APPROVALS` filtered to `workflow.approved` and
+   `workflow.rejected`. Each handles up to five messages at once.
+
+Every orchestrator's consumer gets every event, because a subject names no shot. An event whose
+`pipeline` is another shot is acknowledged without being run or recorded.
+
+| Thing | Name |
+| :--- | :--- |
+| Durable consumers | `orchestrator_<show>_<sequence>_<shot>_<hash>_events` and `..._decisions` |
+| A sidecar's scratch folder | `<scratch root>/<dcc>-<show>_<sequence>_<shot>_<hash>` |
+| A sidecar's Unix socket | `pi-<dcc>-<show>_<sequence>_<shot>_<hash>.sock`, or `pi-<dcc>-<12 hex digits>.sock` when that path would be longer than 103 bytes |
+| A DCC's session | `pi_sess_<dcc>_<show>_<sequence>_<shot>` |
+
+`<hash>` is the first 8 hex digits of a SHA-256 over the three parts, so two different shots
+do not share a name even when a part holds an `_`. In the first three rows a character other
+than a letter, a digit, `_` or `-` becomes `-`. The session id has no hash.
+
+The consumers are durable: they keep their place between runs of a shot's orchestrator. A shot
+served for the first time gets what the streams still hold.
+
+### Output, stopping and exit codes
+
+Once it is serving, the orchestrator prints three lines on stdout: its id (`<host>:<pid>`),
+the shot and the DCCs whose sidecars started; the names of its two consumers; and the
+`harness workers status --target ...` command that asks it how its sidecars are. Everything
+else goes to stderr as lines starting `orchestrator:`, such as a sidecar that did not start or
+one whose circuit has opened.
+
+The first SIGINT or SIGTERM stops it cleanly: it stops consuming, lets the messages under way
+finish, closes the sessions, then stops the sidecars. A second signal kills the sidecar
+process trees at once. On Windows, which has no signals, only Ctrl+C in the orchestrator's own
+console stops it cleanly, and a `taskkill` without `/T` leaves its sidecars running.
+
+| Exit code | When |
+| :--- | :--- |
+| `0` | Stopped cleanly after one SIGINT or SIGTERM. |
+| `1` | A consumer failed, for example because its stream is gone. The orchestrator stops the rest and exits. |
+| `2` | It could not start: a bad flag, a missing or malformed `--target`, an agents file or path map that does not load, a provider without settings, a bus that cannot be reached, or no sidecar started. The reason is one line on stderr. |
+| `130`, `143` | A second SIGINT or SIGTERM arrived while it was stopping. |
+
+!!! note "Planned"
+    One orchestrator process for a whole sequence is later work. Today each shot needs its own
+    process.
+
 ## Environment variables
 
 | Variable | Read by | Default | Meaning |
 | :--- | :--- | :--- | :--- |
-| `NATS_URL` | `harness` CLI, cron bridge, live-bus tests | `nats://127.0.0.1:<NATS_PORT>` | Where the bus is. May carry a user and password, which are never printed. |
-| `NATS_PORT` | Compose, `harness` CLI, cron bridge, live-bus tests | `4222` | The bus port on the host. |
+| `NATS_URL` | `harness` CLI, orchestrator, cron bridge, live-bus tests | `nats://127.0.0.1:<NATS_PORT>` | Where the bus is. May carry a user and password, which are never printed. |
+| `NATS_PORT` | Compose, `harness` CLI, orchestrator, cron bridge, live-bus tests | `4222` | The bus port on the host. |
 | `NATS_MONITOR_PORT` | Compose | `8222` | The NATS monitoring port on the host. |
-| `HARNESS_AGENTS` | `harness` CLI | `packages/orchestrator/config/agents.json` | The agents file. `--agents` wins. |
-| `HARNESS_SCHEDULES` | `harness` CLI | `packages/cron-bridge/schedules.json` | The schedules file. `--schedules` wins. |
-| `HARNESS_SESSIONS` | `harness` CLI | `data/sessions` | The session stores. `--sessions` wins. |
+| `HARNESS_AGENTS` | `harness` CLI | `packages/orchestrator/config/agents.json` | The agents file. `--agents` wins. The orchestrator takes `--agents` only. |
+| `HARNESS_SCHEDULES` | `harness` CLI | `packages/cron-bridge/schedules.json` | The schedules file. `--schedules` wins. The orchestrator takes `--schedules` only. |
+| `HARNESS_SESSIONS` | `harness` CLI | `data/sessions` | The session stores. `--sessions` wins. The orchestrator takes `--sessions` only. |
 | `HARNESS_USER` | `harness` CLI | The login name | Who is acting, as `cli:<user>`. |
-| `INIT_CWD` | `harness` CLI | The working directory | Set by pnpm to the folder the command was typed in. Relative paths resolve against it. |
+| `INIT_CWD` | `harness` CLI, orchestrator | The working directory | Set by pnpm to the folder the command was typed in. Relative paths resolve against it. |
 | `VFX_SIDECAR_AUTH_TOKEN` | Every sidecar on TCP | None: the sidecar does not start without it | The bearer token requests must carry in `meta.auth_token`. The supervisor generates one per process. By hand, any string you make up. |
 | `MOCK_WORKER_FAULTS` | Mock worker | Empty | Fault specs, comma-separated. See [The mock worker](mock-worker.md#fault-injection). |
 | `OPENROUTER_API_KEY` | Orchestrator's model catalog | None | The key for the `openrouter` provider, read when a request is made. |
@@ -146,8 +239,9 @@ review. It is a development tool, not part of the harness.
 
 | Path | Written by | Notes |
 | :--- | :--- | :--- |
-| `<sessions dir>/<session_id>.sqlite` | The orchestrator's Pi host | One store per session. `harness sessions` reads them, by default from `data/sessions`. |
-| `<audit dir>/audit.jsonl` | The orchestrator's `AuditLog` | Rotated at the first line of a new UTC day to `audit-YYYY-MM-DD.jsonl`. The design's location is `logs/`, which is git-ignored. |
+| `<sessions dir>/<session_id>.sqlite` | The orchestrator's Pi host | One store per session. `pnpm orchestrator` writes them to `data/sessions` unless `--sessions` names another folder, and `harness sessions` reads them, by default from the same place. |
+| `<audit dir>/audit.jsonl` | The orchestrator's `AuditLog` | `pnpm orchestrator` writes it to `logs/`, which is git-ignored, unless `--logs` names another folder. Rotated at the first line of a new UTC day to `audit-YYYY-MM-DD.jsonl`. Several orchestrators append to the one file. |
+| `<scratch root>/<dcc>-<show>_<sequence>_<shot>_<hash>/` | The orchestrator's supervisor | Each supervised sidecar's `--scratch-dir`, created before the sidecar starts. |
 | `<scratch dir>/mock-checkpoints.json` | The mock worker | Its checkpoints and their idempotency keys. |
 
 ## Secrets

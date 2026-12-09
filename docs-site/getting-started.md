@@ -1,8 +1,9 @@
 # Getting started
 
 How to install Bjorn from a clone, start the local bus, run the checks, talk to the mock worker
-by hand and publish a recipe. One thing first: there is no real DCC to drive yet. What runs
-today is the control plane and its tests, against a mock worker that keeps its scene in memory.
+by hand, publish a recipe and start the orchestrator for one shot. One thing first: there is no
+real DCC to drive yet. What runs today is the control plane and its tests, against a mock worker
+that keeps its scene in memory.
 
 ## What runs today
 
@@ -11,13 +12,19 @@ today is the control plane and its tests, against a mock worker that keeps its s
 | The four checks (lint, typecheck, vitest, pytest) | <span class="bj-badge bj-badge-built">Built</span> |
 | Local NATS JetStream with its three streams (`pnpm bus:up`) | <span class="bj-badge bj-badge-built">Built</span> |
 | The mock worker, started by hand | <span class="bj-badge bj-badge-built">Built</span> |
-| `pnpm harness ...` and `pnpm cron-bridge` | <span class="bj-badge bj-badge-built">Built</span> |
-| A long-running orchestrator process that consumes events and runs agents | <span class="bj-badge bj-badge-progress">In progress</span> |
+| `pnpm harness ...`, `harness workers` included, and `pnpm cron-bridge` | <span class="bj-badge bj-badge-built">Built</span> |
+| `pnpm orchestrator --target show/sequence/shot`: one shot's orchestrator, which consumes that shot's events and runs its agents | <span class="bj-badge bj-badge-built">Built</span> |
+| The end-to-end acceptance tests of Phase 1 | <span class="bj-badge bj-badge-progress">In progress</span> |
+| One orchestrator process for a whole sequence | <span class="bj-badge bj-badge-planned">Planned</span> |
 | Houdini, Blender, Nuke, OpenUSD and ComfyUI workers | <span class="bj-badge bj-badge-planned">Planned</span> |
 
-The host, the dispatcher and the supervisor exist as libraries in `packages/orchestrator` and
-are exercised by the tests. Nothing starts them as a process yet, so an event published by hand
-is stored on the bus and waits. The [roadmap](roadmap.md) has the order of what comes next.
+The host, the dispatcher and the supervisor live in `packages/orchestrator`, and
+`pnpm orchestrator` runs them as one process per shot. That process starts the sidecars named
+in `agents.json`. The shipped file names DCC workers that are not built, so a hands-on run needs
+an agents file that starts the mock worker in their place, and a model the agent can reach.
+[Start the orchestrator for one shot](#start-the-orchestrator-for-one-shot) has the steps.
+Phase 1 as a whole is still in progress. The [roadmap](roadmap.md) has the order of what comes
+next.
 
 ## Prerequisites
 
@@ -107,8 +114,8 @@ pnpm harness run --recipe recipes/nightly_slapcomp.yaml \
 ```
 
 What it needs: the bus up with its streams, and `packages/orchestrator/config/agents.json` (the
-default), which says which DCC the recipe's `target_agent` drives. It does not need a running
-orchestrator. On success it prints three lines:
+default), which says which DCC the recipe's `target_agent` drives. Publishing does not need a
+running orchestrator. On success it prints three lines:
 
 - `published evt_<26 hex digits> on schedule.nuke.dailies_slapcomp`
 - the trace id, the session (`pi_sess_nuke_TEST_SHOW_sq010_sh010`) and the idempotency key
@@ -116,15 +123,127 @@ orchestrator. On success it prints three lines:
 - because this recipe has `requires_approval: true`, a reminder that an export or final render
   in it waits for `harness approve <trace_id>`
 
-!!! note "Planned"
-    Nothing consumes the event yet. With no orchestrator entry point on this checkout, the
-    envelope stays in `VFX_EVENTS` and no agent turn runs. `harness run` proves the recipe, its
-    parameters and the envelope are valid, and that the bus accepts the publish.
+`harness run` does not wait for the run. On its own it proves that the recipe, its parameters
+and the envelope are valid, and that the bus accepts the publish. The envelope stays in
+`VFX_EVENTS` until the orchestrator of its shot consumes it, which is the next section.
 
 Two more commands work without an orchestrator: `pnpm harness schedule list` reads
 `schedules.json` and prints each schedule with its next fire time, and `pnpm cron-bridge --once`
 publishes whatever fired in the last five minutes and exits. See
 [The harness CLI](harness-cli.md) and [Schedules and the cron bridge](schedules.md).
+
+## Start the orchestrator for one shot
+
+One orchestrator process serves one shot:
+
+```sh
+pnpm orchestrator --target TEST_SHOW/sq010/sh010
+```
+
+It loads `agents.json` and `path_map.json`, connects to the bus, and starts one sidecar per
+agent in `agents.json` by running the agent's `sidecar_cmd` with the sidecar flags appended.
+Then it opens the Pi Durable host, creates two durable consumers of its own (one on
+`VFX_EVENTS`, one on the decisions in `VFX_APPROVALS`) and answers `harness workers`.
+[Configuration](configuration.md#the-orchestrator) lists its flags, what it writes and how it
+exits.
+
+### What it needs
+
+- **The bus**, started with `pnpm bus:up`.
+- **Linux, WSL2 or Windows.** `path_map.json` has no column for macOS, and the orchestrator
+  refuses to start there.
+- **An agents file whose sidecars can start.** Every `sidecar_cmd` in the shipped
+  `agents.json` names a worker that is not built. With that file each sidecar is reported as
+  not started, and the orchestrator exits with code 2 and
+  `orchestrator: no sidecar of agents.json started for TEST_SHOW/sq010/sh010`.
+- **A model for the agent, to run an event.** Starting the orchestrator and asking it about
+  its sidecars need no model. A turn does: it is a request to the agent's `primary_llm`. The
+  shipped agents use the `ollama` provider at `http://127.0.0.1:11434/v1`, so a real turn
+  needs Ollama running on the machine with the model the agents file names. A new clone does
+  not have that, and nothing in the repository installs it.
+
+### Against the mock worker
+
+To try it without a DCC, write an agents file whose `sidecar_cmd` is the mock worker. This one
+keeps the shipped `nuke_agent`, which is the agent the `nightly_slapcomp` recipe targets, and
+swaps its command:
+
+```json
+{
+  "agents": {
+    "nuke_agent": {
+      "dcc": "nuke",
+      "primary_llm": { "provider": "ollama", "model": "qwen2.5-coder:14b" },
+      "local_fallback_llm": { "provider": "ollama", "model": "qwen2.5-coder:32b" },
+      "escalation_llm": { "provider": "openrouter", "model": "anthropic/claude-sonnet-4" },
+      "escalate_on": [],
+      "max_tokens_per_turn": 8192,
+      "max_turns_per_event": 10,
+      "sidecar_cmd": ["uv", "run", "mock-worker"]
+    }
+  }
+}
+```
+
+```sh
+pnpm orchestrator --target TEST_SHOW/sq010/sh010 --agents <that file>
+```
+
+The supervisor adds the flags itself: the transport (a Unix socket, or a loopback TCP port
+with a token it generates on Windows), `--dcc nuke`, `--shot sh010`, a scratch folder, and the
+`--allowed-root` and `--publish-prefix` flags from `path_map.json`. The live-bus test
+[`tests/orchestrator/orchestrator.bus.test.ts`](https://github.com/byvfx/bjorn/blob/main/tests/orchestrator/orchestrator.bus.test.ts)
+does the same with the `.venv` Python and `-m vfx_mock_worker`.
+
+Once the sidecars are up it prints three lines:
+
+- `orchestrator <host>:<pid> serves TEST_SHOW/sq010/sh010 with the nuke sidecar`
+- the two durable consumers, named
+  `orchestrator_TEST_SHOW_sq010_sh010_<8 hex digits>_events` on `VFX_EVENTS` and
+  `..._decisions` on `VFX_APPROVALS`
+- a reminder that `harness workers status --target TEST_SHOW/sq010/sh010` asks it how its
+  sidecars are
+
+That last command needs no model, so it is the quickest check that the process is up:
+
+```sh
+pnpm harness workers status --target TEST_SHOW/sq010/sh010
+```
+
+It prints one line per sidecar, starting
+`TEST_SHOW/sq010/sh010 (<host>:<pid>) nuke: warm, pid <pid>, last ping <time>`. See
+[The harness CLI](harness-cli.md#harness-workers).
+
+### What happens to a harness run event
+
+With the orchestrator up, the event from [Publish a recipe](#publish-a-recipe) is delivered to
+its events consumer. An event published before the orchestrator first started is delivered too:
+a new shot's consumer starts from what `VFX_EVENTS` still holds.
+
+1. An event for another shot is acknowledged without being run or recorded. Its own
+   orchestrator gets it too.
+2. For its own shot, the dispatcher appends an `event_received` line to `logs/audit.jsonl`.
+3. The host opens the session's store, here
+   `data/sessions/pi_sess_nuke_TEST_SHOW_sq010_sh010.sqlite`. From then on
+   `pnpm harness sessions list` shows the session.
+4. The host runs the agent's turn on the agent's `primary_llm`. The agent's tools are the
+   sidecar's `scene.inspect`, `scene.validate`, `scene.mutate` and `scene.checkpoint`.
+5. A turn that completes records the event's idempotency key as `completed` in the session,
+   and the message is acknowledged.
+6. A turn that fails is sent back to the bus with a backoff. After the envelope's
+   `max_attempts` it goes to `VFX_DLQ` and a `dlq_routed` line goes to the audit log.
+
+Without a reachable model, step 4 cannot complete. The repository's tests run this path with a
+scripted stand-in for the model, not a real one.
+
+!!! note "Planned"
+    The entry point starts each sidecar without a workfile, and no agent tool opens one. The
+    mock worker therefore has no scene open, and it answers every scene call the agent makes
+    with `-32001` and detail `NO_SCENE_OPEN`. A full run of a recipe from the command line,
+    with a scene, is part of the Phase 1 end-to-end acceptance, which is not done.
+
+Stop the orchestrator with Ctrl+C. It stops consuming, lets the messages under way finish,
+closes the sessions and reaps the sidecars. A second Ctrl+C kills the sidecars at once.
 
 ## Where to look when something breaks
 
@@ -139,10 +258,16 @@ publishes whatever fired in the last five minutes and exits. See
 | The mock worker exits with `--tcp-port needs the bearer token in VFX_SIDECAR_AUTH_TOKEN` | Set the variable in the shell that starts it. |
 | A request is answered `-32600` `UNAUTHORIZED` | `meta.auth_token` is missing or differs from the worker's token. |
 | A request is answered with another error | [Error codes](error-codes.md) lists every code and its detail tokens. |
+| `orchestrator: NATS is not reachable at ...` | Run `pnpm bus:up`, or set `NATS_URL`. |
+| `orchestrator: the <dcc> sidecar (<agent>) did not start: ...` | That agent's `sidecar_cmd` did not produce a listening sidecar. The orchestrator goes on with the others. |
+| `orchestrator: no sidecar of agents.json started for ...` | No `sidecar_cmd` worked. Give `--agents` a file whose commands exist, such as the mock worker's. |
+| `harness: no orchestrator is running: ...` | `harness workers` found nothing listening. Start an orchestrator. |
+| `harness: no orchestrator serves <show>/<sequence>/<shot>` | Orchestrators are running, but none for that `--target`. |
 
-The design's audit trail is `logs/audit.jsonl`, written by the orchestrator's `AuditLog`. Since
-the orchestrator does not run as a process yet, a hands-on session today produces no audit file.
-The mock worker's own log lines go to stderr.
+The audit trail is `audit.jsonl`, written by the orchestrator's `AuditLog`. `pnpm orchestrator`
+writes it to `logs/` in the repository root unless `--logs` names another folder. The mock
+worker started by hand and `harness run` on its own write no audit file. The mock worker's own
+log lines go to stderr.
 
 ## Working from a network share
 

@@ -161,7 +161,15 @@ target, and any other parameter from `recipe.parameters`. The entry's `topic`, `
 `harness schedule add` writes such an entry. The details are in
 [Schedules and the cron bridge](schedules.md#running-a-recipe-on-a-schedule).
 
+## Who runs a published recipe
+
+A published run is consumed by the orchestrator that serves its shot, started with
+`pnpm orchestrator --target show/sequence/shot`. The host puts the event's topic, pipeline,
+governance, routing and payload in the prompt of the `target_agent`'s turn.
+[Getting started](getting-started.md#start-the-orchestrator-for-one-shot) walks through it and
+says what a run needs.
+
 !!! note "Planned"
-    A recipe run is published and stored today, but no long-running orchestrator consumes it
-    yet, and no real DCC worker exists for an agent to drive. The host that will run it is
-    exercised in the tests, against the mock worker.
+    No real DCC worker exists for an agent to drive yet. The orchestrator runs against the
+    mock worker, and a complete recipe run with a scene is part of the Phase 1 end-to-end
+    acceptance, which is not done.

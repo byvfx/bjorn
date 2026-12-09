@@ -11,7 +11,7 @@ requests and reviews. The last section covers editing these docs.
 | `packages/contracts` | The wire contracts: JSON Schemas with zod and pydantic models. See [Contracts](contracts.md). |
 | `packages/sidecars/common-py` | `vfx_sidecar_common`, the NDJSON JSON-RPC server every sidecar is built on. |
 | `packages/sidecars/mock-worker` | `vfx_mock_worker`, the in-memory sidecar. See [The mock worker](mock-worker.md). |
-| `packages/orchestrator` | The control plane as a library: supervisor, sidecar client, path map, audit log, redactor, dispatcher, Pi host, model routing. Its config is in `config/`. |
+| `packages/orchestrator` | The control plane: supervisor, sidecar client, path map, audit log, redactor, dispatcher, Pi host, model routing, the `harness workers` responder, and the per-shot entry point `src/main.ts` that `pnpm orchestrator` runs. Its config is in `config/`. |
 | `packages/cron-bridge` | The cron bridge and `schedules.json`. See [Schedules and the cron bridge](schedules.md). |
 | `packages/cli` | The `harness` command. See [The harness CLI](harness-cli.md). |
 | `recipes/` | YAML recipes. See [Recipes](recipes.md). |
@@ -91,8 +91,8 @@ places, all mapping the name to its `src/index.ts`:
 | `vitest.config.ts` | `resolve.alias` | `pnpm test` |
 | `tools/workspace-packages.mjs` | `PACKAGES` | Entry points run by plain Node |
 
-An entry point run by plain Node needs the hook on its command line, as the two scripts in the
-root `package.json` have it:
+An entry point run by plain Node needs the hook on its command line, as the three scripts in
+the root `package.json` have it (`cron-bridge`, `harness` and `orchestrator`):
 
 ```sh
 node --import ./tools/workspace-packages.mjs packages/cli/src/main.ts

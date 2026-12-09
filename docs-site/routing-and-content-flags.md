@@ -59,7 +59,8 @@ cloud.
 Both are called through the OpenAI chat-completions API. A key is read from the environment
 only when a request is made, and the host does not keep it in config or session state. A provider that
 `agents.json` names and the catalog has no settings for is an error when the model catalog is
-built, not at the first call.
+built, not at the first call. The orchestrator builds the catalog as it starts, so it refuses
+to start on such a file.
 
 ## Escalation triggers
 

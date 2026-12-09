@@ -25,8 +25,9 @@ It is the plumbing around the agents: schedules, sessions, retries, rollback, ap
 routing and the audit trail.
 
 > [!NOTE]
-> **Where it stands.** The control plane is built as libraries and tested against a mock worker.
-> There is no long-running orchestrator to start yet, and no real DCC is wired up: the OpenUSD,
+> **Where it stands.** The control plane is built and tested against a mock worker, and
+> `pnpm orchestrator --target show/sequence/shot` runs it for one shot. Phase 1 is still in
+> progress: its end-to-end acceptance tests are not done. No real DCC is wired up: the OpenUSD,
 > Blender, ComfyUI, Houdini and Nuke workers are Phases 2 to 4 of the
 > [roadmap](https://byvfx.github.io/bjorn/roadmap/).
 
@@ -72,10 +73,12 @@ flowchart LR
 | The NDJSON JSON-RPC server every sidecar uses | `packages/sidecars/common-py` | Built |
 | A deterministic mock worker with injectable faults | `packages/sidecars/mock-worker` | Built |
 | Supervisor, dispatcher, Pi Durable host, model routing, audit log, approval gate | `packages/orchestrator` | Built |
+| The orchestrator's entry point, one process per shot (`pnpm orchestrator`) | `packages/orchestrator` | Built |
 | Schedules as deterministic bus events | `packages/cron-bridge` | Built |
-| `harness run`, `schedule`, `sessions`, `approve`, `reject`, and YAML recipes | `packages/cli`, `recipes/` | Built |
+| `harness run`, `schedule`, `sessions`, `approve`, `reject`, `workers`, and YAML recipes | `packages/cli`, `recipes/` | Built |
 | NATS JetStream in Docker Compose, its three streams as files | `infra/` | Built |
-| The orchestrator's entry point, `harness workers`, end-to-end acceptance | | In progress |
+| End-to-end acceptance of Phase 1 | | In progress |
+| One orchestrator process for a whole sequence | | Planned |
 | OpenUSD, Blender, ComfyUI, Houdini and Nuke workers | | Planned |
 
 ## Quick start
@@ -99,7 +102,10 @@ uv run pytest -q
 ```
 
 [Getting started](https://byvfx.github.io/bjorn/getting-started/) goes on from there: the mock
-worker by hand, a recipe through the `harness` CLI, and where to look when something breaks.
+worker by hand, a recipe through the `harness` CLI, one shot's orchestrator against the mock
+worker, and where to look when something breaks. The orchestrator is not in the block above
+because the shipped `agents.json` names DCC workers that are not built: it needs an agents file
+that starts the mock worker, and running an event needs a model for the agent to call.
 
 ## In the repo
 

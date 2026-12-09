@@ -107,7 +107,8 @@ A logical URI is `<root>://<relative path>`, for example `shows://TEST_SHOW/sq01
 segments are separated by `/`, and none may be `..`, empty or hold a backslash, so a URI can
 never leave its root. `PathResolver` turns a logical URI into a host path for the current
 platform and a host path back into a logical URI. It detects `win32`, `linux` and `wsl2`;
-macOS has no column in the file, so the platform has to be named there.
+macOS has no column in the file, so the platform has to be named there. The orchestrator's
+entry point names none, so it does not start on macOS.
 
 Two optional keys say what the jail gets:
 
@@ -120,12 +121,19 @@ Two optional keys say what the jail gets:
 `--publish-prefix` flags. The supervisor appends the jail flags it is given to a sidecar's
 command.
 
+The orchestrator's entry point loads the path map when it starts
+(`packages/orchestrator/config/path_map.json`, or the file `--path-map` names) and gives those
+flags to its supervisor, so every sidecar it starts is jailed to the map's allowed roots. A
+path map that does not load stops the orchestrator before any sidecar is spawned. The map's
+`scratch` root, when it has a mount on the platform, is also where the sidecars' scratch
+directories go.
+
 !!! note "In progress"
     The jail only sees host paths, and the spec has the orchestrator translate a logical URI
-    before sending it. The resolver exists and is tested, but the host does not yet run the
-    paths in an agent's tool calls through it: a `shows://` path in a call is refused by the
-    sidecar as outside the jail. Loading the path map and passing its flags to the supervisor
-    is part of the orchestrator's entry point, which is not built yet.
+    before sending it. The resolver exists and is tested, and the entry point uses it for the
+    jail flags and the scratch root, but the host does not yet run the paths in an agent's
+    tool calls through it: a `shows://` path in a call is refused by the sidecar as outside
+    the jail.
 
 ## Secret redaction
 
@@ -152,10 +160,13 @@ the credentials hidden.
 The audit log is an append-only JSONL file, one JSON object per line, so a multi-agent run can
 be followed with `grep` on a `trace_id`.
 
-- **File.** `audit.jsonl` in the directory the `AuditLog` is given. The spec's location is
-  `logs/audit.jsonl`.
+- **File.** `audit.jsonl` in the directory the `AuditLog` is given. The orchestrator gives it
+  `logs` at the repo root, which is the spec's `logs/audit.jsonl`, or the directory `--logs`
+  names. Every shot's orchestrator writes to the same file by default.
 - **Rotation.** Daily, by UTC date. The first line of a new day moves the old file to
-  `audit-YYYY-MM-DD.jsonl`.
+  `audit-YYYY-MM-DD.jsonl`. With several orchestrators on one file, the first lines of a new
+  day can land in the previous day's rotated file; HANDOFF.md records this, and no line is
+  lost.
 - **Writing.** Each line is redacted, then checked against the `audit_entry.v1` contract, then
   appended in one write. A line that breaks the contract is an error, not a malformed log.
 - **Failure.** A line that cannot be written never fails the work it describes: a sidecar call
@@ -184,4 +195,4 @@ left out when it does not apply. What is specific to one kind goes in an open `d
 An `rpc_call` line always has `trace_id`, `session_id`, `dcc`, `method`, `idempotency_key`,
 `duration_ms` and `outcome`. A line with an `error_code` always has `outcome: "error"`. The
 last lines a sidecar wrote to stderr are kept in memory for a TD and never written to the
-audit log.
+audit log. A restart asked for with `harness workers restart` writes no line of its own.

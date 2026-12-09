@@ -25,10 +25,12 @@ folder the command was typed in: the CLI resolves paths against pnpm's `INIT_CWD
 | `harness schedule run-now` | Publishes a schedule's envelopes for the current minute | Yes |
 | `harness sessions list` and `inspect` | Reads session state from disk | No |
 | `harness approve` and `harness reject` | Lists open approval requests, or decides one | Yes |
+| `harness workers status`, `ping` and `restart` | Asks the running orchestrators about their sidecars, or restarts one | Yes |
 
-!!! note "Planned"
-    The design also names `harness workers status | ping | restart <dcc>`. It is not in the CLI
-    on this checkout: it arrives with the orchestrator's entry point, which answers it.
+Only `harness workers` needs a running orchestrator, started with
+`pnpm orchestrator --target show/sequence/shot`: see
+[Getting started](getting-started.md#start-the-orchestrator-for-one-shot). The other commands
+publish to the bus or read files, whether or not one is running.
 
 ## Options and environment
 
@@ -51,6 +53,7 @@ A flag wins over its environment variable.
 | Code | When |
 | :--- | :--- |
 | `0` | The command did what was asked. |
+| `1` | `harness workers` only: no orchestrator answered, one answered with an error, an answer was not a valid reply, or a ping failed. |
 | `2` | An error a person can act on, printed as one line starting `harness:`. That covers a usage error (followed by the usage text), a recipe, schedules or agents file that does not load, an approval or session that cannot be found, a bus that cannot be reached, and a bus that refuses the request. |
 
 Any other failure is a bug: it is thrown, not caught. A NATS URL that carries a password is
@@ -80,6 +83,8 @@ retried publish of the same envelope is dropped by the bus.
 It prints `published <event_id> on <topic>`, then the trace id, session and key. When the
 recipe has `requires_approval: true` it adds the `harness approve <trace_id>` command to use
 later. It does not wait for the run, and it does not need a running orchestrator to publish.
+The orchestrator that serves the envelope's `show`, `sequence` and `shot` consumes it, also
+when that orchestrator starts later, as long as `VFX_EVENTS` still holds the event.
 
 ## harness schedule
 
@@ -138,7 +143,9 @@ running.
   latest verified checkpoint, each task in flight, and how many processed keys it holds.
 
 On a checkout where no orchestrator has run, the default folder does not exist and `list`
-reports no sessions.
+reports no sessions. `pnpm orchestrator` writes its stores to `data/sessions` unless its own
+`--sessions` flag names another folder. It does not read `HARNESS_SESSIONS`, so give the CLI
+the same folder in that case.
 
 ## harness approve and harness reject
 
@@ -162,3 +169,82 @@ command ends, and work out which requests are open: not decided yet and not past
 The decision's `Nats-Msg-Id` is `<approval_id>:<decision>`, so approving the same request twice
 is a duplicate on the bus. The command publishes the decision and exits: resuming or dropping
 the held call is the orchestrator's job. [Approvals](approvals.md) describes the gate.
+
+## harness workers
+
+```sh
+pnpm harness workers status [<dcc>] [--target show/sequence/shot]
+pnpm harness workers ping [<dcc>] [--target show/sequence/shot]
+pnpm harness workers restart <dcc> --target show/sequence/shot
+```
+
+Asks the running orchestrators about the sidecars they supervise. The command sends one
+`WorkersRequest` of the [`harness_control.v1` contract](contracts.md#the-harness-control-contract) on the
+subject `harness.control.workers.<verb>`. This is plain NATS request and reply: no stream is
+involved and nothing is stored. Every orchestrator that serves the target answers with one
+`WorkersReply`. An orchestrator that serves another shot stays silent. With no `--target`,
+every running orchestrator answers.
+
+| Argument | Meaning |
+| :--- | :--- |
+| `<dcc>` | `houdini`, `blender`, `nuke`, `usd` or `comfyui`. Optional for `status` and `ping`, which then cover every sidecar. Required for `restart`. |
+| `--target show/sequence/shot` | The shot whose orchestrator is asked. Three non-empty parts, given once. Required for `restart`, so that one command cannot restart every shot's worker. |
+
+The request carries a fresh id (`ctl_` and 26 hex digits) and the initiator `cli:<user>`.
+
+**`status`** reports each sidecar as its supervisor sees it now. No call goes to the sidecar.
+The command waits at most 3 seconds, and stops 500 ms after the last answer.
+
+**`ping`** also sends `worker.ping` to each sidecar and reports how long the answer took. The
+orchestrator gives each ping 5 seconds. Asked of every orchestrator, the command collects
+answers for 6.5 seconds. Asked of one target, it stops 300 ms after the last answer.
+
+**`restart`** kills the sidecar and starts it again at once, without the crash backoff. It
+also clears a halted sidecar's open circuit and its crash count.
+
+- The command first asks for the target's `status`. If no orchestrator serves the target, or
+  that answer is an error, it stops there instead of waiting out a restart.
+- The answer comes when the sidecar is up again. The command waits up to 120 seconds.
+- Two restarts of one sidecar at the same time are one restart.
+- It acts only on a sidecar the orchestrator supervises. A sidecar that failed to start with
+  the orchestrator is not supervised, and the answer is `NO_SUCH_WORKER`: start the
+  orchestrator again.
+
+### Output
+
+One line per sidecar per orchestrator, on stdout. These two are from the CLI's tests:
+
+```text
+S/q/h (host:7) usd: warm, pid 4242, last ping 2026-12-08T10:00:00Z, ping ok in 3 ms
+S/q/h (host:7) nuke: HALTED, last ping 2026-12-08T10:00:00Z, 5 crashes in the window, ping failed: NOT_RUNNING
+```
+
+| Part | Meaning |
+| :--- | :--- |
+| `S/q/h` | The shot the answering orchestrator serves. |
+| `(host:7)` | The orchestrator's id, `<host>:<pid>`. |
+| `usd:` | The sidecar's DCC. |
+| `warm` | The sidecar's status: `warm`, `busy`, `crashed` or `stopped`. `HALTED` stands in its place when the circuit is open: the sidecar crashed too often, or its scene could not be restored, and it is not respawned until a `restart`. |
+| `pid 4242` | The sidecar's process id. Left out when there is none. |
+| `last ping ...` | When the supervisor's own watchdog `worker.ping` was last answered or, before the first answer, when the supervisor took the sidecar on. |
+| `5 crashes in the window` | Crashes in the supervisor's current crash window. Left out at zero. |
+| `ping ok in 3 ms`, `ping failed: NOT_RUNNING` | Only for `ping`. A failure names why in a token: `NOT_RUNNING` (no ready sidecar: starting, respawning, stopping or halted), `TIMEOUT`, `DISCONNECTED`, the sidecar's own error name, or `RPC_ERROR`. |
+
+An orchestrator that answers with an error prints one line, the error's name and its detail
+token, such as `S/q/h (host:7): INVALID_PARAMS NO_SUCH_WORKER`. The four tokens are listed
+under [Error codes](error-codes.md#control-errors-of-harness-workers). An orchestrator with no
+sidecars prints `S/q/h (host:7): no sidecars`.
+
+### When it exits 1
+
+| Line on stderr, if any | When |
+| :--- | :--- |
+| `harness: no orchestrator is running: start one with ...` | Nothing listens on the subject. |
+| `harness: no orchestrator serves <show>/<sequence>/<shot>` | Orchestrators are running, but none serves the `--target`. |
+| `harness: no orchestrator answered` | No `--target` was given and no answer came in time. |
+| `harness: 1 answer was not a harness_control.v1 reply to this request`, or `<n> answers were ...` | An answer did not fit the contract or carried another request's id. |
+| None | An orchestrator answered with an error, or a ping failed. The lines on stdout say which. |
+
+A usage error exits 2 before the bus is touched: a verb other than `status`, `ping` or
+`restart`, a name that is not a DCC, a `--target` that is not `show/sequence/shot`, more than
+one `--target`, or a `restart` without both a DCC and a `--target`.

@@ -60,7 +60,8 @@ The host does not send a held call to the sidecar. It does three things, in this
 Stored first, a decision cannot arrive before its call is held. If the request cannot be
 published, the stored call is taken back and the model gets a tool error, since nobody could
 approve it. A host
-started without an approval publisher refuses a gated call as a tool error and never runs it.
+started without an approval publisher refuses a gated call as a tool error and never runs it;
+the orchestrator always gives its host one, on `VFX_APPROVALS`.
 
 The approval id is `apr_` and 26 hex digits of a hash of the event's idempotency key and the
 call's task id. A replayed turn therefore asks with the same id, and the bus drops the repeat
@@ -132,9 +133,13 @@ open request (not decided, not expired), and publish the decision back to the sa
 ## What a decision does
 
 Decisions reach the host through the same dispatcher as any event, from a consumer on
-`VFX_APPROVALS` filtered to `workflow.approved` and `workflow.rejected`. The tests run that
-consumer against a live bus; the long-running orchestrator process that will run it is still
-in progress (see [Sessions and dispatch](sessions-and-dispatch.md)).
+`VFX_APPROVALS` filtered to `workflow.approved` and `workflow.rejected`. Each shot's
+orchestrator runs that consumer under a durable name of its own. A decision carries the
+pipeline of the request it answers, so the orchestrator of that shot acts on it and every
+other one acknowledges it unrun (see
+[the orchestrator process](sessions-and-dispatch.md#the-orchestrator-process)). With no
+orchestrator running for the shot, a decision stays on the stream, which keeps messages for
+seven days, until one starts.
 
 | Decision | Result |
 | :--- | :--- |

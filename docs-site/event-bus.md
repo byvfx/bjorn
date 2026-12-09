@@ -1,7 +1,8 @@
 # Event bus
 
 The horizontal plane: the envelope every message uses, the three JetStream streams and their
-settings, subjects, deduplication, the consumer settings, dead letters and the hop ceiling.
+settings, subjects, deduplication, the consumer settings, dead letters, the hop ceiling and
+the request/reply subjects `harness workers` uses.
 The envelope's source is
 [`event_envelope.v1.json`](https://github.com/byvfx/bjorn/blob/main/packages/contracts/event_envelope.v1.json),
 the stream settings are the files in
@@ -10,7 +11,7 @@ the stream settings are the files in
 
 ## The envelope
 
-Every message on the bus is one `EventEnvelope v1`. This one is a schedule firing for a
+Every event on the bus is one `EventEnvelope v1`. This one is a schedule firing for a
 content-flagged shot, taken from a contract fixture (the fixture spells `source_agent` as
 `cron-bridge`; the bridge itself sends `cron_bridge`):
 
@@ -113,9 +114,13 @@ whose key is already in the session's `processed_keys` without running it. See
 
 ## Consumer settings
 
-The dispatcher reads a stream through a durable pull consumer, which only the tests run so
-far: the orchestrator has no entry point yet. The consumer's settings are passed in by its
-caller, and the ones the tests pass are `infra/nats/consumer-defaults.json`:
+The dispatcher reads a stream through a durable pull consumer. Each
+[orchestrator process](sessions-and-dispatch.md#the-orchestrator-process) serves one shot and
+has two consumers of its own, `orchestrator_<show>_<sequence>_<shot>_<hash>_events` on
+`VFX_EVENTS` and the same name ending in `_decisions` on `VFX_APPROVALS`. The hash is taken
+over the three names, so `a_b/c/d` and `a/b_c/d` do not share a consumer. The consumer's settings are passed
+in by its caller, and the ones the orchestrator passes are
+`infra/nats/consumer-defaults.json`:
 
 | Setting | Value | Why |
 | :--- | :--- | :--- |
@@ -133,6 +138,19 @@ is not redelivered while it is still reporting.
 
 The same function consumes `VFX_APPROVALS` when given that stream and a filter for
 `workflow.approved` and `workflow.rejected`, which is how a decision reaches a held call.
+
+A subject names no shot, so every orchestrator's consumer is delivered every event. An
+orchestrator acknowledges an event whose `pipeline` names another shot without running or
+recording it, since that shot's own orchestrator gets it too. A message that is not a valid
+envelope still goes to the dispatcher, which dead-letters it. If one of an orchestrator's two
+consumers fails, the other is stopped and the process exits: a shot is not half served.
+
+!!! note "Open question"
+    A shot's consumers are created the first time its orchestrator starts, and a new one
+    replays what `VFX_EVENTS` holds, up to seven days. That runs an event published before the
+    orchestrator first started, and it also dead-letters again any invalid message in that
+    history. Nothing expires an event by `ttl_sec`. HANDOFF.md records the replay policy as
+    undecided.
 
 ## Dead letters
 
@@ -167,3 +185,24 @@ approval request or decision carries the counts of the event it belongs to.
     The spec has the count go up by one on every agent-to-agent dispatch. That dispatch is
     not built, so today no code increments `hop_count`; the ceiling is tested with envelopes
     that arrive already past it.
+
+## Worker control requests
+
+`harness workers` uses the same NATS server and none of its streams. It is core NATS
+request/reply on `harness.control.workers.<verb>`, where the verb is `status`, `ping` or
+`restart`. Nothing stores these messages, and they are not envelopes: the request is a
+`WorkersRequest` and each reply a `WorkersReply`, both from the `harness_control.v1` contract.
+
+- Every running orchestrator subscribes to `harness.control.workers.*`.
+- A request may name a `target` (show, sequence, shot) and a `dcc`. `restart` must name both.
+- Every orchestrator that serves the target answers with one reply, and any orchestrator
+  answers when no target is named. One that serves another shot stays silent, so the CLI
+  collects replies for a short time instead of waiting for a fixed number.
+- A reply carries the orchestrator's id (`<host>:<pid>`), its target, and either `workers` or
+  an `error`. An error uses `-32602` (`INVALID_PARAMS`) or `-32603` (`INTERNAL_ERROR`) with
+  the reason in `data.detail`: `VERB_MISMATCH`, `NO_SUCH_WORKER`, `RESTART_FAILED` or
+  `SHUTTING_DOWN`.
+- A request that is not a valid `WorkersRequest` is not answered.
+
+The command's syntax and output are in [The harness CLI](harness-cli.md), and the shapes are
+in [Contracts](contracts.md).

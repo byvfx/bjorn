@@ -13,8 +13,14 @@ restarts looks back five minutes and publishes those fires again, and the bus dr
 already holds, because each envelope's idempotency key is also its `Nats-Msg-Id` and
 `VFX_EVENTS` has a 15-minute duplicate window.
 
-The bridge only publishes. Running the agent's turn for a tick is the orchestrator's job, and no
-orchestrator process consumes the events yet.
+The bridge only publishes. Running the agent's turn for a tick is the orchestrator's job. An
+orchestrator serves one shot (`pnpm orchestrator --target show/sequence/shot`), so a tick is
+run by the orchestrator of its target's shot, and waits in `VFX_EVENTS` while none is running.
+See [Getting started](getting-started.md#start-the-orchestrator-for-one-shot).
+
+!!! note "Planned"
+    One orchestrator process for a whole sequence is later work. Today a schedule with several
+    targets needs one orchestrator per shot.
 
 ## The schedules file
 
@@ -131,6 +137,11 @@ the message, and `queue` asks the bus to redeliver it after 15 seconds. The poli
 events on a `schedule.` topic only. One of those that did not come from a schedule, such as a
 `harness run` of a recipe, is treated as `skip`. A call held for approval does not count as
 work in flight.
+
+The orchestrator learns the policies from the schedules file. It reads the file once at start
+(`--schedules`, default `packages/cron-bridge/schedules.json`) and looks a tick's policy up by
+its `schedule:<id>` initiator. If the file does not load, the orchestrator says so on stderr,
+starts anyway and treats every schedule as `skip`. Restart it after changing a policy.
 
 ## Lookback and retry
 

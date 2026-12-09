@@ -38,8 +38,8 @@ A schedule or a `harness run` puts an envelope on `VFX_EVENTS`. The dispatcher h
 host, which runs one turn of the agent the envelope names. The agent reads and changes its
 scene through its own sidecar. A call that needs approval is stored instead of sent, and a
 request goes to `VFX_APPROVALS`; the decision comes back through the same dispatcher and the
-stored call runs or is dropped. Everything after the bus runs only in tests today: the
-orchestrator has no entry point yet (see the note under the package table below).
+stored call runs or is dropped. Everything after the bus runs inside one orchestrator process
+per shot (see [the orchestrator process](#the-orchestrator-process) below).
 
 ## Two communication planes
 
@@ -77,19 +77,37 @@ endpoint, and the host only ever uses the endpoint of the DCC a session belongs 
 | `harness` CLI | `packages/cli` | TypeScript | <span class="bj-badge bj-badge-built">Built</span> |
 | Common sidecar server | `packages/sidecars/common-py` | Python | <span class="bj-badge bj-badge-built">Built</span> |
 | Mock worker | `packages/sidecars/mock-worker` | Python | <span class="bj-badge bj-badge-built">Built</span> |
-| Orchestrator entry point | `packages/orchestrator` | TypeScript | <span class="bj-badge bj-badge-progress">In progress</span> |
+| Orchestrator entry point, worker control | `packages/orchestrator/src/main.ts`, `orchestrator.ts`, `control.ts` | TypeScript | <span class="bj-badge bj-badge-built">Built</span> |
 | Houdini, Blender, Nuke, USD, ComfyUI workers | `packages/sidecars/` | Python | <span class="bj-badge bj-badge-planned">Planned</span> |
 
 The control plane is TypeScript because Pi Durable is, and it shares `packages/contracts` with
 the cron bridge and the CLI. The sidecars are Python because Houdini, Blender and Nuke embed
 Python.
 
-!!! note "In progress"
-    The orchestrator has no long-running entry point yet. The dispatcher, the host, the
-    supervisor and the bus consumer are libraries, exercised by tests against the
-    [mock worker](mock-worker.md) and a live NATS server. The cron bridge (`pnpm cron-bridge`)
-    and the CLI (`pnpm harness`) are the two programs that run today. The CLI's
-    `harness workers` command waits on the same entry point.
+## The orchestrator process
+
+Three programs run today: the cron bridge (`pnpm cron-bridge`), the CLI (`pnpm harness`) and
+the orchestrator (`pnpm orchestrator --target <show>/<sequence>/<shot>`). One orchestrator
+process serves one shot. It holds the layers from the dispatcher down:
+
+- It starts a sidecar for each agent in `agents.json` under one supervisor. A sidecar that
+  cannot start is reported and left out; if none starts, the orchestrator does not start.
+- It runs the Pi Durable host and one dispatcher, fed by two durable consumers of its own:
+  one on `VFX_EVENTS` and one on the decisions on `VFX_APPROVALS`.
+- A subject names no shot, so every orchestrator receives every event. It acknowledges an
+  event for another shot without running or recording it.
+- It answers `harness workers status`, `ping` and `restart` over core NATS request/reply,
+  with no stream behind it. See [Event bus](event-bus.md#worker-control-requests).
+- The first SIGINT or SIGTERM stops it cleanly: the consumers stop, the messages under way
+  finish, the sessions close and the sidecars are reaped.
+
+[Sessions and dispatch](sessions-and-dispatch.md#the-orchestrator-process) has the detail, and
+[The harness CLI](harness-cli.md) has the syntax of `harness workers`.
+
+!!! note "Planned"
+    One process for a whole sequence is recorded as later work (ADR-026). Everything here
+    runs against the [mock worker](mock-worker.md): the real DCC workers come in Phases 2 to
+    4, and the end-to-end acceptance tests of Phase 1 are still to come.
 
 ## Core invariants
 

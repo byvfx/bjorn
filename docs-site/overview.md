@@ -55,6 +55,9 @@ Around those two planes:
   session, check it has not been handled already, run the agent's turn, and commit the result.
 - The [supervisor](sessions-and-dispatch.md) owns the worker processes: spawn, ping, respawn
   with backoff, restore the last checkpoint, reap on shutdown.
+- The [orchestrator process](sessions-and-dispatch.md#the-orchestrator-process) wires the
+  dispatcher, the host and the supervisor together for one shot: it starts the shot's sidecars, consumes the bus, and answers
+  `harness workers` when a person asks how the sidecars are.
 - [Recipes](recipes.md) are named, parameterised tasks in YAML, run by hand with the
   [`harness` CLI](harness-cli.md) or on a schedule.
 - The [contracts](contracts.md) package is the source of every shape on the wire: JSON Schemas
@@ -72,7 +75,7 @@ Around those two planes:
 | Pi Durable host, dispatcher, compaction, model routing | <span class="bj-badge bj-badge-built">Built</span> |
 | Cron bridge | <span class="bj-badge bj-badge-built">Built</span> |
 | `harness` CLI, recipes, the approval gate | <span class="bj-badge bj-badge-built">Built</span> |
-| The orchestrator's entry point and `harness workers` | <span class="bj-badge bj-badge-progress">In progress</span> |
+| The orchestrator's entry point and `harness workers` | <span class="bj-badge bj-badge-built">Built</span> |
 | End-to-end acceptance tests for Phase 1 | <span class="bj-badge bj-badge-progress">In progress</span> |
 | OpenUSD and Blender workers | <span class="bj-badge bj-badge-planned">Planned</span> |
 | ComfyUI worker | <span class="bj-badge bj-badge-planned">Planned</span> |
@@ -81,9 +84,12 @@ Around those two planes:
 
 Everything marked built is exercised by tests, and where a test needs a sidecar it is the mock
 worker, a deterministic in-memory sidecar with injectable faults. Nothing has driven a real DCC
-yet, and the
-orchestrator's parts are libraries with tests: there is no long-running process to start until
-its entry point lands. The
+yet. The orchestrator is a program that can be started, one process per shot:
+`pnpm orchestrator --target <show>/<sequence>/<shot>` (see
+[the orchestrator process](sessions-and-dispatch.md#the-orchestrator-process)). The shipped
+`agents.json` names the launch commands of the real workers, which are not built, so a run
+today needs an agents file whose `sidecar_cmd` starts the mock worker. What remains of Phase 1
+is its end-to-end acceptance tests. The
 [roadmap](roadmap.md) has the phases and their acceptance criteria.
 
 ## How it is built

@@ -50,12 +50,20 @@ Built so far:
 - The [cron bridge](schedules.md).
 - The [`harness` CLI](harness-cli.md), [recipes](recipes.md) and the
   [approval gate](approvals.md).
+- The [orchestrator's entry point](sessions-and-dispatch.md#the-orchestrator-process), one
+  process per shot (`pnpm orchestrator --target <show>/<sequence>/<shot>`).
+- [`harness workers`](harness-cli.md) to report the status of, ping and restart the sidecars
+  an orchestrator supervises, with a fifth new [contract](contracts.md), `harness_control`,
+  for its request and reply.
 
 Still to come:
 
-- The orchestrator's long-running entry point, and `harness workers` to report the status of,
-  ping and restart the workers it supervises.
-- The end-to-end acceptance tests.
+- The end-to-end acceptance tests, and with them the check-offs of the Phase 1 items in
+  section 9 of the spec.
+
+!!! note "Planned"
+    One orchestrator process serves one shot. One process for a whole sequence is recorded as
+    later work (ADR-026).
 
 **Accepted when:** killing the orchestrator mid-turn recovers without repeating a mutation; a
 six-hop loop halts at hop five; a killed mock worker is respawned with its checkpoint restored

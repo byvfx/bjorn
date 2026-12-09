@@ -7,7 +7,8 @@ implements, its scene model, its checkpoints, and fault injection.
 ## What it is for
 
 It stands in for a real DCC wherever the protocol has to be exercised without one: in the
-contract tests, in the orchestrator's tests, and by hand. It is built on the same server every
+contract tests, in the orchestrator's tests, by hand, and under `pnpm orchestrator` when an
+agents file names it as a `sidecar_cmd`. It is built on the same server every
 real sidecar will use (`packages/sidecars/common-py`), so the framing, the token check, the
 single-mutation lock, the idempotency cache, `timeout_ms`, `worker.ping` and `worker.cancel`
 are the real ones. Only the scene is fake.
@@ -50,6 +51,27 @@ exits with code 1.
 Requests are one JSON object per line. On TCP each one carries the token in `meta.auth_token`.
 [Getting started](getting-started.md) has a first request, and
 [Sidecar protocol](sidecar-protocol.md) the full method surface.
+
+### Under the orchestrator
+
+`pnpm orchestrator` starts one sidecar per agent by running the agent's `sidecar_cmd` from
+`agents.json`, so an entry with `"sidecar_cmd": ["uv", "run", "mock-worker"]` puts the mock
+worker in a DCC's place. The supervisor appends the flags after the command's own arguments:
+
+- the transport: `--socket` with a path in the OS temp folder, or on Windows
+  `--tcp-host 127.0.0.1 --tcp-port 0` with a token it generates and passes in
+  `VFX_SIDECAR_AUTH_TOKEN`
+- `--dcc` with the agent's DCC, which is one of the five real kinds and never `mock`
+- `--shot` and `--scratch-dir`
+- the path map's `--allowed-root` and `--publish-prefix` flags
+
+A mock-only flag such as `--fault` can go in `sidecar_cmd` itself. The supervisor reads the
+`listening on <endpoint>` line from the worker's stderr to find it, then sends `worker.ping`.
+
+!!! note "Planned"
+    The entry point passes no `--workfile` and sends no `scene.open`, so a mock worker started
+    this way has no scene open and answers scene calls with `NO_SCENE_OPEN`. Opening the
+    shot's workfile from the entry point is not built on this checkout.
 
 ## The scene
 

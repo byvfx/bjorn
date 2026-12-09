@@ -45,6 +45,14 @@ another process leaves the session alone and hands the message back to the bus. 
 heartbeat is older than its time to live can be taken over. See
 [the lease](sessions-and-dispatch.md#the-lease).
 
+### Orchestrator
+
+The long-running process of the control plane, one per shot. Started with
+`pnpm orchestrator --target <show>/<sequence>/<shot>`, it starts the shot's sidecars under a
+supervisor, runs the Pi Durable host and the dispatcher, consumes the bus for that shot's
+events and approval decisions, and answers `harness workers`. See
+[the orchestrator process](sessions-and-dispatch.md#the-orchestrator-process).
+
 ## Events
 
 ### Envelope
@@ -113,7 +121,8 @@ already exists is never written again. See [Security](security.md).
 
 ### Audit log
 
-An append-only JSONL file, `audit.jsonl`, rotated daily. Every sidecar call, rollback,
+An append-only JSONL file, `audit.jsonl`, rotated daily; the orchestrator writes it in `logs/`
+unless told otherwise. Every sidecar call, rollback,
 escalation, approval step, respawn and dead letter is one line, redacted for secrets and
 checked against its contract before it is written. See [the audit log](security.md#audit-log).
 

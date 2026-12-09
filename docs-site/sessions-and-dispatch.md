@@ -2,17 +2,68 @@
 
 How an event becomes one turn of an agent: the Pi Durable host and its sessions, the
 dispatcher's algorithm, the state each session keeps, the lease, crash recovery, context
-compaction and the supervisor that owns the sidecar processes. The code is
+compaction, the supervisor that owns the sidecar processes, and the orchestrator process that
+runs them all for one shot. The code is
 [`dispatcher.ts`](https://github.com/byvfx/bjorn/blob/main/packages/orchestrator/src/dispatcher.ts),
 [`pi_host.ts`](https://github.com/byvfx/bjorn/blob/main/packages/orchestrator/src/pi_host.ts),
-[`compaction.ts`](https://github.com/byvfx/bjorn/blob/main/packages/orchestrator/src/compaction.ts)
+[`compaction.ts`](https://github.com/byvfx/bjorn/blob/main/packages/orchestrator/src/compaction.ts),
+[`supervisor.ts`](https://github.com/byvfx/bjorn/blob/main/packages/orchestrator/src/supervisor.ts),
+[`orchestrator.ts`](https://github.com/byvfx/bjorn/blob/main/packages/orchestrator/src/orchestrator.ts)
 and
-[`supervisor.ts`](https://github.com/byvfx/bjorn/blob/main/packages/orchestrator/src/supervisor.ts).
+[`main.ts`](https://github.com/byvfx/bjorn/blob/main/packages/orchestrator/src/main.ts).
 
 !!! note "In progress"
-    Everything on this page is built and tested as a library against the
-    [mock worker](mock-worker.md). The long-running process that wires the bus consumer, the
-    dispatcher, the host and the supervisor together is not built yet.
+    Everything on this page is built, and so far it has only run against the
+    [mock worker](mock-worker.md): no worker for a real DCC exists, and the end-to-end
+    acceptance tests of Phase 1 are still to come.
+
+## The orchestrator process
+
+`pnpm orchestrator --target <show>/<sequence>/<shot>` runs one orchestrator, and one process
+serves one shot. It wires together everything below. In order, it:
+
+1. Loads `agents.json`, `path_map.json` and the model catalog, and connects to NATS at
+   `NATS_URL` (or the local `NATS_PORT`). A fault in any of these stops it before anything is
+   spawned.
+2. Starts a sidecar for every agent in `agents.json` under one
+   [supervisor](#the-supervisor), with the path map's jail flags. A sidecar that fails to
+   start is logged and left out until the orchestrator is started again. If none starts, the
+   orchestrator exits.
+3. Creates the host, with an approval publisher on `VFX_APPROVALS`.
+4. Subscribes to the worker-control subjects, so `harness workers` is answered.
+5. Starts two durable consumers of its own, one on `VFX_EVENTS` and one on the decisions on
+   `VFX_APPROVALS`, both feeding one dispatcher.
+
+Where it reads and writes, each with a flag that names another place:
+
+| What | Default | Flag |
+| :--- | :--- | :--- |
+| The agents | `packages/orchestrator/config/agents.json` | `--agents` |
+| The path map | `packages/orchestrator/config/path_map.json` | `--path-map` |
+| The schedules, for their overlap policies only | `packages/cron-bridge/schedules.json` | `--schedules` |
+| The session stores | `data/sessions` | `--sessions` |
+| The audit log | `logs` | `--logs` |
+
+Sidecar scratch directories go under the path map's `scratch` root, or under
+`vfx-harness-scratch` in the system's temporary directory when the map has no such mount for
+the platform.
+
+Every orchestrator's consumers are delivered every event, because a subject names no shot. An
+event whose `pipeline` names another shot is acknowledged without running or recording it:
+that shot's own orchestrator handles it. An approval decision carries the pipeline of the
+request it answers, so it is sorted the same way.
+
+**Stopping.** The first SIGINT or SIGTERM stops the consumers, lets the messages under way
+finish, closes the sessions, shuts the supervisor down and exits with 0. A second signal
+kills the sidecar process trees at once and exits with 130 or 143. If a consumer fails, the
+other is stopped too and the process exits with 1. Windows has no such signals: Ctrl+C in the
+orchestrator's own console is the clean stop there.
+
+!!! note "Planned"
+    One orchestrator for a whole sequence is recorded as later work (ADR-026). Two things
+    the design has are not wired into the process yet: it starts each sidecar without a
+    workfile, so no `scene.open` is sent, and it does not translate the logical URIs in an
+    agent's tool calls (see [Security](security.md#cross-os-path-mapping)).
 
 ## The Pi Durable host
 
@@ -36,7 +87,9 @@ applying it twice.
 
 ## The dispatcher algorithm
 
-`Dispatcher.handle` answers every bus message itself. In order:
+`Dispatcher.handle` answers every bus message itself. In an orchestrator a gate stands in
+front of it and acknowledges an event for another shot, so the dispatcher sees its own shot's
+events and anything that is not a valid envelope. In order:
 
 1. **Parse.** A message that is not a valid envelope is dead-lettered as `invalid_envelope`.
 2. **Hop ceiling.** `hop_count > max_hops` is dead-lettered as `max_hops_exceeded`.
@@ -47,8 +100,10 @@ applying it twice.
 5. **Duplicate check.** If the event's key is in `processed_keys`, the message is acknowledged
    and nothing runs.
 6. **Overlap policy.** For a `schedule.` topic while the session has work in flight, the
-   dispatcher's `overlapPolicy` option decides (`overlapPolicyFor` in the cron bridge reads the
-   schedule's `overlap_policy`; without the option it is `skip`): `skip` records the key as
+   dispatcher's `overlapPolicy` option decides (the orchestrator reads each schedule's
+   `overlap_policy` from `schedules.json` and finds the schedule by the event's
+   `schedule:<id>` initiator; an event from no known schedule, or a `schedules.json` that does
+   not load, gets `skip`): `skip` records the key as
    skipped and acknowledges, `queue` hands the message back for 15 seconds. A call waiting for
    approval does not count as work in flight.
 7. **The turn.** The host runs the agent's turn and commits the state with the key recorded.
@@ -101,8 +156,10 @@ too.
 - Before opening a store to write, the host reads the lease through a read-only view, so a
   session another process owns is not touched.
 
-Two hosts racing for the same expired lease can still both take it. The window is narrow and
-only matters when two orchestrator processes share a sessions directory.
+Two hosts racing for the same expired lease can still both take it. The window is narrow.
+Every shot's orchestrator shares one sessions directory by default, but each runs only its own
+shot's events, so the race needs two orchestrators that open the same session, such as two
+started for one shot.
 
 ## Crash recovery
 
@@ -134,17 +191,22 @@ Scene listings fill a context window quickly. The host applies three tiers:
 
 ## The supervisor
 
-`SidecarSupervisor` owns every sidecar process of one shot.
+`SidecarSupervisor` owns every sidecar process of one shot. An orchestrator has one.
 
 **Start.** It runs the command it is given (an agent's `sidecar_cmd` from `agents.json`) with
 the [standard flags](sidecar-protocol.md) appended: a Unix socket on Linux and macOS, loopback TCP
-with a fresh random token on Windows, a scratch directory `<scratch root>/<dcc>-<shot>`, and
+with a fresh random token on Windows, a scratch directory `<scratch root>/<dcc>-<instance>`, and
 the jail flags it was given (the [path map](security.md#cross-os-path-mapping) produces them).
+The instance is the shot's name unless the supervisor is given another. The orchestrator gives
+`<show>_<sequence>_<shot>_<hash>`, the hash taken over the three names, so two shots with the
+same name in different sequences share neither a scratch directory nor a socket. A socket is
+`pi-<dcc>-<instance>.sock` in the system's temporary directory, named by a hash of the
+instance instead when the path would be too long to bind.
 Variables that look like secrets are removed from the child's environment. The supervisor
 waits up to 60 seconds for the sidecar to log where it listens, connects, and runs a
 handshake: `worker.ping`, then, if it was given a workfile, `scene.open` and a rollback to the
 latest verified checkpoint when there is one. Only then is the sidecar `warm` and its client
-handed out.
+handed out. The orchestrator gives no workfile yet, so its handshake is the ping alone.
 
 **Watch.** An idle sidecar is pinged every 15 seconds with a 5-second timeout. A sidecar with
 a call in flight is not pinged while its progress notifications keep arriving. Three missed
@@ -154,16 +216,38 @@ pings in a row get it killed.
 and its handshake puts the scene back. Five crashes within ten minutes open the circuit: the
 sidecar is halted and the `onHalt` hook is called so a TD can be told. A respawn whose rollback
 fails with `-32004` halts at once, since trying again would only fail the same way. Each
-respawn and halt is a `sidecar_respawn` audit line.
+respawn and halt is a `sidecar_respawn` audit line. The orchestrator's hook prints a line that
+names the halted sidecar and the `harness workers restart` command that starts it again.
+
+**Restart.** `restart` kills one sidecar and starts it again at once, without the backoff. It
+clears a halt and the crash count, and runs the same handshake as a respawn.
 
 **Shutdown.** The supervisor cancels the active task, lets calls in flight answer for up to
 two seconds, sends SIGTERM to each process tree, and SIGKILL to whatever is left after five
 seconds. Unix socket files are removed. On Windows the tree is ended with `taskkill`, because a
 virtual environment's `python.exe` is a launcher and killing only its PID would orphan the
 worker. `installSignalHandlers` runs the same shutdown on SIGINT or SIGTERM and exits with 130
-or 143.
+or 143. The orchestrator's entry point does not use it: its own handlers stop the consumers
+and close the sessions before the supervisor shuts down (see
+[the orchestrator process](#the-orchestrator-process)).
 
-!!! note "Planned"
-    `harness workers status`, `ping` and `restart` will reach the supervisor over NATS
-    request/reply once the orchestrator's entry point exists. The supervisor's `restart`
-    method is already there.
+## Worker control
+
+`harness workers status`, `ping` and `restart` reach the supervisor through its orchestrator,
+over NATS request/reply. `WorkerControl` answers for the one shot its orchestrator serves and
+stays silent on a request that names another shot.
+
+| Verb | What the orchestrator does | What comes back per sidecar |
+| :--- | :--- | :--- |
+| `status` | Reads the supervisor's view. | The `sidecar` block of the session state (endpoint, PID, status, last ping), whether it is halted, and its crashes in the current ten-minute window. |
+| `ping` | Sends `worker.ping` to each sidecar, with a 5-second timeout. | The same, plus the time the answer took in milliseconds, or a token for why none came: `NOT_RUNNING`, `TIMEOUT`, `DISCONNECTED` or the sidecar's own error name. |
+| `restart` | Calls the supervisor's `restart` for the one DCC named. | The restarted sidecar's status. |
+
+Two restart requests for the same sidecar at the same time share one restart. A restart acts
+only on a supervised sidecar: one that failed its first start is not supervised, so it comes
+back only when the orchestrator is started again. Once the supervisor's shutdown has begun, a
+request is answered with the error `SHUTTING_DOWN`.
+
+The subjects are described in [Event bus](event-bus.md#worker-control-requests), the command
+in [The harness CLI](harness-cli.md) and the request and reply shapes in
+[Contracts](contracts.md).
