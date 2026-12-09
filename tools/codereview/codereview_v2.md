@@ -40,7 +40,9 @@ Also check the project's own rules, where the change breaks one:
   and messages only, never the values sent;
 - a sidecar never writes to the socket itself except through `CallContext.progress`;
 - TypeScript runs without a build step: relative imports end in `.ts`, erasable syntax only;
-  Python must run on 3.11.
+  Python must run on 3.11;
+- a page of the docs site (`docs-site/`) says what the code does today and marks the rest
+  "Planned": a change that makes a page wrong edits that page in the same pull request.
 
 Do not report style, naming, formatting, missing docstrings, or anything you have not traced
 to a concrete failure. A short review with one real bug beats a long one with guesses.

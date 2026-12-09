@@ -7,7 +7,8 @@ lists every entry by date). At the end of a session: fix what changed here, then
 at the end of the log.
 
 The VFX AI Agent Harness: one specialist agent per DCC, each driving a persistent sidecar over
-JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). The spec,
+JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (public; pull
+requests from collaborators only, set 12-08). The spec,
 `docs/ARCHITECTURE_SPEC.md`, is the single source of truth; AGENTS.md has the conventions.
 
 ## Where the build is
@@ -18,7 +19,8 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
   entry.
 - **Reviews (user, 12-07):** the local `code-review` and DeepSeek on every push, Qwen as well
   on a big PR; AGENTS.md (Checks) has the rule and `tools/codereview/run.py` runs it. Copilot
-  is out: this private repo drops a review request silently.
+  is out: a review request was dropped silently (12-07; the repo is public, so the cause is
+  not what was assumed then).
 - **Phase 1 is under way (user, 12-07), as seven PRs in this order,** each with both reviews
   and the user's word to merge: (1) decisions + the four new contracts + the `@nats-io` client,
   branch `phase-1/decisions-and-contracts`; (2) the sidecar security layer (path jail,
@@ -27,11 +29,10 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
   (6) the `harness` CLI, recipes and approvals; (7) the e2e acceptance tests and the section 9
   check-offs. The kickoff prompt is spec section 12.2.
 - **Phase 1 progress (12-08):** PRs 1 to 6 merged to main (#6, #7, #8, #10, #11 the cron
-  bridge, #17 the CLI, recipes and approval gate). **PR 6b is #18** (branch
+  bridge, #17 the CLI, recipes and approval gate). **PR 6b is #18, merged 12-08** (branch
   `phase-1/harness-workers`): the `harness_control.v1` contract, `harness workers
   status|ping|restart` and `pnpm orchestrator --target show/sequence/shot` (ADR-026, decided
-  12-08: one process per shot, a sequence later; restart needs `--target`). My review's,
-  Qwen's and DeepSeek's findings are fixed and logged; it waits on the user's word. Last: PR 7
+  12-08: one process per shot, a sequence later; restart needs `--target`). Last: PR 7
   (e2e acceptance, section 9 check-offs).
 - **Session ids carry show and sequence now:** `pi_sess_<dcc>_<show>_<sequence>_<shot>` for
   `harness run`, the shipped schedules and the orchestrator's supervisor (fixed in #17).
@@ -120,8 +121,12 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
   workspace packages resolve by name through `tsconfig.json` paths, the vitest alias and
   `tools/workspace-packages.mjs`: add a new package to all three. `pnpm cron-bridge [--once]`
   runs the bridge.
-- #18 (not on main yet): `harness_control.v1`, `WorkerControl` (`control.ts`),
+- #18 (on main): `harness_control.v1`, `WorkerControl` (`control.ts`),
   `startOrchestrator` and `main.ts` (`pnpm orchestrator --target ...`), `harness workers`.
+- The docs site (12-08, #20, branch `docs/site-and-readme`): 21 pages in `docs-site/`, MkDocs
+  Material with a provisional look (`tokens.css`; the user is doing the brand), `docs.yml`
+  builds it strictly and publishes to <https://byvfx.github.io/bjorn/> from main (Pages is set
+  to "GitHub Actions" since 12-08; the first publish is the merge of #20). The README was rewritten with it. Not decided: a LICENSE (the repo has none).
 - Tests on #18: 606 in vitest (one skipped), 519 in pytest (four skipped). CI runs both on
   ubuntu (Python 3.11, with the live bus) and windows (Python 3.12, live-bus tests skipped).
 

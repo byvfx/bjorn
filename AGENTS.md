@@ -43,6 +43,11 @@ first, agreed with the user, then the schema, then the code.
 - `tests/contract`: vitest (`*.test.ts`) and pytest (`test_*.py`) side by side.
 - `tools/codereview`: the outside review of a pull request (see Checks): the prompt and a
   runner for clippa's `codereview`.
+- `docs-site/`, `overrides/`, `mkdocs.yml`: the docs site, MkDocs Material, published to
+  <https://byvfx.github.io/bjorn/> by `.github/workflows/docs.yml`. A page says what the code
+  does today and marks the rest "Planned": a change that makes a page wrong edits the page in
+  the same pull request. The look is provisional until the brand exists: every colour and font
+  is in `docs-site/stylesheets/tokens.css`.
 
 ## Rules
 
@@ -99,6 +104,8 @@ first, agreed with the user, then the schema, then the code.
   - `pnpm test` (needs `pnpm bus:up`; `SKIP_NATS_TESTS=1` skips the live-bus tests, and
     `VFX_PYTHON` names the Python that runs the mock worker when it isn't `.venv`)
   - `uv run pytest -q`
+  - when a docs page, `mkdocs.yml` or `overrides/` changed (CI: `docs.yml`):
+    `uv run --no-project --python 3.12 --with-requirements requirements-docs.txt mkdocs build --strict`
 - Code changes go through a pull request, never straight to main. Every push gets two reviews
   (user, 2026-12-07):
   - **Yours:** the `code-review` skill at high effort. Before the first push, on the branch

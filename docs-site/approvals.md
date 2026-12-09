@@ -1,0 +1,194 @@
+# Approvals
+
+The approval gate as built: which calls are held, what is stored while they wait, the three
+bus subjects, expiry, how `harness approve` and `harness reject` decide, and what happens to
+previews on content-flagged shots. The code is
+[`approvals.ts`](https://github.com/byvfx/bjorn/blob/main/packages/orchestrator/src/approvals.ts),
+the gate inside
+[`pi_host.ts`](https://github.com/byvfx/bjorn/blob/main/packages/orchestrator/src/pi_host.ts),
+and the CLI's
+[`approve.ts`](https://github.com/byvfx/bjorn/blob/main/packages/cli/src/approve.ts).
+
+## When a call is held
+
+The gate holds at the mutation, not at the event. An event with
+`governance.requires_approval: true` runs like any other: the agent inspects, validates and
+renders previews freely. The host stops it only when the agent calls `scene_mutate` with an op
+that cannot be undone cheaply. On an event without the flag nothing is held. With it:
+
+| Op | Held |
+| :--- | :--- |
+| `export` | always |
+| `queue_workflow` | always |
+| `cook_or_render` | unless it has `preview: true` |
+| every other op | never |
+
+A `dry_run` holds nothing, since it applies nothing. When a batch contains one held op, the
+whole `scene.mutate` call waits, not just that op.
+
+This placement lets the agent do the read and preview work an approver needs to judge, and
+asks a person only for what publishes, queues or renders for final.
+
+```mermaid
+sequenceDiagram
+  participant A as Agent session
+  participant H as Pi Durable host
+  participant B as VFX_APPROVALS
+  participant P as Person with the CLI
+  participant S as Sidecar
+  A->>H: scene_mutate with an export
+  H->>H: store the call
+  H->>B: workflow.approval_requested
+  H-->>A: held for approval
+  P->>B: workflow.approved
+  B->>H: the decision
+  H->>S: scene.mutate, the stored call
+  H->>A: resume with the result
+```
+
+## What is stored
+
+The host does not send a held call to the sidecar. It does three things, in this order:
+
+1. **Stores the call** in the session: the approval id, the event's key, the call's task id,
+   the `scene.mutate` params as the model gave them, the trace id, a one-line summary and the
+   expiry time. It also adds an `in_flight` entry with status `awaiting_approval`.
+2. **Publishes `workflow.approval_requested`** to `VFX_APPROVALS`.
+3. **Answers the model** that the call is held, that it must not be tried again, and that it
+   should finish the rest of the event.
+
+Stored first, a decision cannot arrive before its call is held. If the request cannot be
+published, the stored call is taken back and the model gets a tool error, since nobody could
+approve it. A host
+started without an approval publisher refuses a gated call as a tool error and never runs it;
+the orchestrator always gives its host one, on `VFX_APPROVALS`.
+
+The approval id is `apr_` and 26 hex digits of a hash of the event's idempotency key and the
+call's task id. A replayed turn therefore asks with the same id, and the bus drops the repeat
+inside its duplicate window.
+
+A held call is not treated as work in flight by the dispatcher's overlap policy: it may wait
+for a day, and the next scheduled run of the shot must not queue or skip behind it.
+
+## The three subjects
+
+All three live on the `VFX_APPROVALS` stream and carry the same payload:
+
+| Subject | Published by | Meaning |
+| :--- | :--- | :--- |
+| `workflow.approval_requested` | the host | A call is held and waits for a person. |
+| `workflow.approved` | `harness approve` | Run the held call. |
+| `workflow.rejected` | `harness reject` | Drop the held call. |
+
+The payload, from a contract fixture:
+
+```json
+{
+  "approval_id": "apr_01JFX9T2U3V4W5X6Y7Z8A9B0C1",
+  "trace_id": "trc_nightly_sh010_20261206",
+  "session_id": "pi_sess_nuke_sh010",
+  "action_summary": "Publish dailies slapcomp v004 and submit full-res comp render (1001-1120)",
+  "preview_uri": "/shows/TEST_SHOW/sq010/sh010/preview/sh010_slapcomp_v004.mp4",
+  "content_flags": [],
+  "expires_at": "2026-12-06T16:00:00Z",
+  "decision_by": null,
+  "reason": null
+}
+```
+
+All nine fields are required. `decision_by` and `reason` are `null` on a request. On a
+decision `decision_by` must be a string, such as `cli:<user>`; a decision without it fails
+the envelope contract and is dead-lettered as `invalid_envelope` before it reaches the
+session.
+
+In a request the host builds, `action_summary` has one part per held op
+(`export <target> to <output_uri>`, `render <target>` or `queue <workflow_uri>`, with the
+frame range where there is one), `preview_uri` is an artifact the event wrote before the hold, or `null` when it wrote
+none, and `content_flags` are the event's. The request's envelope keeps the event's trace, session,
+pipeline and governance, names the event as `parent_event_id`, and uses
+`<approval_id>:requested` as its idempotency key.
+
+## Deciding with the CLI
+
+```sh
+harness approve [<trace_id>] [--approval <id>] [--reason "..."]
+harness reject <trace_id> --reason "..." [--approval <id>]
+```
+
+Both commands read `VFX_APPROVALS` from the start with a temporary consumer, find the trace's
+open request (not decided, not expired), and publish the decision back to the same stream.
+
+- `harness approve` with no trace id lists the open requests and decides nothing.
+- A rejection needs `--reason`.
+- A trace with several open requests needs `--approval <id>` to name one.
+- The decision is addressed to the agent that asked, in the same session and trace, with
+  `decision_by: "cli:<user>"`. The user is `HARNESS_USER`, or the login name.
+- The decision's publish id is `<approval_id>:approved` or `<approval_id>:rejected`, so a
+  second approve of the same request is a duplicate on the bus inside its duplicate window.
+  After the first decision the CLI refuses another for that request as decided already.
+
+`harness run` prints the trace id to approve when the recipe it ran has
+`requires_approval: true`. Full syntax is in [The harness CLI](harness-cli.md).
+
+## What a decision does
+
+Decisions reach the host through the same dispatcher as any event, from a consumer on
+`VFX_APPROVALS` filtered to `workflow.approved` and `workflow.rejected`. Each shot's
+orchestrator runs that consumer under a durable name of its own. A decision carries the
+pipeline of the request it answers, so the orchestrator of that shot acts on it and every
+other one acknowledges it unrun (see
+[the orchestrator process](sessions-and-dispatch.md#the-orchestrator-process)). With no
+orchestrator running for the shot, a decision stays on the stream, which keeps messages for
+seven days, until one starts.
+
+| Decision | Result |
+| :--- | :--- |
+| Approved in time | The stored call is sent to the sidecar once, with the idempotency key it would have had. The session then resumes with a turn that tells the model which approval was given, by whom, and what the call returned. |
+| Rejected | The call is dropped unrun and its `in_flight` entry removed. |
+| Decided after `expires_at` | Treated as expired: dropped unrun. |
+| Nothing held for that id | Only the decision's key is recorded. This covers a request already decided or never asked on this host. |
+
+If the approved call fails at the sidecar, the model is told that it failed and with what
+error, and the audit line records that it did not run.
+
+## Expiry
+
+A request stays open for 24 hours by default; `expires_at` is set when the call is first
+stored. Expiry is judged by the decision's own `timestamp`, so a timely decision that reaches
+a busy host late still counts.
+
+A request nobody decides is dropped at the session's next event after `expires_at`: the stored
+call and its `in_flight` entry go, and the call never runs. `harness approve` no longer lists
+it.
+
+## The audit trail
+
+Each step is an `approval_decision` line in the [audit log](security.md#audit-log), with the
+approval id and one of four values in `data.decision`:
+
+| `data.decision` | Written when |
+| :--- | :--- |
+| `requested` | The request was published. |
+| `approved` | An approval was handled; `data.ran` says whether the call ran. |
+| `rejected` | A rejection was handled. |
+| `expired` | An undecided request was dropped. |
+
+Decision lines also carry `decision_by` and the reason.
+
+## Previews on content-flagged shots
+
+The approval payload repeats the event's `content_flags` so that anything showing the request
+to a person outside the studio network knows not to show the media.
+
+`webhookMessage` builds what an external adapter may post about an approval message. It
+includes `preview_uri` only when `content_flags` is empty and the envelope's `routing_policy`
+is not `local_only`. Otherwise the message has no preview, and its text names the flags (or
+says the shot is local-only) and says to review locally. `harness approve` marks a flagged
+request with its flags when it lists open requests.
+
+!!! note "Planned"
+    No webhook adapter exists yet. Discord and Kitsu adapters on the approval subjects are an
+    optional item of Phase 5, and a review surface in the author's EXR player is a proposal.
+    The function above is the rule they will have to go through. See
+    [Model routing and content flags](routing-and-content-flags.md) for the rest of what a
+    content flag does.
