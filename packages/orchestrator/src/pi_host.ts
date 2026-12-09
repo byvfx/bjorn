@@ -130,7 +130,10 @@ export type PendingEvent = {
   gate?: GateContext;
 };
 
-/** What an event asked again is told of its earlier changes: it had made none, they are in the scene, or a rollback dropped them. */
+/**
+ * What an event asked again is told of its earlier changes: it had made none, no rollback has
+ * dropped them (a later event may have changed them all the same), or a rollback dropped them.
+ */
 type AskedAgain = "plain" | "kept" | "gone";
 
 /** The parts of an event's envelope an approval request repeats (ADR-025). */
@@ -288,7 +291,8 @@ const RESTART_NOTICE = [
 const ASKED_AGAIN = "This event is asked again: your earlier run for it ended before the event was finished.";
 const AGAIN_NOTICE: Readonly<Record<AskedAgain, string>> = {
   plain: ASKED_AGAIN,
-  kept: `${ASKED_AGAIN} The changes you made earlier in this event are still in the scene: inspect it and make only what is missing, then answer with what you did.`,
+  // Only what the host knows: no rollback. What a later event did to the scene, it does not.
+  kept: `${ASKED_AGAIN} The scene was not rolled back since, so the changes you made earlier in this event should still be there, unless a later event changed them. Inspect the scene first and make only what is missing, then answer with what you did.`,
   gone: `${ASKED_AGAIN} ${RESTART_NOTICE}`,
 };
 
@@ -777,14 +781,18 @@ export class PiHost implements SessionHost {
    * The event's continue found nothing to answer: its prompt goes out again as a new submission
    * (`tries` names it), saying what holds of the changes its earlier run made. Rolled back since
    * (a restart, a reopen), they are redone on this prompt: counted and marked as a redo is, so the
-   * answer is not taken for one made before the rollback. Committed before the prompt is sent, so
-   * a host that dies in between sends the same one.
+   * answer is not taken for one made before the rollback. So are those of a redo that was asked
+   * and never got to change the scene. Committed before the prompt is sent, so a host that dies
+   * in between sends the same one.
    */
   async #askAgain(session: OpenSession, key: string, pending: PendingEvent): Promise<PendingEvent> {
     const rolledBack = this.#rolledBack(session, pending);
     const restarts = (pending.restarts ?? 0) + 1;
     if (rolledBack && restarts > MAX_REDOS) throw this.#tooManyRollbacks(session, key, restarts);
-    const again: AskedAgain = rolledBack ? "gone" : pending.mutated === true ? "kept" : "plain";
+    // A redo asked earlier and cut short before it changed anything (a rollback counted, nothing
+    // mutated since) left the scene without the event's changes too: said again, not counted again.
+    const redoOwed = pending.mutated !== true && (pending.restarts ?? 0) > 0;
+    const again: AskedAgain = rolledBack || redoOwed ? "gone" : pending.mutated === true ? "kept" : "plain";
     return session.root.commit(async (tx) => {
       // A deep copy when the entry is gone (settled meanwhile): nothing is written for it.
       const entry = (await tx.doc(TurnDoc)).pending[key] ?? (JSON.parse(JSON.stringify(pending)) as PendingEvent);

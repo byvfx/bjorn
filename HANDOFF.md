@@ -83,12 +83,17 @@ requests from collaborators only, set 12-08). The spec,
 - **Left open by ADR-028:** a message whose last delivery (the 250th) ends with the host dying
   or with the dead-letter stream out of reach is still dropped by the bus; events are not
   expired by `ttl_sec`.
-- **Found while building #22, older than it:** an event that failed after its prompt was
-  placed (a turn limit, say) cannot be continued once another event of the same session has
-  completed in between: `#runEvent` submits `continue`, the transcript ends with the other
-  event's answer, and every retry ends `nothing_to_answer` until the event is dead-lettered at
-  `max_attempts`. A single-session shot can hit it. The likely fix: send the prompt again
-  when a continue finds nothing to answer. Its own PR.
+- **PR #23 to merge, after #22** (https://github.com/byvfx/bjorn/pull/23, 12-09, branch
+  `fix/continue-after-another-event`, cut from `sidecar-per-session`). It fixes what was found
+  while building #22 and is older than it: an event that failed after its prompt was placed (a
+  turn limit, say) and whose session completed another event before its retry ended
+  `nothing_to_answer` on every retry, until it was dead-lettered at `max_attempts`. Now
+  `PiHost.#runEvent` sends the prompt again when a continue finds nothing to answer, and says
+  what the host knows of the changes the event had made: no rollback dropped them (a later
+  event may have changed them, which the host does not track), or a rollback did (then redone
+  once, counted as a redo). No change to the wire. Both reviews are in the 12-09 log entry. It
+  is against main already, so until #22 merges its diff shows #22's changes too. It waits for
+  the user's word.
 - **A design question from PR 4:** the session lease lives in the session's own Pi Durable
   store, which has no cross-process lock, so two live hosts racing for one expired lease can
   both take it. PR 4 shrinks the window to milliseconds (lease before recovery); closing it

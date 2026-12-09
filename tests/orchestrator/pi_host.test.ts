@@ -812,8 +812,8 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(asked).toContain("This event is asked again");
     expect(asked).toContain("Bus event evt_a");
     // It had changed nothing, so nothing is said of changes.
-    expect(asked).not.toContain("still in the scene");
-    expect(asked).not.toContain("rolled back");
+    expect(asked).not.toContain("should still be there");
+    expect(asked).not.toContain("are gone");
     expect(systemText(run.seen.at(-1))).toContain("Current event evt_a, trace trc_a.");
     const state = await host.state(SESSION);
     expect(state?.processed_keys[KEY]?.status).toBe("completed");
@@ -843,7 +843,7 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(run.letters).toEqual([]);
   });
 
-  test("an event asked again is told that the changes it made are still in the scene, and ends on its checkpoint", async () => {
+  test("an event asked again is told that no rollback dropped the changes it made, and ends on its checkpoint", async () => {
     const run = await setup();
     const dispatcher = run.dispatcher(run.host());
     const look = () => toolUse("scene_inspect", { target: "/" });
@@ -857,8 +857,8 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(await dispatcher.handle(new Message_(a, 2))).toBe("completed");
     const asked = lastUser(run.seen.at(-1));
     expect(asked).toContain("This event is asked again");
-    expect(asked).toContain("still in the scene");
-    expect(asked).not.toContain("rolled back");
+    expect(asked).toContain("should still be there");
+    expect(asked).not.toContain("are gone");
     expect(fx(await run.nodes())).toEqual(["/obj/fx1"]);
     expect(run.lines().filter((line) => line.method === "scene.mutate")).toHaveLength(1);
     expect(run.lines().filter((line) => line.idempotency_key === `${KEY}:event_checkpoint`)).toHaveLength(1);
@@ -883,11 +883,64 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(run.ollama.state.callCount).toBe(9);
     const asked = lastUser(run.seen.at(-1));
     expect(asked).toContain("This event is asked again");
-    expect(asked).toContain("rolled back");
+    expect(asked).toContain("are gone");
     expect(asked).toContain("Bus event evt_a");
-    expect(asked).not.toContain("still in the scene");
+    expect(asked).not.toContain("should still be there");
     expect(fx(await run.nodes())).toEqual(["/obj/fx1"]);
     expect(run.lines().filter((line) => line.method === "scene.mutate")).toHaveLength(2);
+  });
+
+  test("an event whose redo was cut short is told again that its changes are gone when it is asked again", async () => {
+    const run = await setup();
+    const dispatcher = run.dispatcher(run.host());
+    const look = () => toolUse("scene_inspect", { target: "/" });
+    run.ollama.setResponses([
+      step(run, createFx),
+      // The sidecar restarts under the answer: the redo is asked, and reaches the turn limit with nothing made again.
+      async (context, _options, _state, model: Model<string>) => {
+        await run.supervisor.restart(SESSION);
+        run.seen.push({ model: `${model.provider}/${model.id}`, messages: [...context.messages] });
+        return fauxAssistantMessage(fauxText("staged fx1"));
+      },
+      ...Array.from({ length: 6 }, () => step(run, look)),
+    ]);
+    const a = envelope({ event_id: "evt_a", trace_id: "trc_a" });
+    expect(await dispatcher.handle(new Message_(a))).toBe("retry");
+    expect(fx(await run.nodes())).toEqual([]);
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("done")))]);
+    expect(await dispatcher.handle(new Message_(envelope({ event_id: "evt_b", trace_id: "trc_b", key: KEY2 })))).toBe("completed");
+
+    // No rollback since the redo was asked, and no change since either: the scene still has none of the event's.
+    run.ollama.setResponses([step(run, createFx), step(run, () => fauxAssistantMessage(fauxText("staged fx1 again")))]);
+    expect(await dispatcher.handle(new Message_(a, 2))).toBe("completed");
+    const asked = lastUser(run.seen.at(-1));
+    expect(asked).toContain("This event is asked again");
+    expect(asked).toContain("are gone");
+    expect(fx(await run.nodes())).toEqual(["/obj/fx1"]);
+  });
+
+  test("an event asked again is not promised changes a later event may have undone", async () => {
+    const run = await setup();
+    const dispatcher = run.dispatcher(run.host());
+    const look = () => toolUse("scene_inspect", { target: "/" });
+    run.ollama.setResponses([step(run, createFx), ...Array.from({ length: 5 }, () => step(run, look))]);
+    const a = envelope({ event_id: "evt_a", trace_id: "trc_a" });
+    expect(await dispatcher.handle(new Message_(a))).toBe("retry");
+    // The session's next event deletes fx1: no rollback, so nothing the host marks.
+    run.ollama.setResponses([
+      step(run, () => toolUse("scene_mutate", { ops: [{ op: "delete_node", target: "/obj/fx1" }] })),
+      step(run, () => fauxAssistantMessage(fauxText("removed fx1"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ event_id: "evt_b", trace_id: "trc_b", key: KEY2 })))).toBe("completed");
+    expect(fx(await run.nodes())).toEqual([]);
+
+    run.ollama.setResponses([step(run, look), step(run, createFx), step(run, () => fauxAssistantMessage(fauxText("staged fx1 again")))]);
+    expect(await dispatcher.handle(new Message_(a, 2))).toBe("completed");
+    const asked = lastUser(run.seen.at(-1));
+    expect(asked).toContain("unless a later event changed them");
+    expect(asked).toContain("Inspect the scene first");
+    expect(asked).not.toContain("are still in the scene");
+    expect(fx(await run.nodes())).toEqual(["/obj/fx1"]);
   });
 
   test("an event asked again after the other event moved its sidecar to another workfile redoes its changes once", async () => {
@@ -911,7 +964,7 @@ describe("PiHost", { timeout: 120_000 }, () => {
     const asked = lastUser(run.seen.at(-1));
     expect(asked).toContain("This event is asked again");
     expect(asked).toContain("workfile was opened again");
-    expect(asked).not.toContain("still in the scene");
+    expect(asked).not.toContain("should still be there");
     expect(run.supervisor.get(SESSION)?.workfile).toBe(v001);
     expect(fx(await run.nodes())).toEqual(["/obj/fx1"]);
     expect(run.lines().filter((line) => line.method === "scene.mutate")).toHaveLength(2);

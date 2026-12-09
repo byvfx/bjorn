@@ -114,9 +114,10 @@ A retry does not start the event over. When the failed try's prompt reached the 
 the host continues the run from where it stopped, such as the tool results a turn limit left.
 When the session has answered another event since, the conversation ends with that answer and
 there is nothing to continue: the host sends the event's prompt again, with a note that it is
-asked again. An event that had changed the scene is told what became of its changes: still in
-the scene, so it makes only what is missing, or rolled back since by a respawn or a reopened
-workfile, so it makes them again (see [Crash recovery](#crash-recovery)).
+asked again. An event that had changed the scene is told what the host knows of its changes:
+no rollback has dropped them, so it inspects the scene and makes only what is missing (a later
+event may have changed them), or a respawn or a reopened workfile rolled them back, so it makes
+them again (see [Crash recovery](#crash-recovery)).
 
 Dead letters are described in [Event bus](event-bus.md#dead-letters).
 
