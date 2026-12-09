@@ -2,7 +2,7 @@
 // flags, watches it with worker.ping, respawns a crashed one with backoff and puts its scene back,
 // and reaps every child on shutdown.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -155,6 +155,19 @@ export function killTree(pid: number, signal: NodeJS.Signals = "SIGTERM"): void 
       // already gone
     }
   }
+}
+
+/** A Unix socket path's bytes must fit `sun_path`: 108 on Linux, 104 on macOS, with its NUL. */
+const SOCKET_PATH_MAX = 103;
+
+/**
+ * `<dir>/pi-<dcc>-<instance>.sock`, or `<dir>/pi-<dcc>-<hash of instance>.sock` when that would
+ * not fit `sun_path`, so a shot with long names still gets a socket it can bind.
+ */
+export function socketPath(dir: string, dcc: DccKind, instance: string): string {
+  const named = join(dir, `pi-${dcc}-${instance}.sock`);
+  if (Buffer.byteLength(named) <= SOCKET_PATH_MAX) return named;
+  return join(dir, `pi-${dcc}-${createHash("sha256").update(instance).digest("hex").slice(0, 12)}.sock`);
 }
 
 export function isAlive(pid: number): boolean {
@@ -377,7 +390,7 @@ export class SidecarSupervisor {
     if (token !== null) this.#redactor.add(token);
     const flags = ["--dcc", sidecar.dcc, "--shot", options.shot, "--scratch-dir", sidecar.scratchDir];
     if (transport === "unix") {
-      sidecar.socketPath = join(options.socketDir ?? tmpdir(), `pi-${sidecar.dcc}-${this.#instance}.sock`);
+      sidecar.socketPath = socketPath(options.socketDir ?? tmpdir(), sidecar.dcc, this.#instance);
       flags.unshift("--socket", sidecar.socketPath);
     } else {
       flags.unshift("--tcp-host", "127.0.0.1", "--tcp-port", "0");

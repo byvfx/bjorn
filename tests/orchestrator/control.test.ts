@@ -3,7 +3,7 @@
 // will not show on demand; the shot gate in front of the dispatcher; the durable names.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { type ControlTarget, type DccKind, type Sidecar, WorkersReply } from "@vfx-harness/contracts";
 import { afterEach, describe, expect, test } from "vitest";
 import {
@@ -20,6 +20,7 @@ import {
   parseTarget,
   pingFailure,
   shotInstance,
+  socketPath,
 } from "../../packages/orchestrator/src/index.ts";
 import { bytes, envelope } from "./envelopes.ts";
 
@@ -210,6 +211,13 @@ describe("one shot's orchestrator", () => {
     // The sidecars' scratch dirs and sockets are named the same way (Qwen on #18).
     expect(shotInstance({ show: "a_b", sequence: "c", shot: "d" })).not.toBe(shotInstance({ show: "a", sequence: "b_c", shot: "d" }));
     expect(shotInstance(TARGET)).toMatch(/^TEST_SHOW_sq010_sh010_[0-9a-f]{8}$/);
+    // A Unix socket path must fit sun_path: long names fall back to a hash of the instance.
+    expect(socketPath("/tmp", "usd", shotInstance(TARGET))).toBe(`/tmp/pi-usd-${shotInstance(TARGET)}.sock`.replaceAll("/", sep));
+    const long = shotInstance({ show: "A_VERY_LONG_FEATURE_PROJECT_NAME_2027_DIRECTORS_CUT", sequence: "sq0100_previs", shot: "sh0100_comp_alt" });
+    const fallback = socketPath("/tmp", "comfyui", long);
+    expect(Buffer.byteLength(fallback)).toBeLessThanOrEqual(103);
+    expect(fallback).toMatch(/pi-comfyui-[0-9a-f]{12}\.sock$/);
+    expect(socketPath("/tmp", "comfyui", `${long}x`)).not.toBe(fallback);
   });
 
   test("--target is show/sequence/shot", () => {
