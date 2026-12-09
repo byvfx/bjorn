@@ -405,6 +405,7 @@ async def test_add_sublayer_stages_a_layer_without_writing_the_root(usd: RpcClie
         (show.layout.as_posix(), "SUBLAYER_EXISTS"),
         (str(show.layout), "SUBLAYER_EXISTS"),  # the same file, written the platform's way
         (show.layout.with_name("nope.usda").as_posix(), "LAYER_NOT_FOUND"),
+        (show.workfile.as_posix(), "SUBLAYER_CYCLE"),  # the stage's own root layer
         ((show.root.parent / "x.usda").as_posix(), "PATH_OUTSIDE_SANDBOX"),
     ):
         data = await refused(usd, {"op": "add_sublayer", "layer_uri": uri, "position": "weakest"})
@@ -791,10 +792,14 @@ async def test_a_respawned_worker_restores_the_checkpoint_it_is_named(
     await mutate(first, create("b"), key="b")
     listed = await first.result("scene.checkpoint", {"action": "list"}, key="list")
     stored = json.loads((show.scratch / CHECKPOINT_FILE).read_text(encoding="utf-8"))
-    assert stored["workfile"] == workfile and len(stored["checkpoints"]) == 3
+    assert len(stored["checkpoints"]) == 3
 
     # A new process with the same scratch dir: the edits are gone, the checkpoints are not.
     second = await start_usd()
+    # The checkpoints are the file's, however the request spells its path.
+    spelt = (show.workfile.parent / ".." / "usd" / "sh010.usda").as_posix()
+    opened = await second.result("scene.open", {"workfile": spelt}, key="respelt")
+    assert opened["active_checkpoint_ref"] == listed["checkpoints"][-1]["checkpoint_ref"]
     opened = await second.result("scene.open", {"workfile": workfile}, key="open")
     assert opened["active_checkpoint_ref"] == listed["checkpoints"][-1]["checkpoint_ref"]
     assert "/World/a" not in await prims(second)

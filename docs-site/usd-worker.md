@@ -51,7 +51,7 @@ was.
 
 | Method | What the worker does |
 | :--- | :--- |
-| `scene.open` | Opens the root layer and starts an empty edit layer. Checkpoints are kept when the same workfile is opened again, and dropped for another workfile or with `reset_checkpoints`. |
+| `scene.open` | Opens the root layer and starts an empty edit layer. Checkpoints are kept when the same file is opened again, however its path is spelt, and dropped for another workfile or with `reset_checkpoints`. |
 | `scene.inspect` | Lists the defined prims at and under the target, down to `depth`, in the stage's order. `limit` (default 100) caps the list. |
 | `scene.mutate` | Applies a batch of ops atomically. A failed, timed-out or cancelled batch puts the edit layer and the sublayer list back and leaves no file. `dry_run` checks the batch, applies nothing and writes nothing. |
 | `scene.validate` | Runs the rules asked for: `compliance`, `asset_paths`, `composition_arcs`. |
@@ -91,7 +91,7 @@ empty for a prim with none) and whether it is active. A deactivated prim is list
 | `set_param` | Sets the attribute `param` of the prim `target` | `NODE_NOT_FOUND`, `INVALID_PATH` (not an attribute name), `PARAM_TYPE_MISMATCH`, `UNSUPPORTED_PARAM_TYPE` |
 | `create_node` | Defines a prim named `name` under `parent`, of schema type `node_type`, and sets `params` as its attributes | `NODE_NOT_FOUND` (the parent), `NODE_EXISTS`, `INVALID_PATH` (the name), `UNSUPPORTED_NODE_TYPE` |
 | `delete_node` | Removes a prim the edit layer defined. Deactivates one a weaker layer defined | `NODE_NOT_FOUND` (also for a prim already deactivated) |
-| `add_sublayer` | Adds `layer_uri` to the root layer's sublayers: first for `strongest`, last for `weakest` | `LAYER_NOT_FOUND`, `LAYER_UNREADABLE`, `SUBLAYER_EXISTS` |
+| `add_sublayer` | Adds `layer_uri` to the root layer's sublayers: first for `strongest`, last for `weakest` | `LAYER_NOT_FOUND`, `LAYER_UNREADABLE`, `SUBLAYER_EXISTS`, `SUBLAYER_CYCLE` (the open workfile itself) |
 | `export` | Writes a new USD file (see below) | `NODE_NOT_FOUND`, `UNSUPPORTED_EXPORT_FORMAT`, `EXPORT_OVER_WORKFILE`, `PUBLISH_IMMUTABLE`, `EXPORT_FAILED` |
 | `connect`, `cook_or_render`, `queue_workflow`, `free_vram` | Nothing: a stage has no meaning for them | Always, with `UNSUPPORTED_OP` |
 

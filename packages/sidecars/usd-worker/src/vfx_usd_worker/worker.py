@@ -198,7 +198,9 @@ class UsdWorker(SidecarWorker):
             # them. The layer goes back to the list its file has.
             left.root.subLayerPaths[:] = list(left.opened.sublayers)
         stage.SetEditTarget(Usd.EditTarget(edit))
-        self._checkpoints.opened(workfile, reset=reset_checkpoints)
+        # By the file, not by how the request spelt it: the same file under another
+        # spelling keeps its checkpoints.
+        self._checkpoints.opened(str(path), reset=reset_checkpoints)
         self._scene = _Scene(
             workfile=workfile,
             path=path,
@@ -489,6 +491,8 @@ class UsdWorker(SidecarWorker):
         resolved = self.jail.check_read(op.layer_uri, op_index=index)
         identifier = as_sent(op.layer_uri).as_posix()
         refused = {"target": op.layer_uri, "op_index": index}
+        if resolved == scene.path:  # the stage would sublayer itself
+            raise RpcError(ErrorCode.DCC_SCENE_ERROR, "SUBLAYER_CYCLE", **refused)
         try:
             layer = Sdf.Layer.FindOrOpen(identifier)
         except Tf.ErrorException as error:
