@@ -416,6 +416,26 @@ async def test_add_sublayer_stages_a_layer_without_writing_the_root(usd: RpcClie
     assert data["detail"] == "LAYER_UNREADABLE"
 
 
+async def test_add_sublayer_reads_a_file_as_it_is_now_and_never_one_the_stage_already_uses(
+    usd: RpcClient, show: Show
+) -> None:
+    add = {"op": "add_sublayer", "layer_uri": show.layout.as_posix(), "position": "weakest"}
+    await mutate(usd, add, key="first")
+    await usd.result("scene.checkpoint", {"action": "rollback"}, key="rb")
+    show.layout.write_text(LAYOUT.replace('"box"', '"crate"'), encoding="utf-8")
+    await mutate(usd, add, key="second")
+    assert "/World/Layout/crate" in await prims(usd)  # the file as it is now
+
+    # A file the stage already reads is not read again by a batch that changes nothing: a
+    # dry run, or one that is refused, would otherwise change what the stage shows.
+    chair = show.root / "TEST_SHOW" / "assets" / "chair.usda"
+    chair.write_text(CHAIR.replace('"seat"', '"stool"'), encoding="utf-8")
+    again = {"op": "add_sublayer", "layer_uri": chair.as_posix(), "position": "weakest"}
+    await mutate(usd, again, key="dry", dry_run=True)
+    assert (await refused(usd, again, {"op": "free_vram"}))["detail"] == "UNSUPPORTED_OP"
+    assert "/World/Set/seat" in await prims(usd)
+
+
 async def test_an_op_a_stage_has_no_meaning_for_is_refused_and_the_batch_with_it(usd: RpcClient) -> None:
     for op in (
         {"op": "connect", "from": "/World/Set", "from_output": 0, "to": "/World/old", "to_input": 0},

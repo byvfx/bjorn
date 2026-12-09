@@ -501,7 +501,6 @@ class UsdWorker(SidecarWorker):
             ) from None
         if layer is None:
             raise RpcError(ErrorCode.DCC_SCENE_ERROR, "LAYER_NOT_FOUND", **refused)
-        layer.Reload()  # the file may have changed since this process first read it
         for present in scene.root.subLayerPaths:
             anchored = Sdf.ComputeAssetPathRelativeToLayer(scene.root, present)
             if os.path.normcase(os.path.realpath(anchored)) == str(resolved):

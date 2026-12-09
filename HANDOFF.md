@@ -50,7 +50,8 @@ requests from collaborators only, set 12-08). The spec,
   (with ADR-032's blocking calls beside the loop, in common-py, for both workers), then the
   acceptance test (with the host's read of `dcc_context`, which the worker answers and
   nothing asks for yet).
-- **What PR 3 changed in ADR-030's text** (in the PR's description, for the user's nod).
+- **What PR 3 changed in ADR-030's text** (in the PR's description; the user accepted the
+  first, the validation API, on 12-09: "ComplianceChecker -> pxr.UsdValidation is good").
   (1) `UsdUtils.ComplianceChecker` is not in `usd-core` 26.11; the `compliance` rule runs
   `pxr.UsdValidation`'s validators instead. The rule's name and code are unchanged. (2) The
   three rules share no ground: `composition_arcs` is USD's composition errors, `asset_paths`
@@ -106,8 +107,8 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Waiting on the user
 
-- **Phase 2's PR 3 to merge**, and a nod to the three changes to ADR-030's text above (the
-  validation API above all: it is the user's accepted wording that changes).
+- **Phase 2's PR 3 to merge** (https://github.com/byvfx/bjorn/pull/28): the user's word,
+  once Grok's round on the last push is handled and CI is green.
 - **An audit line for a published handoff?** The audit log has none: `AuditKind` has no kind
   for it and a new one is a contract change (an ADR row first). Today the next agent's
   `event_received` line, in the same trace, is the record. Not proposed yet.

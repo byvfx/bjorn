@@ -161,6 +161,9 @@ asked for:
 | `asset_paths` | An `asset` attribute whose path does not resolve to a file, at any frame of an animated one (a UDIM pattern resolves when one tile is there; a path that the instances of one asset share is reported once) | `UNRESOLVED_ASSET_PATH` | The attribute |
 | `compliance` | Every other validator of USD's validation framework (`pxr.UsdValidation`): stage metadata such as `upAxis` and `metersPerUnit`, schema and shading rules | `COMPLIANCE_FAILED` | The prim, property or layer |
 
+The rules look at the stage as it composes, so a deactivated prim is not checked: deleting a
+prim whose texture is missing is one way to make `asset_paths` pass.
+
 An error fails the call with `-32002`: `data.detail` is the first issue's code and
 `data.issues` has the issues, errors first: at most 100, with the count in `data.issues_total`
 when there were more. A validator's warning is listed among them with
