@@ -89,7 +89,11 @@ export type Outcome =
 
 export class Dispatcher {
   readonly #options: DispatcherOptions;
-  readonly #busy = new Set<string>();
+  /**
+   * The event each busy session is on, and the highest delivery of that event's message seen so
+   * far: the bus delivers a message again when its ack wait runs out under a long turn.
+   */
+  readonly #busy = new Map<string, { key: string; deliveries: number }>();
   /**
    * Tries that failed, by session and idempotency key, until the message is acked or
    * dead-lettered. In memory: a restart forgets them, and the event gets its tries again.
@@ -102,7 +106,7 @@ export class Dispatcher {
 
   /** Sessions with a message being processed now. */
   get activeSessions(): ReadonlySet<string> {
-    return this.#busy;
+    return new Set(this.#busy.keys());
   }
 
   async handle(message: BusMessage): Promise<Outcome> {
@@ -121,8 +125,18 @@ export class Dispatcher {
     }
     // 2. One message per session at a time; the other sessions are never held up.
     const session = durability.session_id;
-    if (this.#busy.has(session)) return this.#handBack(message, envelope, "busy");
-    this.#busy.add(session);
+    const running = this.#busy.get(session);
+    if (running?.key === durability.idempotency_key) {
+      // The event under way, delivered again: its turn answers for the message, with an ack or
+      // with what a failure gets. It is never dead-lettered from under that turn; the turn is
+      // told how often the bus has delivered it, so a failure on the last delivery is not naked
+      // into nothing.
+      running.deliveries = Math.max(running.deliveries, message.deliveryCount);
+      message.nak(this.#handBackDelay(message, envelope));
+      return "busy";
+    }
+    if (running !== undefined) return this.#handBack(message, envelope, "busy");
+    this.#busy.set(session, { key: durability.idempotency_key, deliveries: message.deliveryCount });
     try {
       return await this.#process(message, envelope);
     } finally {
@@ -180,8 +194,8 @@ export class Dispatcher {
       this.#failures.delete(counted); // set again below: the newest count is the last to be dropped
       this.#failures.set(counted, attempt - durability.attempt + 1);
       if (this.#failures.size > MAX_COUNTED) this.#failures.delete(this.#failures.keys().next().value!);
-      if (this.#lastDelivery(message)) {
-        const detail = { deliveries: message.deliveryCount, outcome: "retry", attempt, error: reason };
+      if (this.#lastDelivery(message, envelope)) {
+        const detail = { deliveries: this.#deliveries(message, envelope), outcome: "retry", attempt, error: reason };
         return (await this.#giveUp(message, envelope, "max_deliveries_exceeded", detail)) ? settled("dead_lettered") : "retry";
       }
       this.#write(envelope, {
@@ -195,10 +209,22 @@ export class Dispatcher {
     }
   }
 
-  /** The bus delivers this message no more after this delivery (`max_deliver`, 5.4). */
-  #lastDelivery(message: BusMessage): boolean {
+  /** How often the bus has delivered the message: this delivery, or a later one seen while its turn ran. */
+  #deliveries(message: BusMessage, envelope: EventEnvelope): number {
+    const running = this.#busy.get(envelope.durability.session_id);
+    const later = running?.key === envelope.durability.idempotency_key ? running.deliveries : 0;
+    return Math.max(message.deliveryCount, later);
+  }
+
+  /** The bus delivers this message no more (`max_deliver`, 5.4). */
+  #lastDelivery(message: BusMessage, envelope: EventEnvelope): boolean {
     const max = this.#options.maxDeliver;
-    return max !== undefined && max > 0 && message.deliveryCount >= max;
+    return max !== undefined && max > 0 && this.#deliveries(message, envelope) >= max;
+  }
+
+  /** A busy or lease-held hand-back waits longer each time: `backoff_ms` times the delivery count, 1 s to 60 s. */
+  #handBackDelay(message: BusMessage, envelope: EventEnvelope): number {
+    return Math.min(Math.max(envelope.durability.backoff_ms * message.deliveryCount, HAND_BACK_MIN_MS), HAND_BACK_MAX_MS);
   }
 
   /**
@@ -209,18 +235,14 @@ export class Dispatcher {
    */
   async #handBack(message: BusMessage, envelope: EventEnvelope, outcome: "busy" | "lease_held" | "queued"): Promise<Outcome> {
     const { durability } = envelope;
-    if (this.#lastDelivery(message)) {
-      const detail = { deliveries: message.deliveryCount, outcome };
+    if (this.#lastDelivery(message, envelope)) {
+      const detail = { deliveries: this.#deliveries(message, envelope), outcome };
       // A session leased to another process is that process's to write: the key is not recorded.
       if (!(await this.#giveUp(message, envelope, "max_deliveries_exceeded", detail, outcome !== "lease_held"))) return "retry";
       this.#failures.delete(`${durability.session_id}\n${durability.idempotency_key}`);
       return "dead_lettered";
     }
-    const delayMs =
-      outcome === "queued"
-        ? (this.#options.queueDelayMs ?? 15_000)
-        : Math.min(Math.max(durability.backoff_ms * message.deliveryCount, HAND_BACK_MIN_MS), HAND_BACK_MAX_MS);
-    message.nak(delayMs);
+    message.nak(outcome === "queued" ? (this.#options.queueDelayMs ?? 15_000) : this.#handBackDelay(message, envelope));
     return outcome;
   }
 

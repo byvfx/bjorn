@@ -141,7 +141,9 @@ The bus still counts every delivery, and stops at `max_deliver`, which is 250: a
 about four hours behind a busy session. On that last delivery, a message the dispatcher would
 hand back once more (or retry) is dead-lettered as `max_deliveries_exceeded` and its key
 recorded as failed, so the bus does not drop it without a trace. (The key is not recorded when
-another process holds the session's lease: the session is that process's to write.)
+another process holds the session's lease: the session is that process's to write.) A
+redelivery of the event whose turn is still running is only handed back: that turn answers for
+the message, and a failure after the bus's last delivery is dead-lettered at once.
 
 !!! note "Open"
     A message whose last delivery ends with the host dying, or with the dead-letter stream out

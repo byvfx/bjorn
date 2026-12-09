@@ -335,6 +335,36 @@ describe("Dispatcher", () => {
     expect(fine.letters).toEqual([]);
   });
 
+  test("the event under way, delivered again on its last delivery, is not dead-lettered under its own turn (Grok on #22)", async () => {
+    const { host, dispatcher, letters } = setup({ maxDeliver: 4 });
+    let finish: (error?: Error) => void = () => {};
+    host.turn = () => new Promise<void>((done, fail) => (finish = (error) => (error ? fail(error) : done())));
+    // Delivery 1 is in its turn when the ack wait runs out: the bus delivers the message again.
+    const first = new Message(envelope({ backoff_ms: 1000 }), 1);
+    const running = dispatcher.handle(first);
+    await new Promise((done) => setTimeout(done, 10));
+    const again = new Message(envelope({ backoff_ms: 1000 }), 4);
+    expect(await dispatcher.handle(again)).toBe("busy");
+    expect(again.calls).toEqual(["nak:4000"]);
+    expect(letters).toEqual([]);
+    expect(host.recorded).toEqual([]);
+    // The turn completes: acked, and never called failed.
+    finish();
+    expect(await running).toBe("completed");
+    expect(first.calls).toEqual(["ack"]);
+    expect(host.recorded).toEqual([]);
+
+    // The same, and the turn fails: the bus has no delivery left for a retry, so it is dead-lettered now.
+    const failing = new Message(envelope({ key: "sh010:layout:usd:v001:other", backoff_ms: 1000 }), 1);
+    const failed = dispatcher.handle(failing);
+    await new Promise((done) => setTimeout(done, 10));
+    expect(await dispatcher.handle(new Message(envelope({ key: "sh010:layout:usd:v001:other", backoff_ms: 1000 }), 4))).toBe("busy");
+    finish(new Error("the model is down"));
+    expect(await failed).toBe("dead_lettered");
+    expect(letters).toMatchObject([{ reason: "max_deliveries_exceeded", detail: { deliveries: 4, outcome: "retry", attempt: 1 } }]);
+    expect(host.recorded).toEqual([["sh010:layout:usd:v001:other", "failed"]]);
+  });
+
   test("prepare gets the working signal, so a wait in it extends the ack wait", async () => {
     const { host, dispatcher } = setup();
     host.preparing = (signals) => signals.working();
