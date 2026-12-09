@@ -1,0 +1,11 @@
+{
+  "schema": "agents_config.v1.json",
+  "definition": "HandoffRecipe",
+  "why": "shot comes from the finished event: the entry may not set it.",
+  "data": {
+    "path": "../../../recipes/usd_stage_layout.yaml",
+    "parameters": {
+      "shot": "sh010"
+    }
+  }
+}

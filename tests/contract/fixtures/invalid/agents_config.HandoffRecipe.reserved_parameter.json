@@ -1,0 +1,11 @@
+{
+  "schema": "agents_config.v1.json",
+  "definition": "HandoffRecipe",
+  "why": "artifact_uri comes from the finished event (as show, sequence and shot do): the entry may not set it.",
+  "data": {
+    "path": "../../../recipes/usd_stage_layout.yaml",
+    "parameters": {
+      "artifact_uri": "shows://TEST_SHOW/sq010/sh010/publish/layout_v004.usd"
+    }
+  }
+}

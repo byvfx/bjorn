@@ -1,0 +1,15 @@
+{
+  "schema": "agents_config.v1.json",
+  "definition": "HandoffRecipe",
+  "why": "A parameter value is a string or a pair of integers, as a recipe's parameter types are.",
+  "data": {
+    "path": "../../../recipes/usd_stage_layout.yaml",
+    "parameters": {
+      "department": "layout",
+      "frame_range": [
+        1001,
+        1120
+      ]
+    }
+  }
+}

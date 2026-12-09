@@ -1,0 +1,8 @@
+{
+  "schema": "agents_config.v1.json",
+  "definition": "Handoff",
+  "why": "The path belongs under `recipe`, the shape a schedule's recipe has.",
+  "data": {
+    "path": "../../../recipes/usd_stage_layout.yaml"
+  }
+}

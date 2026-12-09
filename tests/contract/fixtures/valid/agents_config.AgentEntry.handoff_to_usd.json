@@ -1,0 +1,43 @@
+{
+  "schema": "agents_config.v1.json",
+  "definition": "AgentEntry",
+  "why": "ADR-029: the Blender agent's export is handed to the recipe that stages it in USD.",
+  "data": {
+    "dcc": "blender",
+    "primary_llm": {
+      "provider": "ollama",
+      "model": "qwen2.5-coder:14b"
+    },
+    "local_fallback_llm": {
+      "provider": "ollama",
+      "model": "qwen2.5-coder:32b"
+    },
+    "escalation_llm": {
+      "provider": "openrouter",
+      "model": "anthropic/claude-sonnet-4"
+    },
+    "escalate_on": [
+      "dcc_scene_error_twice",
+      "a2a_negotiation"
+    ],
+    "max_tokens_per_turn": 8192,
+    "max_turns_per_event": 10,
+    "sidecar_cmd": [
+      "blender",
+      "--background",
+      "--python",
+      "packages/sidecars/blender-worker/worker.py",
+      "--"
+    ],
+    "handoffs": [
+      {
+        "recipe": {
+          "path": "../../../recipes/usd_stage_layout.yaml",
+          "parameters": {
+            "department": "layout"
+          }
+        }
+      }
+    ]
+  }
+}

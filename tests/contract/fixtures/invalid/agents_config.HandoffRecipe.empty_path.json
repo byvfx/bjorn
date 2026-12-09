@@ -1,0 +1,8 @@
+{
+  "schema": "agents_config.v1.json",
+  "definition": "HandoffRecipe",
+  "why": "A handoff with no recipe to run says nothing.",
+  "data": {
+    "path": ""
+  }
+}

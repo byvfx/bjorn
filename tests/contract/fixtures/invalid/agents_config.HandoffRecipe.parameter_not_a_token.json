@@ -1,0 +1,11 @@
+{
+  "schema": "agents_config.v1.json",
+  "definition": "HandoffRecipe",
+  "why": "A parameter name is a lowercase token, as in recipe.v1.",
+  "data": {
+    "path": "../../../recipes/usd_stage_layout.yaml",
+    "parameters": {
+      "Frame-Range": "1001-1120"
+    }
+  }
+}

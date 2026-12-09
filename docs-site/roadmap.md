@@ -15,7 +15,7 @@ before that. There are no dates: a phase is done when its criteria pass.
 | :--- | :--- | :--- |
 | 0 | Contracts, mock sidecar, local bus | <span class="bj-badge bj-badge-built">Built</span> |
 | 1 | Host, dispatcher, cron bridge, CLI, security | <span class="bj-badge bj-badge-built">Built</span> |
-| 2 | OpenUSD and Blender workers | <span class="bj-badge bj-badge-planned">Planned</span> |
+| 2 | OpenUSD and Blender workers | <span class="bj-badge bj-badge-progress">In progress</span> |
 | 3 | ComfyUI worker | <span class="bj-badge bj-badge-planned">Planned</span> |
 | 4 | Houdini and Nuke workers | <span class="bj-badge bj-badge-planned">Planned</span> |
 | 5 | The five-worker nightly chain, end to end | <span class="bj-badge bj-badge-planned">Planned</span> |
@@ -75,12 +75,23 @@ previews.
 
 ## Phase 2: OpenUSD and Blender workers
 
-<span class="bj-badge bj-badge-planned">Planned</span>
+<span class="bj-badge bj-badge-progress">In progress</span>
 
-- A `usd-worker` that stages edits on an anonymous layer, validates with the USD compliance
-  checker, and commits or rolls back as one step.
-- A `blender-worker` running Blender in the background: scene inspection, camera and transform
-  validation, incremental `.blend` checkpoints, USD export.
+Built so far: the decisions (ADR-029 to ADR-032, spec section 6.9) and the one contract change
+they need, an optional `handoffs` key on an agent's entry in
+[`agents.json`](configuration.md#agentsjson). Nothing acts on it yet.
+
+!!! note "Planned"
+    - The handoff in the orchestrator: when an agent's event completes with an exported file,
+      the host runs the recipe a handoff names, which is how `blender.layout.published` reaches
+      the USD agent. It is a rule in `agents.json`, not something the model decides.
+    - A `usd-worker` that stages edits on an anonymous layer, validates with the USD compliance
+      checker, and commits by exporting a new file, never by saving over the open one.
+    - A `blender-worker` running Blender 4.2 LTS in the background: scene inspection, camera
+      and transform validation, incremental `.blend` checkpoints, USD export.
+    - For both workers: a rule or an operation the worker does not have fails instead of
+      passing, and a call the DCC cannot interrupt ends the worker when it is cancelled, so the
+      supervisor's respawn restores the last checkpoint.
 
 **Accepted when:** a scheduled Blender sweep exports a layout layer, the bus routes
 `blender.layout.published` to the USD agent, and the USD agent stages it, validates it, and

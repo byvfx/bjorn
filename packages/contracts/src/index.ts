@@ -14,6 +14,9 @@ import * as rpcProtocol from "./rpc_protocol.ts";
 export {
   AgentEntry,
   AgentsConfig,
+  HANDOFF_EVENT_PARAMETERS,
+  Handoff,
+  HandoffRecipe,
   LlmRef,
 } from "./agents_config.ts";
 export * from "./app_state.ts";
@@ -161,7 +164,10 @@ export const MODEL_REGISTRY: Record<SchemaFile, Record<string, z.ZodType>> = {
     NonEmptyString,
     Token: agentsConfig.Token,
     DccKind: appState.DccKind,
+    FrameRange,
     LlmRef: agentsConfig.LlmRef,
+    HandoffRecipe: agentsConfig.HandoffRecipe,
+    Handoff: agentsConfig.Handoff,
     AgentEntry: agentsConfig.AgentEntry,
     AgentsConfig: agentsConfig.AgentsConfig,
   },
