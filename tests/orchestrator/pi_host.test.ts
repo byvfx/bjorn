@@ -2,9 +2,10 @@
 // and OpenRouter: a turn's mutation reaches the sidecar once, a replayed key is a no-op, escalation
 // follows sidecar errors and is hard-blocked for a flagged shot, and a host that dies mid-turn is
 // picked up by another without the mutation applied twice.
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Message, Model } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
 import {
@@ -14,6 +15,8 @@ import {
   fauxText,
   fauxToolCall,
 } from "@earendil-works/pi-ai/providers/faux";
+import { Harness, createRegistry } from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { AuditEntry, EventEnvelope, PiDccAppState } from "@vfx-harness/contracts";
 import { afterEach, describe, expect, test } from "vitest";
 import {
@@ -21,11 +24,13 @@ import {
   AuditLog,
   type BusMessage,
   Dispatcher,
+  Handoffs,
   PiHost,
   PathResolver,
   type PiHostOptions,
   RpcCallError,
   SidecarSupervisor,
+  TurnDoc,
   currentPlatform,
 } from "../../packages/orchestrator/src/index.ts";
 import { listSessionIds, readSession, sessionDetail, sessionLine } from "../../packages/cli/src/sessions.ts";
@@ -40,31 +45,30 @@ const KEY = "sh010:layout:usd:v001:stage_layout";
 const KEY2 = "sh010:layout:usd:v001:cook_fx";
 const SESSION = "pi_sess_usd_sh010";
 
-const agents = Agents.from({
-  agents: {
-    usd_agent: {
-      dcc: "usd",
-      primary_llm: { provider: "ollama", model: "primary-14b" },
-      local_fallback_llm: { provider: "ollama", model: "fallback-32b" },
-      escalation_llm: { provider: "openrouter", model: "cloud-model" },
-      escalate_on: ["dcc_scene_error_twice", "a2a_negotiation"],
-      max_tokens_per_turn: 512,
-      max_turns_per_event: 6,
-      sidecar_cmd: MOCK,
-    },
-    // Never run here: it is what a misrouted event names.
-    houdini_agent: {
-      dcc: "houdini",
-      primary_llm: { provider: "ollama", model: "primary-14b" },
-      local_fallback_llm: { provider: "ollama", model: "fallback-32b" },
-      escalation_llm: { provider: "openrouter", model: "cloud-model" },
-      escalate_on: [],
-      max_tokens_per_turn: 512,
-      max_turns_per_event: 6,
-      sidecar_cmd: MOCK,
-    },
+const ENTRIES = {
+  usd_agent: {
+    dcc: "usd",
+    primary_llm: { provider: "ollama", model: "primary-14b" },
+    local_fallback_llm: { provider: "ollama", model: "fallback-32b" },
+    escalation_llm: { provider: "openrouter", model: "cloud-model" },
+    escalate_on: ["dcc_scene_error_twice", "a2a_negotiation"],
+    max_tokens_per_turn: 512,
+    max_turns_per_event: 6,
+    sidecar_cmd: MOCK,
   },
-});
+  // Never run here: it is what a misrouted event names.
+  houdini_agent: {
+    dcc: "houdini",
+    primary_llm: { provider: "ollama", model: "primary-14b" },
+    local_fallback_llm: { provider: "ollama", model: "fallback-32b" },
+    escalation_llm: { provider: "openrouter", model: "cloud-model" },
+    escalate_on: [],
+    max_tokens_per_turn: 512,
+    max_turns_per_event: 6,
+    sidecar_cmd: MOCK,
+  },
+};
+const agents = Agents.from({ agents: ENTRIES });
 
 class Message_ implements BusMessage {
   readonly subject = "blender.layout.published";
@@ -1531,6 +1535,297 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(await bare.dispatcher(host).handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
     expect(JSON.stringify(bare.seen[1]?.messages)).toContain("this host has no approval gate");
     expect(await bare.nodes()).not.toContain("/obj/fx1");
+  });
+});
+
+describe("handoffs (6.9, ADR-029)", { timeout: 120_000 }, () => {
+  const RECIPE = [
+    'schema_version: "1.0"',
+    'name: "cook_from_stage"',
+    'description: "Cook FX on a staged layer."',
+    'target_agent: "houdini_agent"',
+    'topic: "usd.stage.published"',
+    "parameters:",
+    '  show: { type: "string", required: true }',
+    '  sequence: { type: "string", required: true }',
+    '  shot: { type: "string", required: true }',
+    '  artifact_uri: { type: "string", required: true }',
+    '  department: { type: "string", default: "fx" }',
+    "instructions: |",
+    "  Cook {{department}} on {{artifact_uri}} for {{show}}/{{sequence}}/{{shot}}.",
+    "validation_rules: []",
+    "governance:",
+    '  auth_scope: ["houdini:cook"]',
+    "  requires_approval: false",
+    '  routing_policy: "allow_cloud_escalation"',
+    '  content_flags: ["unreleased_ip"]',
+    "",
+  ].join("\n");
+  /** The usd agent hands its exports to the houdini agent; what it publishes is collected. */
+  const handing = (run: Run, options: Partial<PiHostOptions> = {}, publish?: (envelope: EventEnvelope) => Promise<void>) => {
+    writeFileSync(join(run.root, "cook_from_stage.yaml"), RECIPE);
+    const withHandoff = Agents.from({
+      agents: { ...ENTRIES, usd_agent: { ...ENTRIES.usd_agent, handoffs: [{ recipe: { path: "cook_from_stage.yaml" } }] } },
+    });
+    const published: EventEnvelope[] = [];
+    const host = run.host({
+      agents: withHandoff,
+      handoffs: Handoffs.load(withHandoff, run.root),
+      events: {
+        publish: async (envelope) => {
+          published.push(envelope);
+          await publish?.(envelope);
+        },
+      },
+      ...options,
+    });
+    return { host, published, dispatcher: run.dispatcher(host), agents: withHandoff };
+  };
+  const exported = (run: Run, version = "v001") => join(run.root, "shows", "exports", `sh010_fx_${version}.usd`);
+  const exportFx = (run: Run, version = "v001") =>
+    toolUse("scene_mutate", {
+      ops: [
+        { op: "create_node", parent: "/obj", node_type: "null", name: `fx_${version}` },
+        { op: "export", target: `/obj/fx_${version}`, output_uri: exported(run, version), frame_range: [1001, 1120] },
+      ],
+    });
+  const said = (text: string) => () => fauxAssistantMessage(fauxText(text));
+  /** The session's cycle records, read from its store as `harness sessions` reads the state. */
+  const cycles = async (run: Run, sessionId = SESSION) => {
+    const viewer = await Harness.open(
+      await openNodeSqliteStorage(join(run.root, "sessions", `${sessionId}.sqlite`)),
+      { models: createModels(), registry: createRegistry(), readOnly: true },
+      BACKGROUND_CONTEXT,
+    );
+    try {
+      return (await viewer.snapshot(TurnDoc, BACKGROUND_CONTEXT))?.cycles ?? [];
+    } finally {
+      await viewer.close(BACKGROUND_CONTEXT);
+    }
+  };
+
+  test("an event that exports hands the file to the next agent, before its own key is recorded", async () => {
+    const run = await setup();
+    const paths = new PathResolver({ roots: { shows: { [currentPlatform()]: join(run.root, "shows").replaceAll("\\", "/") } } });
+    let recordedAtPublish: unknown = "not published";
+    const { host, published, dispatcher } = handing(run, { paths }, async () => {
+      recordedAtPublish = (await host.state(SESSION))?.processed_keys[KEY];
+    });
+    run.ollama.setResponses([step(run, () => exportFx(run)), step(run, said("fx exported"))]);
+    const first = envelope({ content_flags: ["nda"], hop_count: 1 });
+    expect(await dispatcher.handle(new Message_(first))).toBe("completed");
+
+    expect(published).toHaveLength(1);
+    const [handoff] = published;
+    expect(EventEnvelope.safeParse(handoff).success).toBe(true);
+    expect(handoff).toMatchObject({
+      topic: "usd.stage.published",
+      routing: { source_agent: "usd_agent", target_agent: "houdini_agent", mode: "pubsub" },
+      trace: { trace_id: "trc_test_sh010", parent_event_id: "evt_test_0001", hop_count: 2, max_hops: 5 },
+      durability: {
+        idempotency_key: expect.stringMatching(/^sh010:cook_from_stage:houdini:[0-9a-f]{16}:handoff$/),
+        session_id: "pi_sess_houdini_TEST_SHOW_sq010_sh010",
+      },
+      pipeline: { show: "TEST_SHOW", sequence: "sq010", shot: "sh010" },
+      // The initiator of the chain; the recipe's scope; the shot's flags and the recipe's together.
+      governance: { initiator: "a2a:blender_agent", auth_scope: ["houdini:cook"], requires_approval: false },
+      // The sidecar reported the host's path: the next agent is given the logical URI.
+      payload: { recipe: "cook_from_stage", parameters: { artifact_uri: "shows://exports/sh010_fx_v001.usd", department: "fx" } },
+    });
+    expect([...handoff!.governance.content_flags].sort()).toEqual(["nda", "unreleased_ip"]);
+    expect(recordedAtPublish).toBeUndefined();
+    expect((await host.state(SESSION))?.processed_keys[KEY]?.status).toBe("completed");
+    expect((await cycles(run)).at(-1)).toMatchObject({ event_id: "evt_test_0001", status: "completed", emitted_topic: "usd.stage.published" });
+
+    // An event that exports nothing hands nothing on, and its cycle names no topic.
+    run.ollama.setResponses([step(run, create("fx2")), step(run, said("fx2 staged"))]);
+    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" })))).toBe("completed");
+    expect(published).toHaveLength(1);
+    expect((await cycles(run)).at(-1)).not.toHaveProperty("emitted_topic");
+  });
+
+  test("a handoff that cannot be published fails the try; the retry publishes it without running the turn again", async () => {
+    const run = await setup();
+    let down = true;
+    const { host, published, dispatcher } = handing(run, {}, async () => {
+      // Sent, for all the host knows, and then the bus is gone.
+      if (down) throw new Error("the bus is down");
+    });
+    run.ollama.setResponses([step(run, () => exportFx(run)), step(run, said("fx exported"))]);
+    expect(await dispatcher.handle(new Message_(envelope({ backoff_ms: 1 })))).toBe("retry");
+    expect((await host.state(SESSION))?.processed_keys[KEY]).toBeUndefined();
+    const failed = run.lines().find((line) => line.kind === "event_received" && line.outcome === "error");
+    expect(String(failed?.data?.error)).toContain("the handoff cook_from_stage of sh010:layout:usd:v001:stage_layout was not published: the bus is down");
+
+    down = false;
+    const asked = run.ollama.state.callCount;
+    expect(await dispatcher.handle(new Message_(envelope({ backoff_ms: 1 }), 2))).toBe("completed");
+    expect(run.ollama.state.callCount).toBe(asked);
+    expect(run.lines().filter((line) => line.method === "scene.mutate")).toHaveLength(1);
+    // The same event both times: the bus drops the second as a duplicate of the first.
+    expect(published).toHaveLength(2);
+    expect(published[1]?.event_id).toBe(published[0]?.event_id);
+    expect(published[1]?.durability.idempotency_key).toBe(published[0]?.durability.idempotency_key);
+    expect((await host.state(SESSION))?.processed_keys[KEY]?.status).toBe("completed");
+    expect(run.letters).toEqual([]);
+  });
+
+  test("a file whose validation failed after the export is not handed on; one exported after the failure is", async () => {
+    const run = await setup(["--fault", "validation_failed:2"]);
+    const { published, dispatcher } = handing(run);
+    const validate = () => toolUse("scene_validate", { rules: ["usd_compliance"] });
+    run.ollama.setResponses([
+      step(run, () => exportFx(run, "v001")),
+      step(run, validate),
+      step(run, said("v001 is exported, and it does not validate")),
+      step(run, () => exportFx(run, "v002")),
+      step(run, validate),
+      step(run, () => exportFx(run, "v003")),
+      step(run, said("v003 is the fixed export")),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope()))).toBe("completed");
+    expect(published).toEqual([]);
+    expect(run.lines().filter((line) => line.method === "scene.validate").map((line) => line.error_code)).toEqual([-32002]);
+
+    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" })))).toBe("completed");
+    expect(published.map((handoff) => handoff.payload.parameters)).toMatchObject([{ artifact_uri: exported(run, "v003") }]);
+  });
+
+  test("while its export waits for approval an event hands nothing on; approved, the decision's event does", async () => {
+    const run = await setup();
+    const requests: EventEnvelope[] = [];
+    const { published, dispatcher } = handing(run, { approvals: { publish: async (request) => void requests.push(request) } });
+    run.ollama.setResponses([step(run, () => exportFx(run)), step(run, said("fx waits for approval")), step(run, said("fx exported"))]);
+    expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
+    expect(requests).toHaveLength(1);
+    expect(published).toEqual([]);
+
+    const decision = approvalDecision(requests[0]!, "approved", "cli:tester", null, new Date());
+    expect(await dispatcher.handle(new Message_(decision))).toBe("completed");
+    expect(published).toHaveLength(1);
+    expect(published[0]).toMatchObject({
+      trace: { trace_id: "trc_test_sh010", parent_event_id: decision.event_id, hop_count: decision.trace.hop_count + 1 },
+      governance: { initiator: "a2a:blender_agent" },
+      payload: { parameters: { artifact_uri: exported(run) } },
+    });
+
+    // Rejected, the export never ran: nothing to hand on.
+    run.ollama.setResponses([step(run, () => exportFx(run, "v002")), step(run, said("v002 waits for approval"))]);
+    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002", requires_approval: true })))).toBe("completed");
+    expect(await dispatcher.handle(new Message_(approvalDecision(requests[1]!, "rejected", "cli:tester", "not yet", new Date())))).toBe("completed");
+    expect(published).toHaveLength(1);
+  });
+
+  test("a crashed event that the next owner finishes hands its file on as its own event, not the new one's", async () => {
+    const run = await setup();
+    let reached = () => {};
+    const hung = new Promise<void>((done) => (reached = done));
+    const first = handing(run, { ownerId: "host-a:1", leaseTtlSec: 60 });
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      // The host is gone before the model answers again.
+      (_context, options) =>
+        new Promise((_resolve, reject) => {
+          reached();
+          options?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+        }),
+      step(run, said("fx exported")),
+      step(run, said("nothing to do")),
+    ]);
+    const dying = first.dispatcher.handle(new Message_(envelope({ hop_count: 3 })));
+    await hung;
+    await first.host.close();
+    await dying.catch(() => {});
+    expect(first.published).toEqual([]);
+
+    const later = new Date(Date.now() + 61_000);
+    const second = handing(run, { ownerId: "host-b:2", leaseTtlSec: 60, now: () => later });
+    const next = envelope({ key: KEY2, event_id: "evt_test_0002", trace_id: "trc_other", hop_count: 0 });
+    expect(await second.dispatcher.handle(new Message_(next))).toBe("completed");
+    expect(second.published).toHaveLength(1);
+    expect(second.published[0]?.trace).toMatchObject({ trace_id: "trc_test_sh010", parent_event_id: "evt_test_0001", hop_count: 4 });
+    const state = await second.host.state(SESSION);
+    expect(state?.processed_keys[KEY]?.status).toBe("completed");
+    expect(state?.processed_keys[KEY2]?.status).toBe("completed");
+  });
+
+  test("a handoff still owed by an earlier event costs the next event of the session nothing", async () => {
+    const run = await setup();
+    let down = true;
+    const { host, published, dispatcher } = handing(run, {}, async () => {
+      if (down) throw new Error("the bus is down");
+    });
+    run.ollama.setResponses([step(run, () => exportFx(run)), step(run, said("fx exported")), step(run, create("fx2")), step(run, said("fx2 staged"))]);
+    expect(await dispatcher.handle(new Message_(envelope({ backoff_ms: 1 })))).toBe("retry");
+    // The next event does not take the first one's handoff on: the drain is for turns a crash
+    // left unanswered, and this one is answered. It runs, and the first stays owed to its own retry.
+    const second = new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" }));
+    expect(await dispatcher.handle(second)).toBe("completed");
+    let state = await host.state(SESSION);
+    expect(state?.processed_keys[KEY2]?.status).toBe("completed");
+    expect(state?.processed_keys[KEY]).toBeUndefined();
+    expect(await run.nodes()).toContain("/obj/fx2");
+
+    down = false;
+    expect(await dispatcher.handle(new Message_(envelope({ backoff_ms: 1 }), 2))).toBe("completed");
+    state = await host.state(SESSION);
+    expect(state?.processed_keys[KEY]?.status).toBe("completed");
+    // Tried by the first event and published by its retry: the second event never tried it.
+    expect(published.map((handoff) => handoff.trace.parent_event_id)).toEqual(["evt_test_0001", "evt_test_0001"]);
+    expect(run.lines().filter((line) => line.method === "scene.mutate")).toHaveLength(2);
+    expect(run.letters).toEqual([]);
+  });
+
+  test("a crashed event's handoff that fails when the next event finishes its turn is not that event's failure", async () => {
+    const run = await setup();
+    let reached = () => {};
+    const hung = new Promise<void>((done) => (reached = done));
+    const first = handing(run, { ownerId: "host-a:1", leaseTtlSec: 60 });
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      (_context, options) =>
+        new Promise((_resolve, reject) => {
+          reached();
+          options?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+        }),
+      step(run, said("fx exported")),
+      step(run, create("fx2")),
+      step(run, said("fx2 staged")),
+    ]);
+    const crashed = envelope({ backoff_ms: 1 });
+    const dying = first.dispatcher.handle(new Message_(crashed));
+    await hung;
+    await first.host.close();
+    await dying.catch(() => {});
+
+    // The next owner gets another event first, with the bus down for the handoff.
+    let down = true;
+    const later = new Date(Date.now() + 61_000);
+    const second = handing(run, { ownerId: "host-b:2", leaseTtlSec: 60, now: () => later }, async () => {
+      if (down) throw new Error("the bus is down");
+    });
+    const next = new Message_(envelope({ key: KEY2, event_id: "evt_test_0002", max_attempts: 1 }));
+    expect(await second.dispatcher.handle(next)).toBe("completed");
+    let state = await second.host.state(SESSION);
+    expect(state?.processed_keys[KEY2]?.status).toBe("completed");
+    expect(state?.processed_keys[KEY]).toBeUndefined();
+    expect(run.letters).toEqual([]);
+
+    // The crashed event's own redelivery publishes it, with no turn run again.
+    down = false;
+    const asked = run.ollama.state.callCount;
+    expect(await second.dispatcher.handle(new Message_(crashed, 2))).toBe("completed");
+    expect(run.ollama.state.callCount).toBe(asked);
+    state = await second.host.state(SESSION);
+    expect(state?.processed_keys[KEY]?.status).toBe("completed");
+    expect(second.published.map((handoff) => handoff.trace.parent_event_id)).toEqual(["evt_test_0001", "evt_test_0001"]);
+  });
+
+  test("a host given handoffs it cannot publish is refused, not left to drop them", async () => {
+    const run = await setup();
+    const { agents: withHandoff } = handing(run);
+    expect(() => run.host({ agents: withHandoff })).toThrow(/agents\.json has handoffs for usd_agent/);
+    expect(() => run.host({ agents: withHandoff, handoffs: Handoffs.load(withHandoff, run.root) })).toThrow(/`events`/);
   });
 });
 

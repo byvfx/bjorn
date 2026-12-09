@@ -68,6 +68,7 @@ import {
 import { utcTimestamp, type AuditInput, type AuditLog } from "./audit_log.ts";
 import { type CycleRecord, cycleSummary, pinnedInvariants, pruneToolResults } from "./compaction.ts";
 import { LeaseHeldError, type SessionHost, SidecarBusyError } from "./dispatcher.ts";
+import { type EventPublisher, type Handoffs, handoffEnvelope } from "./handoffs.ts";
 import { LlmRouter, type Route, type RouteContext, RoutingError, TriggerCounter, llmName } from "./llm_routing.ts";
 import { PathMapError, type PathResolver } from "./path_map.ts";
 import { type ParamsOf, RpcCallError, type SidecarClient } from "./sidecar_client.ts";
@@ -126,8 +127,22 @@ export type PendingEvent = {
   /** A redo prompt is owed or out: its number, so a crash before it settles sends the same one. */
   redo?: number;
   artifact_uri?: string;
+  /** A scene.validate failed after that export: the file is not handed on (6.9). A new export clears it. */
+  artifact_failed?: boolean;
+  /** What a handoff's event takes from this one's envelope (6.9), kept since a crashed turn is finished without it. */
+  origin?: HandoffOrigin;
   /** Set for an event with `requires_approval`: what a request for one of its calls is built from. */
   gate?: GateContext;
+};
+
+/** The parts of an event's envelope its handoffs repeat (ADR-029). */
+type HandoffOrigin = {
+  initiator: string;
+  show: string;
+  sequence: string;
+  shot: string;
+  hop_count: number;
+  max_hops: number;
 };
 
 /**
@@ -160,6 +175,8 @@ export type HeldCall = {
   expires_at: string;
   /** Once approved and run: what the sidecar answered, told to the model when the session resumes. */
   ran?: string;
+  /** The initiator of the event that made the call: a handoff of what it exports carries it on (6.9). */
+  initiator?: string;
 };
 
 type TurnState = {
@@ -203,6 +220,11 @@ export class TurnFailedError extends Error {
   override name = "TurnFailedError";
 }
 
+/** An event's turn is answered and its handoff could not be published (6.9): the event's own try fails. */
+export class HandoffNotPublishedError extends TurnFailedError {
+  override name = "HandoffNotPublishedError";
+}
+
 export interface PiHostOptions {
   agents: Agents;
   /** The pi-ai catalog holding every model agents.json names (`createAgentModels`). */
@@ -232,6 +254,10 @@ export interface PiHostOptions {
   approvals?: ApprovalPublisher;
   /** How long a request stays open: `expires_at`. Default 24 hours. */
   approvalTtlSec?: number;
+  /** agents.json's handoffs, their recipes read (`Handoffs.load`). Needs `events`. */
+  handoffs?: Handoffs;
+  /** Where a handoff's event goes (VFX_EVENTS). */
+  events?: EventPublisher;
   /**
    * path_map.json: a logical URI (`shows://…`) in a call's params or the session's workfile is
    * sent to the sidecar as this host's path (6.6). Without it, sent as it is.
@@ -349,6 +375,12 @@ export class PiHost implements SessionHost {
     this.#options = options;
     this.#router = options.router ?? new LlmRouter(options.audit === undefined ? {} : { audit: options.audit });
     this.#ownerId = options.ownerId ?? processOwnerId();
+    // A handoff nobody publishes would stall the pipeline without a word: refused at the start.
+    const handing = options.agents.all().filter((agent) => (agent.handoffs ?? []).length > 0);
+    if (handing.length > 0 && (options.handoffs === undefined || options.events === undefined)) {
+      const names = handing.map((agent) => agent.name).join(", ");
+      throw new Error(`agents.json has handoffs for ${names}: the host needs \`handoffs\` (Handoffs.load) and \`events\` to publish them`);
+    }
     mkdirSync(options.dataDir, { recursive: true });
   }
 
@@ -688,6 +720,10 @@ export class PiHost implements SessionHost {
       const known = turns.pending[key];
       // A deep copy: the draft and everything in it are only valid inside the commit.
       if (known !== undefined) return JSON.parse(JSON.stringify(known)) as PendingEvent;
+      // An approval goes on with the chain its held call belongs to: what the call exports is
+      // handed on in the name of whoever started that chain, not of the person who decided.
+      const approved =
+        envelope.topic === "workflow.approved" ? turns.held?.[String((envelope.payload as JsonObject).approval_id)] : undefined;
       const fresh: PendingEvent = {
         event_id: envelope.event_id,
         topic: envelope.topic,
@@ -698,6 +734,14 @@ export class PiHost implements SessionHost {
         routing_policy: envelope.governance.routing_policy,
         content_flags: [...envelope.governance.content_flags],
         tries: 1,
+        origin: {
+          initiator: approved?.initiator ?? envelope.governance.initiator,
+          show: envelope.pipeline.show,
+          sequence: envelope.pipeline.sequence,
+          shot: envelope.pipeline.shot,
+          hop_count: envelope.trace.hop_count,
+          max_hops: envelope.trace.max_hops,
+        },
       };
       const workfile = (await tx.doc(AppStateDoc)).state?.pipeline_target.workfile;
       if (workfile !== undefined && workfile !== "unset") fresh.workfile = workfile;
@@ -915,7 +959,16 @@ export class PiHost implements SessionHost {
       const submission = await session.harness.submission(record.id, context);
       const waited = await submission?.wait(context);
       const settled = waited === undefined ? undefined : await this.#redoAfterRestarts(session, other, waited);
-      if (settled?.status === "done") await this.#finish(session, other, "completed");
+      if (settled?.status !== "done") continue;
+      try {
+        await this.#finish(session, other, "completed");
+      } catch (error) {
+        // Its handoff is its own to publish (6.9): the event that drained it is not failed for
+        // it. The key stays unrecorded, so its own redelivery finds the turn answered and
+        // publishes.
+        if (!(error instanceof HandoffNotPublishedError)) throw error;
+        process.emitWarning(`${error.message}: left to the event's own retry`);
+      }
     }
     if (moved) await this.#openWorkfile(session, workfile, traceId);
   }
@@ -983,7 +1036,8 @@ export class PiHost implements SessionHost {
   }
 
   async #finish(session: OpenSession, key: string, status: ProcessedKeyStatus): Promise<void> {
-    const pending = (await session.harness.snapshot(TurnDoc, context))?.pending[key];
+    const before = await session.harness.snapshot(TurnDoc, context);
+    const pending = before?.pending[key];
     // An event that changed the scene ends on a checkpoint of its result, so no later rollback
     // undoes it. Its key is the event's: a retry of this step makes no second one.
     let eventCheckpoint: string | undefined;
@@ -1000,6 +1054,10 @@ export class PiHost implements SessionHost {
       eventCheckpoint = created.result.checkpoint_ref ?? undefined;
       checkpoints = await this.#listCheckpoints(session, pending.trace_id);
     }
+    // Published before the key is recorded: a host that dies in between publishes again, and the
+    // bus drops the duplicate. One that cannot be published fails this try, and the retry finds
+    // the turn answered and comes straight back here.
+    const emitted = status === "completed" ? await this.#handOff(session, key, pending, before?.held) : [];
     const now = this.#now();
     await session.root.commit(async (tx) => {
       const turns = await tx.doc(TurnDoc);
@@ -1021,8 +1079,60 @@ export class PiHost implements SessionHost {
       const cycle: CycleRecord = { event_id: pending?.event_id ?? key, action: actionOf(key), status };
       if (eventCheckpoint !== undefined) cycle.checkpoint_ref = eventCheckpoint;
       if (pending?.artifact_uri !== undefined) cycle.artifact_uri = pending.artifact_uri;
+      if (emitted.length > 0) cycle.emitted_topic = [...new Set(emitted)].join(", ");
       pushCycle(turns, cycle);
     }, context);
+  }
+
+  /**
+   * The agent's handoffs for an event that completed with an exported file (6.9): one event each,
+   * the topics returned. None while a call of the event is held for approval (the decision's own
+   * event hands on what it exports), and none for a file a validation failed after.
+   */
+  async #handOff(
+    session: OpenSession,
+    key: string,
+    pending: PendingEvent | undefined,
+    held: Readonly<Record<string, HeldCall>> | undefined,
+  ): Promise<string[]> {
+    const handoffs = this.#options.handoffs?.of(session.agent.name) ?? [];
+    const publisher = this.#options.events;
+    if (handoffs.length === 0 || publisher === undefined) return [];
+    if (pending?.artifact_uri === undefined || pending.artifact_failed === true) return [];
+    if (Object.values(held ?? {}).some((call) => call.key === key)) return [];
+    const origin = pending.origin;
+    if (origin === undefined) {
+      // Admitted by a build that kept no origin, and finished by this one.
+      process.emitWarning(`${key} was admitted without what its handoffs need: none is published`);
+      return [];
+    }
+    const artifact = pending.artifact_uri;
+    const topics: string[] = [];
+    for (const handoff of handoffs) {
+      try {
+        const envelope = handoffEnvelope(
+          handoff,
+          {
+            agent: session.agent.name,
+            session_id: session.sessionId,
+            event_id: pending.event_id,
+            idempotency_key: key,
+            trace_id: pending.trace_id,
+            ...origin,
+            routing_policy: pending.routing_policy,
+            content_flags: pending.content_flags,
+            // The sidecar reports the host's path; the next agent is told the logical one.
+            artifact_uri: this.#options.paths?.toLogical(artifact) ?? artifact,
+          },
+          this.#now(),
+        );
+        await publisher.publish(envelope);
+        topics.push(envelope.topic);
+      } catch (error) {
+        throw new HandoffNotPublishedError(`the handoff ${handoff.recipe.name} of ${key} was not published: ${(error as Error).message}`);
+      }
+    }
+    return topics;
   }
 
   // --- the session ---
@@ -1356,6 +1466,7 @@ export class PiHost implements SessionHost {
       trace_id: event.trace_id,
       action_summary: summary,
       expires_at: expiresAt,
+      initiator: gate.initiator,
     };
     await session.root.commit(async (tx) => {
       const turns = await tx.doc(TurnDoc);
@@ -1437,6 +1548,11 @@ export class PiHost implements SessionHost {
       if (error instanceof CallAbandoned) throw error;
       await this.#clearInFlight(session, longOp, taskId);
       if (!(error instanceof RpcCallError)) return errorResult(`${method} failed: ${(error as Error).message}`);
+      if (method === "scene.validate" && error.code === ERROR_CODES.VALIDATION_FAILED) {
+        // Not caught, unlike the bookkeeping of a call that worked: a failure that could not be
+        // noted must fail the turn, not let the file through to the next agent.
+        await this.#markArtifactFailed(session, event);
+      }
       await this.#onError(session, event, error);
       const name = errorCodeName(error.code) ?? (error.code === 0 ? "NO_ANSWER" : String(error.code));
       const detail = error.detail === undefined ? "" : ` ${error.detail}`;
@@ -1522,7 +1638,18 @@ export class PiHost implements SessionHost {
       const pending = turns.pending[event.idempotency_key];
       if (pending !== undefined && mutated) pending.mutated = true;
       if (pending !== undefined && sidecar !== undefined) pending.sidecar ??= sidecar;
-      if (pending !== undefined && artifact !== undefined) pending.artifact_uri = artifact;
+      if (pending !== undefined && artifact !== undefined) {
+        pending.artifact_uri = artifact;
+        delete pending.artifact_failed; // a new export: what failed before it says nothing of this file
+      }
+    }, context);
+  }
+
+  /** A validation failed: what the event exported before it is not handed on (6.9). */
+  async #markArtifactFailed(session: OpenSession, event: PendingEvent): Promise<void> {
+    await session.root.commit(async (tx) => {
+      const pending = (await tx.doc(TurnDoc)).pending[event.idempotency_key];
+      if (pending?.artifact_uri !== undefined) pending.artifact_failed = true;
     }, context);
   }
 

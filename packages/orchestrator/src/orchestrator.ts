@@ -9,6 +9,7 @@ import type { ControlTarget, DccKind } from "@vfx-harness/contracts";
 import type { Agents } from "./agents.ts";
 import { processOwnerId } from "./app_state.ts";
 import { APPROVALS_STREAM, jetStreamApprovals } from "./approvals.ts";
+import { type Handoffs, jetStreamEvents } from "./handoffs.ts";
 import type { AuditLog } from "./audit_log.ts";
 import { JetStreamDeadLetters, consumeEvents, forShot } from "./bus.ts";
 import { WorkerControl, serveWorkerControl, targetText } from "./control.ts";
@@ -20,6 +21,8 @@ import { SidecarSupervisor, type SupervisorOptions } from "./supervisor.ts";
 export interface OrchestratorOptions {
   target: ControlTarget;
   agents: Agents;
+  /** The agents' handoffs (`Handoffs.load`): needed when agents.json has any. */
+  handoffs?: Handoffs;
   models: Models;
   nc: NatsConnection;
   /** infra/nats/consumer-defaults.json. */
@@ -135,6 +138,18 @@ export async function startOrchestrator(options: OrchestratorOptions): Promise<R
     // Whatever fails from here (the bus, a session dir that cannot be made, a closed
     // connection) reaps the sidecars, which run detached and would outlive the process.
     jsm = await jetstreamManager(nc);
+    // A handoff on a topic VFX_EVENTS does not take could only fail at the first export, after
+    // the event's work is done and on every try: refused here, with the sidecars reaped.
+    for (const { agent, handoff } of options.handoffs?.all() ?? []) {
+      const { name, topic } = handoff.recipe;
+      let stream: string;
+      try {
+        stream = await jsm.streams.find(topic);
+      } catch (error) {
+        throw new Error(`the handoff ${name} of ${agent} publishes on ${topic}, which no stream takes (${(error as Error).message})`);
+      }
+      if (stream !== "VFX_EVENTS") throw new Error(`the handoff ${name} of ${agent} publishes on ${topic}, which ${stream} takes, not VFX_EVENTS`);
+    }
     host = new PiHost({
       agents,
       models: options.models,
@@ -142,6 +157,8 @@ export async function startOrchestrator(options: OrchestratorOptions): Promise<R
       dataDir: options.dataDir,
       ownerId: id,
       approvals: jetStreamApprovals(js),
+      events: jetStreamEvents(js),
+      ...(options.handoffs === undefined ? {} : { handoffs: options.handoffs }),
       ...(options.leaseTtlSec === undefined ? {} : { leaseTtlSec: options.leaseTtlSec }),
       ...(options.paths === undefined ? {} : { paths: options.paths }),
       ...(audit === undefined ? {} : { audit }),

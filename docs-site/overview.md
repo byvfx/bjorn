@@ -43,8 +43,10 @@ talking to. Only the mock worker exists so far.
 **Horizontal: agent to agent.** Agents never call each other's workers. In the design, one
 publishes an event (`blender.layout.published`) and another subscribes to it. Every message on
 the [bus](event-bus.md) is one envelope shape, carrying its trace, its retry budget, the shot it
-is about and its governance rules. The envelope and the bus are built; agents publishing to
-each other is not, so today every event comes from a schedule or the CLI.
+is about and its governance rules. An agent's finished export becomes the next agent's event
+through a [handoff](sessions-and-dispatch.md#handoffs) set in `agents.json`, which the host
+publishes. It is tested with the mock worker standing in for both DCCs: the real workers are
+not built yet.
 
 Around those two planes:
 

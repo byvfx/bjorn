@@ -7,6 +7,7 @@ export * from "./bus.ts";
 export * from "./compaction.ts";
 export * from "./control.ts";
 export * from "./dispatcher.ts";
+export * from "./handoffs.ts";
 export * from "./llm_models.ts";
 export * from "./llm_routing.ts";
 export * from "./orchestrator.ts";

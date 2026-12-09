@@ -161,6 +161,14 @@ target, and any other parameter from `recipe.parameters`. The entry's `topic`, `
 `harness schedule add` writes such an entry. The details are in
 [Schedules and the cron bridge](schedules.md#running-a-recipe-on-a-schedule).
 
+## Running one as a handoff
+
+An agent's entry in `agents.json` may name a recipe under `handoffs`. The host then runs it
+for the recipe's `target_agent` each time one of that agent's events completes with an
+exported file. Such a recipe needs a string parameter `artifact_uri`, which is given the
+exported file, beside `show`, `sequence` and `shot`, which are the finished event's.
+[Handoffs](sessions-and-dispatch.md#handoffs) has the event it publishes.
+
 ## Who runs a published recipe
 
 A published run is consumed by the orchestrator that serves its shot, started with
