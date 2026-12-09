@@ -36,9 +36,9 @@ requests from collaborators only, set 12-08). The spec,
   and two gaps the tests found, fixed: the orchestrator never opened a workfile (now
   `SidecarSupervisor.attach` when a session attaches, 5.5) and never translated logical URIs
   (now `PathResolver.hostPaths` on every sidecar call, 6.6). It is PR #19. **Where it stopped
-  (12-09):** the fixes for Grok's review of `7546286` were pushed at the end of a session
-  without the full local suite finishing (CI runs it) and without a Grok round on them: next,
-  check CI, run `run.py --pr 19` once, apply the stop rule, then the user's word to merge.
+  (12-09):** the fixes for Grok's review of `7546286` are pushed (`5327572`; typecheck, ruff
+  and vitest passed locally: 631, 1 skipped) without a Grok round on them yet: next, check CI,
+  run `run.py --pr 19` once, apply the stop rule, then the user's word to merge.
   Phase 1 then stops for review before Phase 2.
 - **Session ids carry show and sequence now:** `pi_sess_<dcc>_<show>_<sequence>_<shot>` for
   `harness run`, the shipped schedules and the orchestrator's supervisor (fixed in #17).
