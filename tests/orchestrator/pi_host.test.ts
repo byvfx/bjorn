@@ -373,6 +373,31 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(await dispatcher.handle(new Message_(other, 2))).toBe("completed");
     expect(run.supervisor.get("usd")?.workfile).toBe(v002);
     expect((await run.nodes()).filter((path) => path.startsWith("/obj/fx"))).toEqual(["/obj/fx2"]);
+    // The open was the other session's, on the wire and in the audit log.
+    const open = run.lines().filter((line) => line.method === "scene.open").at(-1);
+    expect(open?.session_id).toBe("pi_sess_usd_alt");
+  });
+
+  test("an open lists the new workfile's checkpoints into the state, and a duplicate of an earlier event opens nothing", async () => {
+    const run = await setup();
+    const shows = join(run.root, "shows", "TEST_SHOW");
+    const [v001, v002] = [join(shows, "sh010_layout_v001.usda"), join(shows, "sh010_layout_v002.usda")];
+    const host = run.host({ sidecars: run.supervisor });
+    const dispatcher = run.dispatcher(host);
+    run.ollama.setResponses([step(run, createFx), step(run, () => fauxAssistantMessage(fauxText("staged fx1")))]);
+    const first = envelope({ workfile: v001 });
+    expect(await dispatcher.handle(new Message_(first))).toBe("completed");
+    expect((await host.state(SESSION))?.checkpoints).toHaveLength(2); // v001's
+    // A read-only event on v002: the state's checkpoints are v002's (none yet), not v001's.
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("nothing to do")))]);
+    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002", workfile: v002 })))).toBe("completed");
+    expect((await host.state(SESSION))?.checkpoints).toEqual([]);
+    // A redelivery of the first event is a duplicate: v001 is not opened, nor the session's again.
+    const opens = run.lines().filter((line) => line.method === "scene.open").length;
+    expect(await dispatcher.handle(new Message_(first, 2))).toBe("duplicate");
+    expect(run.lines().filter((line) => line.method === "scene.open")).toHaveLength(opens);
+    expect((await host.state(SESSION))?.pipeline_target.workfile).toBe(v002);
+    expect(run.supervisor.get("usd")?.workfile).toBe(v002);
   });
 
   test("an event retried after another session's event opened another workfile redoes its changes", async () => {

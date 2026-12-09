@@ -253,14 +253,14 @@ export class SidecarSupervisor {
    * Resolves true when it opened the workfile (whatever the scene held and no checkpoint had is
    * gone), false for the no-op.
    */
-  async attach(dcc: DccKind, workfile: string): Promise<boolean> {
+  async attach(dcc: DccKind, workfile: string, sessionId?: string): Promise<boolean> {
     const sidecar = this.#sidecars.get(dcc);
     if (!sidecar) throw new SupervisorError(`no ${dcc} sidecar is supervised`);
     while (sidecar.attaching !== null) await sidecar.attaching.catch(() => {});
     if (sidecar.workfile === workfile && sidecar.opened === sidecar.generation) return false;
     const client = this.client(dcc);
     const generation = sidecar.generation;
-    sidecar.attaching = this.#openScene(sidecar, client, workfile, generation, "session_attach").finally(() => {
+    sidecar.attaching = this.#openScene(sidecar, client, workfile, generation, "session_attach", sessionId).finally(() => {
       sidecar.attaching = null;
     });
     await sidecar.attaching;
@@ -319,10 +319,10 @@ export class SidecarSupervisor {
 
   // --- one sidecar's life ---
 
-  #callOptions(dcc: DccKind, key: string, timeoutMs = 10_000): CallOptions {
+  #callOptions(dcc: DccKind, key: string, timeoutMs = 10_000, sessionId?: string): CallOptions {
     return {
       traceId: `trc_supervisor_${dcc}_${this.#options.shot}`,
-      sessionId: this.#sessionId(dcc),
+      sessionId: sessionId ?? this.#sessionId(dcc),
       idempotencyKey: `supervisor:${dcc}:${key}:${Date.now()}`,
       timeoutMs,
     };
@@ -358,9 +358,9 @@ export class SidecarSupervisor {
     }
   }
 
-  #audit(sidecar: ManagedSidecar, entry: Omit<AuditInput, "dcc" | "session_id">): void {
+  #audit(sidecar: ManagedSidecar, entry: Omit<AuditInput, "dcc" | "session_id">, sessionId?: string): void {
     try {
-      this.#options.audit?.write({ dcc: sidecar.dcc, session_id: this.#sessionId(sidecar.dcc), ...entry });
+      this.#options.audit?.write({ dcc: sidecar.dcc, session_id: sessionId ?? this.#sessionId(sidecar.dcc), ...entry });
     } catch (error) {
       // A line that cannot be written must not stop a respawn or turn a rollback into a crash.
       process.emitWarning(`could not write the ${entry.kind} audit line: ${(error as Error).message}`);
@@ -496,10 +496,11 @@ export class SidecarSupervisor {
     workfile: string,
     generation: number,
     reason: "sidecar_start" | "sidecar_respawn" | "session_attach",
+    sessionId?: string,
   ): Promise<void> {
     let ref = this.#options.checkpointRef?.(sidecar.dcc);
     const open = ref === null ? { workfile, reset_checkpoints: true } : { workfile };
-    await client.call("scene.open", open, this.#callOptions(sidecar.dcc, "open", 120_000));
+    await client.call("scene.open", open, this.#callOptions(sidecar.dcc, "open", 120_000, sessionId));
     // Opened: from here a respawn opens it again, even if the rollback below fails. It counts as
     // open (an attach of it a no-op) only once the rollback is done too, so a failed one is retried.
     const current = sidecar.generation === generation;
@@ -508,7 +509,7 @@ export class SidecarSupervisor {
       sidecar.opened = -1; // whatever was open before, this one is not done until its rollback is
     }
     if (ref === undefined) {
-      const listed = await client.call("scene.checkpoint", { action: "list" }, this.#callOptions(sidecar.dcc, "list"));
+      const listed = await client.call("scene.checkpoint", { action: "list" }, this.#callOptions(sidecar.dcc, "list", 10_000, sessionId));
       ref = listed.checkpoints?.filter((checkpoint) => checkpoint.verified).at(-1)?.checkpoint_ref ?? null;
     }
     if (!ref) {
@@ -519,7 +520,7 @@ export class SidecarSupervisor {
     const rolled = await client.call(
       "scene.checkpoint",
       { action: "rollback", checkpoint_ref: ref },
-      this.#callOptions(sidecar.dcc, "rollback", 120_000),
+      this.#callOptions(sidecar.dcc, "rollback", 120_000, sessionId),
     );
     this.#audit(sidecar, {
       level: "info",
@@ -528,7 +529,7 @@ export class SidecarSupervisor {
       duration_ms: Date.now() - started,
       outcome: "ok",
       data: { reason },
-    });
+    }, sessionId);
     if (current && sidecar.generation === generation) sidecar.opened = generation;
   }
 

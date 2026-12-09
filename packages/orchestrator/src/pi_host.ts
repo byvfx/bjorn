@@ -82,7 +82,7 @@ export interface SidecarAccess {
    * true when it opened it, false when it was open already. Without it the sidecar works on
    * whatever scene it has open.
    */
-  attach?(dcc: DccKind, workfile: string): Promise<boolean>;
+  attach?(dcc: DccKind, workfile: string, sessionId?: string): Promise<boolean>;
 }
 
 /** What the host remembers of an event until its submission settles. */
@@ -345,7 +345,10 @@ export class PiHost implements SessionHost {
       } else {
         current.lease.heartbeat_at = utcTimestamp(now);
       }
-      current.pipeline_target = pipelineTargetFor(envelope, current.pipeline_target);
+      // A key already processed is a duplicate the dispatcher acks: it moves the session nowhere.
+      if (!Object.hasOwn(current.processed_keys, envelope.durability.idempotency_key)) {
+        current.pipeline_target = pipelineTargetFor(envelope, current.pipeline_target);
+      }
       return current;
     };
     let state: PiDccAppState;
@@ -369,7 +372,7 @@ export class PiHost implements SessionHost {
     try {
       const workfile = state.pipeline_target.workfile;
       try {
-        await this.#openWorkfile(session, workfile);
+        await this.#openWorkfile(session, workfile, envelope.trace.trace_id);
       } catch (error) {
         // A workfile the sidecar refuses is not the session's: the next event that names none (a
         // recipe's) goes on with the one it had. One it could not open for now (busy, a rollback
@@ -383,6 +386,8 @@ export class PiHost implements SessionHost {
         }
         throw error;
       }
+      // An open lists the workfile's own checkpoints into the state: a recovery rolls back to one.
+      state = (await session.harness.snapshot(AppStateDoc, context))?.state ?? state;
       return await this.#settleOwed(session, state, envelope, now);
     } finally {
       release();
@@ -464,7 +469,7 @@ export class PiHost implements SessionHost {
    * it is open. Refused with SidecarBusyError while another session uses the sidecar on another
    * workfile; "unset" (no event has named one) works on whatever is open.
    */
-  async #openWorkfile(session: OpenSession, workfile: string): Promise<void> {
+  async #openWorkfile(session: OpenSession, workfile: string, traceId: string): Promise<void> {
     const attach = this.#options.sidecars.attach;
     if (attach === undefined || workfile === "unset") return;
     const dcc = session.agent.dcc;
@@ -477,7 +482,17 @@ export class PiHost implements SessionHost {
     // Claimed before the open, so a session that comes meanwhile sees the workfile it will have.
     if (scene !== undefined) scene.workfile = sent;
     try {
-      if (await attach.call(this.#options.sidecars, dcc, sent)) await this.#markReopened(dcc);
+      if (await attach.call(this.#options.sidecars, dcc, sent, session.sessionId)) {
+        await this.#markReopened(dcc);
+        // The state's checkpoints are the sidecar's stack, which is this workfile's now.
+        const checkpoints = await this.#listCheckpoints(session, traceId);
+        if (checkpoints !== undefined) {
+          await this.#commitState(session, (current) => {
+            if (current !== null) current.checkpoints = checkpoints;
+            return current;
+          });
+        }
+      }
     } catch (error) {
       if (scene !== undefined && scene.workfile === sent) scene.workfile = undefined; // not known now
       // Opened, then its checkpoint not restored: the scene was replaced all the same.
@@ -508,8 +523,8 @@ export class PiHost implements SessionHost {
     try {
       // The scene again: another session may have used the sidecar since this event's prepare.
       const workfile = (await session.harness.snapshot(AppStateDoc, context))?.state?.pipeline_target.workfile ?? "unset";
-      await this.#openWorkfile(session, workfile);
-      await this.#drainOthers(session, envelope.durability.idempotency_key, workfile);
+      await this.#openWorkfile(session, workfile, envelope.trace.trace_id);
+      await this.#drainOthers(session, envelope.durability.idempotency_key, workfile, envelope.trace.trace_id);
       if (envelope.topic === "workflow.approved" || envelope.topic === "workflow.rejected") {
         await this.#runDecision(session, envelope);
       } else if (envelope.topic === "workflow.approval_requested") {
@@ -705,7 +720,7 @@ export class PiHost implements SessionHost {
   }
 
   /** Events of an earlier process still pending (a crash): let each settle first, in order. */
-  async #drainOthers(session: OpenSession, key: string, workfile: string): Promise<void> {
+  async #drainOthers(session: OpenSession, key: string, workfile: string, traceId: string): Promise<void> {
     const turns = await session.harness.snapshot(TurnDoc, context);
     const inspection = await session.harness.inspect(context);
     let moved = false;
@@ -717,7 +732,7 @@ export class PiHost implements SessionHost {
       // Its turn goes on in the workfile it was given, not in the one this event names.
       // (Opening it again drops its changes, which no checkpoint holds: #markReopened.)
       if (pending.workfile !== undefined && pending.workfile !== workfile) {
-        await this.#openWorkfile(session, pending.workfile);
+        await this.#openWorkfile(session, pending.workfile, pending.trace_id);
         moved = true;
       }
       await session.root.commit(async (tx) => {
@@ -728,7 +743,7 @@ export class PiHost implements SessionHost {
       const settled = waited === undefined ? undefined : await this.#redoAfterRestarts(session, other, waited);
       if (settled?.status === "done") await this.#finish(session, other, "completed");
     }
-    if (moved) await this.#openWorkfile(session, workfile);
+    if (moved) await this.#openWorkfile(session, workfile, traceId);
   }
 
   /**
