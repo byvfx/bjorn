@@ -448,7 +448,17 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(first.calls.at(-1)).toBe(`nak:${event.durability.backoff_ms}`); // try 1, counted
     expect(run.supervisor.get(alt)).toBeUndefined();
     expect(run.ollama.state.callCount).toBe(0);
+    // The state the failed try left says so: no sidecar yet.
+    const host = run.hosts[0]!;
+    expect((await host.state(alt))?.sidecar).toMatchObject({ pid: null, status: "stopped" });
     broken = false;
+    // The sidecar starts, and the workfile is one it refuses: the try fails, but the state names
+    // the process that is up, not the one that was not (Grok on #22).
+    const refused = envelope({ session: alt, key: "sh010:layout:usd:v001:refused", event_id: "evt_test_0003", workfile: join(tmpdir(), "not-a-root", "x.usda") });
+    expect(await dispatcher.handle(new Message_(refused))).toBe("retry");
+    const up = run.supervisor.get(alt)!;
+    expect(up.status).toBe("warm");
+    expect((await host.state(alt))?.sidecar).toMatchObject({ pid: up.state().pid, endpoint: up.state().endpoint, status: "warm" });
     run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("looked")))]);
     expect(await dispatcher.handle(new Message_(event, 2))).toBe("completed");
     expect(run.supervisor.get(alt)?.status).toBe("warm");

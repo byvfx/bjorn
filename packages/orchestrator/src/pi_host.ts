@@ -521,9 +521,19 @@ export class PiHost implements SessionHost {
   async #openWorkfile(session: OpenSession, workfile: string, traceId: string): Promise<void> {
     const { sidecars } = this.#options;
     const { dcc } = session.agent;
-    // A first start takes as long as the DCC takes to come up: the message is not redelivered meanwhile.
-    if (sidecars.ensure !== undefined && sidecars.get(session.sessionId) === undefined) session.working?.();
-    await sidecars.ensure?.({ dcc, command: session.agent.sidecar_cmd, sessionId: session.sessionId });
+    if (sidecars.ensure !== undefined && sidecars.get(session.sessionId) === undefined) {
+      // A first start takes as long as the DCC takes to come up: the message is not redelivered meanwhile.
+      session.working?.();
+      await sidecars.ensure({ dcc, command: session.agent.sidecar_cmd, sessionId: session.sessionId });
+      // The state was committed before the process existed: it names the one that is up now,
+      // whatever becomes of this event.
+      await this.#commitState(session, (current) => {
+        if (current !== null) current.sidecar = this.#sidecarState(session, this.#now(), current.sidecar);
+        return current;
+      });
+    } else {
+      await sidecars.ensure?.({ dcc, command: session.agent.sidecar_cmd, sessionId: session.sessionId });
+    }
     let opened = false;
     if (sidecars.attach !== undefined && workfile !== "unset") {
       const sent = this.#options.paths?.hostPaths(workfile) ?? workfile;
