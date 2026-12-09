@@ -1,0 +1,113 @@
+# Overview
+
+What Bjorn is, the problem it is shaped around, how its parts fit, and what exists today. The
+other pages go into each part; this one is the tour.
+
+## What it is
+
+Bjorn is a harness for running AI agents inside a VFX pipeline. Its design gives each DCC its own
+specialist agent (`houdini_agent`, `blender_agent`, `nuke_agent`, `usd_agent`, `comfyui_agent`),
+keeps a long-lived worker process open for each one, and coordinates the agents over a durable
+event bus. It is the plumbing around the agents: scheduling, sessions, retries, rollback,
+approvals, routing and the audit trail.
+
+It is not a model, a DCC plugin with a chat box, or a render farm manager.
+
+## The problem it is shaped around
+
+An agent that can call `hou.node(...)` is easy to build. An agent that can be left running on a
+shot overnight is not, because of what goes wrong:
+
+| What goes wrong | What Bjorn does about it |
+| :--- | :--- |
+| A call half-finishes and the scene is left broken | Every mutation is a batch behind a [checkpoint](concepts.md). A failed batch is to leave the scene as it was (the mock worker's does), and a respawned worker is rolled back to the checkpoint. |
+| An event is delivered twice | Every mutating call and event carries an idempotency key. A replayed call gets its first result back, and a replayed event is not run again. |
+| The host or the DCC crashes mid-task | State is committed with each turn, the [supervisor](sessions-and-dispatch.md) respawns the worker, and the bus redelivers. |
+| Two agents ping-pong forever | Every event carries a hop count and a ceiling, and one past its ceiling goes to the [dead-letter stream](event-bus.md). Nothing increments the count yet. |
+| An agent publishes something nobody looked at | On an event marked `requires_approval`, gated calls are [held for a person](approvals.md). |
+| An NDA shot ends up in a cloud API | A content flag forces [local models only](routing-and-content-flags.md). |
+| A path outside the show gets written | Workers are [jailed](security.md) to allowed roots, and `/publish/` is write-once. |
+| Nobody can say what happened last night | Every call, rollback and decision is a line in the [audit log](security.md). |
+
+## How the parts fit
+
+There are two planes, kept apart on purpose.
+
+**Vertical: an agent and its own worker.** In the design a sidecar is a headless DCC process
+(or, for ComfyUI, an adapter in front of its HTTP API) that speaks one small
+[JSON-RPC 2.0 protocol](sidecar-protocol.md): open a scene, inspect it, mutate it in a batch,
+validate it, checkpoint it. Every sidecar answers the same methods with the same
+[error codes](error-codes.md), so the control plane does not need to know which DCC it is
+talking to. Only the mock worker exists so far.
+
+**Horizontal: agent to agent.** Agents never call each other's workers. In the design, one
+publishes an event (`blender.layout.published`) and another subscribes to it. Every message on
+the [bus](event-bus.md) is one envelope shape, carrying its trace, its retry budget, the shot it
+is about and its governance rules. The envelope and the bus are built; agents publishing to
+each other is not, so today every event comes from a schedule or the CLI.
+
+Around those two planes:
+
+- The [cron bridge](schedules.md) turns `schedules.json` into events, using each fire's
+  scheduled time and never the wall clock, so a restart publishes the same envelopes again and
+  the bus drops them.
+- The [dispatcher and Pi Durable host](sessions-and-dispatch.md) take an event, find its
+  session, check it has not been handled already, run the agent's turn, and commit the result.
+- The [supervisor](sessions-and-dispatch.md) owns the worker processes: spawn, ping, respawn
+  with backoff, restore the last checkpoint, reap on shutdown.
+- The [orchestrator process](sessions-and-dispatch.md#the-orchestrator-process) wires the
+  dispatcher, the host and the supervisor together for one shot: it starts the shot's sidecars, consumes the bus, and answers
+  `harness workers` when a person asks how the sidecars are.
+- [Recipes](recipes.md) are named, parameterised tasks in YAML, run by hand with the
+  [`harness` CLI](harness-cli.md) or on a schedule.
+- The [contracts](contracts.md) package is the source of every shape on the wire: JSON Schemas
+  with matching TypeScript and Python models, judged by four validators that must agree.
+
+## What exists today
+
+| Part | Status |
+| :--- | :--- |
+| Wire contracts, in JSON Schema, zod and pydantic | <span class="bj-badge bj-badge-built">Built</span> |
+| The common sidecar server and the mock worker | <span class="bj-badge bj-badge-built">Built</span> |
+| Local NATS JetStream with its three streams | <span class="bj-badge bj-badge-built">Built</span> |
+| Sidecar security: path jail, write-once publish, token | <span class="bj-badge bj-badge-built">Built</span> |
+| Supervisor, path map, audit log, redaction | <span class="bj-badge bj-badge-built">Built</span> |
+| Pi Durable host, dispatcher, compaction, model routing | <span class="bj-badge bj-badge-built">Built</span> |
+| Cron bridge | <span class="bj-badge bj-badge-built">Built</span> |
+| `harness` CLI, recipes, the approval gate | <span class="bj-badge bj-badge-built">Built</span> |
+| The orchestrator's entry point and `harness workers` | <span class="bj-badge bj-badge-built">Built</span> |
+| End-to-end acceptance tests for Phase 1 | <span class="bj-badge bj-badge-progress">In progress</span> |
+| OpenUSD and Blender workers | <span class="bj-badge bj-badge-planned">Planned</span> |
+| ComfyUI worker | <span class="bj-badge bj-badge-planned">Planned</span> |
+| Houdini and Nuke workers | <span class="bj-badge bj-badge-planned">Planned</span> |
+| The full five-worker nightly chain | <span class="bj-badge bj-badge-planned">Planned</span> |
+
+Everything marked built is exercised by tests, and where a test needs a sidecar it is the mock
+worker, a deterministic in-memory sidecar with injectable faults. Nothing has driven a real DCC
+yet. The orchestrator is a program that can be started, one process per shot:
+`pnpm orchestrator --target <show>/<sequence>/<shot>` (see
+[the orchestrator process](sessions-and-dispatch.md#the-orchestrator-process)). The shipped
+`agents.json` names the launch commands of the real workers, which are not built, so a run
+today needs an agents file whose `sidecar_cmd` starts the mock worker. What remains of Phase 1
+is its end-to-end acceptance tests. The
+[roadmap](roadmap.md) has the phases and their acceptance criteria.
+
+## How it is built
+
+- **Contract first.** A shape exists as a schema, two model sets and fixtures before any code
+  uses it. A change to the wire is a decision record first, then the schema, then the code.
+- **One phase at a time.** Each phase of the build plan has acceptance criteria, and the next
+  phase does not start until they pass.
+- **TypeScript for the control plane, Python for the workers.** The host library is TypeScript,
+  and Houdini, Blender and Nuke embed Python.
+- **The spec is the source of truth.** The
+  [architecture spec](https://github.com/byvfx/bjorn/blob/main/docs/ARCHITECTURE_SPEC.md) holds
+  the design, the build plan and the decision log. These pages explain it; where they differ on
+  the design, the spec is right, and on what is built, the code is.
+
+## Where to go next
+
+- To run what exists: [Getting started](getting-started.md).
+- To learn the vocabulary: [Concepts](concepts.md).
+- To see the design in one diagram: [Architecture](architecture.md).
+- To see how it differs from MCP servers and other tools: [How it compares](how-it-compares.md).

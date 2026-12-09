@@ -7,7 +7,8 @@ lists every entry by date). At the end of a session: fix what changed here, then
 at the end of the log.
 
 The VFX AI Agent Harness: one specialist agent per DCC, each driving a persistent sidecar over
-JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). The spec,
+JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (public; pull
+requests from collaborators only, set 12-08). The spec,
 `docs/ARCHITECTURE_SPEC.md`, is the single source of truth; AGENTS.md has the conventions.
 
 ## Where the build is
@@ -19,7 +20,8 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
 - **Reviews (user, 12-07; the outside one changed 12-08):** the local `code-review` and Grok
   (`x-ai/grok-4.7`) on every push, Grok's posted on the PR. DeepSeek is out: its answers came
   back cut short too often. AGENTS.md (Checks) has the rule and `tools/codereview/run.py` runs
-  it. Copilot is out: this private repo drops a review request silently.
+  it. Copilot is out: a review request was dropped silently (12-07; the repo is public, so the
+  cause is not what was assumed then).
 - **Phase 1 is under way (user, 12-07), as seven PRs in this order,** each with both reviews
   and the user's word to merge: (1) decisions + the four new contracts + the `@nats-io` client,
   branch `phase-1/decisions-and-contracts`; (2) the sidecar security layer (path jail,
@@ -146,8 +148,13 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
   workspace packages resolve by name through `tsconfig.json` paths, the vitest alias and
   `tools/workspace-packages.mjs`: add a new package to all three. `pnpm cron-bridge [--once]`
   runs the bridge.
-- #18: `harness_control.v1`, `WorkerControl` (`control.ts`), `startOrchestrator` and `main.ts`
-  (`pnpm orchestrator --target ...`), `harness workers`.
+- #18 (on main): `harness_control.v1`, `WorkerControl` (`control.ts`),
+  `startOrchestrator` and `main.ts` (`pnpm orchestrator --target ...`), `harness workers`.
+- The docs site (#20, merged 12-09): 21 pages in `docs-site/`, MkDocs Material with a
+  provisional look (`tokens.css`; the user is doing the brand), `docs.yml` builds it strictly
+  and publishes to <https://byvfx.github.io/bjorn/> from main (Pages is set to "GitHub
+  Actions" since 12-08). The README was rewritten with it. Not decided: a LICENSE (the repo
+  has none).
 - PR 7 (not on main yet): `tests/e2e` (the seven acceptance criteria on a live bus; the
   kill-mid-turn and SIGTERM tests run the orchestrator as a child process),
   `SidecarSupervisor.attach`, `PathResolver.hostPaths`, `OrchestratorOptions.leaseTtlSec` and

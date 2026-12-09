@@ -1,0 +1,82 @@
+/* Provisional. Bjorn's brand is not designed yet: replace the values in this file,
+   and assets/bjorn-mark.svg, when it is.
+
+   Every colour and font family the site uses is set here. extra.css only refers to
+   these names, and javascripts/extra.js reads them for Mermaid (it keeps a copy of
+   the two palettes as a fallback).
+
+   Write every colour as a 3- or 6-digit hex (#RRGGBB). Mermaid works its shades out
+   from hex only, so extra.js ignores any other form and falls back to its own copy:
+   when a value changes here, change it in extra.js's FALLBACK too. */
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../assets/fonts/IBMPlexSans-400.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("../assets/fonts/IBMPlexSans-500.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../assets/fonts/IBMPlexMono-400.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("../assets/fonts/IBMPlexMono-500.woff2") format("woff2");
+}
+
+:root {
+  --bj-font-sans: "IBM Plex Sans", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --bj-font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+
+/* Dark: Material's "slate" scheme, the default. The header, the phone drawer's
+   title, the hero and the footer take these values in the light scheme too. */
+[data-md-color-scheme="slate"],
+.md-header,
+.md-tabs,
+.md-nav__title[for="__drawer"],
+.bj-hero,
+.md-footer {
+  --bj-bg: #0F1114;
+  --bj-surface: #181B20;
+  --bj-surface-raised: #20242B;
+  --bj-border: #2A2F37;
+  --bj-text: #E9ECEF;
+  --bj-text-muted: #8D96A3;
+  --bj-accent: #E08D4F;
+  --bj-ink: #0F1114;
+  --bj-ok: #6FAE8B;
+  --bj-warn: #D9B45B;
+  --bj-error: #D97373;
+  --bj-info: #7C9FD9;
+}
+
+/* Light: Material's "default" scheme. */
+[data-md-color-scheme="default"] {
+  --bj-bg: #F6F5F2;
+  --bj-surface: #ECEAE5;
+  --bj-surface-raised: #FFFFFF;
+  --bj-border: #CFCBC3;
+  --bj-text: #16181C;
+  --bj-text-muted: #565D68;
+  --bj-accent: #A8501A;
+  --bj-ink: #FFFFFF;
+  --bj-ok: #24704F;
+  --bj-warn: #86600F;
+  --bj-error: #9B2E2E;
+  --bj-info: #24588C;
+}
