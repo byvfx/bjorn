@@ -68,7 +68,7 @@ import { utcTimestamp, type AuditInput, type AuditLog } from "./audit_log.ts";
 import { type CycleRecord, cycleSummary, pinnedInvariants, pruneToolResults } from "./compaction.ts";
 import { LeaseHeldError, type SessionHost, SidecarBusyError } from "./dispatcher.ts";
 import { LlmRouter, type Route, type RouteContext, RoutingError, TriggerCounter, llmName } from "./llm_routing.ts";
-import type { PathResolver } from "./path_map.ts";
+import { PathMapError, type PathResolver } from "./path_map.ts";
 import { type ParamsOf, RpcCallError, type SidecarClient } from "./sidecar_client.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -246,10 +246,14 @@ const RESTART_NOTICE = [
   "The changes you made earlier in this event are gone. Inspect the scene, make them again, then answer with what you did.",
 ].join(" ");
 
-/** The sidecar refused the workfile itself (outside the jail, unreadable), not "not now". */
+/**
+ * The workfile itself was refused: by the sidecar (outside the jail, unreadable) or here (a root
+ * path_map.json does not mount on this platform), not "not now".
+ */
 const refusedWorkfile = (error: unknown): boolean =>
-  error instanceof RpcCallError &&
-  (error.code === ERROR_CODES.INVALID_PARAMS || (error.code === ERROR_CODES.DCC_SCENE_ERROR && error.detail !== "CANCELLED"));
+  error instanceof PathMapError ||
+  (error instanceof RpcCallError &&
+  (error.code === ERROR_CODES.INVALID_PARAMS || (error.code === ERROR_CODES.DCC_SCENE_ERROR && error.detail !== "CANCELLED")));
 
 /** The in_flight work a sidecar was given: a call held for approval never reached one. */
 const sent = (tasks: PiDccAppState["in_flight"]) => tasks.filter((task) => task.status !== "awaiting_approval");

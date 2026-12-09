@@ -455,6 +455,28 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect((await run.nodes()).filter((path) => path.startsWith("/obj/fx"))).toEqual(["/obj/fx1"]);
   });
 
+  test("a workfile under a root path_map.json does not mount here is refused, and the session keeps its own", async () => {
+    const run = await setup();
+    const here = currentPlatform();
+    const elsewhere = here === "linux" ? "win32" : "linux";
+    const paths = new PathResolver({
+      roots: { shows: { [here]: join(run.root, "shows").replaceAll("\\", "/") }, plates: { [elsewhere]: "/mnt/plates" } },
+    });
+    const dispatcher = run.dispatcher(run.host({ sidecars: run.supervisor, paths }));
+    const uri = "shows://TEST_SHOW/sh010_layout_v001.usda";
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("first")))]);
+    expect(await dispatcher.handle(new Message_(envelope({ workfile: uri })))).toBe("completed");
+    // plates:// has no mount on this platform: the event fails, and the session's workfile stays.
+    const unmounted = envelope({ key: KEY2, event_id: "evt_test_0002", workfile: "plates://sh010/plates_v001.nk" });
+    expect(await dispatcher.handle(new Message_(unmounted))).toBe("retry");
+    expect((await run.hosts[0]!.state(SESSION))?.pipeline_target.workfile).toBe(uri);
+    // So an event that names none runs on it.
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("third")))]);
+    const bare = envelope({ key: "sh010:layout:usd:v001:third", event_id: "evt_test_0003" });
+    delete bare.pipeline.workfile;
+    expect(await dispatcher.handle(new Message_(bare))).toBe("completed");
+  });
+
   test("a crashed event's turn, finished by the next owner, goes on in its own workfile, not the new event's", async () => {
     const run = await setup();
     const shows = join(run.root, "shows", "TEST_SHOW");
