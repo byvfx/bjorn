@@ -30,7 +30,11 @@ requests from collaborators only, set 12-08). The spec,
   the sidecar library needs inside Blender (pydantic) goes into a folder of its own per
   Blender version that the worker puts on its path: nothing under Program Files is touched.
   The licensed DCCs and the GPU are on the user's Windows machine, so development stays there
-  (the user has a Mac too; not used). **Next: PR 1, the ADR rows, to agree with the user.**
+  (the user has a Mac too; not used). **PR 1 is on branch `phase-2/decisions-and-contracts`:
+  ADR-029 to ADR-032 are proposed in spec section 6.9 and wait for the user.** Reading for them
+  found a fifth piece of work the plan of four did not have: Phase 1 gave an agent no way to
+  publish the next agent's event, so the handoff (ADR-029) is a PR of its own in the host,
+  testable on the mock worker, before the two workers.
 - **Phase 1 is on main (12-09).** It was built
   (user, 12-07) as seven PRs in this order, each with both reviews and the user's word to
   merge: (1) decisions + the four new contracts + the `@nats-io` client,
@@ -66,6 +70,13 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Waiting on the user
 
+- **ADR-029 to ADR-032 (proposed 12-09), spec section 6.9:** the handoff between agents (the
+  one contract change: `handoffs` in `agents.json`), the usd-worker's and the blender-worker's
+  vocabulary, and three rules for every real worker (unknown rules and ops fail,
+  `dcc_context` read by `scene.inspect`, a blocking call that is cancelled ends the worker).
+  Nothing is built on them until the user accepts; then the schema, the models and fixtures.
+- **PR #25 to merge** (https://github.com/byvfx/bjorn/pull/25, the onState-hook test): both
+  reviews done, CI green. This branch was cut from it.
 - **ADR-023 is proposed:** spec section 5.9 lists what the four new contracts settle that the
   spec's examples leave open (required keys of `agents.json`, the two optional jail keys of
   `path_map.json`, the audit line's required fields and open `data`, recipe parameter types).
