@@ -18,6 +18,16 @@ const sceneReplaced = (error: unknown): unknown => {
   if (typeof error === "object" && error !== null) replaced.add(error);
   return error;
 };
+/**
+ * Two host paths name one file: on Windows without case and with either slash (as
+ * `PathResolver.toLogical` compares), elsewhere as written.
+ */
+export function sameHostPath(a: string | undefined, b: string | undefined, platform: NodeJS.Platform = process.platform): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  if (platform !== "win32") return a === b;
+  const plain = (path: string) => path.replaceAll("\\", "/").toLowerCase();
+  return plain(a) === plain(b);
+}
 /** `scene.open` answers that leave the scene as it was: refused, or busy. */
 const UNTOUCHED = new Set<number>([ERROR_CODES.INVALID_PARAMS, ERROR_CODES.DCC_SCENE_ERROR, ERROR_CODES.BUSY_LOCKED]);
 
@@ -273,7 +283,7 @@ export class SidecarSupervisor {
     const sidecar = this.#sidecars.get(dcc);
     if (!sidecar) throw new SupervisorError(`no ${dcc} sidecar is supervised`);
     while (sidecar.attaching !== null) await sidecar.attaching.catch(() => {});
-    if (sidecar.workfile === workfile && sidecar.opened === sidecar.generation) return false;
+    if (sameHostPath(sidecar.workfile, workfile) && sidecar.opened === sidecar.generation) return false;
     const client = this.client(dcc);
     const generation = sidecar.generation;
     sidecar.attaching = this.#openScene(sidecar, client, workfile, generation, "session_attach", sessionId).finally(() => {

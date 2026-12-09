@@ -845,6 +845,33 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
       .filter((line) => line.kind === "approval_decision")
       .map((line) => String(line.data?.decision));
 
+  test("a rejection settles its held call while another session uses the sidecar on another workfile", async () => {
+    const run = await setup();
+    const shows = join(run.root, "shows", "TEST_SHOW");
+    const [v001, v002] = [join(shows, "sh010_layout_v001.usda"), join(shows, "sh010_layout_v002.usda")];
+    const { host, requests, dispatcher } = gated(run, { sidecars: run.supervisor });
+    const alt = "pi_sess_usd_alt";
+    let rejected: string | undefined;
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+      // The other session's turn holds the sidecar on v001 when the rejection comes.
+      async (context, _options, _state, model) => {
+        run.seen.push({ model: `${model.provider}/${model.id}`, messages: [...context.messages] });
+        rejected = await dispatcher.handle(decide(requests[0]!, "rejected", "not now"));
+        return fauxAssistantMessage(fauxText("looked"));
+      },
+    ]);
+    const held = envelope({ session: alt, key: KEY2, event_id: "evt_alt_1", workfile: v002, requires_approval: true });
+    expect(await dispatcher.handle(new Message_(held))).toBe("completed");
+    expect(requests).toHaveLength(1);
+    expect(await dispatcher.handle(new Message_(envelope({ workfile: v001 })))).toBe("completed");
+    expect(rejected).toBe("completed"); // not naked busy: a rejection runs nothing in a scene
+    expect((await host.state(alt))?.in_flight).toEqual([]);
+    expect((await host.state(alt))?.pipeline_target.workfile).toBe(v002);
+    expect(run.supervisor.get("usd")?.workfile).toBe(v001);
+  });
+
   test("an export is held and asked for; approved, it runs once and the session resumes", async () => {
     const run = await setup();
     const { host, requests, dispatcher } = gated(run);

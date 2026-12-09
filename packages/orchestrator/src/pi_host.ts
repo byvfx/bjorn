@@ -70,7 +70,7 @@ import { LeaseHeldError, type SessionHost, SidecarBusyError } from "./dispatcher
 import { LlmRouter, type Route, type RouteContext, RoutingError, TriggerCounter, llmName } from "./llm_routing.ts";
 import { PathMapError, type PathResolver } from "./path_map.ts";
 import { type ParamsOf, RpcCallError, type SidecarClient } from "./sidecar_client.ts";
-import { attachReplacedScene } from "./supervisor.ts";
+import { attachReplacedScene, sameHostPath } from "./supervisor.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -247,6 +247,10 @@ const RESTART_NOTICE = [
   "The changes you made earlier in this event are gone. Inspect the scene, make them again, then answer with what you did.",
 ].join(" ");
 
+/** Events that run nothing in a scene: a rejection settles a held call, a request is for a person. */
+const sceneless = (envelope: EventEnvelope): boolean =>
+  envelope.topic === "workflow.rejected" || envelope.topic === "workflow.approval_requested";
+
 /**
  * The workfile itself was refused: by the sidecar (outside the jail, unreadable) or here (a root
  * path_map.json does not mount on this platform), not "not now".
@@ -351,7 +355,7 @@ export class PiHost implements SessionHost {
         current.lease.heartbeat_at = utcTimestamp(now);
       }
       // A key already processed is a duplicate the dispatcher acks: it moves the session nowhere.
-      if (!Object.hasOwn(current.processed_keys, envelope.durability.idempotency_key)) {
+      if (!Object.hasOwn(current.processed_keys, envelope.durability.idempotency_key) && !sceneless(envelope)) {
         current.pipeline_target = pipelineTargetFor(envelope, current.pipeline_target);
       }
       return current;
@@ -372,6 +376,8 @@ export class PiHost implements SessionHost {
     }
     // A duplicate the dispatcher acks touches no sidecar: not even when another session holds it.
     if (Object.hasOwn(state.processed_keys, envelope.durability.idempotency_key)) return state;
+    // A rejection or a request runs nothing in a scene: no sidecar holds it up, nor a recovery.
+    if (sceneless(envelope)) return await this.#settleOwed(session, state, envelope, now, false);
     // The scene comes first (6.2: scene.open on the session's attach): a recovery or a turn on a
     // sidecar with no workfile open would meet NO_SCENE_OPEN. The workfile is the latest an
     // event named; "unset" when none has.
@@ -402,7 +408,13 @@ export class PiHost implements SessionHost {
   }
 
   /** What `prepare` owes once the scene is open: expired holds dropped, an earlier owner's work recovered. */
-  async #settleOwed(session: OpenSession, state: PiDccAppState, envelope: EventEnvelope, now: Date): Promise<PiDccAppState | null> {
+  async #settleOwed(
+    session: OpenSession,
+    state: PiDccAppState,
+    envelope: EventEnvelope,
+    now: Date,
+    recover = true,
+  ): Promise<PiDccAppState | null> {
     const turns = await session.harness.snapshot(TurnDoc, context);
     // The decision being handled is left for #runDecision, which judges it by when it was made.
     const deciding = decidedCall(envelope);
@@ -412,7 +424,7 @@ export class PiHost implements SessionHost {
       state = (await session.harness.snapshot(AppStateDoc, context))?.state ?? state;
     }
     const owed = turns?.recover_from;
-    if (owed === undefined) return state;
+    if (owed === undefined || !recover) return state; // not recovered now: still owed, to the next event
     await this.#recover(session, state, envelope, owed);
     return (await session.harness.snapshot(AppStateDoc, context))?.state ?? null;
   }
@@ -483,7 +495,7 @@ export class PiHost implements SessionHost {
     const sent = this.#options.paths?.hostPaths(workfile) ?? workfile;
     const scene = this.#scenes.get(dcc);
     const others = [...(scene?.users.keys() ?? [])].filter((id) => id !== session.sessionId);
-    if (scene !== undefined && scene.workfile !== sent && others.length > 0) {
+    if (scene !== undefined && !sameHostPath(scene.workfile, sent) && others.length > 0) {
       throw new SidecarBusyError(`the ${dcc} sidecar is in use by ${others.join(", ")} on another workfile`);
     }
     // Claimed before the open, so a session that comes meanwhile sees the workfile it will have.
@@ -536,7 +548,7 @@ export class PiHost implements SessionHost {
     try {
       // The scene again: another session may have used the sidecar since this event's prepare.
       const workfile = (await session.harness.snapshot(AppStateDoc, context))?.state?.pipeline_target.workfile ?? "unset";
-      await this.#openWorkfile(session, workfile, envelope.trace.trace_id);
+      if (!sceneless(envelope)) await this.#openWorkfile(session, workfile, envelope.trace.trace_id);
       await this.#drainOthers(session, envelope.durability.idempotency_key, workfile, envelope.trace.trace_id);
       if (envelope.topic === "workflow.approved" || envelope.topic === "workflow.rejected") {
         await this.#runDecision(session, envelope);
