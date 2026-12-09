@@ -75,6 +75,13 @@ requests from collaborators only, set 12-08). The spec,
   one real try, and one naked three times is dropped with no dead letter. **Decided (user,
   12-08):** raise `max_deliver` and count failures apart from busy redeliveries, in the next PR
   (an ADR row first, since 5.2 and 5.4 change).
+- **ADR-027 and ADR-028 are proposed (12-09), nothing built:** spec section 5.11 has the detail
+  of the next PR below (branch `sidecar-per-session`, local, spec text only). To agree before
+  any code: the two rows, and in them the choices that were mine: extra sessions' sidecars
+  start at their first event and run until the orchestrator stops (OQ-011), `harness_control`
+  stays `v1` with `Worker.session_id` required and a restart refused as `AMBIGUOUS_WORKER`
+  when its DCC has several sidecars, failures counted in the dispatcher's memory,
+  `max_deliver: 250` with a dead letter on the last delivery.
 - **Next PR (user, 12-08): one sidecar per session,** in place of one per DCC shared by its
   sessions, with the `max_deliver` change above. Most of #19's review findings were in the
   sharing (busy naks, a shared scene's users, reopens marked across sessions), which this
