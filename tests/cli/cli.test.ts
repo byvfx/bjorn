@@ -485,12 +485,12 @@ describe("harness workers' lines", () => {
         ...base,
         workers: [
           { dcc: "usd", sidecar, halted: false, crashes: 0, ping: { ok: true, ms: 3 } },
-          { dcc: "nuke", sidecar: { ...sidecar, pid: null, status: "crashed" }, halted: true, crashes: 5, ping: { ok: false, detail: "the nuke sidecar is respawning" } },
+          { dcc: "nuke", sidecar: { ...sidecar, pid: null, status: "crashed" }, halted: true, crashes: 5, ping: { ok: false, detail: "NOT_RUNNING" } },
         ],
       }),
     ).toEqual([
       "S/q/h (host:7) usd: warm, pid 4242, last ping 2026-12-08T10:00:00Z, ping ok in 3 ms",
-      "S/q/h (host:7) nuke: HALTED, last ping 2026-12-08T10:00:00Z, 5 crashes in the window, ping failed: the nuke sidecar is respawning",
+      "S/q/h (host:7) nuke: HALTED, last ping 2026-12-08T10:00:00Z, 5 crashes in the window, ping failed: NOT_RUNNING",
     ]);
     expect(replyLines({ ...base, error: { code: -32602, message: "INVALID_PARAMS", data: { detail: "NO_SUCH_WORKER" } } })).toEqual([
       "S/q/h (host:7): INVALID_PARAMS NO_SUCH_WORKER",

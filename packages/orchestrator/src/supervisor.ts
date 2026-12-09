@@ -26,8 +26,8 @@ export interface SupervisorOptions {
   shot: string;
   /**
    * Names each sidecar's scratch dir and Unix socket (`<dcc>-<instance>`); default `shot`. The
-   * orchestrator, one process per shot (ADR-026), names it `<show>_<sequence>_<shot>`, so two
-   * shots of one name in different sequences share neither.
+   * orchestrator, one process per shot (ADR-026), names it `shotInstance(target)`, so two shots
+   * of one name in different sequences share neither.
    */
   instance?: string;
   /** Each sidecar gets `<scratchRoot>/<dcc>-<instance>` as its `--scratch-dir`. */

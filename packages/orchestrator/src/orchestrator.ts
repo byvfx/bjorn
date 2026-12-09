@@ -25,7 +25,7 @@ export interface OrchestratorOptions {
   consumerConfig: Partial<ConsumerConfig>;
   /** The session stores, one `<session_id>.sqlite` each (shared by every shot's orchestrator). */
   dataDir: string;
-  /** Each sidecar's scratch dir is `<scratchRoot>/<dcc>-<show>_<sequence>_<shot>`. */
+  /** Each sidecar's scratch dir is `<scratchRoot>/<dcc>-<shotInstance>`. */
   scratchRoot: string;
   /** `PathResolver.sidecarFlags()`. */
   jailFlags?: readonly string[];
@@ -58,10 +58,20 @@ export interface RunningOrchestrator {
  * an `_` or a character a durable name may not (`.`, `*`, `>`, a space, a slash).
  */
 export function durableNames(target: ControlTarget): { events: string; decisions: string } {
+  const base = `orchestrator_${shotInstance(target)}`;
+  return { events: `${base}_events`, decisions: `${base}_decisions` };
+}
+
+/**
+ * The shot's name in its sidecars' scratch dirs and sockets and in its durables:
+ * `<show>_<sequence>_<shot>_<hash>`. `_` joins the parts and may be in one, so `a_b/c/d` and
+ * `a/b_c/d` would be one name without the hash of the three parts; a character a file or
+ * durable name may not hold (`.`, `*`, `>`, a space) becomes `-`.
+ */
+export function shotInstance(target: ControlTarget): string {
   const safe = (part: string) => part.replace(/[^A-Za-z0-9_-]/g, "-");
   const hash = createHash("sha256").update(JSON.stringify([target.show, target.sequence, target.shot])).digest("hex").slice(0, 8);
-  const base = `orchestrator_${safe(target.show)}_${safe(target.sequence)}_${safe(target.shot)}_${hash}`;
-  return { events: `${base}_events`, decisions: `${base}_decisions` };
+  return `${safe(target.show)}_${safe(target.sequence)}_${safe(target.shot)}_${hash}`;
 }
 
 /** The shot's session id for a DCC, as `harness run` and the shipped schedules name it. */
@@ -79,7 +89,7 @@ export async function startOrchestrator(options: OrchestratorOptions): Promise<R
   const supervisor = new SidecarSupervisor({
     ...options.supervisor,
     shot: target.shot,
-    instance: `${target.show}_${target.sequence}_${target.shot}`,
+    instance: shotInstance(target),
     scratchRoot: options.scratchRoot,
     sessionId: (dcc) => shotSessionId(dcc, target),
     onHalt: (dcc, reason) => {

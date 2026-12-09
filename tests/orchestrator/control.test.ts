@@ -19,6 +19,7 @@ import {
   forShot,
   parseTarget,
   pingFailure,
+  shotInstance,
 } from "../../packages/orchestrator/src/index.ts";
 import { bytes, envelope } from "./envelopes.ts";
 
@@ -206,6 +207,9 @@ describe("one shot's orchestrator", () => {
     // `_` joins the parts, so a_b/c and a/b_c must still differ.
     expect(durableNames({ show: "a_b", sequence: "c", shot: "d" }).events).not.toBe(durableNames({ show: "a", sequence: "b_c", shot: "d" }).events);
     expect(durableNames({ show: "my show.v2", sequence: "sq>1", shot: "sh*1" }).events).toMatch(/^[A-Za-z0-9_-]+$/);
+    // The sidecars' scratch dirs and sockets are named the same way (Qwen on #18).
+    expect(shotInstance({ show: "a_b", sequence: "c", shot: "d" })).not.toBe(shotInstance({ show: "a", sequence: "b_c", shot: "d" }));
+    expect(shotInstance(TARGET)).toMatch(/^TEST_SHOW_sq010_sh010_[0-9a-f]{8}$/);
   });
 
   test("--target is show/sequence/shot", () => {

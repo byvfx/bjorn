@@ -42,7 +42,7 @@ export const PingOutcome = z
   .strictObject({
     ok: z.boolean(),
     ms: NonNegativeInt.optional(),
-    detail: NonEmptyString.optional(),
+    detail: z.string().regex(patternOf(FILE, "PingOutcome", "properties", "detail")).optional(),
   })
   .superRefine((ping, ctx) => {
     if (ping.ok && (ping.ms === undefined || ping.detail !== undefined)) {

@@ -60,7 +60,10 @@ class WorkersRequest(ContractModel):
 class PingOutcome(ContractModel):
     ok: bool
     ms: NonNegativeInt | None = None
-    detail: NonEmptyString | None = None
+    detail: (
+        Annotated[str, StringConstraints(pattern=pattern_of(_FILE, "PingOutcome", "properties", "detail"))]
+        | None
+    ) = None
 
     @model_validator(mode="after")
     def _ms_or_detail(self) -> PingOutcome:
