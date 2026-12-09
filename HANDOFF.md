@@ -75,9 +75,6 @@ requests from collaborators only, set 12-08). The spec,
 - Open questions in spec section 11: OQ-005 (64-bit ComfyUI seeds against the 2^53 − 1
   integer cap), OQ-008 (a code for cancellation), OQ-009 (mock checkpoints are in memory;
   Phase 1 needs them on disk, PR 3).
-- **PR #23 to merge** (https://github.com/byvfx/bjorn/pull/23, from a session of its own): the
-  fix for the retry bug below. It was cut from #22's branch and has main merged in since #22
-  merged; its reviews are in its own log entry. On the user's word.
 - **Left open by #22's last review:** the dispatcher knows "the event under way, delivered
   again" by its idempotency key, not by the bus's message. A second message with the same key
   (a publish past the stream's duplicate window) that reaches its last delivery while the
@@ -89,14 +86,16 @@ requests from collaborators only, set 12-08). The spec,
 - **Left open by ADR-028:** a message whose last delivery (the 250th) ends with the host dying
   or with the dead-letter stream out of reach is still dropped by the bus; events are not
   expired by `ttl_sec`.
-- **The retry bug found while building #22 (older than it), fixed in PR #23:** an event that
+- **The retry bug found while building #22 (older than it), fixed in PR #23 (merged 12-09 on
+  the user's word):** an event that
   failed after its prompt was placed (a turn limit, say) and whose session completed another
   event before its retry ended `nothing_to_answer` on every retry, until it was dead-lettered
   at `max_attempts`. A single-session shot can hit it. With #23, `PiHost.#runEvent` sends the
   prompt again when a continue finds nothing to answer, and says what the host knows of the
   changes the event had made: no rollback dropped them (a later event may have changed them,
   which the host does not track), or a rollback did (then redone once, counted as a redo). No
-  change to the wire. Until #23 merges, main still has the bug.
+  change to the wire. Still open from its reviews: the host does not track what a later
+  event did to the scene, so the note has the model inspect it first.
 - **A design question from PR 4:** the session lease lives in the session's own Pi Durable
   store, which has no cross-process lock, so two live hosts racing for one expired lease can
   both take it. PR 4 shrinks the window to milliseconds (lease before recovery); closing it
