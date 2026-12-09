@@ -39,11 +39,11 @@ requests from collaborators only, set 12-08). The spec,
   (now `PathResolver.hostPaths` on every sidecar call, 6.6). It is PR #19, **merged on the
   user's word on 12-09** (merge `30a9a89`). Its last review round: mine found one bug, fixed;
   Grok's two findings are logged under the stop rule and belong to the next PR (below).
-- **After Phase 1: PR #22 (12-09), branch `sidecar-per-session`, open.** One sidecar per
+- **After Phase 1: PR #22, merged 12-09 on the user's word.** One sidecar per
   session (ADR-027) and an event's failed tries counted apart from the bus's deliveries
   (ADR-028), both accepted by the user on 12-09; spec section 5.11 has the detail and 5.2, 5.4,
   5.5, 5.10 and 6.1 are amended. It also takes the four leftovers of #19's reviews. Both
-  reviews are in the 12-09 log entry. **It waits for the user's word to merge.**
+  reviews (mine, and three rounds of Grok's) are in the 12-09 log entry.
 - **Session ids carry show and sequence now:** `pi_sess_<dcc>_<show>_<sequence>_<shot>` for
   `harness run`, the shipped schedules and the orchestrator's supervisor (fixed in #17).
 - **Decided for Phase 1 (user, 12-07):** ADR-020 (the NATS client is `@nats-io/transport-node`
@@ -75,8 +75,14 @@ requests from collaborators only, set 12-08). The spec,
 - Open questions in spec section 11: OQ-005 (64-bit ComfyUI seeds against the 2^53 − 1
   integer cap), OQ-008 (a code for cancellation), OQ-009 (mock checkpoints are in memory;
   Phase 1 needs them on disk, PR 3).
-- **PR #22 to merge** (https://github.com/byvfx/bjorn/pull/22): on the user's word, once CI is
-  green.
+- **PR #23 to merge** (https://github.com/byvfx/bjorn/pull/23, from a session of its own): the
+  fix for the retry bug below. It was cut from #22's branch, so it takes main in first; its
+  reviews are in its own log entry. On the user's word.
+- **Left open by #22's last review:** the dispatcher knows "the event under way, delivered
+  again" by its idempotency key, not by the bus's message. A second message with the same key
+  (a publish past the stream's duplicate window) that reaches its last delivery while the
+  first is in its turn is handed back and dropped without a dead letter, and a failure of the
+  first is then dead-lettered early. The fix is the stream sequence on `BusMessage`.
 - **OQ-011, opened by ADR-027:** every session named by `harness run --session` keeps a DCC
   process (and a licence) until the orchestrator stops. Stop idle ones, cap them, or leave it
   to the TD: to decide before a licensed DCC (Phase 4).
@@ -88,7 +94,7 @@ requests from collaborators only, set 12-08). The spec,
   completed in between: `#runEvent` submits `continue`, the transcript ends with the other
   event's answer, and every retry ends `nothing_to_answer` until the event is dead-lettered at
   `max_attempts`. A single-session shot can hit it. The likely fix: send the prompt again
-  when a continue finds nothing to answer. Its own PR.
+  when a continue finds nothing to answer. PR #23.
 - **A design question from PR 4:** the session lease lives in the session's own Pi Durable
   store, which has no cross-process lock, so two live hosts racing for one expired lease can
   both take it. PR 4 shrinks the window to milliseconds (lease before recovery); closing it
@@ -162,7 +168,7 @@ requests from collaborators only, set 12-08). The spec,
   kill-mid-turn and SIGTERM tests run the orchestrator as a child process),
   `SidecarSupervisor.attach`, `PathResolver.hostPaths`, `OrchestratorOptions.leaseTtlSec` and
   `paths`.
-- PR #22 (open): `SidecarSupervisor` keeps a sidecar per session (`ensure` starts one at a
+- PR #22: `SidecarSupervisor` keeps a sidecar per session (`ensure` starts one at a
   session's first event; `sidecarName` names its scratch dir and socket), `PiHost` drives the
   session's own, the dispatcher counts failed tries in memory and hands back busy, lease-held
   and queued messages uncounted (`max_deliver: 250`, `max_deliveries_exceeded` on the last
