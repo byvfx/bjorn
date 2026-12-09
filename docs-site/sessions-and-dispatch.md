@@ -83,6 +83,56 @@ Each session's agent has four tools, one per scene method except `scene.open`:
 crashed turn that replays a call therefore gets the sidecar's cached result instead of
 applying it twice.
 
+## Handoffs
+
+An agent's work reaches the next agent as an event on the bus, and the host is what publishes
+it. An agent's entry in [`agents.json`](configuration.md#agentsjson) may list `handoffs`, each
+naming a [recipe](recipes.md). It is a rule the TD writes, not something the model decides to
+do.
+
+**When.** When an event of that agent completes and one of its `scene_mutate` calls exported a
+file. The host publishes one event per handoff, for the event's last export. Nothing is
+published for an event that failed, for one that exported nothing, or for a file a
+`scene_validate` of the event failed after. While an export [waits for approval](approvals.md)
+nothing is published either: once it is approved, the decision's event completes with the
+export and hands it on.
+
+**What.** The recipe's event, compiled as `harness run` compiles one. Its parameters are the
+finished event's `show`, `sequence` and `shot`, `artifact_uri` (the exported file, as a
+[logical URI](security.md#cross-os-path-mapping) where `path_map.json` has its root), and the
+entry's own.
+
+| Envelope field | Value |
+| :--- | :--- |
+| `topic`, `routing.target_agent` | The recipe's. |
+| `routing.source_agent` | The agent whose event finished. |
+| `trace.trace_id` | The finished event's, so one trace holds the whole chain. |
+| `trace.parent_event_id` | The finished event. |
+| `trace.hop_count` | One more than the finished event's, so [the hop ceiling](event-bus.md#the-hop-ceiling) ends a loop of handoffs. |
+| `durability.session_id` | The target agent's own session of the shot, `pi_sess_<dcc>_<show>_<sequence>_<shot>`. |
+| `durability.idempotency_key` | `<shot>:<recipe name>:<target dcc>:<finished event>:handoff`, where `<finished event>` is a hash of the finishing session's id and the finished event's key. |
+| `governance.initiator` | The finished event's: whoever started the chain stays its initiator. For an approved export, the initiator of the event that asked, not the person who approved. |
+| `governance.auth_scope`, `requires_approval` | The recipe's. |
+| `governance.routing_policy`, `content_flags` | Never looser than the finished event's: `local_only` if either says so, and the two lists of flags together. A restricted shot stays restricted across agents. |
+
+The key names the finished event, not the file. One finished event hands on once per recipe
+however often it is published, with the file its first publish named. A later event that
+writes a file of the same name hands it on again. Shots of the same name in two sequences never share a key, which the bus would drop as a
+duplicate.
+
+**Not lost, not doubled.** The handoff is published before the event's own key is recorded. A
+host that dies in between publishes it again when the event is retried, and the bus drops the
+duplicate. A handoff that cannot be published fails the event's try: the retry finds the turn
+already answered and publishes without running the model or the sidecar again. After
+`max_attempts` the event is [dead-lettered](event-bus.md#dead-letters). The event's cycle
+record gets `emitted_topic`.
+
+!!! note "Planned"
+    The audit log has no line of its own for a published handoff: the next agent's
+    `event_received` line, in the same trace, is the record of it. A kind for it would be a
+    contract change. Both agents in the tests drive the mock worker; the OpenUSD and Blender
+    workers are Phase 2's next pieces.
+
 ## The dispatcher algorithm
 
 `Dispatcher.handle` answers every bus message itself. In an orchestrator a gate stands in

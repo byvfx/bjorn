@@ -77,14 +77,15 @@ previews.
 
 <span class="bj-badge bj-badge-progress">In progress</span>
 
-Built so far: the decisions (ADR-029 to ADR-032, spec section 6.9) and the one contract change
-they need, an optional `handoffs` key on an agent's entry in
-[`agents.json`](configuration.md#agentsjson). Nothing acts on it yet.
+Built so far: the decisions (ADR-029 to ADR-032, spec section 6.9), the one contract change
+they need (an optional `handoffs` key on an agent's entry in
+[`agents.json`](configuration.md#agentsjson)), and the
+[handoff](sessions-and-dispatch.md#handoffs) itself: when an agent's event completes with an
+exported file, the host publishes the recipe a handoff names as the next agent's event, which
+is how `blender.layout.published` reaches the USD agent. It is tested with the mock worker
+standing in for both DCCs.
 
 !!! note "Planned"
-    - The handoff in the orchestrator: when an agent's event completes with an exported file,
-      the host runs the recipe a handoff names, which is how `blender.layout.published` reaches
-      the USD agent. It is a rule in `agents.json`, not something the model decides.
     - A `usd-worker` that stages edits on an anonymous layer, validates with the USD compliance
       checker, and commits by exporting a new file, never by saving over the open one.
     - A `blender-worker` running Blender 4.2 LTS in the background: scene inspection, camera

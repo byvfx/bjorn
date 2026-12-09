@@ -59,8 +59,9 @@ endpoint, and the host only ever uses the endpoint of the DCC a session belongs 
     Agent-to-agent delegation is designed but not built. The contracts define the `a2a_task`
     mode, its payload and its five task states, and `VFX_EVENTS` takes `a2a.>` subjects. The
     host treats an incoming `a2a_task` event as an escalation trigger (`a2a_negotiation`).
-    Agents have no tool that publishes an event, so nothing yet sends one agent's work to
-    another or increments `trace.hop_count`.
+    An agent's finished export does reach the next agent, as a
+    [handoff](sessions-and-dispatch.md#handoffs) the host publishes; a task one agent
+    delegates to another does not.
 
 ## Which package implements what
 

@@ -103,6 +103,6 @@ and every phase keeps them.
 | Restricted shots stay local | A shot with a content flag never reaches a cloud model, and its preview is left out of webhook messages. |
 | Everything is on the record | Calls, rollbacks, approvals and dead letters each append a line to the audit log. |
 
-Not all of this is exercised end to end yet. Agent-to-agent handoffs are designed and not built:
-today an event runs one agent's turn against its own worker. The [roadmap](roadmap.md) has the
-detail.
+Not all of this is exercised end to end yet. A handoff from one agent to the next is built and
+tested with the mock worker standing in for both DCCs; the real DCC workers are not built. The
+[roadmap](roadmap.md) has the detail.

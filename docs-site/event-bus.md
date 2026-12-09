@@ -93,11 +93,11 @@ two ports. See [Getting started](getting-started.md).
 | The [cron bridge](schedules.md), one envelope per shot per fire | `VFX_EVENTS` | `cron_bridge` | `schedule:<schedule id>` |
 | [`harness run`](harness-cli.md) and `harness schedule run-now` | `VFX_EVENTS` | `harness_cli`, or `cron_bridge` for `run-now` | `cli:<user>`, or `schedule:<schedule id>` |
 | The host, when a call is held | `VFX_APPROVALS` | the agent that asked | the event's own initiator |
+| The host, for each [handoff](sessions-and-dispatch.md#handoffs) of an agent whose event completed with an exported file | `VFX_EVENTS` | the agent whose event finished | the finished event's initiator |
 | `harness approve` and `harness reject` | `VFX_APPROVALS` | `harness_cli` | `cli:<user>` |
 
-Agents do not publish domain events such as `blender.layout.published` yet: an agent has no
-tool that puts an envelope on the bus. The DCC subjects on `VFX_EVENTS` are there for the
-workers of later phases.
+An agent has no tool that puts an envelope on the bus. A domain event such as
+`blender.layout.published` is published by the host, as a handoff that `agents.json` sets.
 
 ## Deduplication
 
@@ -180,12 +180,13 @@ Such an envelope is schema-valid on purpose, so the dispatcher can read it and d
 with both numbers in the audit line. An event at exactly `max_hops` still runs.
 
 The cron bridge and `harness run` publish with `hop_count: 0` and `max_hops: 5`, and an
-approval request or decision carries the counts of the event it belongs to.
+approval request or decision carries the counts of the event it belongs to. A
+[handoff](sessions-and-dispatch.md#handoffs) carries its finished event's `max_hops` and one
+more than its `hop_count`, so a chain of handoffs that loops is dead-lettered at the ceiling.
 
 !!! note "Planned"
-    The spec has the count go up by one on every agent-to-agent dispatch. That dispatch is
-    not built, so today no code increments `hop_count`; the ceiling is tested with envelopes
-    that arrive already past it.
+    The `a2a_task` dispatch, where one agent delegates a task to another, is not built and
+    would count a hop the same way.
 
 ## Worker control requests
 

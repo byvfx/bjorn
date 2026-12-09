@@ -52,12 +52,19 @@ file:
 | `max_tokens_per_turn` | Yes | Integer, 1 or more. |
 | `max_turns_per_event` | Yes | Integer, 1 or more. |
 | `sidecar_cmd` | Yes | The program and its arguments, at least one element. The supervisor appends the sidecar flags. |
-| `handoffs` | No | What to publish when one of the agent's events completes with an exported file: a list of `{ "recipe": { "path", "parameters"? } }`, the path relative to this file. **Planned:** the file may carry it, and the orchestrator does not act on it yet. |
+| `handoffs` | No | What to publish when one of the agent's events completes with an exported file: a list of `{ "recipe": { "path", "parameters"? } }`, the path relative to this file. See [Handoffs](sessions-and-dispatch.md#handoffs). |
 
 `provider` and `model` are open strings. The model catalog has built-in settings for two
 providers: `ollama` at `http://127.0.0.1:11434/v1`, which needs no key, and `openrouter` at
 `https://openrouter.ai/api/v1`, whose key comes from `OPENROUTER_API_KEY`.
 [Model routing and content flags](routing-and-content-flags.md) explains how the tiers are used.
+
+A handoff's recipe is read when the orchestrator starts, and a fault in one stops it there with
+every problem listed: a file that is not a recipe, a recipe whose `target_agent` is not in this
+file, one without a string parameter `artifact_uri`, a parameter the recipe does not have, two
+handoffs of one agent that name the same recipe, or a topic that `VFX_EVENTS` does not take. `parameters` gives the recipe's other
+values, a string or a pair of integers each. It may not set `show`, `sequence`, `shot` or
+`artifact_uri`, which come from the event that finished.
 
 !!! note "Planned"
     The shipped file is the design's example. Its `sidecar_cmd` values name workers that are

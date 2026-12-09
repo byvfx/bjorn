@@ -33,7 +33,9 @@ first, agreed with the user, then the schema, then the code.
   6.1 flags and a fresh token, pings, respawns with backoff and rolls back to the latest
   checkpoint, reaps the process tree), `SidecarClient`, `PathResolver` for
   `config/path_map.json`, the `AuditLog` (`logs/audit.jsonl`, rotated daily) and the `Redactor`
-  every line goes through. `startOrchestrator` (`src/orchestrator.ts`) puts one shot's pieces
+  every line goes through. `Handoffs` (`src/handoffs.ts`, 6.9) reads the recipes `agents.json`
+  names under `handoffs`, and the host publishes one when an event completes with an export.
+  `startOrchestrator` (`src/orchestrator.ts`) puts one shot's pieces
   together and `src/main.ts` runs it: `pnpm orchestrator --target show/sequence/shot`, one process
   per shot (ADR-026), which also answers `harness workers` (`src/control.ts`) over core NATS.
   Its tests are in `tests/orchestrator`; `*.bus.test.ts` there need the bus.

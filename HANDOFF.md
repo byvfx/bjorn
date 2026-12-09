@@ -32,14 +32,26 @@ requests from collaborators only, set 12-08). The spec,
   The licensed DCCs and the GPU are on the user's Windows machine, so development stays there
   (the user has a Mac too; not used). **Five PRs now**: reading for PR 1 found that Phase 1 gave an
   agent no way to publish the next agent's event, so the handoff is a PR of its own in the
-  host, testable on the mock worker, before the two workers. **PR 1** (branch
-  `phase-2/decisions-and-contracts`): ADR-029 to ADR-032, accepted by the user on 12-09, are
-  spec section 6.9, and `agents_config.v1` has the optional `handoffs` key (schema, both
-  models, fixtures). Nothing reads the key yet. **Next: PR 2, the handoff in the host** (6.9's
-  first block: load and check each handoff's recipe at start, publish when an event completes
-  with an exported artifact, before its key is recorded; `emitted_topic` in the cycle record).
-  Then `usd-worker` (with `usd-core`, declared in its own package), `blender-worker`, and the
-  acceptance test.
+  host, before the two workers. **PR 1 is merged** (12-09,
+  https://github.com/byvfx/bjorn/pull/26): ADR-029 to ADR-032 are spec section 6.9, and
+  `agents_config.v1` has the optional `handoffs` key. **PR 2, the handoff in the host**
+  (branch `phase-2/handoff-in-the-host`): `packages/orchestrator/src/handoffs.ts` reads each
+  handoff's recipe at start (`Handoffs.load`, called by `main.ts`) and builds its event
+  (`handoffEnvelope`); `PiHost.#finish` publishes it after the event's checkpoint and before
+  its key is recorded; `startOrchestrator` asks the bus that each topic is one `VFX_EVENTS`
+  takes. Tested on the mock worker (`pi_host.test.ts`, "handoffs") and on a live bus
+  (`handoff.bus.test.ts`). **Next: PR 3, `usd-worker`** (with `usd-core`, declared in its own
+  package), then `blender-worker`, then the acceptance test.
+- **Two things PR 2 changed in ADR-029's text, for the user to see at its merge.** (1) The
+  handoff's key names the finished event (a hash of its session and key), not the artifact's
+  file name: with the file name, `sh010` of two sequences shared a key and the bus dropped
+  the second as a duplicate (a live-bus test's second run lost its handoff that way). So a
+  later event that writes a file of the same name is handed on again. (2) For an export that
+  ran on an approval, the handoff's initiator is the event's that asked, not the approver's.
+- **For the acceptance test (PR 5):** a handoff's event names no workfile (a recipe has no
+  field for one), so the USD agent's turn works in whatever its session has open; the recipe's
+  instructions must say which stage to open or the session needs a workfile first.
+
 - **Phase 1 is on main (12-09).** It was built
   (user, 12-07) as seven PRs in this order, each with both reviews and the user's word to
   merge: (1) decisions + the four new contracts + the `@nats-io` client,
@@ -75,11 +87,12 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Waiting on the user
 
-- **Phase 2's PR 1 to merge** (https://github.com/byvfx/bjorn/pull/26): both reviews are
-  handled and CI is green. On the user's word.
-- **One detail of ADR-029 to settle with PR 2:** whose `governance.initiator` a handoff's
-  event carries. Section 6.9 does not say. Proposed to the user on 12-09, not answered: the
-  finished event's, so whoever started the chain stays its initiator in the audit log.
+- **Phase 2's PR 2 to merge**, on the user's word, once both reviews are handled and CI is
+  green. It carries the two amendments to ADR-029's text named above.
+- **An audit line for a published handoff?** The audit log has none: `AuditKind` has no kind
+  for it and a new one is a contract change (an ADR row first). Today the next agent's
+  `event_received` line, in the same trace, is the record. Not proposed yet.
+
 - **ADR-023 is proposed:** spec section 5.9 lists what the four new contracts settle that the
   spec's examples leave open (required keys of `agents.json`, the two optional jail keys of
   `path_map.json`, the audit line's required fields and open `data`, recipe parameter types).

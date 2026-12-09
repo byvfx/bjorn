@@ -5,7 +5,7 @@
 // The first SIGINT or SIGTERM stops it cleanly; a second kills the sidecars at once.
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { connect } from "@nats-io/transport-node";
@@ -15,6 +15,7 @@ import { Agents, AgentsConfigError } from "./agents.ts";
 import { AuditLog } from "./audit_log.ts";
 import { parseTarget, targetText } from "./control.ts";
 import type { OverlapPolicy } from "./dispatcher.ts";
+import { HandoffError, Handoffs } from "./handoffs.ts";
 import { ModelCatalogError, createAgentModels } from "./llm_models.ts";
 import { type RunningOrchestrator, durableNames, startOrchestrator } from "./orchestrator.ts";
 import { PathMapError, PathResolver } from "./path_map.ts";
@@ -50,12 +51,16 @@ const target = parseTarget(values.target) ?? refuse(`--target ${values.target}: 
 
 const option = (given: string | undefined, fallback: string) => (given === undefined ? fallback : here(given));
 let agents: Agents;
+let handoffs: Handoffs;
 let resolver: PathResolver;
 try {
-  agents = Agents.load(option(values.agents, repo("packages/orchestrator/config/agents.json")));
+  const agentsPath = option(values.agents, repo("packages/orchestrator/config/agents.json"));
+  agents = Agents.load(agentsPath);
+  // A handoff's recipe is read now (6.9): a fault in one is refused here, not at the first export.
+  handoffs = Handoffs.load(agents, dirname(agentsPath));
   resolver = PathResolver.load(option(values["path-map"], repo("packages/orchestrator/config/path_map.json")));
 } catch (error) {
-  if (!(error instanceof AgentsConfigError || error instanceof PathMapError)) throw error;
+  if (!(error instanceof AgentsConfigError || error instanceof HandoffError || error instanceof PathMapError)) throw error;
   refuse(error.message);
 }
 // A schedule's overlap_policy (5.1), by the `schedule:<id>` initiator of the events it fires.
@@ -118,6 +123,7 @@ try {
   orchestrator = await startOrchestrator({
     target,
     agents,
+    handoffs,
     models,
     nc,
     consumerConfig,
