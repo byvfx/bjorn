@@ -22,7 +22,16 @@ requests from collaborators only, set 12-08). The spec,
   back cut short too often. AGENTS.md (Checks) has the rule and `tools/codereview/run.py` runs
   it. Copilot is out: a review request was dropped silently (12-07; the repo is public, so the
   cause is not what was assumed then).
-- **Phase 1 is on main (12-09) and stops for the user's review before Phase 2.** It was built
+- **Phase 2 (the OpenUSD and Blender sidecars) started on the user's word, 12-09.** Four PRs,
+  as the user agreed: (1) decisions and contracts (ADR rows first, `usd-core` as a
+  dependency), (2) `usd-worker`, (3) `blender-worker`, (4) the acceptance test of section 9
+  and its check-offs. Built against Blender 4.2 LTS (its Python is 3.11, the project's floor)
+  with a smoke test on 5.2 (Python 3.13); both and 5.1 are installed on this machine. What
+  the sidecar library needs inside Blender (pydantic) goes into a folder of its own per
+  Blender version that the worker puts on its path: nothing under Program Files is touched.
+  The licensed DCCs and the GPU are on the user's Windows machine, so development stays there
+  (the user has a Mac too; not used). **Next: PR 1, the ADR rows, to agree with the user.**
+- **Phase 1 is on main (12-09).** It was built
   (user, 12-07) as seven PRs in this order, each with both reviews and the user's word to
   merge: (1) decisions + the four new contracts + the `@nats-io` client,
   branch `phase-1/decisions-and-contracts`; (2) the sidecar security layer (path jail,
@@ -57,8 +66,6 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Waiting on the user
 
-- **Phase 1's review (12-09).** Everything in section 9's Phase 1 is on main; Phase 2 starts on
-  the user's word. PR #22 (above) was decided before that review and comes first.
 - **ADR-023 is proposed:** spec section 5.9 lists what the four new contracts settle that the
   spec's examples leave open (required keys of `agents.json`, the two optional jail keys of
   `path_map.json`, the audit line's required fields and open `data`, recipe parameter types).
@@ -183,7 +190,10 @@ requests from collaborators only, set 12-08). The spec,
 - A real orchestrator restart waits out its sessions' leases (120 s) before it takes them over:
   a new process is a new owner. The e2e test sets `leaseTtlSec: 5`.
 - Agent harness optimization (user, 12-08: in the plans, not in Phase 1). Four issues: #12
-  (full agent traces per `trace_id`, to check before Phase 2), #13 (a scored eval set on real
+  (full agent traces per `trace_id`; its check is done, 12-09: Pi Durable keeps every entry
+  after a compaction and `Conversation.entries` reads them, an entry does not name its event
+  and the messages as sent after pruning are not stored, so it is a reader to write, after
+  Phase 2's first sidecar), #13 (a scored eval set on real
   local models), #14 (a scene digest before the first model call), #15 (a Meta-Harness style
   optimization trial on one agent, go or no-go at the end of Phase 2). None changes the wire.
   Until then: when an agent misbehaves, look for a gate in host code before a prompt change.
