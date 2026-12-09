@@ -22,8 +22,10 @@ import {
   type BusMessage,
   Dispatcher,
   PiHost,
+  PathResolver,
   type PiHostOptions,
   SidecarSupervisor,
+  currentPlatform,
 } from "../../packages/orchestrator/src/index.ts";
 import { listSessionIds, readSession, sessionDetail, sessionLine } from "../../packages/cli/src/sessions.ts";
 import { approvalDecision, webhookMessage } from "../../packages/orchestrator/src/approvals.ts";
@@ -371,6 +373,61 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(await dispatcher.handle(new Message_(other, 2))).toBe("completed");
     expect(run.supervisor.get("usd")?.workfile).toBe(v002);
     expect((await run.nodes()).filter((path) => path.startsWith("/obj/fx"))).toEqual(["/obj/fx2"]);
+  });
+
+  test("an event retried after another session's event opened another workfile redoes its changes", async () => {
+    const run = await setup();
+    const shows = join(run.root, "shows", "TEST_SHOW");
+    const [v001, v002] = [join(shows, "sh010_layout_v001.usda"), join(shows, "sh010_layout_v002.usda")];
+    const dispatcher = run.dispatcher(run.host({ sidecars: run.supervisor }));
+    const look = () => toolUse("scene_inspect", { target: "/" });
+    // fx1, then five looks: max_turns_per_event (6) ends the run unanswered, and the event is naked.
+    run.ollama.setResponses([step(run, createFx), ...Array.from({ length: 5 }, () => step(run, look))]);
+    const event = envelope({ workfile: v001 });
+    expect(await dispatcher.handle(new Message_(event))).toBe("retry");
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("nothing to do")))]);
+    const other = envelope({ session: "pi_sess_usd_alt", key: KEY2, event_id: "evt_test_0002", workfile: v002 });
+    expect(await dispatcher.handle(new Message_(other))).toBe("completed");
+    // Its retry opens v001 again, which has no fx1 (no checkpoint holds it): the model is told.
+    run.ollama.setResponses([
+      step(run, () => fauxAssistantMessage(fauxText("staged fx1"))),
+      step(run, createFx),
+      step(run, () => fauxAssistantMessage(fauxText("made fx1 again"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(event, 2))).toBe("completed");
+    expect(JSON.stringify(run.seen.at(-2)?.messages.at(-1))).toContain("workfile was opened again");
+    expect(run.supervisor.get("usd")?.workfile).toBe(v001);
+    expect((await run.nodes()).filter((path) => path.startsWith("/obj/fx"))).toEqual(["/obj/fx1"]);
+  });
+
+  test("a workfile named as a logical URI and as its host path is one workfile: nothing is opened again, nothing redone", async () => {
+    const run = await setup();
+    const paths = new PathResolver({ roots: { shows: { [currentPlatform()]: join(run.root, "shows").replaceAll("\\", "/") } } });
+    const uri = "shows://TEST_SHOW/sh010_layout_v001.usda";
+    const first = run.host({ ownerId: "host-a:1", leaseTtlSec: 60, sidecars: run.supervisor, paths });
+    let reached = () => {};
+    const hung = new Promise<void>((done) => (reached = done));
+    run.ollama.setResponses([
+      step(run, createFx),
+      (_context, options) =>
+        new Promise((_resolve, reject) => {
+          reached();
+          options?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+        }),
+      step(run, () => fauxAssistantMessage(fauxText("staged fx1"))),
+      step(run, () => fauxAssistantMessage(fauxText("nothing to do"))),
+    ]);
+    const dying = run.dispatcher(first).handle(new Message_(envelope({ workfile: uri })));
+    await hung;
+    await first.close();
+    await dying.catch(() => {});
+    const later = new Date(Date.now() + 61_000);
+    const second = run.host({ ownerId: "host-b:2", leaseTtlSec: 60, now: () => later, sidecars: run.supervisor, paths });
+    const next = envelope({ key: KEY2, event_id: "evt_test_0002", workfile: paths.toHost(uri) });
+    expect(await run.dispatcher(second).handle(new Message_(next))).toBe("completed");
+    expect(run.lines().filter((line) => line.method === "scene.open")).toHaveLength(2); // the start's, then the URI's once
+    expect(JSON.stringify(run.seen.map((seen) => seen.messages.at(-1)))).not.toContain("opened again");
+    expect((await run.nodes()).filter((path) => path.startsWith("/obj/fx"))).toEqual(["/obj/fx1"]);
   });
 
   test("a crashed event's turn, finished by the next owner, goes on in its own workfile, not the new event's", async () => {

@@ -78,10 +78,11 @@ export interface SidecarAccess {
   client(dcc: DccKind): SidecarClient;
   get(dcc: DccKind): { state(): Sidecar } | undefined;
   /**
-   * Opens the session's workfile in its sidecar, kept for its respawns (`SidecarSupervisor`).
-   * Without it the sidecar works on whatever scene it has open.
+   * Opens the session's workfile in its sidecar, kept for its respawns (`SidecarSupervisor`):
+   * true when it opened it, false when it was open already. Without it the sidecar works on
+   * whatever scene it has open.
    */
-  attach?(dcc: DccKind, workfile: string): Promise<void>;
+  attach?(dcc: DccKind, workfile: string): Promise<boolean>;
 }
 
 /** What the host remembers of an event until its submission settles. */
@@ -476,10 +477,27 @@ export class PiHost implements SessionHost {
     // Claimed before the open, so a session that comes meanwhile sees the workfile it will have.
     if (scene !== undefined) scene.workfile = sent;
     try {
-      await attach.call(this.#options.sidecars, dcc, sent);
+      if (await attach.call(this.#options.sidecars, dcc, sent)) await this.#markReopened(dcc);
     } catch (error) {
       if (scene !== undefined && scene.workfile === sent) scene.workfile = undefined; // not known now
+      // Opened, then its checkpoint not restored: the scene was replaced all the same.
+      if (!refusedWorkfile(error) && !(error instanceof SidecarBusyError)) await this.#markReopened(dcc);
       throw error;
+    }
+  }
+
+  /**
+   * A workfile was opened in the DCC's sidecar, which drops whatever no checkpoint holds: every
+   * unfinished event of its sessions here that changed the scene has its changes redone.
+   */
+  async #markReopened(dcc: DccKind): Promise<void> {
+    for (const session of this.#sessions.values()) {
+      if (session.agent.dcc !== dcc) continue;
+      await session.root.commit(async (tx) => {
+        for (const entry of Object.values((await tx.doc(TurnDoc)).pending)) {
+          if (entry.mutated === true) entry.reopened = true;
+        }
+      }, context);
     }
   }
 
@@ -697,18 +715,13 @@ export class PiHost implements SessionHost {
       const record = inspection.submissions.find((s) => s.requestId === requestId);
       if (record === undefined) continue; // never admitted, or settled: its own redelivery handles it
       // Its turn goes on in the workfile it was given, not in the one this event names.
-      // Opening it again rolls it back to its newest verified checkpoint, which an event that
-      // changed the scene and never finished has not made: the model is told, and redoes them.
-      const reopen = pending.workfile !== undefined && pending.workfile !== workfile;
-      if (reopen) {
-        await this.#openWorkfile(session, pending.workfile!);
+      // (Opening it again drops its changes, which no checkpoint holds: #markReopened.)
+      if (pending.workfile !== undefined && pending.workfile !== workfile) {
+        await this.#openWorkfile(session, pending.workfile);
         moved = true;
       }
       await session.root.commit(async (tx) => {
-        const turns = await tx.doc(TurnDoc);
-        turns.current = other;
-        const entry = turns.pending[other];
-        if (reopen && entry?.mutated === true) entry.reopened = true;
+        (await tx.doc(TurnDoc)).current = other;
       }, context);
       const submission = await session.harness.submission(record.id, context);
       const waited = await submission?.wait(context);

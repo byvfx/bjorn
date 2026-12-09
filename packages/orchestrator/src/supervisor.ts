@@ -250,18 +250,21 @@ export class SidecarSupervisor {
    * attach, then a rollback to the newest verified checkpoint) and keep it as the sidecar's, so
    * every respawn opens it again. A no-op while that workfile is open; one that cannot be
    * opened (outside the jail, say) throws and is not kept, so a respawn does not fail on it.
+   * Resolves true when it opened the workfile (whatever the scene held and no checkpoint had is
+   * gone), false for the no-op.
    */
-  async attach(dcc: DccKind, workfile: string): Promise<void> {
+  async attach(dcc: DccKind, workfile: string): Promise<boolean> {
     const sidecar = this.#sidecars.get(dcc);
     if (!sidecar) throw new SupervisorError(`no ${dcc} sidecar is supervised`);
     while (sidecar.attaching !== null) await sidecar.attaching.catch(() => {});
-    if (sidecar.workfile === workfile && sidecar.opened === sidecar.generation) return;
+    if (sidecar.workfile === workfile && sidecar.opened === sidecar.generation) return false;
     const client = this.client(dcc);
     const generation = sidecar.generation;
     sidecar.attaching = this.#openScene(sidecar, client, workfile, generation, "session_attach").finally(() => {
       sidecar.attaching = null;
     });
     await sidecar.attaching;
+    return true;
   }
 
   /** Kill a sidecar and start it again now (`harness workers restart`), without the backoff. */
