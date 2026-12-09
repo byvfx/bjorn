@@ -369,6 +369,8 @@ export class PiHost implements SessionHost {
       if (error instanceof LeaseHeldError) await this.#evict(session);
       throw error;
     }
+    // A duplicate the dispatcher acks touches no sidecar: not even when another session holds it.
+    if (Object.hasOwn(state.processed_keys, envelope.durability.idempotency_key)) return state;
     // The scene comes first (6.2: scene.open on the session's attach): a recovery or a turn on a
     // sidecar with no workfile open would meet NO_SCENE_OPEN. The workfile is the latest an
     // event named; "unset" when none has.

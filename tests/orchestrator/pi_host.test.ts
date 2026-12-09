@@ -376,6 +376,16 @@ describe("PiHost", { timeout: 120_000 }, () => {
     // The open was the other session's, on the wire and in the audit log.
     const open = run.lines().filter((line) => line.method === "scene.open").at(-1);
     expect(open?.session_id).toBe("pi_sess_usd_alt");
+    // A duplicate is acked at once, even while another session holds the sidecar on another workfile.
+    run.ollama.setResponses([
+      async (context, _options, _state, model) => {
+        run.seen.push({ model: `${model.provider}/${model.id}`, messages: [...context.messages] });
+        expect(await dispatcher.handle(new Message_(other, 3))).toBe("duplicate");
+        return fauxAssistantMessage(fauxText("looked"));
+      },
+    ]);
+    const third = envelope({ key: "sh010:layout:usd:v001:third", event_id: "evt_test_0003", workfile: v001 });
+    expect(await dispatcher.handle(new Message_(third))).toBe("completed");
   });
 
   test("an open lists the new workfile's checkpoints into the state, and a duplicate of an earlier event opens nothing", async () => {
