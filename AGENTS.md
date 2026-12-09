@@ -37,6 +37,9 @@ first, agreed with the user, then the schema, then the code.
   together and `src/main.ts` runs it: `pnpm orchestrator --target show/sequence/shot`, one process
   per shot (ADR-026), which also answers `harness workers` (`src/control.ts`) over core NATS.
   Its tests are in `tests/orchestrator`; `*.bus.test.ts` there need the bus.
+- `tests/e2e`: Phase 1's acceptance on the assembled system (`phase1.bus.test.ts`, needs the
+  bus): orchestrators in process, and in a process of their own (`orchestrator_child.ts`) where
+  a test kills or signals one, with the mock worker and pi-ai's faux models.
 - `infra/`: `docker-compose.yml` (NATS JetStream on 127.0.0.1 and a one-shot `nats-init`), and
   `infra/nats/` with the stream and consumer settings as JSON files in the JetStream API's own
   format (durations in nanoseconds). The tests read the same files.
@@ -111,13 +114,12 @@ first, agreed with the user, then the schema, then the code.
   - **Yours:** the `code-review` skill at high effort. Before the first push, on the branch
     against main, with its findings fixed before the PR opens; on a later push, on what that
     push adds.
-  - **DeepSeek's:** `uv run python tools/codereview/run.py --pr N` once the push is up (4 to 7
-    minutes and $0.15 for a whole phase). It sends the diff against main and the changed files to
-    one model through clippa's `codereview` and posts the review as one comment on the PR,
-    edited in place on later pushes; a push that changes no code is not reviewed again.
-  - **Qwen's as well on a big PR** (a whole phase, a new package, or a change to the sidecar
-    server's locking, caching or cancellation): `... run.py --model qwen` (about 8 minutes and
-    $0.45). It prints its review and posts nothing, since the PR keeps one review comment.
+  - **Grok's** (user, 2026-12-08, in place of DeepSeek, whose answers came back cut short too
+    often): `uv run python tools/codereview/run.py --pr N` once the push is up (`x-ai/grok-4.7`,
+    about 13 minutes and $0.80 for a whole phase). It sends the diff against main and the
+    changed files to one model through clippa's `codereview` and posts the review as one comment
+    on the PR, edited in place on later pushes; a push that changes no code is not reviewed
+    again. `--model deepseek` or `--model qwen` prints another model's review, posting nothing.
   - Check each finding by running it, not by reading it: on PR #1 half of what three models
     reported was wrong, stated with confidence. Fix the real ones, and put every finding and
     what became of it in the log.

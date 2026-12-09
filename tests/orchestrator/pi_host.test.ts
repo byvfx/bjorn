@@ -22,8 +22,11 @@ import {
   type BusMessage,
   Dispatcher,
   PiHost,
+  PathResolver,
   type PiHostOptions,
+  RpcCallError,
   SidecarSupervisor,
+  currentPlatform,
 } from "../../packages/orchestrator/src/index.ts";
 import { listSessionIds, readSession, sessionDetail, sessionLine } from "../../packages/cli/src/sessions.ts";
 import { approvalDecision, webhookMessage } from "../../packages/orchestrator/src/approvals.ts";
@@ -135,7 +138,10 @@ async function setup(workerFlags: string[] = []): Promise<Run> {
     hosts: [],
     letters: [],
     host: (options = {}) => {
-      const host = new PiHost({ agents, models, sidecars: supervisor, dataDir: join(root, "sessions"), audit, ...options });
+      // The sidecar has its workfile open from the start: the envelopes' own (outside the jail)
+      // is not attached here. The orchestrator's tests, and the one below, attach.
+      const sidecars: PiHostOptions["sidecars"] = { client: (dcc) => supervisor.client(dcc), get: (dcc) => supervisor.get(dcc) };
+      const host = new PiHost({ agents, models, sidecars, dataDir: join(root, "sessions"), audit, ...options });
       run.hosts.push(host);
       return host;
     },
@@ -226,6 +232,23 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(after?.pipeline_target.frame_range).toEqual([1001, 1120]);
   });
 
+  test("an attach whose scene.open meets a cook's lock (-32005) waits it out, not reported as failed", async () => {
+    const run = await setup(["--step-delay-ms", "300"]);
+    const v002 = join(run.root, "shows", "TEST_SHOW", "sh010_layout_v002.usda");
+    const dispatcher = run.dispatcher(run.host({ sidecars: run.supervisor }));
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("on v002")))]);
+    const cook = run.supervisor.client("usd").call(
+      "scene.mutate",
+      { ops: [{ op: "create_node", parent: "/obj", node_type: "null", name: "busy" }, { op: "cook_or_render", target: "/obj/busy" }] },
+      { traceId: "t", sessionId: "s", idempotencyKey: "outside-cook", timeoutMs: 30_000 },
+    );
+    await new Promise((done) => setTimeout(done, 100));
+    expect(await dispatcher.handle(new Message_(envelope({ workfile: v002 })))).toBe("completed");
+    await cook;
+    expect(run.supervisor.get("usd")?.workfile).toBe(v002);
+    expect(run.lines().filter((line) => line.method === "scene.open").map((line) => line.error_code ?? null)).toContain(-32005);
+  });
+
   test("a mutate that meets another call's lock (-32005) is backed off and retried, not reported as failed", async () => {
     const run = await setup(["--step-delay-ms", "300"]);
     const dispatcher = run.dispatcher(run.host());
@@ -305,6 +328,315 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(await run.nodes()).toContain("/obj/fx1");
     expect(JSON.stringify(run.seen[2]?.messages.at(-1))).toContain("restarted");
     expect(run.lines().filter((line) => line.method === "scene.mutate" && line.session_id === SESSION)).toHaveLength(2);
+  });
+
+  test("a session opens its event's workfile in the sidecar (6.2), keeps it for later events, and a respawn opens it again", async () => {
+    const run = await setup();
+    const workfile = join(run.root, "shows", "TEST_SHOW", "sh010_layout_v002.usda");
+    const dispatcher = run.dispatcher(run.host({ sidecars: run.supervisor }));
+    run.ollama.setResponses([step(run, createFx), step(run, () => fauxAssistantMessage(fauxText("staged fx1")))]);
+    expect(await dispatcher.handle(new Message_(envelope({ workfile })))).toBe("completed");
+    const opens = () => run.lines().filter((line) => line.method === "scene.open").length;
+    const attached = run.lines().filter((line) => line.kind === "checkpoint_rollback" && line.data?.reason === "session_attach");
+    expect(opens()).toBe(2); // the start's own workfile, then the session's
+    expect(attached).toEqual([]); // a workfile new to the sidecar has no checkpoint to restore
+    expect(run.supervisor.get("usd")?.workfile).toBe(workfile);
+    // An event that names none (a recipe's) keeps the session's: nothing is opened again.
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("nothing to do")))]);
+    const bare = envelope({ key: KEY2, event_id: "evt_test_0002" });
+    delete bare.pipeline.workfile;
+    expect(await dispatcher.handle(new Message_(bare))).toBe("completed");
+    expect(opens()).toBe(2);
+    // A respawn opens it and restores the event's own checkpoint, with fx1 in it.
+    await run.supervisor.restart("usd");
+    expect(opens()).toBe(3);
+    expect(await run.nodes()).toContain("/obj/fx1");
+    // A workfile outside the jail is refused, and the sidecar keeps the one it had.
+    // Its one answer is the fourth event's: the third never reaches the model.
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("the fourth event")))]);
+    const outside = envelope({ key: "sh010:layout:usd:v001:third", event_id: "evt_test_0003", workfile: join(tmpdir(), "not-a-root", "x.usda") });
+    expect(await dispatcher.handle(new Message_(outside))).toBe("retry");
+    expect(run.supervisor.get("usd")?.workfile).toBe(workfile);
+    expect(run.ollama.state.callCount).toBe(3);
+    // Nor does the session: its next event that names no workfile runs on the one it had.
+    expect((await run.hosts[0]!.state(SESSION))?.pipeline_target.workfile).toBe(workfile);
+    const next = envelope({ key: "sh010:layout:usd:v001:fourth", event_id: "evt_test_0004" });
+    delete next.pipeline.workfile;
+    expect(await dispatcher.handle(new Message_(next))).toBe("completed");
+  });
+
+  test("a second session of the DCC waits (busy) while the first's turn uses the sidecar on another workfile", async () => {
+    const run = await setup();
+    const shows = join(run.root, "shows", "TEST_SHOW");
+    const [v001, v002] = [join(shows, "sh010_layout_v001.usda"), join(shows, "sh010_layout_v002.usda")];
+    const dispatcher = run.dispatcher(run.host({ sidecars: run.supervisor }));
+    const other = envelope({ session: "pi_sess_usd_alt", key: KEY2, event_id: "evt_test_0002", workfile: v002 });
+    const waited = new Message_(other);
+    run.ollama.setResponses([
+      // Mid-turn, between two model calls: the other session's event must not move the scene.
+      async (context, _options, _state, model) => {
+        run.seen.push({ model: `${model.provider}/${model.id}`, messages: [...context.messages] });
+        expect(await dispatcher.handle(waited)).toBe("busy");
+        return createFx();
+      },
+      step(run, () => fauxAssistantMessage(fauxText("staged fx1"))),
+      step(run, () => toolUse("scene_mutate", { ops: [{ op: "create_node", parent: "/obj", node_type: "null", name: "fx2" }] })),
+      step(run, () => fauxAssistantMessage(fauxText("staged fx2"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ workfile: v001 })))).toBe("completed");
+    expect(waited.calls).toEqual([`nak:${other.durability.backoff_ms}`]);
+    expect(run.supervisor.get("usd")?.workfile).toBe(v001);
+    expect(await run.nodes()).toContain("/obj/fx1"); // fx1 went into v001
+    // Once the first is done, the other runs, in its own workfile.
+    expect(await dispatcher.handle(new Message_(other, 2))).toBe("completed");
+    expect(run.supervisor.get("usd")?.workfile).toBe(v002);
+    expect((await run.nodes()).filter((path) => path.startsWith("/obj/fx"))).toEqual(["/obj/fx2"]);
+    // The open was the other session's, on the wire and in the audit log.
+    const open = run.lines().filter((line) => line.method === "scene.open").at(-1);
+    expect(open?.session_id).toBe("pi_sess_usd_alt");
+    // A duplicate is acked at once, even while another session holds the sidecar on another workfile.
+    run.ollama.setResponses([
+      async (context, _options, _state, model) => {
+        run.seen.push({ model: `${model.provider}/${model.id}`, messages: [...context.messages] });
+        expect(await dispatcher.handle(new Message_(other, 3))).toBe("duplicate");
+        return fauxAssistantMessage(fauxText("looked"));
+      },
+    ]);
+    const third = envelope({ key: "sh010:layout:usd:v001:third", event_id: "evt_test_0003", workfile: v001 });
+    expect(await dispatcher.handle(new Message_(third))).toBe("completed");
+  });
+
+  test("an open lists the new workfile's checkpoints into the state, and a duplicate of an earlier event opens nothing", async () => {
+    const run = await setup();
+    const shows = join(run.root, "shows", "TEST_SHOW");
+    const [v001, v002] = [join(shows, "sh010_layout_v001.usda"), join(shows, "sh010_layout_v002.usda")];
+    const host = run.host({ sidecars: run.supervisor });
+    const dispatcher = run.dispatcher(host);
+    run.ollama.setResponses([step(run, createFx), step(run, () => fauxAssistantMessage(fauxText("staged fx1")))]);
+    const first = envelope({ workfile: v001 });
+    expect(await dispatcher.handle(new Message_(first))).toBe("completed");
+    expect((await host.state(SESSION))?.checkpoints).toHaveLength(2); // v001's
+    // A read-only event on v002: the state's checkpoints are v002's (none yet), not v001's.
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("nothing to do")))]);
+    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002", workfile: v002 })))).toBe("completed");
+    expect((await host.state(SESSION))?.checkpoints).toEqual([]);
+    // A redelivery of the first event is a duplicate: v001 is not opened, nor the session's again.
+    const opens = run.lines().filter((line) => line.method === "scene.open").length;
+    expect(await dispatcher.handle(new Message_(first, 2))).toBe("duplicate");
+    expect(run.lines().filter((line) => line.method === "scene.open")).toHaveLength(opens);
+    expect((await host.state(SESSION))?.pipeline_target.workfile).toBe(v002);
+    expect(run.supervisor.get("usd")?.workfile).toBe(v002);
+  });
+
+  test("an event retried after another session's event opened another workfile redoes its changes", async () => {
+    const run = await setup();
+    const shows = join(run.root, "shows", "TEST_SHOW");
+    const [v001, v002] = [join(shows, "sh010_layout_v001.usda"), join(shows, "sh010_layout_v002.usda")];
+    const dispatcher = run.dispatcher(run.host({ sidecars: run.supervisor }));
+    const look = () => toolUse("scene_inspect", { target: "/" });
+    // fx1, then five looks: max_turns_per_event (6) ends the run unanswered, and the event is naked.
+    run.ollama.setResponses([step(run, createFx), ...Array.from({ length: 5 }, () => step(run, look))]);
+    const event = envelope({ workfile: v001 });
+    expect(await dispatcher.handle(new Message_(event))).toBe("retry");
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("nothing to do")))]);
+    const other = envelope({ session: "pi_sess_usd_alt", key: KEY2, event_id: "evt_test_0002", workfile: v002 });
+    expect(await dispatcher.handle(new Message_(other))).toBe("completed");
+    // Its retry opens v001 again, which has no fx1 (no checkpoint holds it): the model is told.
+    run.ollama.setResponses([
+      step(run, () => fauxAssistantMessage(fauxText("staged fx1"))),
+      step(run, createFx),
+      step(run, () => fauxAssistantMessage(fauxText("made fx1 again"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(event, 2))).toBe("completed");
+    expect(JSON.stringify(run.seen.at(-2)?.messages.at(-1))).toContain("workfile was opened again");
+    expect(run.supervisor.get("usd")?.workfile).toBe(v001);
+    expect((await run.nodes()).filter((path) => path.startsWith("/obj/fx"))).toEqual(["/obj/fx1"]);
+  });
+
+  test("an attach that met a lock before opening anything (busy) waits, and asks for no redo", async () => {
+    const run = await setup();
+    const v001 = join(run.root, "shows", "TEST_SHOW", "sh010_layout_v001.usda");
+    let busy = 0;
+    const sidecars: PiHostOptions["sidecars"] = {
+      client: (dcc) => run.supervisor.client(dcc),
+      get: (dcc) => run.supervisor.get(dcc),
+      attach: async (dcc, workfile, sessionId) => {
+        if (busy > 0) {
+          busy--;
+          throw new RpcCallError(-32005, "BUSY_LOCKED");
+        }
+        return run.supervisor.attach(dcc, workfile, sessionId);
+      },
+    };
+    const dispatcher = run.dispatcher(run.host({ sidecars }));
+    const look = () => toolUse("scene_inspect", { target: "/" });
+    // fx1, then five looks: max_turns_per_event ends the run unanswered, and the event is naked.
+    run.ollama.setResponses([step(run, createFx), ...Array.from({ length: 5 }, () => step(run, look))]);
+    const event = envelope({ workfile: v001 });
+    expect(await dispatcher.handle(new Message_(event))).toBe("retry");
+    // The redelivery's attach meets the lock twice: backed off in place (6.5), then the event goes on.
+    busy = 2;
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("staged fx1")))]);
+    expect(await dispatcher.handle(new Message_(event, 2))).toBe("completed");
+    expect(busy).toBe(0);
+    expect(JSON.stringify(run.seen.map((seen) => seen.messages.at(-1)))).not.toContain("opened again");
+    expect((await run.nodes()).filter((path) => path.startsWith("/obj/fx"))).toEqual(["/obj/fx1"]);
+  });
+
+  test("a workfile named as a logical URI and as its host path is one workfile: nothing is opened again, nothing redone", async () => {
+    const run = await setup();
+    const paths = new PathResolver({ roots: { shows: { [currentPlatform()]: join(run.root, "shows").replaceAll("\\", "/") } } });
+    const uri = "shows://TEST_SHOW/sh010_layout_v001.usda";
+    const first = run.host({ ownerId: "host-a:1", leaseTtlSec: 60, sidecars: run.supervisor, paths });
+    let reached = () => {};
+    const hung = new Promise<void>((done) => (reached = done));
+    run.ollama.setResponses([
+      step(run, createFx),
+      (_context, options) =>
+        new Promise((_resolve, reject) => {
+          reached();
+          options?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+        }),
+      step(run, () => fauxAssistantMessage(fauxText("staged fx1"))),
+      step(run, () => fauxAssistantMessage(fauxText("nothing to do"))),
+    ]);
+    const dying = run.dispatcher(first).handle(new Message_(envelope({ workfile: uri })));
+    await hung;
+    await first.close();
+    await dying.catch(() => {});
+    const later = new Date(Date.now() + 61_000);
+    const second = run.host({ ownerId: "host-b:2", leaseTtlSec: 60, now: () => later, sidecars: run.supervisor, paths });
+    const next = envelope({ key: KEY2, event_id: "evt_test_0002", workfile: paths.toHost(uri) });
+    expect(await run.dispatcher(second).handle(new Message_(next))).toBe("completed");
+    expect(run.lines().filter((line) => line.method === "scene.open")).toHaveLength(2); // the start's, then the URI's once
+    expect(JSON.stringify(run.seen.map((seen) => seen.messages.at(-1)))).not.toContain("opened again");
+    expect((await run.nodes()).filter((path) => path.startsWith("/obj/fx"))).toEqual(["/obj/fx1"]);
+  });
+
+  test("a session coming to a workfile another session opened lists its checkpoints, though nothing is opened", async () => {
+    const run = await setup();
+    const shows = join(run.root, "shows", "TEST_SHOW");
+    const [v001, v002] = [join(shows, "sh010_layout_v001.usda"), join(shows, "sh010_layout_v002.usda")];
+    const host = run.host({ sidecars: run.supervisor });
+    const dispatcher = run.dispatcher(host);
+    const alt = "pi_sess_usd_alt";
+    const create = (name: string) => () => toolUse("scene_mutate", { ops: [{ op: "create_node", parent: "/obj", node_type: "null", name }] });
+    run.ollama.setResponses([
+      step(run, create("fx2")),
+      step(run, () => fauxAssistantMessage(fauxText("staged fx2"))),
+      step(run, create("fx1")),
+      step(run, () => fauxAssistantMessage(fauxText("staged fx1"))),
+      step(run, () => fauxAssistantMessage(fauxText("looked"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ session: alt, key: KEY2, event_id: "evt_alt_1", workfile: v002 })))).toBe("completed");
+    const own = (await host.state(alt))?.checkpoints.map((checkpoint) => checkpoint.checkpoint_id);
+    expect(await dispatcher.handle(new Message_(envelope({ workfile: v001 })))).toBe("completed");
+    const v001s = (await host.state(SESSION))?.checkpoints.map((checkpoint) => checkpoint.checkpoint_id);
+    // The other session's event on v001: open already, so no scene.open, but its checkpoints are v001's now.
+    const opens = run.lines().filter((line) => line.method === "scene.open").length;
+    expect(await dispatcher.handle(new Message_(envelope({ session: alt, key: "sh010:layout:usd:v001:alt2", event_id: "evt_alt_2", workfile: v001 })))).toBe("completed");
+    expect(run.lines().filter((line) => line.method === "scene.open")).toHaveLength(opens);
+    const now = (await host.state(alt))?.checkpoints.map((checkpoint) => checkpoint.checkpoint_id);
+    expect(now).toEqual(v001s);
+    expect(now).not.toEqual(own);
+  });
+
+  test("after a respawn the next event lists the new sidecar's checkpoints into the state", async () => {
+    const run = await setup();
+    const v001 = join(run.root, "shows", "TEST_SHOW", "sh010_layout_v001.usda");
+    const dispatcher = run.dispatcher(run.host({ sidecars: run.supervisor }));
+    const lists = () => run.lines().filter((line) => line.idempotency_key?.startsWith(`list:${SESSION}:`)).length;
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("first")))]);
+    expect(await dispatcher.handle(new Message_(envelope({ workfile: v001 })))).toBe("completed");
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("second")))]);
+    const second = envelope({ key: KEY2, event_id: "evt_test_0002" });
+    delete second.pipeline.workfile;
+    const before = lists();
+    expect(await dispatcher.handle(new Message_(second))).toBe("completed");
+    expect(lists()).toBe(before); // the same session on the same sidecar: listed already
+    // A respawn (whose handshake opens the workfile, so the next attach is a no-op) is listed again.
+    await run.supervisor.restart("usd");
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("third")))]);
+    const third = envelope({ key: "sh010:layout:usd:v001:third", event_id: "evt_test_0003" });
+    delete third.pipeline.workfile;
+    expect(await dispatcher.handle(new Message_(third))).toBe("completed");
+    expect(lists()).toBe(before + 1);
+  });
+
+  test("a workfile under a root path_map.json does not mount here is refused, and the session keeps its own", async () => {
+    const run = await setup();
+    const here = currentPlatform();
+    const elsewhere = here === "linux" ? "win32" : "linux";
+    const paths = new PathResolver({
+      roots: { shows: { [here]: join(run.root, "shows").replaceAll("\\", "/") }, plates: { [elsewhere]: "/mnt/plates" } },
+    });
+    const dispatcher = run.dispatcher(run.host({ sidecars: run.supervisor, paths }));
+    const uri = "shows://TEST_SHOW/sh010_layout_v001.usda";
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("first")))]);
+    expect(await dispatcher.handle(new Message_(envelope({ workfile: uri })))).toBe("completed");
+    // plates:// has no mount on this platform: the event fails, and the session's workfile stays.
+    const unmounted = envelope({ key: KEY2, event_id: "evt_test_0002", workfile: "plates://sh010/plates_v001.nk" });
+    expect(await dispatcher.handle(new Message_(unmounted))).toBe("retry");
+    expect((await run.hosts[0]!.state(SESSION))?.pipeline_target.workfile).toBe(uri);
+    // So an event that names none runs on it.
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("third")))]);
+    const bare = envelope({ key: "sh010:layout:usd:v001:third", event_id: "evt_test_0003" });
+    delete bare.pipeline.workfile;
+    expect(await dispatcher.handle(new Message_(bare))).toBe("completed");
+  });
+
+  test("a crashed event's turn, finished by the next owner, goes on in its own workfile, not the new event's", async () => {
+    const run = await setup();
+    const shows = join(run.root, "shows", "TEST_SHOW");
+    const [v001, v002] = [join(shows, "sh010_layout_v001.usda"), join(shows, "sh010_layout_v002.usda")];
+    const create = (name: string) => () => toolUse("scene_mutate", { ops: [{ op: "create_node", parent: "/obj", node_type: "null", name }] });
+    const first = run.host({ ownerId: "host-a:1", leaseTtlSec: 60, sidecars: run.supervisor });
+    let reached = () => {};
+    const hung = new Promise<void>((done) => (reached = done));
+    run.ollama.setResponses([
+      step(run, create("fx1")),
+      (_context, options) =>
+        new Promise((_resolve, reject) => {
+          reached();
+          options?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+        }),
+      // The next owner: the first event's turn goes on (fx1b) in v001, opened again at its last
+      // verified checkpoint, which has no fx1; told so, the model makes fx1 again. Then fx2.
+      step(run, create("fx1b")),
+      step(run, () => fauxAssistantMessage(fauxText("staged fx1 and fx1b"))),
+      step(run, create("fx1")),
+      step(run, () => fauxAssistantMessage(fauxText("made fx1 again"))),
+      step(run, create("fx2")),
+      step(run, () => fauxAssistantMessage(fauxText("staged fx2"))),
+    ]);
+    const dying = run.dispatcher(first).handle(new Message_(envelope({ workfile: v001 })));
+    await hung;
+    await first.close();
+    await dying.catch(() => {});
+
+    const attached: string[] = [];
+    const sidecars: PiHostOptions["sidecars"] = {
+      client: (dcc) => run.supervisor.client(dcc),
+      get: (dcc) => run.supervisor.get(dcc),
+      attach: (dcc, workfile) => {
+        attached.push(workfile);
+        return run.supervisor.attach(dcc, workfile);
+      },
+    };
+    const later = new Date(Date.now() + 61_000);
+    const second = run.host({ ownerId: "host-b:2", leaseTtlSec: 60, now: () => later, sidecars });
+    const next = envelope({ key: KEY2, event_id: "evt_test_0002", workfile: v002 });
+    expect(await run.dispatcher(second).handle(new Message_(next))).toBe("completed");
+    // The new event's workfile, the crashed event's for its turn, then the new event's again.
+    expect(attached).toEqual([v002, v002, v001, v002]);
+    expect((await run.nodes()).filter((path) => path.startsWith("/obj/fx"))).toEqual(["/obj/fx2"]);
+    expect(JSON.stringify(run.seen[3]?.messages.at(-1))).toContain("workfile was opened again");
+    const state = await second.state(SESSION);
+    expect(state?.processed_keys[KEY]?.status).toBe("completed");
+    expect(state?.processed_keys[KEY2]?.status).toBe("completed");
+    // fx1, lost to the reopen, was made again: fx1, fx1b, fx1, then the new event's fx2. (The mock
+    // keeps one workfile's checkpoints, so v001 cannot be looked at again once v002 is open.)
+    expect(run.lines().filter((line) => line.method === "scene.mutate" && line.outcome === "ok")).toHaveLength(4);
   });
 
   test("an event naming another agent is refused for a session already open, as for one not open yet", async () => {
@@ -533,6 +865,129 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
       .filter((line) => line.kind === "approval_decision")
       .map((line) => String(line.data?.decision));
 
+  test("a rejection settles its held call while another session uses the sidecar on another workfile", async () => {
+    const run = await setup();
+    const shows = join(run.root, "shows", "TEST_SHOW");
+    const [v001, v002] = [join(shows, "sh010_layout_v001.usda"), join(shows, "sh010_layout_v002.usda")];
+    const { host, requests, dispatcher } = gated(run, { sidecars: run.supervisor });
+    const alt = "pi_sess_usd_alt";
+    let rejected: string | undefined;
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+      // The other session's turn holds the sidecar on v001 when the rejection comes.
+      async (context, _options, _state, model) => {
+        run.seen.push({ model: `${model.provider}/${model.id}`, messages: [...context.messages] });
+        rejected = await dispatcher.handle(decide(requests[0]!, "rejected", "not now"));
+        return fauxAssistantMessage(fauxText("looked"));
+      },
+    ]);
+    const held = envelope({ session: alt, key: KEY2, event_id: "evt_alt_1", workfile: v002, requires_approval: true });
+    expect(await dispatcher.handle(new Message_(held))).toBe("completed");
+    expect(requests).toHaveLength(1);
+    expect(await dispatcher.handle(new Message_(envelope({ workfile: v001 })))).toBe("completed");
+    expect(rejected).toBe("completed"); // not naked busy: a rejection runs nothing in a scene
+    expect((await host.state(alt))?.in_flight).toEqual([]);
+    expect((await host.state(alt))?.pipeline_target.workfile).toBe(v002);
+    expect(run.supervisor.get("usd")?.workfile).toBe(v001);
+  });
+
+  test("an approved call runs in the workfile it was held in, though the session moved on", async () => {
+    const run = await setup();
+    const shows = join(run.root, "shows", "TEST_SHOW");
+    const [v001, v002] = [join(shows, "sh010_layout_v001.usda"), join(shows, "sh010_layout_v002.usda")];
+    const { requests, dispatcher } = gated(run, { sidecars: run.supervisor });
+    run.ollama.setResponses([
+      step(run, () => fauxAssistantMessage(fauxText("on v001"))),
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+      step(run, () => fauxAssistantMessage(fauxText("on v002"))),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 exported"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ workfile: v001 })))).toBe("completed");
+    // An event that names no workfile holds an export in the session's, v001.
+    const bare = envelope({ key: KEY2, event_id: "evt_test_0002", requires_approval: true });
+    delete bare.pipeline.workfile;
+    expect(await dispatcher.handle(new Message_(bare))).toBe("completed");
+    expect(requests[0]?.pipeline.workfile).toBe(v001);
+    const moved = envelope({ key: "sh010:layout:usd:v002:third", event_id: "evt_test_0003", workfile: v002 });
+    expect(await dispatcher.handle(new Message_(moved))).toBe("completed");
+    expect(run.supervisor.get("usd")?.workfile).toBe(v002);
+    // Approved later: it runs in v001, where it was held, not in v002.
+    expect(await dispatcher.handle(decide(requests[0]!, "approved"))).toBe("completed");
+    expect(run.supervisor.get("usd")?.workfile).toBe(v001);
+    expect(await run.nodes()).toContain("/obj/fx1");
+  });
+
+  test("an approval decided after its call expired runs nothing and moves the session nowhere", async () => {
+    const run = await setup();
+    const shows = join(run.root, "shows", "TEST_SHOW");
+    const [v001, v002] = [join(shows, "sh010_layout_v001.usda"), join(shows, "sh010_layout_v002.usda")];
+    const { host, requests, dispatcher } = gated(run, { sidecars: run.supervisor, approvalTtlSec: 60 });
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+      step(run, () => fauxAssistantMessage(fauxText("on v002"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ workfile: v001, requires_approval: true })))).toBe("completed");
+    const moved = envelope({ key: KEY2, event_id: "evt_test_0002", workfile: v002 });
+    expect(await dispatcher.handle(new Message_(moved))).toBe("completed");
+    // Approved two minutes after it ran out: dropped unrun, and v002 stays open and the session's.
+    const late = new Date(Date.parse(String(requests[0]!.payload.expires_at)) + 60_000);
+    expect(await dispatcher.handle(decide(requests[0]!, "approved", null, late))).toBe("completed");
+    expect(run.supervisor.get("usd")?.workfile).toBe(v002);
+    expect((await host.state(SESSION))?.pipeline_target.workfile).toBe(v002);
+    expect(await run.nodes()).not.toContain("/obj/fx1");
+  });
+
+  test("an approval of a call no longer held runs nothing and moves the session nowhere", async () => {
+    const run = await setup();
+    const shows = join(run.root, "shows", "TEST_SHOW");
+    const [v001, v002] = [join(shows, "sh010_layout_v001.usda"), join(shows, "sh010_layout_v002.usda")];
+    const { host, requests, dispatcher } = gated(run, { sidecars: run.supervisor });
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+      step(run, () => fauxAssistantMessage(fauxText("on v002"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ workfile: v001, requires_approval: true })))).toBe("completed");
+    expect(await dispatcher.handle(decide(requests[0]!, "rejected", "not now"))).toBe("completed");
+    const moved = envelope({ key: KEY2, event_id: "evt_test_0002", workfile: v002 });
+    expect(await dispatcher.handle(new Message_(moved))).toBe("completed");
+    // Approved after it was rejected: nothing is held, so v002 stays open and the session's.
+    expect(await dispatcher.handle(decide(requests[0]!, "approved"))).toBe("completed");
+    expect(run.supervisor.get("usd")?.workfile).toBe(v002);
+    expect((await host.state(SESSION))?.pipeline_target.workfile).toBe(v002);
+    expect(await run.nodes()).not.toContain("/obj/fx1");
+  });
+
+  test("an approval that runs nothing settles while another session uses the sidecar on another workfile", async () => {
+    const run = await setup();
+    const shows = join(run.root, "shows", "TEST_SHOW");
+    const [v001, v002] = [join(shows, "sh010_layout_v001.usda"), join(shows, "sh010_layout_v002.usda")];
+    const { host, requests, dispatcher } = gated(run, { sidecars: run.supervisor, approvalTtlSec: 60 });
+    const alt = "pi_sess_usd_alt";
+    let approved: string | undefined;
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+      // The other session's turn holds the sidecar on v001 when the late approval comes.
+      async (context, _options, _state, model) => {
+        run.seen.push({ model: `${model.provider}/${model.id}`, messages: [...context.messages] });
+        const late = new Date(Date.parse(String(requests[0]!.payload.expires_at)) + 60_000);
+        approved = await dispatcher.handle(decide(requests[0]!, "approved", null, late));
+        return fauxAssistantMessage(fauxText("looked"));
+      },
+    ]);
+    const held = envelope({ session: alt, key: KEY2, event_id: "evt_alt_1", workfile: v002, requires_approval: true });
+    expect(await dispatcher.handle(new Message_(held))).toBe("completed");
+    expect(await dispatcher.handle(new Message_(envelope({ workfile: v001 })))).toBe("completed");
+    expect(approved).toBe("completed"); // not naked busy: decided too late, it runs nothing in a scene
+    expect((await host.state(alt))?.in_flight).toEqual([]);
+    expect((await host.state(alt))?.pipeline_target.workfile).toBe(v002);
+    expect(run.supervisor.get("usd")?.workfile).toBe(v001);
+  });
+
   test("an export is held and asked for; approved, it runs once and the session resumes", async () => {
     const run = await setup();
     const { host, requests, dispatcher } = gated(run);
@@ -700,7 +1155,10 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     await dispatcher.handle(new Message_(envelope({ requires_approval: true })));
     expect(requests[0]?.payload.expires_at).toBe("2026-12-08T10:01:00Z");
     now = new Date("2026-12-08T10:02:00Z");
-    // The session's next event drops it.
+    // Whatever comes next for the session drops it: a replay of the event, though it runs nothing.
+    expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true }), 2))).toBe("duplicate");
+    expect(decisions(run)).toEqual(["requested", "expired"]);
+    expect((await host.state(SESSION))?.in_flight).toEqual([]);
     expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" })))).toBe("completed");
     expect(decisions(run)).toEqual(["requested", "expired"]);
     expect(await dispatcher.handle(decide(requests[0]!, "approved", null, now))).toBe("completed");

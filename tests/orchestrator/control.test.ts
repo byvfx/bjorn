@@ -19,6 +19,7 @@ import {
   forShot,
   parseTarget,
   pingFailure,
+  sameHostPath,
   shotInstance,
   socketPath,
 } from "../../packages/orchestrator/src/index.ts";
@@ -218,6 +219,14 @@ describe("one shot's orchestrator", () => {
     expect(Buffer.byteLength(fallback)).toBeLessThanOrEqual(103);
     expect(fallback).toMatch(/pi-comfyui-[0-9a-f]{12}\.sock$/);
     expect(socketPath("/tmp", "comfyui", `${long}x`)).not.toBe(fallback);
+  });
+
+  test("sameHostPath: one Windows file in any case and with either slash; elsewhere as written", () => {
+    expect(sameHostPath("Z:/shows/SHOW/a.usda", "z:\\Shows\\SHOW\\A.usda", "win32")).toBe(true);
+    expect(sameHostPath("Z:/shows/SHOW/a.usda", "Z:/shows/SHOW/b.usda", "win32")).toBe(false);
+    expect(sameHostPath("/shows/SHOW/a.usda", "/shows/show/a.usda", "linux")).toBe(false);
+    expect(sameHostPath("/shows/a.usda", "/shows/a.usda", "linux")).toBe(true);
+    expect(sameHostPath(undefined, "/shows/a.usda", "linux")).toBe(false);
   });
 
   test("--target is show/sequence/shot", () => {

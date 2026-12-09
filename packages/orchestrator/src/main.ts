@@ -124,6 +124,7 @@ try {
     dataDir: option(values.sessions, repo("data/sessions")),
     scratchRoot,
     jailFlags: resolver.sidecarFlags(),
+    paths: resolver,
     audit,
     overlapPolicy: (envelope: EventEnvelope) => overlap.get(envelope.governance.initiator) ?? "skip",
     log: (line) => console.error(`orchestrator: ${line}`),

@@ -1,4 +1,4 @@
-# Bjorn handoff (current state, 2026-12-08)
+# Bjorn handoff (current state, 2026-12-09)
 
 This file is the **current state** between sessions: what is built, what the user decided, what
 is waiting on them, open work, gotchas. Keep it short: update the sections in place, don't append
@@ -17,10 +17,11 @@ requests from collaborators only, set 12-08). The spec,
   (PR https://github.com/byvfx/bjorn/pull/1, merge `f13a14b`). Its five items are checked off
   in spec section 9. The reviews it went through and what each found are in the 12-07 log
   entry.
-- **Reviews (user, 12-07):** the local `code-review` and DeepSeek on every push, Qwen as well
-  on a big PR; AGENTS.md (Checks) has the rule and `tools/codereview/run.py` runs it. Copilot
-  is out: a review request was dropped silently (12-07; the repo is public, so the cause is
-  not what was assumed then).
+- **Reviews (user, 12-07; the outside one changed 12-08):** the local `code-review` and Grok
+  (`x-ai/grok-4.7`) on every push, Grok's posted on the PR. DeepSeek is out: its answers came
+  back cut short too often. AGENTS.md (Checks) has the rule and `tools/codereview/run.py` runs
+  it. Copilot is out: a review request was dropped silently (12-07; the repo is public, so the
+  cause is not what was assumed then).
 - **Phase 1 is under way (user, 12-07), as seven PRs in this order,** each with both reviews
   and the user's word to merge: (1) decisions + the four new contracts + the `@nats-io` client,
   branch `phase-1/decisions-and-contracts`; (2) the sidecar security layer (path jail,
@@ -28,12 +29,18 @@ requests from collaborators only, set 12-08). The spec,
   (4) the Pi Durable host, dispatcher, compaction and LLM routing; (5) the cron bridge;
   (6) the `harness` CLI, recipes and approvals; (7) the e2e acceptance tests and the section 9
   check-offs. The kickoff prompt is spec section 12.2.
-- **Phase 1 progress (12-08):** PRs 1 to 6 merged to main (#6, #7, #8, #10, #11 the cron
-  bridge, #17 the CLI, recipes and approval gate). **PR 6b is #18, merged 12-08** (branch
-  `phase-1/harness-workers`): the `harness_control.v1` contract, `harness workers
-  status|ping|restart` and `pnpm orchestrator --target show/sequence/shot` (ADR-026, decided
-  12-08: one process per shot, a sequence later; restart needs `--target`). Last: PR 7
-  (e2e acceptance, section 9 check-offs).
+- **Phase 1 progress (12-08):** PRs 1 to 6b merged to main (#6, #7, #8, #10, #11 the cron
+  bridge, #17 the CLI, recipes and approval gate, #18 `harness workers` and `pnpm orchestrator
+  --target show/sequence/shot`, ADR-026: one process per shot, a sequence later). **PR 7**
+  (branch `phase-1/e2e-acceptance`): `tests/e2e`, every Phase 1 item checked off in section 9,
+  and two gaps the tests found, fixed: the orchestrator never opened a workfile (now
+  `SidecarSupervisor.attach` when a session attaches, 5.5) and never translated logical URIs
+  (now `PathResolver.hostPaths` on every sidecar call, 6.6). It is PR #19. **Where it stands
+  (12-09):** main is merged in (it conflicted after #20, so no CI ran), the docs pages say what
+  this branch does, and both reviews of the head (`4a2a458`) are handled: mine found one bug,
+  fixed; Grok's two findings are logged under the stop rule and belong to the next PR (below).
+  CI is green on ubuntu and windows. It waits on the user's word to merge, and a push of code
+  before then needs both reviews again. Phase 1 then stops for review before Phase 2.
 - **Session ids carry show and sequence now:** `pi_sess_<dcc>_<show>_<sequence>_<shot>` for
   `harness run`, the shipped schedules and the orchestrator's supervisor (fixed in #17).
 - **Decided for Phase 1 (user, 12-07):** ADR-020 (the NATS client is `@nats-io/transport-node`
@@ -65,9 +72,20 @@ requests from collaborators only, set 12-08). The spec,
   Phase 1 needs them on disk, PR 3).
 - **A spec question from PR 4:** busy, queued and lease_held naks count as JetStream
   deliveries, so with `max_deliver: 3` (5.4) a message naked busy twice during a long cook gets
-  one real try, and one naked three times is dropped with no dead letter. 5.2 step 2 says to nak
-  a busy session, so the code does; the fix (a larger `max_deliver`, holding busy messages in
-  process, or counting failures apart from deliveries) is the user's call.
+  one real try, and one naked three times is dropped with no dead letter. **Decided (user,
+  12-08):** raise `max_deliver` and count failures apart from busy redeliveries, in the next PR
+  (an ADR row first, since 5.2 and 5.4 change).
+- **Next PR (user, 12-08): one sidecar per session,** in place of one per DCC shared by its
+  sessions, with the `max_deliver` change above. Most of #19's review findings were in the
+  sharing (busy naks, a shared scene's users, reopens marked across sessions), which this
+  removes. `harness_control.v1` names a sidecar by DCC and will need the session: a wire change,
+  so an ADR row agreed with the user first. A licensed DCC uses a licence per sidecar. Build it
+  in a new session on `C:\Bjorn`. It also takes what the last reviews of #19 left (12-09 log):
+  a `scene.open` that meets a cook's lock for longer than its 120 s wait fails the event as a
+  counted try (it should be a redelivery that is not counted, which needs the `max_deliver`
+  change first), `prepare` gives the bus no working signal while it waits, a failed commit in
+  `#markReopened` is not marked again on the retry, and a decision that is a new store's first
+  event sets the session's workfile.
 - **A design question from PR 4:** the session lease lives in the session's own Pi Durable
   store, which has no cross-process lock, so two live hosts racing for one expired lease can
   both take it. PR 4 shrinks the window to milliseconds (lease before recovery); closing it
@@ -75,6 +93,8 @@ requests from collaborators only, set 12-08). The spec,
   orchestrator processes ever share a sessions directory.
 - **PR 5 made one of these likelier:** `consumeEvents` handles up to five messages at once, so
   two events for one busy session nak each other more often (the `max_deliver` question above).
+  **So does PR 7:** an event of a second session of a DCC that needs another workfile is naked
+  busy for as long as the first session's turn uses the sidecar, which can be minutes.
   The loader also refuses two schedules with the same idempotency template even when their
   crons never meet (kept on purpose; the message says to add `{{schedule_id}}`).
 - **From PR 6b, the replay policy:** each shot's orchestrator has its own durables, and a new
@@ -85,8 +105,24 @@ requests from collaborators only, set 12-08). The spec,
 - **Also from PR 6b (Qwen):** `pi_sess_<dcc>_<show>_<sequence>_<shot>` joins with `_`, which a
   name may hold, so `a_b/c/d` and `a/b_c/d` name one session. Scratch dirs, sockets and durables
   carry a hash now; the session id is #17's convention, so changing it is the user's call.
-- Where the checkout lives. It is on a network share (`G:`), which costs symlinks, Docker bind
-  mounts and speed (see Gotchas). A local drive would remove all three.
+- **From PR 7, where a workfile comes from:** a session's workfile is the latest an event named
+  in `pipeline.workfile`. `harness run --recipe` and the cron bridge name none (recipe.v1 and
+  schedules.json have no field for one), so a shot whose first event is a recipe or a schedule
+  has no scene open, and its scene calls answer `NO_SCENE_OPEN`. Adding a workfile (template) to
+  recipe.v1 or schedules.json is a contract change, so an ADR first: the user's call.
+  Related (Qwen on #19): a session with no workfile yet works on whatever scene the sidecar has
+  open, which with `harness run --session` can be another session's of the same DCC.
+  And (DeepSeek on #19, from before it): two sessions on one workfile each keep their own
+  checkpoint list. A session lists the sidecar's again when it comes back after another used
+  it, but while both run turns at once one's list can miss a checkpoint the other made, and a
+  crash recovery of the first then rolls back past it, dropping the other's work. Closing it
+  means recovering to the sidecar's newest verified checkpoint instead of the session's, a
+  change to 5.3's recovery: the user's call.
+- The old checkout. Work is in `C:\Bjorn` since 12-08 (the app cannot make a worktree on a
+  network drive). The copy on the `G:` share is still there, and on 12-09 two sessions pushed
+  to #19 at once, one from each copy: deleting the G: copy is the user's call. The share's
+  workarounds (`nodeLinker: hoisted`, the built `nats-init` image, see Gotchas) are harmless
+  on C: and still in place.
 - **ADR-024 is proposed (12-08), notes only:** Bjorn is to orchestrate the user's own tools too.
   Spec section 6.8 has the shape: BIF (`byvfx/bif`, the USD scene assembler; Ivar is its
   renderer and lives inside it) as a sixth worker kind `bif` beside `usd`; Floki (`byvfx/floki`,
@@ -123,17 +159,23 @@ requests from collaborators only, set 12-08). The spec,
   runs the bridge.
 - #18 (on main): `harness_control.v1`, `WorkerControl` (`control.ts`),
   `startOrchestrator` and `main.ts` (`pnpm orchestrator --target ...`), `harness workers`.
-- The docs site (12-08, #20, branch `docs/site-and-readme`): 21 pages in `docs-site/`, MkDocs
-  Material with a provisional look (`tokens.css`; the user is doing the brand), `docs.yml`
-  builds it strictly and publishes to <https://byvfx.github.io/bjorn/> from main (Pages is set
-  to "GitHub Actions" since 12-08; the first publish is the merge of #20). The README was rewritten with it. Not decided: a LICENSE (the repo has none).
-- Tests on #18: 606 in vitest (one skipped), 519 in pytest (four skipped). CI runs both on
-  ubuntu (Python 3.11, with the live bus) and windows (Python 3.12, live-bus tests skipped).
+- The docs site (#20, merged 12-09): 21 pages in `docs-site/`, MkDocs Material with a
+  provisional look (`tokens.css`; the user is doing the brand), `docs.yml` builds it strictly
+  and publishes to <https://byvfx.github.io/bjorn/> from main (Pages is set to "GitHub
+  Actions" since 12-08). The README was rewritten with it. Not decided: a LICENSE (the repo
+  has none).
+- PR 7 (not on main yet): `tests/e2e` (the seven acceptance criteria on a live bus; the
+  kill-mid-turn and SIGTERM tests run the orchestrator as a child process),
+  `SidecarSupervisor.attach`, `PathResolver.hostPaths`, `OrchestratorOptions.leaseTtlSec` and
+  `paths`.
+- CI runs vitest and pytest on ubuntu (Python 3.11, with the live bus, so the e2e tests run
+  there) and windows (Python 3.12, live-bus tests skipped).
 
 ## Not built yet, on purpose
 
-- The e2e acceptance tests and section 9's Phase 1 check-offs (PR 7). One orchestrator process
-  for a whole sequence (ADR-026: later).
+- One orchestrator process for a whole sequence (ADR-026: later).
+- A real orchestrator restart waits out its sessions' leases (120 s) before it takes them over:
+  a new process is a new owner. The e2e test sets `leaseTtlSec: 5`.
 - Agent harness optimization (user, 12-08: in the plans, not in Phase 1). Four issues: #12
   (full agent traces per `trace_id`, to check before Phase 2), #13 (a scored eval set on real
   local models), #14 (a scene digest before the first model call), #15 (a Meta-Harness style

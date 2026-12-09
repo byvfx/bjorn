@@ -128,12 +128,13 @@ path map that does not load stops the orchestrator before any sidecar is spawned
 `scratch` root, when it has a mount on the platform, is also where the sidecars' scratch
 directories go.
 
-!!! note "In progress"
-    The jail only sees host paths, and the spec has the orchestrator translate a logical URI
-    before sending it. The resolver exists and is tested, and the entry point uses it for the
-    jail flags and the scratch root, but the host does not yet run the paths in an agent's
-    tool calls through it: a `shows://` path in a call is refused by the sidecar as outside
-    the jail.
+The jail only sees host paths, so the orchestrator translates before it sends. The host runs
+the params of every sidecar call, and a session's workfile, through `PathResolver.hostPaths`:
+every logical URI in them, at any depth, becomes the host path for the current platform. A URI
+under a root with no mount on this platform is not sent: the call fails in the host. One under
+a root the map does not name is sent as written, and the sidecar's jail refuses it. A call
+waiting for approval keeps its logical URI, so the approval reads
+`export /obj/slapcomp to shows://...`.
 
 ## Secret redaction
 

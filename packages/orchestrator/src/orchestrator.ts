@@ -13,6 +13,7 @@ import type { AuditLog } from "./audit_log.ts";
 import { JetStreamDeadLetters, consumeEvents, forShot } from "./bus.ts";
 import { WorkerControl, serveWorkerControl, targetText } from "./control.ts";
 import { Dispatcher, type DispatcherOptions } from "./dispatcher.ts";
+import type { PathResolver } from "./path_map.ts";
 import { PiHost } from "./pi_host.ts";
 import { SidecarSupervisor, type SupervisorOptions } from "./supervisor.ts";
 
@@ -29,11 +30,18 @@ export interface OrchestratorOptions {
   scratchRoot: string;
   /** `PathResolver.sidecarFlags()`. */
   jailFlags?: readonly string[];
+  /** path_map.json: the host sends a sidecar host paths for the logical URIs it is given. */
+  paths?: PathResolver;
   audit?: AuditLog;
   overlapPolicy?: DispatcherOptions["overlapPolicy"];
   /** The supervisor's timings, socket dir and env; the rest comes from the options above. */
   supervisor?: Omit<SupervisorOptions, "shot" | "instance" | "scratchRoot" | "jailFlags" | "audit" | "sessionId">;
   ownerId?: string;
+  /**
+   * How long a session's lease outlives this process (default 120 s): a restart after a crash
+   * takes its sessions over once their leases run out.
+   */
+  leaseTtlSec?: number;
   /** Lines for the person running it: a sidecar that did not start, a halted circuit. */
   log?: (line: string) => void;
   /** Handed the supervisor before any sidecar starts, so a signal meanwhile can reap them. */
@@ -132,6 +140,8 @@ export async function startOrchestrator(options: OrchestratorOptions): Promise<R
       dataDir: options.dataDir,
       ownerId: id,
       approvals: jetStreamApprovals(js),
+      ...(options.leaseTtlSec === undefined ? {} : { leaseTtlSec: options.leaseTtlSec }),
+      ...(options.paths === undefined ? {} : { paths: options.paths }),
       ...(audit === undefined ? {} : { audit }),
     });
     control = serveWorkerControl(nc, new WorkerControl({ supervisor, target, orchestrator: id, onProblem: log }));

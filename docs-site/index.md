@@ -17,7 +17,7 @@ for final waits for a person to approve it.
     sidecar server, the supervisor, sessions, the bus, schedules, recipes, the `harness` CLI
     and the approval gate. The orchestrator runs as one process per shot
     (`pnpm orchestrator`), and `harness workers` reports on the sidecars it supervises. No real
-    DCC is wired up yet, and the end-to-end acceptance tests of Phase 1 are still to come. The
+    DCC is wired up yet: the end-to-end acceptance tests of Phase 1 pass against the mock. The
     [roadmap](roadmap.md) says what is built, what is in progress and what is planned.
 
 ```mermaid

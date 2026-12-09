@@ -110,7 +110,14 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("one shot's orchestrator on
 
   test("its own shot's event runs; another shot's is acked without a session", async () => {
     ollama.setResponses([fauxAssistantMessage(fauxText("nothing to change"))]);
-    const own = envelope({ event_id: `evt_${run}_own`, topic, key: `sh010:layout:usd:${run}:own`, session: `pi_sess_usd_${target.show}_sq010_sh010`, shot: target });
+    const own = envelope({
+      event_id: `evt_${run}_own`,
+      topic,
+      key: `sh010:layout:usd:${run}:own`,
+      session: `pi_sess_usd_${target.show}_sq010_sh010`,
+      shot: target,
+      workfile: join(dir, "shows", "sh010_layout_v001.usda"),
+    });
     const other = envelope({
       event_id: `evt_${run}_other`,
       topic,

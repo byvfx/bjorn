@@ -12,10 +12,10 @@ runs them all for one shot. The code is
 and
 [`main.ts`](https://github.com/byvfx/bjorn/blob/main/packages/orchestrator/src/main.ts).
 
-!!! note "In progress"
+!!! note "Against the mock worker"
     Everything on this page is built, and so far it has only run against the
-    [mock worker](mock-worker.md): no worker for a real DCC exists, and the end-to-end
-    acceptance tests of Phase 1 are still to come.
+    [mock worker](mock-worker.md), the end-to-end acceptance tests of Phase 1 included: no
+    worker for a real DCC exists.
 
 ## The orchestrator process
 
@@ -60,10 +60,7 @@ other is stopped too and the process exits with 1. Windows has no such signals: 
 orchestrator's own console is the clean stop there.
 
 !!! note "Planned"
-    One orchestrator for a whole sequence is recorded as later work (ADR-026). Two things
-    the design has are not wired into the process yet: it starts each sidecar without a
-    workfile, so no `scene.open` is sent, and it does not translate the logical URIs in an
-    agent's tool calls (see [Security](security.md#cross-os-path-mapping)).
+    One orchestrator for a whole sequence is recorded as later work (ADR-026).
 
 ## The Pi Durable host
 
@@ -116,10 +113,34 @@ The attempt number is `durability.attempt` plus the bus's delivery count minus o
 letters are described in [Event bus](event-bus.md#dead-letters).
 
 !!! note "Open question"
-    Handing a message back because the session is busy, queued or leased elsewhere still
-    counts as a delivery on the bus. With `max_deliver: 3`, a message handed back twice during
-    a long cook gets one real try, and one handed back three times is dropped by the bus with
-    no dead letter. HANDOFF.md records this as undecided.
+    Handing a message back because the session is busy, queued or leased elsewhere, or
+    because another session is using the sidecar on another workfile, still counts as a
+    delivery on the bus. With `max_deliver: 3`, a message handed back twice during a long
+    cook gets one real try, and one handed back three times is dropped by the bus with no
+    dead letter. Decided and not built: a larger `max_deliver`, with failures counted apart
+    from these redeliveries.
+
+## A session's workfile
+
+A session's workfile is the latest one an event named in `pipeline.workfile`; it is kept in
+`pipeline_target` and an event that names none works in it. Before a turn, the host has the
+supervisor open it in the session's sidecar: `scene.open`, then a rollback to the newest
+verified checkpoint when there is one. Opening the workfile that is already open does nothing.
+
+- A workfile given as a logical URI is sent as a host path, like every path in a call's
+  params (see [Security](security.md#cross-os-path-mapping)).
+- A workfile the sidecar refuses (outside the jail, or under a root with no mount on this
+  platform) does not become the session's: the session keeps the one it had.
+- An approval request, a rejection, and an approval whose call is no longer held run nothing in
+  a scene, so they open no workfile. An approved call runs in the workfile it was held in.
+- A real open drops whatever no checkpoint holds. If an unfinished event had changed the
+  scene, the host tells the model so and asks it to redo the changes, as after a respawn.
+- A shot has one sidecar per DCC. A session uses it from the start of its event to the end of
+  its turn, and an event of another session that needs another workfile meanwhile is handed
+  back as busy. `scene.open` waits out a cook's lock (`-32005`) without failing the event.
+- Until an event has named a workfile, nothing is opened: `harness run` and the schedules
+  name none, so a session that has only seen those has no scene, and the mock worker answers
+  its scene calls `NO_SCENE_OPEN`.
 
 ## What a session's state holds
 
@@ -206,7 +227,9 @@ Variables that look like secrets are removed from the child's environment. The s
 waits up to 60 seconds for the sidecar to log where it listens, connects, and runs a
 handshake: `worker.ping`, then, if it was given a workfile, `scene.open` and a rollback to the
 latest verified checkpoint when there is one. Only then is the sidecar `warm` and its client
-handed out. The orchestrator gives no workfile yet, so its handshake is the ping alone.
+handed out. The orchestrator starts a sidecar with no workfile, so the first handshake is the
+ping alone. Once a session has [opened its workfile](#a-sessions-workfile), the supervisor
+keeps it, and the handshake of every respawn opens it again and rolls back.
 
 **Watch.** An idle sidecar is pinged every 15 seconds with a 5-second timeout. A sidecar with
 a call in flight is not pinged while its progress notifications keep arriving. Three missed

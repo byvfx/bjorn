@@ -12,6 +12,32 @@ import { type AuditInput, type AuditLog, utcTimestamp } from "./audit_log.ts";
 import { Redactor, withoutSecrets } from "./redact.ts";
 import { type CallOptions, RpcCallError, SidecarClient } from "./sidecar_client.ts";
 
+/** Errors from `attach` and a handshake after which the scene may not be what it was. */
+const replaced = new WeakSet<object>();
+const sceneReplaced = (error: unknown): unknown => {
+  if (typeof error === "object" && error !== null) replaced.add(error);
+  return error;
+};
+/**
+ * Two host paths name one file: on Windows without case and with either slash (as
+ * `PathResolver.toLogical` compares), elsewhere as written.
+ */
+export function sameHostPath(a: string | undefined, b: string | undefined, platform: NodeJS.Platform = process.platform): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  if (platform !== "win32") return a === b;
+  const plain = (path: string) => path.replaceAll("\\", "/").toLowerCase();
+  return plain(a) === plain(b);
+}
+/** `scene.open` answers that leave the scene as it was: refused, or busy. */
+const UNTOUCHED = new Set<number>([ERROR_CODES.INVALID_PARAMS, ERROR_CODES.DCC_SCENE_ERROR, ERROR_CODES.BUSY_LOCKED]);
+
+/**
+ * A failed `SidecarSupervisor.attach` that may still have replaced the scene (its `scene.open`
+ * went through, or got no answer), so whatever no checkpoint held is gone.
+ */
+export function attachReplacedScene(error: unknown): boolean {
+  return typeof error === "object" && error !== null && replaced.has(error);
+}
 export const AUTH_TOKEN_ENV = "VFX_SIDECAR_AUTH_TOKEN";
 
 export interface SidecarSpec {
@@ -113,10 +139,17 @@ export class ManagedSidecar {
   /** A stop is under way: no client is handed out, so no call starts after its drain. */
   stopping = false;
   timer: NodeJS.Timeout | null = null;
+  /** The workfile its handshake opens: the spec's, or the one a session attached since. */
+  workfile: string | undefined;
+  /** The generation whose handshake or attach opened `workfile`; -1 for none. */
+  opened = -1;
+  /** An attach under way: a second one waits for it. */
+  attaching: Promise<void> | null = null;
 
   constructor(spec: SidecarSpec, scratchDir: string) {
     this.spec = spec;
     this.scratchDir = scratchDir;
+    this.workfile = spec.workfile;
   }
 
   get dcc(): DccKind {
@@ -238,6 +271,28 @@ export class SidecarSupervisor {
     return sidecar;
   }
 
+  /**
+   * Open a session's workfile in its running sidecar (section 6.2: `scene.open` on the session's
+   * attach, then a rollback to the newest verified checkpoint) and keep it as the sidecar's, so
+   * every respawn opens it again. A no-op while that workfile is open; one that cannot be
+   * opened (outside the jail, say) throws and is not kept, so a respawn does not fail on it.
+   * Resolves true when it opened the workfile (whatever the scene held and no checkpoint had is
+   * gone), false for the no-op.
+   */
+  async attach(dcc: DccKind, workfile: string, sessionId?: string): Promise<boolean> {
+    const sidecar = this.#sidecars.get(dcc);
+    if (!sidecar) throw new SupervisorError(`no ${dcc} sidecar is supervised`);
+    while (sidecar.attaching !== null) await sidecar.attaching.catch(() => {});
+    if (sameHostPath(sidecar.workfile, workfile) && sidecar.opened === sidecar.generation) return false;
+    const client = this.client(dcc);
+    const generation = sidecar.generation;
+    sidecar.attaching = this.#openScene(sidecar, client, workfile, generation, "session_attach", sessionId).finally(() => {
+      sidecar.attaching = null;
+    });
+    await sidecar.attaching;
+    return true;
+  }
+
   /** Kill a sidecar and start it again now (`harness workers restart`), without the backoff. */
   async restart(dcc: DccKind): Promise<void> {
     const sidecar = this.#sidecars.get(dcc);
@@ -290,10 +345,10 @@ export class SidecarSupervisor {
 
   // --- one sidecar's life ---
 
-  #callOptions(dcc: DccKind, key: string, timeoutMs = 10_000): CallOptions {
+  #callOptions(dcc: DccKind, key: string, timeoutMs = 10_000, sessionId?: string): CallOptions {
     return {
       traceId: `trc_supervisor_${dcc}_${this.#options.shot}`,
-      sessionId: this.#sessionId(dcc),
+      sessionId: sessionId ?? this.#sessionId(dcc),
       idempotencyKey: `supervisor:${dcc}:${key}:${Date.now()}`,
       timeoutMs,
     };
@@ -329,9 +384,9 @@ export class SidecarSupervisor {
     }
   }
 
-  #audit(sidecar: ManagedSidecar, entry: Omit<AuditInput, "dcc" | "session_id">): void {
+  #audit(sidecar: ManagedSidecar, entry: Omit<AuditInput, "dcc" | "session_id">, sessionId?: string): void {
     try {
-      this.#options.audit?.write({ dcc: sidecar.dcc, session_id: this.#sessionId(sidecar.dcc), ...entry });
+      this.#options.audit?.write({ dcc: sidecar.dcc, session_id: sessionId ?? this.#sessionId(sidecar.dcc), ...entry });
     } catch (error) {
       // A line that cannot be written must not stop a respawn or turn a rollback into a crash.
       process.emitWarning(`could not write the ${entry.kind} audit line: ${(error as Error).message}`);
@@ -456,20 +511,68 @@ export class SidecarSupervisor {
     const ping = await client.call("worker.ping", {}, this.#callOptions(sidecar.dcc, "ping"));
     sidecar.workerPid = ping.pid;
     sidecar.lastPingAt = utcTimestamp(this.#now());
-    if (sidecar.spec.workfile === undefined) return;
-    let ref = this.#options.checkpointRef?.(sidecar.dcc);
-    const open = ref === null ? { workfile: sidecar.spec.workfile, reset_checkpoints: true } : { workfile: sidecar.spec.workfile };
-    await client.call("scene.open", open, this.#callOptions(sidecar.dcc, "open", 120_000));
+    if (sidecar.workfile === undefined) return;
+    await this.#openScene(sidecar, client, sidecar.workfile, sidecar.generation, respawn ? "sidecar_respawn" : "sidecar_start");
+  }
+
+  /** `scene.open`, then a rollback to the checkpoint `checkpointRef` names or the newest verified. */
+  async #openScene(
+    sidecar: ManagedSidecar,
+    client: SidecarClient,
+    workfile: string,
+    generation: number,
+    reason: "sidecar_start" | "sidecar_respawn" | "session_attach",
+    sessionId?: string,
+  ): Promise<void> {
+    const ref = this.#options.checkpointRef?.(sidecar.dcc);
+    const open = ref === null ? { workfile, reset_checkpoints: true } : { workfile };
+    try {
+      await client.call("scene.open", open, this.#callOptions(sidecar.dcc, "open", 120_000, sessionId));
+    } catch (error) {
+      // Refused or busy: the scene is as it was. Anything else (no answer, a timeout) may have opened it.
+      const untouched = error instanceof RpcCallError && UNTOUCHED.has(error.code);
+      // Perhaps opened: which workfile the sidecar has is not known, so none counts as open and
+      // the next attach opens its own, even the one that was open before.
+      if (!untouched && sidecar.generation === generation) sidecar.opened = -1;
+      throw untouched ? error : sceneReplaced(error);
+    }
+    try {
+      await this.#restore(sidecar, client, workfile, generation, reason, ref, sessionId);
+    } catch (error) {
+      throw sceneReplaced(error); // opened: what the scene held is gone, restored or not
+    }
+  }
+
+  /** After `scene.open`: the rollback to the checkpoint `checkpointRef` names or the newest verified. */
+  async #restore(
+    sidecar: ManagedSidecar,
+    client: SidecarClient,
+    workfile: string,
+    generation: number,
+    reason: "sidecar_start" | "sidecar_respawn" | "session_attach",
+    ref: string | null | undefined,
+    sessionId: string | undefined,
+  ): Promise<void> {
+    // Opened: from here a respawn opens it again, even if the rollback below fails. It counts as
+    // open (an attach of it a no-op) only once the rollback is done too, so a failed one is retried.
+    const current = sidecar.generation === generation;
+    if (current) {
+      sidecar.workfile = workfile;
+      sidecar.opened = -1; // whatever was open before, this one is not done until its rollback is
+    }
     if (ref === undefined) {
-      const listed = await client.call("scene.checkpoint", { action: "list" }, this.#callOptions(sidecar.dcc, "list"));
+      const listed = await client.call("scene.checkpoint", { action: "list" }, this.#callOptions(sidecar.dcc, "list", 10_000, sessionId));
       ref = listed.checkpoints?.filter((checkpoint) => checkpoint.verified).at(-1)?.checkpoint_ref ?? null;
     }
-    if (!ref) return;
+    if (!ref) {
+      if (current) sidecar.opened = generation;
+      return;
+    }
     const started = Date.now();
     const rolled = await client.call(
       "scene.checkpoint",
       { action: "rollback", checkpoint_ref: ref },
-      this.#callOptions(sidecar.dcc, "rollback", 120_000),
+      this.#callOptions(sidecar.dcc, "rollback", 120_000, sessionId),
     );
     this.#audit(sidecar, {
       level: "info",
@@ -477,8 +580,9 @@ export class SidecarSupervisor {
       checkpoint_ref: rolled.checkpoint_ref ?? ref,
       duration_ms: Date.now() - started,
       outcome: "ok",
-      data: { reason: respawn ? "sidecar_respawn" : "sidecar_start" },
-    });
+      data: { reason },
+    }, sessionId);
+    if (current && sidecar.generation === generation) sidecar.opened = generation;
   }
 
   async #watch(sidecar: ManagedSidecar, generation: number): Promise<void> {

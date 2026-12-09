@@ -64,6 +64,27 @@ export class PathResolver {
   }
 
   /**
+   * `value` with every string in it that is a logical URI of one of these roots made a host path
+   * (`toHost`), at any depth: what the orchestrator sends a sidecar, whose jail sees host paths
+   * only (6.6). Any other string, a URI of an unknown root included, is left as it is.
+   */
+  hostPaths<T>(value: T): T {
+    const walk = (item: unknown): unknown => {
+      if (typeof item === "string") {
+        const root = URI.exec(item)?.[1];
+        const known = root !== undefined && Object.hasOwn(this.map.roots, root);
+        return known && LogicalUri.safeParse(item).success ? this.toHost(item) : item;
+      }
+      if (Array.isArray(item)) return item.map(walk);
+      if (item !== null && typeof item === "object") {
+        return Object.fromEntries(Object.entries(item).map(([key, inner]) => [key, walk(inner)]));
+      }
+      return item;
+    };
+    return walk(value) as T;
+  }
+
+  /**
    * The logical URI of a host path, under the root whose mount holds it (the longest, when
    * mounts nest), or `null` when no root does. Windows paths compare without case and with
    * either slash. Elsewhere a backslash is part of a name, which no logical URI may hold.

@@ -63,6 +63,27 @@ describe("PathResolver", () => {
     expect(() => resolver.toHost("shows_hi://a")).toThrow(/no mount on wsl2/);
   });
 
+  test("hostPaths: every logical URI of a known root in a call's params, at any depth, and nothing else", () => {
+    const resolver = new PathResolver(map, "win32");
+    const params = {
+      ops: [
+        { op: "export", target: "/obj/fx1", output_uri: "shows://TEST_SHOW/sq010/sh010/publish/fx.usd", frame_range: [1001, 1010] },
+        { op: "queue_workflow", workflow_uri: "scratch://wf.json", input_plates: { bg: "shows://TEST_SHOW/bg.exr" } },
+      ],
+      untouched: ["/shows/TEST_SHOW/a.exr", "plates://a", "shows://TEST_SHOW/../../etc", "shows:/x", 7, null, true],
+    };
+    expect(resolver.hostPaths(params)).toEqual({
+      ops: [
+        { op: "export", target: "/obj/fx1", output_uri: "Z:/shows/TEST_SHOW/sq010/sh010/publish/fx.usd", frame_range: [1001, 1010] },
+        { op: "queue_workflow", workflow_uri: "C:\\Temp\\vfx-harness-scratch/wf.json", input_plates: { bg: "Z:/shows/TEST_SHOW/bg.exr" } },
+      ],
+      untouched: params.untouched,
+    });
+    expect(resolver.hostPaths("shows://TEST_SHOW")).toBe("Z:/shows/TEST_SHOW");
+    // A known root with no mount here cannot be sent: it throws, as toHost does.
+    expect(() => new PathResolver(map, "wsl2").hostPaths({ a: "shows_hi://x" })).toThrow(/no mount on wsl2/);
+  });
+
   test("the jail: every root mounted here when allowed_roots is absent", () => {
     const resolver = new PathResolver(map, "win32");
     expect(resolver.allowedRoots()).toEqual(["Z:/shows", "C:\\Temp\\vfx-harness-scratch"]);

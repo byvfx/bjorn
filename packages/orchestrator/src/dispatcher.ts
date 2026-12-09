@@ -28,6 +28,14 @@ export class LeaseHeldError extends Error {
   override name = "LeaseHeldError";
 }
 
+/**
+ * Thrown by the host while another session's work holds the sidecar the event needs on another
+ * workfile (one sidecar serves every session of its DCC): naked like a busy session.
+ */
+export class SidecarBusyError extends Error {
+  override name = "SidecarBusyError";
+}
+
 /** The agent sessions, as the dispatcher drives them (the Pi Durable host). */
 export interface SessionHost {
   /** Open the session and take its lease; the state, or `null` for a session not started yet. */
@@ -135,6 +143,10 @@ export class Dispatcher {
       if (error instanceof LeaseHeldError) {
         message.nak(durability.backoff_ms);
         return "lease_held";
+      }
+      if (error instanceof SidecarBusyError) {
+        message.nak(durability.backoff_ms);
+        return "busy";
       }
       // 6. Back off, then the dead-letter queue.
       const reason = (error as Error).message;

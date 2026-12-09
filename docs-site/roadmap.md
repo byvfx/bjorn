@@ -14,7 +14,7 @@ before that. There are no dates: a phase is done when its criteria pass.
 | Phase | What | Status |
 | :--- | :--- | :--- |
 | 0 | Contracts, mock sidecar, local bus | <span class="bj-badge bj-badge-built">Built</span> |
-| 1 | Host, dispatcher, cron bridge, CLI, security | <span class="bj-badge bj-badge-progress">In progress</span> |
+| 1 | Host, dispatcher, cron bridge, CLI, security | <span class="bj-badge bj-badge-built">Built</span> |
 | 2 | OpenUSD and Blender workers | <span class="bj-badge bj-badge-planned">Planned</span> |
 | 3 | ComfyUI worker | <span class="bj-badge bj-badge-planned">Planned</span> |
 | 4 | Houdini and Nuke workers | <span class="bj-badge bj-badge-planned">Planned</span> |
@@ -37,9 +37,9 @@ publish inside its window.
 
 ## Phase 1: the control plane
 
-<span class="bj-badge bj-badge-progress">In progress</span>
+<span class="bj-badge bj-badge-built">Built</span>
 
-Built so far:
+Built:
 
 - Four more contracts: the agents config, the path map, the audit line and the recipe.
 - [Sidecar security](security.md): the path jail, write-once `/publish/`, the TCP token.
@@ -55,11 +55,11 @@ Built so far:
 - [`harness workers`](harness-cli.md) to report the status of, ping and restart the sidecars
   an orchestrator supervises, with a fifth new [contract](contracts.md), `harness_control`,
   for its request and reply.
-
-Still to come:
-
-- The end-to-end acceptance tests, and with them the check-offs of the Phase 1 items in
-  section 9 of the spec.
+- The end-to-end acceptance tests (`tests/e2e`): the criteria below on a live bus, with the
+  mock worker and scripted models. With them the orchestrator opens
+  [a session's workfile](sessions-and-dispatch.md#a-sessions-workfile) and translates
+  [logical URIs](security.md#cross-os-path-mapping), and the Phase 1 items in section 9 of the
+  spec are checked off.
 
 !!! note "Planned"
     One orchestrator process serves one shot. One process for a whole sequence is recorded as

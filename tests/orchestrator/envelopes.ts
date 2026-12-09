@@ -19,6 +19,8 @@ export interface EnvelopeOverrides {
   requires_approval?: boolean;
   /** The show, sequence and shot (default TEST_SHOW/sq010/sh010). */
   shot?: { show: string; sequence: string; shot: string };
+  /** The workfile the session's sidecar opens (default under /shows/TEST_SHOW). */
+  workfile?: string;
 }
 
 export function envelope(overrides: EnvelopeOverrides = {}): EventEnvelope {
@@ -47,7 +49,7 @@ export function envelope(overrides: EnvelopeOverrides = {}): EventEnvelope {
       shot: "sh010",
       ...overrides.shot,
       department: "layout",
-      workfile: "/shows/TEST_SHOW/sq010/sh010/usd/sh010_layout_v001.usda",
+      workfile: overrides.workfile ?? "/shows/TEST_SHOW/sq010/sh010/usd/sh010_layout_v001.usda",
     },
     governance: {
       initiator: "a2a:blender_agent",
