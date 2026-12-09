@@ -34,15 +34,19 @@ requests from collaborators only, set 12-08). The spec,
   agent no way to publish the next agent's event, so the handoff is a PR of its own in the
   host, before the two workers. **PR 1 is merged** (12-09,
   https://github.com/byvfx/bjorn/pull/26): ADR-029 to ADR-032 are spec section 6.9, and
-  `agents_config.v1` has the optional `handoffs` key. **PR 2, the handoff in the host**
-  (branch `phase-2/handoff-in-the-host`): `packages/orchestrator/src/handoffs.ts` reads each
+  `agents_config.v1` has the optional `handoffs` key. **PR 2, the handoff in the host, is
+  merged** (12-09 on the user's word, https://github.com/byvfx/bjorn/pull/27, merge
+  `95ede61`): `packages/orchestrator/src/handoffs.ts` reads each
   handoff's recipe at start (`Handoffs.load`, called by `main.ts`) and builds its event
   (`handoffEnvelope`); `PiHost.#finish` publishes it after the event's checkpoint and before
   its key is recorded; `startOrchestrator` asks the bus that each topic is one `VFX_EVENTS`
   takes. Tested on the mock worker (`pi_host.test.ts`, "handoffs") and on a live bus
-  (`handoff.bus.test.ts`). **Next: PR 3, `usd-worker`** (with `usd-core`, declared in its own
-  package), then `blender-worker`, then the acceptance test.
-- **Two things PR 2 changed in ADR-029's text, for the user to see at its merge.** (1) The
+  (`handoff.bus.test.ts`). A handoff that cannot be published fails its own event's try only,
+  also when the next event of the session finishes a crashed event's turn
+  (`HandoffNotPublishedError`). **Next: PR 3, `usd-worker`** (branch `phase-2/usd-worker`,
+  with `usd-core`, declared in its own package), then `blender-worker`, then the acceptance
+  test.
+- **Two things PR 2 changed in ADR-029's text** (told to the user before the merge). (1) The
   handoff's key names the finished event (a hash of its session and key), not the artifact's
   file name: with the file name, `sh010` of two sequences shared a key and the bus dropped
   the second as a duplicate (a live-bus test's second run lost its handoff that way). So a
@@ -87,9 +91,6 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Waiting on the user
 
-- **Phase 2's PR 2 to merge** (https://github.com/byvfx/bjorn/pull/27): both reviews are
-  handled. On the user's word, with CI green on the last push. It carries the two amendments
-  to ADR-029's text named above.
 - **An audit line for a published handoff?** The audit log has none: `AuditKind` has no kind
   for it and a new one is a contract change (an ADR row first). Today the next agent's
   `event_received` line, in the same trace, is the record. Not proposed yet.
