@@ -195,6 +195,8 @@ const counting = (run: Run) => {
   };
   return { sidecars, ensured };
 };
+/** The latest user message a scripted model was shown. */
+const lastUser = (seen: Seen | undefined) => JSON.stringify((seen?.messages ?? []).findLast((m) => m.role === "user"));
 const systemText = (seen: Seen | undefined) =>
   (seen?.messages ?? [])
     .filter((m) => (m.role as string) === "system")
@@ -784,6 +786,188 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(inspects.at(-1)).toMatchObject({ trace_id: "trc_b" });
     expect(inspects.at(-1)?.idempotency_key?.startsWith(`${KEY2}:`)).toBe(true);
     expect(systemText(run.seen.at(-1))).toContain("Current event evt_b, trace trc_b.");
+  });
+
+  test("a failed event is asked again when another event of its session completed before its retry", async () => {
+    const run = await setup();
+    const host = run.host();
+    const dispatcher = run.dispatcher(host);
+    const look = () => toolUse("scene_inspect", { target: "/" });
+    // max_turns_per_event is 6: the run ends unanswered with its prompt placed, and the event is naked.
+    run.ollama.setResponses(Array.from({ length: 6 }, () => step(run, look)));
+    const a = envelope({ event_id: "evt_a", trace_id: "trc_a" });
+    expect(await dispatcher.handle(new Message_(a))).toBe("retry");
+
+    // Another event of the session completes during the backoff: the transcript ends with its answer.
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("done")))]);
+    const b = envelope({ event_id: "evt_b", trace_id: "trc_b", key: KEY2 });
+    expect(await dispatcher.handle(new Message_(b))).toBe("completed");
+
+    // A continue finds nothing to answer there: the event's prompt is sent again, and says so.
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("handled evt_a")))]);
+    const retry = new Message_(a, 2);
+    expect(await dispatcher.handle(retry)).toBe("completed");
+    expect(retry.calls.at(-1)).toBe("ack");
+    const asked = lastUser(run.seen.at(-1));
+    expect(asked).toContain("This event is asked again");
+    expect(asked).toContain("Bus event evt_a");
+    // It had changed nothing, so nothing is said of changes.
+    expect(asked).not.toContain("should still be there");
+    expect(asked).not.toContain("are gone");
+    expect(systemText(run.seen.at(-1))).toContain("Current event evt_a, trace trc_a.");
+    const state = await host.state(SESSION);
+    expect(state?.processed_keys[KEY]?.status).toBe("completed");
+    expect(state?.processed_keys[KEY2]?.status).toBe("completed");
+    expect(run.lines().filter((line) => line.outcome === "error" && JSON.stringify(line).includes("nothing_to_answer"))).toEqual([]);
+    expect(run.letters).toEqual([]);
+  });
+
+  test("an event asked again that fails once more is continued from there, not asked a third time", async () => {
+    const run = await setup();
+    const dispatcher = run.dispatcher(run.host());
+    const look = () => toolUse("scene_inspect", { target: "/" });
+    run.ollama.setResponses(Array.from({ length: 6 }, () => step(run, look)));
+    const a = envelope({ event_id: "evt_a", trace_id: "trc_a" });
+    expect(await dispatcher.handle(new Message_(a))).toBe("retry");
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("done")))]);
+    expect(await dispatcher.handle(new Message_(envelope({ event_id: "evt_b", trace_id: "trc_b", key: KEY2 })))).toBe("completed");
+
+    // Asked again, it reaches the turn limit once more: its second prompt is placed, tool results last.
+    run.ollama.setResponses(Array.from({ length: 6 }, () => step(run, look)));
+    expect(await dispatcher.handle(new Message_(a, 2))).toBe("retry");
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("handled evt_a")))]);
+    expect(await dispatcher.handle(new Message_(a, 3))).toBe("completed");
+    const prompts = (run.seen.at(-1)?.messages ?? []).filter((m) => m.role === "user" && JSON.stringify(m).includes("Bus event evt_a"));
+    expect(prompts).toHaveLength(2);
+    expect(run.seen.at(-1)?.messages.findLast((m) => (m.role as string) !== "system")?.role).toBe("toolResult");
+    expect(run.letters).toEqual([]);
+  });
+
+  test("an event asked again is told that no rollback dropped the changes it made, and ends on its checkpoint", async () => {
+    const run = await setup();
+    const dispatcher = run.dispatcher(run.host());
+    const look = () => toolUse("scene_inspect", { target: "/" });
+    run.ollama.setResponses([step(run, createFx), ...Array.from({ length: 5 }, () => step(run, look))]);
+    const a = envelope({ event_id: "evt_a", trace_id: "trc_a" });
+    expect(await dispatcher.handle(new Message_(a))).toBe("retry");
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("done")))]);
+    expect(await dispatcher.handle(new Message_(envelope({ event_id: "evt_b", trace_id: "trc_b", key: KEY2 })))).toBe("completed");
+
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("fx1 was staged already")))]);
+    expect(await dispatcher.handle(new Message_(a, 2))).toBe("completed");
+    const asked = lastUser(run.seen.at(-1));
+    expect(asked).toContain("This event is asked again");
+    expect(asked).toContain("should still be there");
+    expect(asked).not.toContain("are gone");
+    expect(fx(await run.nodes())).toEqual(["/obj/fx1"]);
+    expect(run.lines().filter((line) => line.method === "scene.mutate")).toHaveLength(1);
+    expect(run.lines().filter((line) => line.idempotency_key === `${KEY}:event_checkpoint`)).toHaveLength(1);
+  });
+
+  test("an event asked again after its sidecar restarted is told its changes are gone, and redoes them once", async () => {
+    const run = await setup();
+    const dispatcher = run.dispatcher(run.host());
+    const look = () => toolUse("scene_inspect", { target: "/" });
+    run.ollama.setResponses([step(run, createFx), ...Array.from({ length: 5 }, () => step(run, look))]);
+    const a = envelope({ event_id: "evt_a", trace_id: "trc_a" });
+    expect(await dispatcher.handle(new Message_(a))).toBe("retry");
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("done")))]);
+    expect(await dispatcher.handle(new Message_(envelope({ event_id: "evt_b", trace_id: "trc_b", key: KEY2 })))).toBe("completed");
+    // The respawn's handshake rolls back to before fx1, which no checkpoint holds.
+    await run.supervisor.restart(SESSION);
+    expect(fx(await run.nodes())).toEqual([]);
+
+    // Told once, on the prompt itself: its answer is not followed by a second notice of the same rollback.
+    run.ollama.setResponses([step(run, createFx), step(run, () => fauxAssistantMessage(fauxText("staged fx1 again")))]);
+    expect(await dispatcher.handle(new Message_(a, 2))).toBe("completed");
+    expect(run.ollama.state.callCount).toBe(9);
+    const asked = lastUser(run.seen.at(-1));
+    expect(asked).toContain("This event is asked again");
+    expect(asked).toContain("are gone");
+    expect(asked).toContain("Bus event evt_a");
+    expect(asked).not.toContain("should still be there");
+    expect(fx(await run.nodes())).toEqual(["/obj/fx1"]);
+    expect(run.lines().filter((line) => line.method === "scene.mutate")).toHaveLength(2);
+  });
+
+  test("an event whose redo was cut short is told again that its changes are gone when it is asked again", async () => {
+    const run = await setup();
+    const dispatcher = run.dispatcher(run.host());
+    const look = () => toolUse("scene_inspect", { target: "/" });
+    run.ollama.setResponses([
+      step(run, createFx),
+      // The sidecar restarts under the answer: the redo is asked, and reaches the turn limit with nothing made again.
+      async (context, _options, _state, model: Model<string>) => {
+        await run.supervisor.restart(SESSION);
+        run.seen.push({ model: `${model.provider}/${model.id}`, messages: [...context.messages] });
+        return fauxAssistantMessage(fauxText("staged fx1"));
+      },
+      ...Array.from({ length: 6 }, () => step(run, look)),
+    ]);
+    const a = envelope({ event_id: "evt_a", trace_id: "trc_a" });
+    expect(await dispatcher.handle(new Message_(a))).toBe("retry");
+    expect(fx(await run.nodes())).toEqual([]);
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("done")))]);
+    expect(await dispatcher.handle(new Message_(envelope({ event_id: "evt_b", trace_id: "trc_b", key: KEY2 })))).toBe("completed");
+
+    // No rollback since the redo was asked, and no change since either: the scene still has none of the event's.
+    run.ollama.setResponses([step(run, createFx), step(run, () => fauxAssistantMessage(fauxText("staged fx1 again")))]);
+    expect(await dispatcher.handle(new Message_(a, 2))).toBe("completed");
+    const asked = lastUser(run.seen.at(-1));
+    expect(asked).toContain("This event is asked again");
+    expect(asked).toContain("are gone");
+    expect(fx(await run.nodes())).toEqual(["/obj/fx1"]);
+  });
+
+  test("an event asked again is not promised changes a later event may have undone", async () => {
+    const run = await setup();
+    const dispatcher = run.dispatcher(run.host());
+    const look = () => toolUse("scene_inspect", { target: "/" });
+    run.ollama.setResponses([step(run, createFx), ...Array.from({ length: 5 }, () => step(run, look))]);
+    const a = envelope({ event_id: "evt_a", trace_id: "trc_a" });
+    expect(await dispatcher.handle(new Message_(a))).toBe("retry");
+    // The session's next event deletes fx1: no rollback, so nothing the host marks.
+    run.ollama.setResponses([
+      step(run, () => toolUse("scene_mutate", { ops: [{ op: "delete_node", target: "/obj/fx1" }] })),
+      step(run, () => fauxAssistantMessage(fauxText("removed fx1"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ event_id: "evt_b", trace_id: "trc_b", key: KEY2 })))).toBe("completed");
+    expect(fx(await run.nodes())).toEqual([]);
+
+    run.ollama.setResponses([step(run, look), step(run, createFx), step(run, () => fauxAssistantMessage(fauxText("staged fx1 again")))]);
+    expect(await dispatcher.handle(new Message_(a, 2))).toBe("completed");
+    const asked = lastUser(run.seen.at(-1));
+    expect(asked).toContain("unless a later event changed them");
+    expect(asked).toContain("Inspect the scene first");
+    expect(asked).not.toContain("are still in the scene");
+    expect(fx(await run.nodes())).toEqual(["/obj/fx1"]);
+  });
+
+  test("an event asked again after the other event moved its sidecar to another workfile redoes its changes once", async () => {
+    const run = await setup();
+    const shows = join(run.root, "shows", "TEST_SHOW");
+    const [v001, v002] = [join(shows, "sh010_layout_v001.usda"), join(shows, "sh010_layout_v002.usda")];
+    const dispatcher = run.dispatcher(run.host({ sidecars: run.supervisor }));
+    const look = () => toolUse("scene_inspect", { target: "/" });
+    run.ollama.setResponses([step(run, createFx), ...Array.from({ length: 5 }, () => step(run, look))]);
+    const a = envelope({ event_id: "evt_a", trace_id: "trc_a", workfile: v001 });
+    expect(await dispatcher.handle(new Message_(a))).toBe("retry");
+    // The session's next event names v002: opening it drops fx1, which no checkpoint holds.
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("on v002")))]);
+    const b = envelope({ event_id: "evt_b", trace_id: "trc_b", key: KEY2, workfile: v002 });
+    expect(await dispatcher.handle(new Message_(b))).toBe("completed");
+
+    // The retry opens v001 again and finds nothing to continue: one prompt says both.
+    run.ollama.setResponses([step(run, createFx), step(run, () => fauxAssistantMessage(fauxText("staged fx1 again")))]);
+    expect(await dispatcher.handle(new Message_(a, 2))).toBe("completed");
+    expect(run.ollama.state.callCount).toBe(9);
+    const asked = lastUser(run.seen.at(-1));
+    expect(asked).toContain("This event is asked again");
+    expect(asked).toContain("workfile was opened again");
+    expect(asked).not.toContain("should still be there");
+    expect(run.supervisor.get(SESSION)?.workfile).toBe(v001);
+    expect(fx(await run.nodes())).toEqual(["/obj/fx1"]);
+    expect(run.lines().filter((line) => line.method === "scene.mutate")).toHaveLength(2);
   });
 
   test("two scene errors escalate to the cloud model on an open shot", async () => {

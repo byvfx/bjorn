@@ -151,9 +151,13 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("one shot's orchestrator on
     expect(status.out).toEqual([expect.stringMatching(new RegExp(`^${shot} \\(test:${run}\\) usd \\(${own}\\): warm, pid [0-9]+, last ping `))]);
     const pid = /pid ([0-9]+)/.exec(status.out[0]!)![1];
 
-    // Without a target every orchestrator answers: this one among them.
+    const pinged = streams();
+    expect(await harness(["workers", "ping", "--target", shot], pinged.io)).toBe(0);
+    // Without a target every orchestrator answers: this one among them. The exit code is then
+    // every answerer's, another test file's orchestrator with a sidecar down included (the e2e
+    // tests kill theirs while this runs), so it is not judged here.
     const everyone = streams();
-    expect(await harness(["workers", "ping"], everyone.io)).toBe(0);
+    await harness(["workers", "ping"], everyone.io);
     expect(everyone.out.filter((line) => line.startsWith(`${shot} `))).toEqual([expect.stringMatching(/usd \(pi_sess_usd_[^)]+\): warm, .*, ping ok in [0-9]+ ms$/)]);
 
     const restart = streams();
