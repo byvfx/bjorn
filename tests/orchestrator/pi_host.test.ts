@@ -919,6 +919,27 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(await run.nodes()).toContain("/obj/fx1");
   });
 
+  test("an approval decided after its call expired runs nothing and moves the session nowhere", async () => {
+    const run = await setup();
+    const shows = join(run.root, "shows", "TEST_SHOW");
+    const [v001, v002] = [join(shows, "sh010_layout_v001.usda"), join(shows, "sh010_layout_v002.usda")];
+    const { host, requests, dispatcher } = gated(run, { sidecars: run.supervisor, approvalTtlSec: 60 });
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+      step(run, () => fauxAssistantMessage(fauxText("on v002"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ workfile: v001, requires_approval: true })))).toBe("completed");
+    const moved = envelope({ key: KEY2, event_id: "evt_test_0002", workfile: v002 });
+    expect(await dispatcher.handle(new Message_(moved))).toBe("completed");
+    // Approved two minutes after it ran out: dropped unrun, and v002 stays open and the session's.
+    const late = new Date(Date.parse(String(requests[0]!.payload.expires_at)) + 60_000);
+    expect(await dispatcher.handle(decide(requests[0]!, "approved", null, late))).toBe("completed");
+    expect(run.supervisor.get("usd")?.workfile).toBe(v002);
+    expect((await host.state(SESSION))?.pipeline_target.workfile).toBe(v002);
+    expect(await run.nodes()).not.toContain("/obj/fx1");
+  });
+
   test("an export is held and asked for; approved, it runs once and the session resumes", async () => {
     const run = await setup();
     const { host, requests, dispatcher } = gated(run);

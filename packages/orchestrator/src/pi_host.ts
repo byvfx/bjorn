@@ -270,6 +270,17 @@ const decidedCall = (envelope: EventEnvelope): string | undefined => {
   const parsed = ApprovalGatePayload.safeParse(envelope.payload);
   return parsed.success ? parsed.data.approval_id : undefined;
 };
+/**
+ * An event that will run nothing in a scene: `sceneless`, or an approval whose call is no longer
+ * held or was decided after it expired (#runDecision drops it unrun), so it moves nothing either.
+ */
+const runsNothing = (envelope: EventEnvelope, held: Record<string, HeldCall> | undefined): boolean => {
+  if (sceneless(envelope)) return true;
+  if (envelope.topic !== "workflow.approved") return false;
+  const id = decidedCall(envelope);
+  const call = id === undefined ? undefined : held?.[id];
+  return call === undefined || Date.parse(call.expires_at) <= Date.parse(envelope.timestamp);
+};
 
 const LONG_OPS: Readonly<Record<string, InFlightKind>> = {
   cook_or_render: "cook",
@@ -336,7 +347,7 @@ export class PiHost implements SessionHost {
     // The lease first, re-checked in the commit, and only then the recovery: the sidecar calls a
     // recovery makes are slow, and a window that long would let a second host take the same
     // expired lease. (The store has no cross-process lock, so this narrows the race, no more.)
-    const acquire = (current: PiDccAppState | null): PiDccAppState => {
+    const acquire = (current: PiDccAppState | null, quiet: boolean): PiDccAppState => {
       if (current === null) {
         return newAppState({
           sessionId: session.sessionId,
@@ -357,16 +368,18 @@ export class PiHost implements SessionHost {
         current.lease.heartbeat_at = utcTimestamp(now);
       }
       // A key already processed is a duplicate the dispatcher acks: it moves the session nowhere.
-      if (!Object.hasOwn(current.processed_keys, envelope.durability.idempotency_key) && !sceneless(envelope)) {
+      if (!Object.hasOwn(current.processed_keys, envelope.durability.idempotency_key) && !quiet) {
         current.pipeline_target = pipelineTargetFor(envelope, current.pipeline_target);
       }
       return current;
     };
     let state: PiDccAppState;
+    let quiet = false;
     try {
       state = await session.root.commit(async (tx) => {
         const doc = await tx.doc(AppStateDoc);
-        const next = acquire(doc.state as PiDccAppState | null);
+        quiet = runsNothing(envelope, (await tx.doc(TurnDoc)).held);
+        const next = acquire(doc.state as PiDccAppState | null, quiet);
         if (next !== doc.state) doc.state = next;
         // Owed in the same commit as the lease, so a recovery that fails is tried again on the next event.
         if (takeover && sent(previous.in_flight).length > 0) (await tx.doc(TurnDoc)).recover_from = previous.lease.owner_id;
@@ -376,10 +389,10 @@ export class PiHost implements SessionHost {
       if (error instanceof LeaseHeldError) await this.#evict(session);
       throw error;
     }
-    // A duplicate the dispatcher acks, a rejection or a request runs nothing in a scene: no
-    // sidecar holds it up, even one another session uses, and a recovery waits for the next event.
-    // What ran out of time is dropped all the same.
-    if (Object.hasOwn(state.processed_keys, envelope.durability.idempotency_key) || sceneless(envelope)) {
+    // A duplicate the dispatcher acks, a rejection, a request or an approval that finds nothing to
+    // run runs nothing in a scene: no sidecar holds it up, even one another session uses, and a
+    // recovery waits for the next event. What ran out of time is dropped all the same.
+    if (Object.hasOwn(state.processed_keys, envelope.durability.idempotency_key) || quiet) {
       return await this.#settleOwed(session, state, envelope, now, false);
     }
     // The scene comes first (6.2: scene.open on the session's attach): a recovery or a turn on a

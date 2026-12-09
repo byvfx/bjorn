@@ -33,8 +33,11 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
   (branch `phase-1/e2e-acceptance`): `tests/e2e`, every Phase 1 item checked off in section 9,
   and two gaps the tests found, fixed: the orchestrator never opened a workfile (now
   `SidecarSupervisor.attach` when a session attaches, 5.5) and never translated logical URIs
-  (now `PathResolver.hostPaths` on every sidecar call, 6.6). It waits on its reviews and the
-  user's word; then Phase 1 stops for review before Phase 2.
+  (now `PathResolver.hostPaths` on every sidecar call, 6.6). It is PR #19. **Where it stopped
+  (12-09):** the fixes for Grok's review of `7546286` were pushed at the end of a session
+  without the full local suite finishing (CI runs it) and without a Grok round on them: next,
+  check CI, run `run.py --pr 19` once, apply the stop rule, then the user's word to merge.
+  Phase 1 then stops for review before Phase 2.
 - **Session ids carry show and sequence now:** `pi_sess_<dcc>_<show>_<sequence>_<shot>` for
   `harness run`, the shipped schedules and the orchestrator's supervisor (fixed in #17).
 - **Decided for Phase 1 (user, 12-07):** ADR-020 (the NATS client is `@nats-io/transport-node`
@@ -66,9 +69,15 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
   Phase 1 needs them on disk, PR 3).
 - **A spec question from PR 4:** busy, queued and lease_held naks count as JetStream
   deliveries, so with `max_deliver: 3` (5.4) a message naked busy twice during a long cook gets
-  one real try, and one naked three times is dropped with no dead letter. 5.2 step 2 says to nak
-  a busy session, so the code does; the fix (a larger `max_deliver`, holding busy messages in
-  process, or counting failures apart from deliveries) is the user's call.
+  one real try, and one naked three times is dropped with no dead letter. **Decided (user,
+  12-08):** raise `max_deliver` and count failures apart from busy redeliveries, in the next PR
+  (an ADR row first, since 5.2 and 5.4 change).
+- **Next PR (user, 12-08): one sidecar per session,** in place of one per DCC shared by its
+  sessions, with the `max_deliver` change above. Most of #19's review findings were in the
+  sharing (busy naks, a shared scene's users, reopens marked across sessions), which this
+  removes. `harness_control.v1` names a sidecar by DCC and will need the session: a wire change,
+  so an ADR row agreed with the user first. A licensed DCC uses a licence per sidecar. Build it
+  in a new session on `C:\Bjorn`.
 - **A design question from PR 4:** the session lease lives in the session's own Pi Durable
   store, which has no cross-process lock, so two live hosts racing for one expired lease can
   both take it. PR 4 shrinks the window to milliseconds (lease before recovery); closing it

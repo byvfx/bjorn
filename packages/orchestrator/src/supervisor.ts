@@ -531,6 +531,9 @@ export class SidecarSupervisor {
     } catch (error) {
       // Refused or busy: the scene is as it was. Anything else (no answer, a timeout) may have opened it.
       const untouched = error instanceof RpcCallError && UNTOUCHED.has(error.code);
+      // Perhaps opened: which workfile the sidecar has is not known, so none counts as open and
+      // the next attach opens its own, even the one that was open before.
+      if (!untouched && sidecar.generation === generation) sidecar.opened = -1;
       throw untouched ? error : sceneReplaced(error);
     }
     try {
