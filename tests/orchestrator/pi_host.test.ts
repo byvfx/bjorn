@@ -465,6 +465,34 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect((await run.nodes()).filter((path) => path.startsWith("/obj/fx"))).toEqual(["/obj/fx1"]);
   });
 
+  test("a session coming to a workfile another session opened lists its checkpoints, though nothing is opened", async () => {
+    const run = await setup();
+    const shows = join(run.root, "shows", "TEST_SHOW");
+    const [v001, v002] = [join(shows, "sh010_layout_v001.usda"), join(shows, "sh010_layout_v002.usda")];
+    const host = run.host({ sidecars: run.supervisor });
+    const dispatcher = run.dispatcher(host);
+    const alt = "pi_sess_usd_alt";
+    const create = (name: string) => () => toolUse("scene_mutate", { ops: [{ op: "create_node", parent: "/obj", node_type: "null", name }] });
+    run.ollama.setResponses([
+      step(run, create("fx2")),
+      step(run, () => fauxAssistantMessage(fauxText("staged fx2"))),
+      step(run, create("fx1")),
+      step(run, () => fauxAssistantMessage(fauxText("staged fx1"))),
+      step(run, () => fauxAssistantMessage(fauxText("looked"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ session: alt, key: KEY2, event_id: "evt_alt_1", workfile: v002 })))).toBe("completed");
+    const own = (await host.state(alt))?.checkpoints.map((checkpoint) => checkpoint.checkpoint_id);
+    expect(await dispatcher.handle(new Message_(envelope({ workfile: v001 })))).toBe("completed");
+    const v001s = (await host.state(SESSION))?.checkpoints.map((checkpoint) => checkpoint.checkpoint_id);
+    // The other session's event on v001: open already, so no scene.open, but its checkpoints are v001's now.
+    const opens = run.lines().filter((line) => line.method === "scene.open").length;
+    expect(await dispatcher.handle(new Message_(envelope({ session: alt, key: "sh010:layout:usd:v001:alt2", event_id: "evt_alt_2", workfile: v001 })))).toBe("completed");
+    expect(run.lines().filter((line) => line.method === "scene.open")).toHaveLength(opens);
+    const now = (await host.state(alt))?.checkpoints.map((checkpoint) => checkpoint.checkpoint_id);
+    expect(now).toEqual(v001s);
+    expect(now).not.toEqual(own);
+  });
+
   test("a workfile under a root path_map.json does not mount here is refused, and the session keeps its own", async () => {
     const run = await setup();
     const here = currentPlatform();

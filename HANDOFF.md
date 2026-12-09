@@ -93,8 +93,9 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
   Related (Qwen on #19): a session with no workfile yet works on whatever scene the sidecar has
   open, which with `harness run --session` can be another session's of the same DCC.
   And (DeepSeek on #19, from before it): two sessions on one workfile each keep their own
-  checkpoint list, so one's list misses a checkpoint the other made since, and a crash
-  recovery of the first rolls back to its own older one, dropping the other's work. Fixing it
+  checkpoint list. A session lists the sidecar's again when it comes back after another used
+  it, but while both run turns at once one's list can miss a checkpoint the other made, and a
+  crash recovery of the first then rolls back past it, dropping the other's work. Closing it
   means recovering to the sidecar's newest verified checkpoint instead of the session's, a
   change to 5.3's recovery: the user's call.
 - Where the checkout lives. It is on a network share (`G:`), which costs symlinks, Docker bind

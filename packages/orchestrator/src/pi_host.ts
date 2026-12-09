@@ -277,7 +277,7 @@ export class PiHost implements SessionHost {
   readonly #sessions = new Map<string, OpenSession>();
   readonly #opening = new Map<string, Promise<OpenSession>>();
   /** Each DCC's sidecar: the workfile this host last opened in it, and the sessions using it now. */
-  readonly #scenes = new Map<DccKind, { workfile: string | undefined; users: Map<string, number> }>();
+  readonly #scenes = new Map<DccKind, { workfile: string | undefined; users: Map<string, number>; listedFor?: string }>();
   /** Keeps the lease of every open session alive, between events too, until it is closed. */
   #heartbeat: ReturnType<typeof setInterval> | null = null;
   #closed = false;
@@ -488,15 +488,18 @@ export class PiHost implements SessionHost {
     // Claimed before the open, so a session that comes meanwhile sees the workfile it will have.
     if (scene !== undefined) scene.workfile = sent;
     try {
-      if (await attach.call(this.#options.sidecars, dcc, sent, session.sessionId)) {
-        await this.#markReopened(dcc);
-        // The state's checkpoints are the sidecar's stack, which is this workfile's now.
+      const opened = await attach.call(this.#options.sidecars, dcc, sent, session.sessionId);
+      if (opened) await this.#markReopened(dcc);
+      // The state's checkpoints are the sidecar's stack: listed again after an open, or when another
+      // session used the sidecar since this one last listed it (it opened this workfile, or changed it).
+      if (opened || scene?.listedFor !== session.sessionId) {
         const checkpoints = await this.#listCheckpoints(session, traceId);
         if (checkpoints !== undefined) {
           await this.#commitState(session, (current) => {
             if (current !== null) current.checkpoints = checkpoints;
             return current;
           });
+          if (scene !== undefined) scene.listedFor = session.sessionId;
         }
       }
     } catch (error) {
@@ -736,8 +739,9 @@ export class PiHost implements SessionHost {
       const record = inspection.submissions.find((s) => s.requestId === requestId);
       if (record === undefined) continue; // never admitted, or settled: its own redelivery handles it
       // Its turn goes on in the workfile it was given, not in the one this event names.
-      // (Opening it again drops its changes, which no checkpoint holds: #markReopened.)
-      if (pending.workfile !== undefined && pending.workfile !== workfile) {
+      // (Opening it again drops its changes, which no checkpoint holds: #markReopened.) Opened
+      // whatever the last turn left open; a no-op when it is open.
+      if (pending.workfile !== undefined) {
         await this.#openWorkfile(session, pending.workfile, pending.trace_id);
         moved = true;
       }
