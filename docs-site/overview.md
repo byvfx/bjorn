@@ -76,7 +76,7 @@ Around those two planes:
 | Cron bridge | <span class="bj-badge bj-badge-built">Built</span> |
 | `harness` CLI, recipes, the approval gate | <span class="bj-badge bj-badge-built">Built</span> |
 | The orchestrator's entry point and `harness workers` | <span class="bj-badge bj-badge-built">Built</span> |
-| End-to-end acceptance tests for Phase 1 | <span class="bj-badge bj-badge-progress">In progress</span> |
+| End-to-end acceptance tests for Phase 1 | <span class="bj-badge bj-badge-built">Built</span> |
 | OpenUSD and Blender workers | <span class="bj-badge bj-badge-planned">Planned</span> |
 | ComfyUI worker | <span class="bj-badge bj-badge-planned">Planned</span> |
 | Houdini and Nuke workers | <span class="bj-badge bj-badge-planned">Planned</span> |
@@ -88,8 +88,8 @@ yet. The orchestrator is a program that can be started, one process per shot:
 `pnpm orchestrator --target <show>/<sequence>/<shot>` (see
 [the orchestrator process](sessions-and-dispatch.md#the-orchestrator-process)). The shipped
 `agents.json` names the launch commands of the real workers, which are not built, so a run
-today needs an agents file whose `sidecar_cmd` starts the mock worker. What remains of Phase 1
-is its end-to-end acceptance tests. The
+today needs an agents file whose `sidecar_cmd` starts the mock worker. Phase 1's end-to-end
+acceptance tests (`tests/e2e`) run the assembled system that way. The
 [roadmap](roadmap.md) has the phases and their acceptance criteria.
 
 ## How it is built

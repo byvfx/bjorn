@@ -26,8 +26,8 @@ routing and the audit trail.
 
 > [!NOTE]
 > **Where it stands.** The control plane is built and tested against a mock worker, and
-> `pnpm orchestrator --target show/sequence/shot` runs it for one shot. Phase 1 is still in
-> progress: its end-to-end acceptance tests are not done. No real DCC is wired up: the OpenUSD,
+> `pnpm orchestrator --target show/sequence/shot` runs it for one shot. Phase 1's
+> end-to-end acceptance tests pass against that mock. No real DCC is wired up: the OpenUSD,
 > Blender, ComfyUI, Houdini and Nuke workers are Phases 2 to 4 of the
 > [roadmap](https://byvfx.github.io/bjorn/roadmap/).
 
@@ -77,7 +77,7 @@ flowchart LR
 | Schedules as deterministic bus events | `packages/cron-bridge` | Built |
 | `harness run`, `schedule`, `sessions`, `approve`, `reject`, `workers`, and YAML recipes | `packages/cli`, `recipes/` | Built |
 | NATS JetStream in Docker Compose, its three streams as files | `infra/` | Built |
-| End-to-end acceptance of Phase 1 | | In progress |
+| End-to-end acceptance of Phase 1, on a live bus with the mock worker | `tests/e2e` | Built |
 | One orchestrator process for a whole sequence | | Planned |
 | OpenUSD, Blender, ComfyUI, Houdini and Nuke workers | | Planned |
 

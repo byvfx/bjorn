@@ -14,7 +14,7 @@ that keeps its scene in memory.
 | The mock worker, started by hand | <span class="bj-badge bj-badge-built">Built</span> |
 | `pnpm harness ...`, `harness workers` included, and `pnpm cron-bridge` | <span class="bj-badge bj-badge-built">Built</span> |
 | `pnpm orchestrator --target show/sequence/shot`: one shot's orchestrator, which consumes that shot's events and runs its agents | <span class="bj-badge bj-badge-built">Built</span> |
-| The end-to-end acceptance tests of Phase 1 | <span class="bj-badge bj-badge-progress">In progress</span> |
+| The end-to-end acceptance tests of Phase 1 (`tests/e2e`, on the live bus with the mock worker) | <span class="bj-badge bj-badge-built">Built</span> |
 | One orchestrator process for a whole sequence | <span class="bj-badge bj-badge-planned">Planned</span> |
 | Houdini, Blender, Nuke, OpenUSD and ComfyUI workers | <span class="bj-badge bj-badge-planned">Planned</span> |
 
@@ -23,8 +23,8 @@ The host, the dispatcher and the supervisor live in `packages/orchestrator`, and
 in `agents.json`. The shipped file names DCC workers that are not built, so a hands-on run needs
 an agents file that starts the mock worker in their place, and a model the agent can reach.
 [Start the orchestrator for one shot](#start-the-orchestrator-for-one-shot) has the steps.
-Phase 1 as a whole is still in progress. The [roadmap](roadmap.md) has the order of what comes
-next.
+Phase 1's acceptance tests pass against the mock worker. The [roadmap](roadmap.md) has the
+order of what comes next.
 
 ## Prerequisites
 
@@ -236,11 +236,14 @@ a new shot's consumer starts from what `VFX_EVENTS` still holds.
 Without a reachable model, step 4 cannot complete. The repository's tests run this path with a
 scripted stand-in for the model, not a real one.
 
-!!! note "Planned"
-    The entry point starts each sidecar without a workfile, and no agent tool opens one. The
-    mock worker therefore has no scene open, and it answers every scene call the agent makes
-    with `-32001` and detail `NO_SCENE_OPEN`. A full run of a recipe from the command line,
-    with a scene, is part of the Phase 1 end-to-end acceptance, which is not done.
+!!! note "A scene needs a workfile"
+    The orchestrator opens the workfile an event names in `pipeline.workfile`, and the session
+    keeps it for its later events (see
+    [a session's workfile](sessions-and-dispatch.md#a-sessions-workfile)). `harness run` and
+    the schedules name none yet, so a session whose events all come from them has no scene
+    open, and the mock worker answers every scene call the agent makes with `-32001` and
+    detail `NO_SCENE_OPEN`. The end-to-end tests in `tests/e2e` publish their first event
+    with a workfile.
 
 Stop the orchestrator with Ctrl+C. It stops consuming, lets the messages under way finish,
 closes the sessions and reaps the sidecars. A second Ctrl+C kills the sidecars at once.

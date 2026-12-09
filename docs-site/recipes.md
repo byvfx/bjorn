@@ -170,6 +170,9 @@ governance, routing and payload in the prompt of the `target_agent`'s turn.
 says what a run needs.
 
 !!! note "Planned"
-    No real DCC worker exists for an agent to drive yet. The orchestrator runs against the
-    mock worker, and a complete recipe run with a scene is part of the Phase 1 end-to-end
-    acceptance, which is not done.
+    No real DCC worker exists for an agent to drive yet: the orchestrator runs against the
+    mock worker. A recipe has no field for a workfile, so its turn works in the workfile an
+    earlier event of its session named (see
+    [a session's workfile](sessions-and-dispatch.md#a-sessions-workfile)). A session whose
+    first event is a recipe has no scene open, and its scene calls are answered
+    `NO_SCENE_OPEN`.

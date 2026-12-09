@@ -585,9 +585,10 @@ export class PiHost implements SessionHost {
     const release = this.#holdScene(session);
     try {
       // The scene again: another session may have used the sidecar since this event's prepare.
-      // A rejection or a request needs none, nor the drain of a crashed turn, which needs its
-      // own workfile: that waits for the session's next event, so no sidecar holds these up.
-      if (!sceneless(envelope)) {
+      // A rejection, a request or an approval that finds nothing to run needs none, nor the drain
+      // of a crashed turn, which needs its own workfile: that waits for the session's next event,
+      // so no sidecar holds these up. (Judged as `prepare` judged it: nothing was held since.)
+      if (!runsNothing(envelope, (await session.harness.snapshot(TurnDoc, context))?.held)) {
         const workfile = (await session.harness.snapshot(AppStateDoc, context))?.state?.pipeline_target.workfile ?? "unset";
         await this.#openWorkfile(session, workfile, envelope.trace.trace_id);
         await this.#drainOthers(session, envelope.durability.idempotency_key, workfile, envelope.trace.trace_id);

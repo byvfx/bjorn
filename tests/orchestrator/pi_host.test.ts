@@ -940,6 +940,54 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(await run.nodes()).not.toContain("/obj/fx1");
   });
 
+  test("an approval of a call no longer held runs nothing and moves the session nowhere", async () => {
+    const run = await setup();
+    const shows = join(run.root, "shows", "TEST_SHOW");
+    const [v001, v002] = [join(shows, "sh010_layout_v001.usda"), join(shows, "sh010_layout_v002.usda")];
+    const { host, requests, dispatcher } = gated(run, { sidecars: run.supervisor });
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+      step(run, () => fauxAssistantMessage(fauxText("on v002"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ workfile: v001, requires_approval: true })))).toBe("completed");
+    expect(await dispatcher.handle(decide(requests[0]!, "rejected", "not now"))).toBe("completed");
+    const moved = envelope({ key: KEY2, event_id: "evt_test_0002", workfile: v002 });
+    expect(await dispatcher.handle(new Message_(moved))).toBe("completed");
+    // Approved after it was rejected: nothing is held, so v002 stays open and the session's.
+    expect(await dispatcher.handle(decide(requests[0]!, "approved"))).toBe("completed");
+    expect(run.supervisor.get("usd")?.workfile).toBe(v002);
+    expect((await host.state(SESSION))?.pipeline_target.workfile).toBe(v002);
+    expect(await run.nodes()).not.toContain("/obj/fx1");
+  });
+
+  test("an approval that runs nothing settles while another session uses the sidecar on another workfile", async () => {
+    const run = await setup();
+    const shows = join(run.root, "shows", "TEST_SHOW");
+    const [v001, v002] = [join(shows, "sh010_layout_v001.usda"), join(shows, "sh010_layout_v002.usda")];
+    const { host, requests, dispatcher } = gated(run, { sidecars: run.supervisor, approvalTtlSec: 60 });
+    const alt = "pi_sess_usd_alt";
+    let approved: string | undefined;
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+      // The other session's turn holds the sidecar on v001 when the late approval comes.
+      async (context, _options, _state, model) => {
+        run.seen.push({ model: `${model.provider}/${model.id}`, messages: [...context.messages] });
+        const late = new Date(Date.parse(String(requests[0]!.payload.expires_at)) + 60_000);
+        approved = await dispatcher.handle(decide(requests[0]!, "approved", null, late));
+        return fauxAssistantMessage(fauxText("looked"));
+      },
+    ]);
+    const held = envelope({ session: alt, key: KEY2, event_id: "evt_alt_1", workfile: v002, requires_approval: true });
+    expect(await dispatcher.handle(new Message_(held))).toBe("completed");
+    expect(await dispatcher.handle(new Message_(envelope({ workfile: v001 })))).toBe("completed");
+    expect(approved).toBe("completed"); // not naked busy: decided too late, it runs nothing in a scene
+    expect((await host.state(alt))?.in_flight).toEqual([]);
+    expect((await host.state(alt))?.pipeline_target.workfile).toBe(v002);
+    expect(run.supervisor.get("usd")?.workfile).toBe(v001);
+  });
+
   test("an export is held and asked for; approved, it runs once and the session resumes", async () => {
     const run = await setup();
     const { host, requests, dispatcher } = gated(run);

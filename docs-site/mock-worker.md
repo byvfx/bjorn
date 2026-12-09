@@ -68,10 +68,10 @@ worker in a DCC's place. The supervisor appends the flags after the command's ow
 A mock-only flag such as `--fault` can go in `sidecar_cmd` itself. The supervisor reads the
 `listening on <endpoint>` line from the worker's stderr to find it, then sends `worker.ping`.
 
-!!! note "Planned"
-    The entry point passes no `--workfile` and sends no `scene.open`, so a mock worker started
-    this way has no scene open and answers scene calls with `NO_SCENE_OPEN`. Opening the
-    shot's workfile from the entry point is not built on this checkout.
+The entry point passes no `--workfile`. The orchestrator sends `scene.open` when an event of
+the session names a workfile in `pipeline.workfile` (see
+[a session's workfile](sessions-and-dispatch.md#a-sessions-workfile)); until then a mock worker
+started this way has no scene open and answers scene calls with `NO_SCENE_OPEN`.
 
 ## The scene
 

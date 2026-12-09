@@ -106,8 +106,8 @@ process serves one shot. It holds the layers from the dispatcher down:
 
 !!! note "Planned"
     One process for a whole sequence is recorded as later work (ADR-026). Everything here
-    runs against the [mock worker](mock-worker.md): the real DCC workers come in Phases 2 to
-    4, and the end-to-end acceptance tests of Phase 1 are still to come.
+    runs against the [mock worker](mock-worker.md), the end-to-end acceptance tests of Phase 1
+    included: the real DCC workers come in Phases 2 to 4.
 
 ## Core invariants
 
