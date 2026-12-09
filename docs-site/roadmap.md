@@ -1,0 +1,140 @@
+# Roadmap
+
+The build plan, phase by phase: what is built, what is in progress, what is planned. The plan
+and its acceptance criteria live in section 9 of the
+[architecture spec](https://github.com/byvfx/bjorn/blob/main/docs/ARCHITECTURE_SPEC.md); this
+page is a readable copy of it. The current state between work sessions is in
+[HANDOFF.md](https://github.com/byvfx/bjorn/blob/main/HANDOFF.md).
+
+Each phase stops for review when its acceptance criteria pass, and the next one does not start
+before that. There are no dates: a phase is done when its criteria pass.
+
+## At a glance
+
+| Phase | What | Status |
+| :--- | :--- | :--- |
+| 0 | Contracts, mock sidecar, local bus | <span class="bj-badge bj-badge-built">Built</span> |
+| 1 | Host, dispatcher, cron bridge, CLI, security | <span class="bj-badge bj-badge-progress">In progress</span> |
+| 2 | OpenUSD and Blender workers | <span class="bj-badge bj-badge-planned">Planned</span> |
+| 3 | ComfyUI worker | <span class="bj-badge bj-badge-planned">Planned</span> |
+| 4 | Houdini and Nuke workers | <span class="bj-badge bj-badge-planned">Planned</span> |
+| 5 | The five-worker nightly chain, end to end | <span class="bj-badge bj-badge-planned">Planned</span> |
+
+## Phase 0: contracts, mock sidecar, local bus
+
+<span class="bj-badge bj-badge-built">Built</span>
+
+- The [wire contracts](contracts.md): the event envelope, the application state and the sidecar
+  protocol, as JSON Schemas with zod and pydantic models.
+- NATS JetStream in Docker Compose, with the [three streams](event-bus.md) as files.
+- The common [sidecar server](sidecar-protocol.md): framing, the mutation lock, the idempotency
+  cache, timeouts, ping, cancel and progress.
+- The [mock worker](mock-worker.md), with injectable faults.
+
+**Accepted when:** the TypeScript and Python models agree on every fixture, a replayed call
+returns its cached result, two concurrent mutations are refused, and the bus drops a duplicate
+publish inside its window.
+
+## Phase 1: the control plane
+
+<span class="bj-badge bj-badge-progress">In progress</span>
+
+Built so far:
+
+- Four more contracts: the agents config, the path map, the audit line and the recipe.
+- [Sidecar security](security.md): the path jail, write-once `/publish/`, the TCP token.
+- The [supervisor](sessions-and-dispatch.md), the path map, the [audit log](security.md) and
+  secret redaction.
+- The [Pi Durable host and dispatcher](sessions-and-dispatch.md), context compaction and
+  [model routing](routing-and-content-flags.md).
+- The [cron bridge](schedules.md).
+- The [`harness` CLI](harness-cli.md), [recipes](recipes.md) and the
+  [approval gate](approvals.md).
+
+Still to come:
+
+- The orchestrator's long-running entry point, and `harness workers` to report the status of,
+  ping and restart the workers it supervises.
+- The end-to-end acceptance tests.
+
+**Accepted when:** killing the orchestrator mid-turn recovers without repeating a mutation; a
+six-hop loop halts at hop five; a killed mock worker is respawned with its checkpoint restored
+and every child process is reaped on shutdown; the path jail refuses a write outside its roots
+and an overwrite under `/publish/`; `harness run --recipe` dispatches a valid envelope;
+`harness approve` resumes a held workflow; the audit log holds a trace's whole life with no
+secret in it; and an event with a content flag is kept off cloud models and off webhook
+previews.
+
+## Phase 2: OpenUSD and Blender workers
+
+<span class="bj-badge bj-badge-planned">Planned</span>
+
+- A `usd-worker` that stages edits on an anonymous layer, validates with the USD compliance
+  checker, and commits or rolls back as one step.
+- A `blender-worker` running Blender in the background: scene inspection, camera and transform
+  validation, incremental `.blend` checkpoints, USD export.
+
+**Accepted when:** a scheduled Blender sweep exports a layout layer, the bus routes
+`blender.layout.published` to the USD agent, and the USD agent stages it, validates it, and
+rolls back cleanly when a deliberately broken asset path fails validation.
+
+## Phase 3: ComfyUI worker
+
+<span class="bj-badge bj-badge-planned">Planned</span>
+
+- A `comfyui-worker` wrapping ComfyUI's HTTP and WebSocket API behind the same protocol.
+- Deterministic workflow checkpoints: the graph, the seed, model hashes, input plates and the
+  colour configuration.
+- Out-of-memory and missing-dependency detection, and VRAM release after a job.
+- Colour transforms at the worker's boundary, so ACEScg plates round-trip without Nuke.
+
+**Accepted when:** an agent patches a seed, prompt and plate on a test workflow, progress
+streams while it runs, the float EXR output and its colour metadata validate, VRAM is released,
+and a solid-black or censored frame fails validation before anything is announced.
+
+## Phase 4: Houdini and Nuke workers
+
+<span class="bj-badge bj-badge-planned">Planned</span>
+
+- A `houdini-worker` on `hython`: undo groups, temporary `.hip` checkpoints, Karma AOV
+  inspection, cache export.
+- A `nuke-worker` on `nuke -t`: temporary `.nk` checkpoints, Read node version patching, EXR
+  channel validation, a slapcomp preview render.
+
+**Accepted when:** the Nuke agent finds a missing AOV, opens a task to the Houdini agent for
+it, and stops at the approval gate before the final publish.
+
+## Phase 5: the full chain
+
+<span class="bj-badge bj-badge-planned">Planned</span>
+
+- The nightly chain end to end: Blender layout, USD assembly, Houdini FX cache, ComfyUI lookdev
+  or upscale, Nuke slapcomp, then a person's review.
+- Chaos tests: a worker killed mid-cook, duplicate schedule fires, an injected out-of-memory
+  error, with no corrupt workfile and no duplicate publish as the result.
+- Optionally, a Discord or Kitsu adapter on the approval subjects for remote sign-off.
+
+## After the five phases
+
+Two things are written down and not scheduled:
+
+- **First-party tools.** A proposal (ADR-024, not accepted yet) has Bjorn also drive the
+  author's own tools: BIF, a USD scene assembler with its renderer Ivar, as a sixth worker
+  kind, and Floki, an EXR review player, as a review surface on the approval subjects. Nothing
+  is built for it before Phase 5.
+- **Agent quality.** Full traces per run, a scored evaluation set on real local models, a scene
+  digest ahead of the first model call, and an optimisation trial on one agent. These are
+  tracked as [issues](https://github.com/byvfx/bjorn/issues) and none of them changes the wire.
+
+## Open questions
+
+Section 11 of the spec lists what is undecided. The ones most likely to matter to someone
+building on Bjorn:
+
+- **64-bit ComfyUI seeds.** Every integer in the contracts is capped at 2^53 − 1 so TypeScript
+  reads it exactly, and ComfyUI seeds are unsigned 64-bit. To be decided before Phase 3.
+- **A code for cancellation.** A cancelled call currently answers `-32001` with the detail
+  `CANCELLED`. Whether it gets a code of its own is open.
+- **Wire details marked proposed.** ADR-019 and ADR-023 record the choices the contracts made
+  where the spec's prose left a shape open. The contracts and tests follow them; the records
+  are still marked proposed.

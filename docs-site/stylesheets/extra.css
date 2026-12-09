@@ -1,0 +1,855 @@
+/* The Bjorn docs theme, on top of Material for MkDocs.
+   Dark (Material scheme "slate") is the default. Light is "default".
+   No colour or font family is named here: they are the --bj-* tokens in tokens.css. */
+
+:root {
+  --md-text-font: var(--bj-font-sans);
+  --md-code-font: var(--bj-font-mono);
+  --bj-header-height: 3.2rem;
+}
+
+/* Material's variables, from the tokens. The second group is the chrome that
+   tokens.css keeps dark in both schemes: a variable is worked out where it is
+   set, so each of those needs the list again to pick up its own tokens. */
+[data-md-color-scheme="slate"],
+[data-md-color-scheme="default"],
+.md-header,
+.md-tabs,
+.md-nav__title[for="__drawer"],
+.bj-hero,
+.md-footer {
+  --md-default-fg-color: var(--bj-text);
+  --md-default-fg-color--light: var(--bj-text-muted);
+  --md-default-fg-color--lighter: var(--bj-text-muted);
+  --md-default-fg-color--lightest: var(--bj-border);
+  --md-default-bg-color: var(--bj-bg);
+  --md-default-bg-color--light: var(--bj-bg);
+  --md-default-bg-color--lighter: var(--bj-surface);
+  --md-default-bg-color--lightest: var(--bj-surface-raised);
+  --md-primary-fg-color: var(--bj-bg);
+  --md-primary-fg-color--light: var(--bj-surface);
+  --md-primary-fg-color--dark: var(--bj-bg);
+  --md-primary-bg-color: var(--bj-text);
+  --md-primary-bg-color--light: var(--bj-text-muted);
+  --md-accent-fg-color: var(--bj-accent);
+  --md-accent-fg-color--transparent: color-mix(in srgb, var(--bj-accent) 12%, transparent);
+  --md-accent-bg-color: var(--bj-ink);
+  --md-accent-bg-color--light: var(--bj-ink);
+
+  --md-typeset-color: var(--bj-text);
+  --md-typeset-a-color: var(--bj-accent);
+  --md-typeset-mark-color: color-mix(in srgb, var(--bj-accent) 24%, transparent);
+  --md-typeset-del-color: color-mix(in srgb, var(--bj-error) 18%, transparent);
+  --md-typeset-ins-color: color-mix(in srgb, var(--bj-ok) 18%, transparent);
+  --md-typeset-kbd-color: var(--bj-surface-raised);
+  --md-typeset-kbd-accent-color: var(--bj-surface-raised);
+  --md-typeset-kbd-border-color: var(--bj-border);
+  --md-typeset-table-color: var(--bj-border);
+  --md-typeset-table-color--light: var(--bj-surface-raised);
+  --md-admonition-fg-color: var(--bj-text);
+  --md-admonition-bg-color: var(--bj-surface);
+
+  --md-code-fg-color: var(--bj-text);
+  --md-code-bg-color: var(--bj-surface);
+  --md-code-bg-color--light: color-mix(in srgb, var(--bj-surface) 90%, transparent);
+  --md-code-bg-color--lighter: color-mix(in srgb, var(--bj-surface) 55%, transparent);
+  --md-code-hl-color: var(--bj-accent);
+  --md-code-hl-color--light: var(--bj-surface-raised);
+  --md-code-hl-number-color: var(--bj-warn);
+  --md-code-hl-special-color: var(--bj-error);
+  --md-code-hl-function-color: var(--bj-accent);
+  --md-code-hl-constant-color: var(--bj-warn);
+  --md-code-hl-keyword-color: var(--bj-info);
+  --md-code-hl-string-color: var(--bj-ok);
+  --md-code-hl-name-color: var(--bj-text);
+  --md-code-hl-operator-color: var(--bj-text-muted);
+  --md-code-hl-punctuation-color: var(--bj-text-muted);
+  --md-code-hl-comment-color: var(--bj-text-muted);
+  --md-code-hl-generic-color: var(--bj-text-muted);
+  --md-code-hl-variable-color: var(--bj-text-muted);
+
+  --md-footer-bg-color: var(--bj-bg);
+  --md-footer-bg-color--dark: var(--bj-bg);
+  --md-footer-fg-color: var(--bj-text);
+  --md-footer-fg-color--light: var(--bj-text-muted);
+  --md-footer-fg-color--lighter: var(--bj-text-muted);
+  --md-shadow-z1: none;
+  --md-shadow-z2: none;
+  --md-shadow-z3: none;
+
+  /* Mermaid, as Material draws it. javascripts/extra.js maps the same roles. */
+  --md-mermaid-font-family: var(--bj-font-sans);
+  --md-mermaid-edge-color: var(--bj-accent);
+  --md-mermaid-node-bg-color: var(--bj-surface-raised);
+  --md-mermaid-node-fg-color: var(--bj-text-muted);
+  --md-mermaid-label-bg-color: var(--bj-bg);
+  --md-mermaid-label-fg-color: var(--bj-text);
+  --md-mermaid-sequence-actor-bg-color: var(--bj-surface-raised);
+  --md-mermaid-sequence-actor-fg-color: var(--bj-text);
+  --md-mermaid-sequence-actor-border-color: var(--bj-text-muted);
+  --md-mermaid-sequence-actor-line-color: var(--bj-text-muted);
+  --md-mermaid-sequence-actorman-bg-color: var(--bj-surface-raised);
+  --md-mermaid-sequence-actorman-line-color: var(--bj-text-muted);
+  --md-mermaid-sequence-box-bg-color: var(--bj-surface);
+  --md-mermaid-sequence-box-fg-color: var(--bj-text);
+  --md-mermaid-sequence-label-bg-color: var(--bj-surface-raised);
+  --md-mermaid-sequence-label-fg-color: var(--bj-text);
+  --md-mermaid-sequence-loop-bg-color: transparent;
+  --md-mermaid-sequence-loop-fg-color: var(--bj-text);
+  --md-mermaid-sequence-loop-border-color: var(--bj-text-muted);
+  --md-mermaid-sequence-message-fg-color: var(--bj-text);
+  --md-mermaid-sequence-message-line-color: var(--bj-accent);
+  --md-mermaid-sequence-note-bg-color: var(--bj-surface);
+  --md-mermaid-sequence-note-fg-color: var(--bj-text);
+  --md-mermaid-sequence-note-border-color: var(--bj-border);
+  --md-mermaid-sequence-number-bg-color: var(--bj-accent);
+  --md-mermaid-sequence-number-fg-color: var(--bj-ink);
+}
+/* Material sets the link colour per primary colour with two attributes. */
+[data-md-color-scheme][data-md-color-primary] {
+  --md-typeset-a-color: var(--bj-accent);
+}
+/* Material fills a Mermaid subgraph from these two. */
+.md-typeset .mermaid {
+  --md-default-fg-color--lightest: var(--bj-surface);
+  --md-default-fg-color--lighter: var(--bj-border);
+}
+
+/* Header: dark in both schemes, so the mark keeps its contrast. */
+.md-header {
+  background-color: var(--bj-bg);
+  color: var(--bj-text);
+  color-scheme: dark;
+  box-shadow: none;
+  border-bottom: 1px solid var(--bj-border);
+}
+.md-header--shadow {
+  box-shadow: none;
+}
+.md-header__inner {
+  height: var(--bj-header-height);
+}
+.md-header__button,
+.md-header__topic,
+.md-header__title,
+.md-header .md-source,
+.md-header .md-source__icon,
+.md-header .md-source__repository,
+.md-header .md-icon {
+  color: var(--bj-text);
+}
+.md-header__title {
+  font-family: var(--bj-font-sans);
+  font-weight: 500;
+  font-size: 0.95rem;
+}
+.md-header__topic:first-child {
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: lowercase;
+}
+.md-header__button.md-logo {
+  padding: 0.35rem 0.45rem 0.35rem 0;
+  margin: 0;
+}
+.md-header__button.md-logo img,
+.md-header__button.md-logo svg {
+  width: 1.6rem;
+  height: 1.6rem;
+}
+/* Hide Material's leftover palette swatch, if any. */
+.md-header__button[hidden] {
+  display: none;
+}
+/* Hide GitHub star, fork and version facts. Keep the repo name. */
+.md-header .md-source__facts {
+  display: none;
+}
+
+/* Search: it is inside the header, so it is dark in both schemes too. */
+.md-search__form {
+  border-bottom: 1px solid var(--bj-border);
+}
+/* The ring goes on the whole box below, not on the field inside it. */
+.md-search__input:focus-visible {
+  outline: none;
+}
+.md-search-result__meta {
+  background-color: var(--bj-surface);
+  color: var(--bj-text-muted);
+}
+/* Result headings are .md-typeset headings: undo the article's rule under h2. */
+.md-search-result .md-typeset h2 {
+  margin-top: 0.5em;
+  padding-bottom: 0;
+  border-bottom: 0;
+  line-height: 1.6;
+}
+@media screen and (min-width: 60em) {
+  .md-search__form {
+    background-color: var(--bj-surface);
+    border: 1px solid var(--bj-border);
+    border-radius: 6px;
+  }
+  .md-search__form:hover {
+    background-color: var(--bj-surface-raised);
+  }
+  .md-search__form:focus-within {
+    outline: 2px solid var(--bj-accent);
+    outline-offset: 2px;
+  }
+  [data-md-toggle="search"]:checked ~ .md-header .md-search__form {
+    background-color: var(--bj-surface);
+    border-radius: 6px 6px 0 0;
+  }
+  .md-search__output {
+    border: 1px solid var(--bj-border);
+    border-top: 0;
+    border-radius: 0 0 6px 6px;
+  }
+}
+
+/* Tabs bar under the header, if any */
+.md-tabs {
+  background-color: var(--bj-bg);
+  border-bottom: 1px solid var(--bj-border);
+  color: var(--bj-text);
+}
+
+/* Sidebars */
+.md-sidebar__scrollwrap {
+  scrollbar-color: var(--bj-border) transparent;
+}
+.md-nav__title {
+  font-family: var(--bj-font-sans);
+  font-weight: 500;
+  color: var(--bj-text);
+}
+.md-nav__link {
+  font-family: var(--bj-font-sans);
+  font-size: 0.82rem;
+  line-height: 1.4;
+  border-radius: 6px;
+}
+.md-nav__item .md-nav__link--active {
+  color: var(--bj-accent);
+  font-weight: 500;
+}
+.md-nav--primary .md-nav__item--active > .md-nav__link:not(.md-nav__container),
+.md-nav--secondary .md-nav__link--active {
+  color: var(--bj-accent);
+}
+
+@media screen and (min-width: 76.25em) {
+  /* Section names read as labels. Only here: in the phone drawer a section
+     name is the row that opens its pages, and has to stay a target. */
+  .md-nav__item--section > .md-nav__link,
+  .md-nav__item--section > .md-nav__link[for] {
+    font-family: var(--bj-font-sans);
+    font-weight: 500;
+    font-size: 0.7rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--bj-text-muted);
+    margin-top: 1.1rem;
+  }
+  /* The nav already sits under the header's wordmark. */
+  .md-sidebar--primary .md-nav--primary > .md-nav__title {
+    display: none;
+  }
+  /* Align the hero copy with the article column: the sidebar is 12.1rem
+     and the article's margin 1.2rem, inside the 61rem grid. */
+  .bj-hero-inner.md-grid {
+    padding-left: 13.3rem;
+    padding-right: 1.2rem;
+    box-sizing: border-box;
+  }
+}
+
+/* The phone and tablet drawer. Its first title has the dark tokens. */
+@media screen and (max-width: 76.234375em) {
+  .md-nav--primary .md-nav__title {
+    background-color: var(--bj-surface);
+    color: var(--bj-text);
+    border-bottom: 1px solid var(--bj-border);
+  }
+  .md-nav--primary .md-nav__title[for="__drawer"] {
+    background-color: var(--bj-bg);
+    font-weight: 500;
+  }
+}
+
+/* Main canvas */
+.md-main {
+  background: var(--bj-bg);
+}
+.md-content {
+  background: transparent;
+}
+
+/* Type */
+.md-typeset {
+  font-family: var(--bj-font-sans);
+  font-size: 0.9rem;
+  line-height: 1.65;
+  color: var(--bj-text);
+  font-weight: 400;
+}
+.md-typeset h1,
+.md-typeset h2,
+.md-typeset h3,
+.md-typeset h4 {
+  font-family: var(--bj-font-sans);
+  font-weight: 500;
+  color: var(--bj-text);
+  letter-spacing: 0;
+}
+.md-typeset h1 {
+  font-size: 1.7rem;
+  line-height: 2.1rem;
+  margin-bottom: 0.9rem;
+}
+.md-typeset h2 {
+  font-size: 1.2rem;
+  line-height: 1.6rem;
+  margin-top: 2rem;
+  border-bottom: 1px solid var(--bj-border);
+  padding-bottom: 0.35rem;
+}
+.md-typeset h3 {
+  font-size: 1rem;
+  line-height: 1.4rem;
+}
+.md-typeset a {
+  color: var(--bj-accent);
+  text-decoration: none;
+}
+.md-typeset a:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.md-typeset hr {
+  border-color: var(--bj-border);
+}
+.md-typeset blockquote {
+  border-left: 3px solid var(--bj-border);
+  color: var(--bj-text-muted);
+}
+/* Keep heading targets below the taller header. */
+.md-typeset :target {
+  --md-scroll-margin: calc(var(--bj-header-height) + 1.2rem);
+}
+
+/* Code */
+.md-typeset code,
+.md-typeset pre,
+.md-typeset kbd {
+  font-family: var(--bj-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.md-typeset code {
+  font-size: 0.82em;
+  background: var(--bj-surface);
+  border: 1px solid var(--bj-border);
+  border-radius: 4px;
+  padding: 0.1em 0.35em;
+  color: var(--bj-text);
+  box-shadow: none;
+}
+.md-typeset a > code {
+  color: var(--bj-accent);
+}
+.md-typeset pre {
+  background: var(--bj-surface);
+  border: 1px solid var(--bj-border);
+  border-radius: 8px;
+  box-shadow: none;
+  /* Gutter for the copy button. The overflow is on the code, not on pre, so
+     the gutter is not at the end of a horizontal scroll. */
+  padding-right: 2.6em;
+}
+.md-typeset pre > code {
+  background: transparent;
+  border: 0;
+  display: block;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 0.9em 1.2em;
+  font-size: 0.8em;
+  line-height: 1.5;
+  overflow-x: auto;
+  /* Long commands scroll sideways instead of wrapping. */
+  white-space: pre;
+}
+.md-typeset .highlight span.filename {
+  background: var(--bj-surface-raised);
+  border: 1px solid var(--bj-border);
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  color: var(--bj-text-muted);
+  font-weight: 500;
+}
+.md-typeset .highlight span.filename + pre {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+.md-clipboard,
+.md-code__button {
+  color: var(--bj-text-muted);
+}
+/* On a phone Material runs a code block to the screen's edges. */
+@media screen and (max-width: 44.984375em) {
+  .md-content__inner > pre,
+  .md-content__inner > .highlight pre,
+  .md-content__inner > .highlight span.filename {
+    border-left: 0;
+    border-right: 0;
+    border-radius: 0;
+  }
+}
+/* Keep a command or a path in running text on one line where there is room
+   for it. Not on a phone, where it would push the page sideways, and not in
+   a table, where it would squeeze the columns beside it. */
+@media screen and (min-width: 60em) {
+  .md-typeset p code,
+  .md-typeset li code {
+    white-space: nowrap;
+  }
+}
+
+/* Content tabs */
+.md-typeset .tabbed-labels > label {
+  font-family: var(--bj-font-sans);
+  font-weight: 500;
+}
+
+/* Material's own button classes, to match .bj-btn */
+.md-typeset .md-button {
+  font-weight: 500;
+  font-size: 0.85rem;
+  line-height: 1.2;
+  padding: 0.55rem 1rem;
+  color: var(--bj-text);
+  border: 1px solid var(--bj-border);
+  border-radius: 6px;
+}
+.md-typeset .md-button--primary {
+  background-color: var(--bj-accent);
+  border-color: var(--bj-accent);
+  color: var(--bj-ink);
+}
+.md-typeset .md-button:hover,
+.md-typeset .md-button:focus {
+  text-decoration: none;
+}
+
+/* Tables */
+.md-typeset table:not([class]) {
+  font-size: 0.82rem;
+  border: 1px solid var(--bj-border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bj-surface);
+}
+.md-typeset table:not([class]) th {
+  font-weight: 500;
+  background: var(--bj-surface-raised);
+  color: var(--bj-text);
+  border-color: var(--bj-border);
+}
+.md-typeset table:not([class]) td {
+  border-color: var(--bj-border);
+  color: var(--bj-text);
+  vertical-align: top;
+}
+
+/* Admonitions: one neutral box, with the kind's colour on the left edge, the
+   title bar and the icon. The .md-content in front outranks Material's rule
+   for each kind, so a kind not listed below gets the same box. */
+.md-typeset :is(.admonition, details) {
+  --bj-admonition: var(--bj-info);
+}
+.md-typeset :is(.admonition, details):is(.tip, .hint, .example) {
+  --bj-admonition: var(--bj-accent);
+}
+.md-typeset :is(.admonition, details):is(.success, .check, .done) {
+  --bj-admonition: var(--bj-ok);
+}
+.md-typeset :is(.admonition, details):is(.warning, .attention, .important) {
+  --bj-admonition: var(--bj-warn);
+}
+.md-typeset :is(.admonition, details):is(.danger, .error, .caution, .failure, .fail, .missing, .bug) {
+  --bj-admonition: var(--bj-error);
+}
+.md-typeset :is(.admonition, details):is(.quote, .cite) {
+  --bj-admonition: var(--bj-text-muted);
+}
+.md-content .md-typeset :is(.admonition, details) {
+  border: 1px solid var(--bj-border);
+  border-left: 3px solid var(--bj-admonition);
+  border-radius: 8px;
+  box-shadow: none;
+  background: var(--bj-surface);
+  color: var(--bj-text);
+  font-size: 0.86rem;
+}
+.md-content .md-typeset :is(.admonition, details):focus-within {
+  box-shadow: none;
+}
+.md-content .md-typeset :is(.admonition-title, summary) {
+  font-family: var(--bj-font-sans);
+  font-weight: 500;
+  font-size: 0.78rem;
+  letter-spacing: 0.02em;
+  color: var(--bj-text);
+  background-color: color-mix(in srgb, var(--bj-admonition) 14%, transparent);
+  border: 0;
+  border-radius: 5px 7px 0 0;
+}
+.md-content .md-typeset details:not([open]) > summary {
+  border-radius: 5px 7px 7px 5px;
+}
+.md-content .md-typeset :is(.admonition-title, summary)::before {
+  background-color: var(--bj-admonition);
+}
+.md-content .md-typeset summary::after {
+  color: var(--bj-text-muted);
+}
+
+/* Hero: dark in both schemes */
+.bj-hero {
+  background: var(--bj-bg);
+  color: var(--bj-text);
+  border-bottom: 1px solid var(--bj-border);
+  padding: 2.75rem 0 3rem;
+}
+.bj-hero-inner {
+  padding-inline: 1.2rem;
+}
+.bj-hero-brand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 1.25rem;
+}
+.bj-hero-brand img {
+  width: 3rem;
+  height: 3rem;
+  display: block;
+}
+.bj-wordmark {
+  font-family: var(--bj-font-sans);
+  font-weight: 500;
+  font-size: 1.75rem;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  color: var(--bj-text);
+  text-transform: lowercase;
+}
+.bj-hero-tagline {
+  font-family: var(--bj-font-sans);
+  font-weight: 500;
+  font-size: clamp(1.7rem, 3.2vw, 2.4rem);
+  line-height: 1.2;
+  margin: 0 0 1rem;
+  color: var(--bj-text);
+  letter-spacing: 0;
+}
+.bj-hero-lead {
+  font-family: var(--bj-font-sans);
+  font-weight: 400;
+  font-size: 1rem;
+  line-height: 1.55;
+  color: var(--bj-text-muted);
+  max-width: 38rem;
+  margin: 0 0 1rem;
+}
+/* Where the project stands: a quiet line, not an alarm. */
+.bj-hero-status {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  box-sizing: border-box;
+  max-width: 100%;
+  margin: 0 0 1.5rem;
+  padding: 0.4rem 0.85rem 0.4rem 0.7rem;
+  font-family: var(--bj-font-sans);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--bj-text-muted);
+  background: var(--bj-surface);
+  border: 1px solid var(--bj-border);
+  border-radius: 8px;
+}
+.bj-hero-status::before {
+  content: "";
+  flex: none;
+  width: 0.45rem;
+  height: 0.45rem;
+  margin-top: 0.34rem;
+  border-radius: 50%;
+  background: var(--bj-warn);
+}
+.bj-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin: 0;
+}
+.bj-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  font-family: var(--bj-font-sans);
+  font-weight: 500;
+  font-size: 0.85rem;
+  line-height: 1.2;
+  border-radius: 6px;
+  padding: 0.55rem 1rem;
+  text-decoration: none !important;
+  border: 1px solid transparent;
+}
+.bj-btn-primary {
+  background: var(--bj-accent);
+  color: var(--bj-ink) !important;
+  border-color: var(--bj-accent);
+}
+.bj-btn-primary:hover {
+  filter: brightness(1.06);
+}
+.bj-btn-secondary {
+  background: transparent;
+  color: var(--bj-text) !important;
+  border-color: var(--bj-border);
+}
+.bj-btn-secondary:hover {
+  border-color: var(--bj-accent);
+  color: var(--bj-accent) !important;
+}
+@media screen and (max-width: 600px) {
+  .bj-hero {
+    padding: 1.75rem 0 2rem;
+  }
+}
+
+/* Home: the hero is the title. Hide Material's injected "Home" heading. */
+.bj-home .md-content__inner > h1:first-of-type {
+  display: none;
+}
+.bj-home .md-content__inner > h1:first-of-type + * {
+  margin-top: 0.25rem;
+}
+
+/* Link cards: <div class="bj-cards" markdown> around <div class="bj-card" markdown>
+   blocks, each a "### Heading" and a list of links. */
+.md-typeset .bj-cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+  margin: 1.25rem 0;
+}
+@media screen and (min-width: 45em) {
+  .md-typeset .bj-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media screen and (min-width: 76.25em) {
+  .md-typeset .bj-cards {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  /* Four, eight or twelve cards: four across where the page has no table of
+     contents beside it (hide: toc, as on Home), two across where it has. */
+  .md-typeset .bj-cards:has(> .bj-card:nth-child(4n):last-child) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .md-sidebar--secondary[hidden] ~ .md-content .bj-cards:has(> .bj-card:nth-child(4n):last-child) {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+.md-typeset .bj-card {
+  background: var(--bj-surface);
+  border: 1px solid var(--bj-border);
+  border-radius: 8px;
+  padding: 1rem 1.1rem;
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+.md-typeset .bj-card > :first-child {
+  margin-top: 0;
+}
+.md-typeset .bj-card > :last-child {
+  margin-bottom: 0;
+}
+.md-typeset .bj-card > :is(h2, h3, h4) {
+  margin: 0 0 0.7rem;
+  padding: 0;
+  border: 0;
+  font-size: 0.7rem;
+  line-height: 1.4;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--bj-text-muted);
+}
+.md-typeset .bj-card .headerlink {
+  display: none;
+}
+.md-typeset .bj-card > p {
+  margin: 0 0 0.6rem;
+  color: var(--bj-text-muted);
+}
+.md-typeset .bj-card > ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.md-typeset .bj-card > ul > li {
+  margin: 0 0 0.4rem;
+}
+.md-typeset .bj-card > ul > li:last-child {
+  margin-bottom: 0;
+}
+
+/* Status badges: <span class="bj-badge bj-badge-built">Built</span>.
+   The fill is the badge's own, so its text keeps its contrast in a table
+   cell, on a card or on a hovered row. */
+.bj-badge {
+  --bj-badge: var(--bj-text-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  padding: 0.2em 0.7em 0.2em 0.55em;
+  font-family: var(--bj-font-sans);
+  font-size: 0.7rem;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  vertical-align: middle;
+  color: var(--bj-badge);
+  background: var(--bj-surface-raised);
+  border: 1px solid color-mix(in srgb, var(--bj-badge) 45%, var(--bj-border));
+  border-radius: 999px;
+}
+.bj-badge::before {
+  content: "";
+  flex: none;
+  width: 0.5em;
+  height: 0.5em;
+  border-radius: 50%;
+  background: currentColor;
+}
+.bj-badge-built {
+  --bj-badge: var(--bj-ok);
+}
+.bj-badge-progress {
+  --bj-badge: var(--bj-warn);
+}
+.bj-badge-planned {
+  --bj-badge: var(--bj-text-muted);
+}
+/* Not started: a ring, so the three do not differ by colour alone. */
+.bj-badge-planned::before {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px currentColor;
+}
+/* In a table the badge sits on the text's first line and does not grow the row. */
+.md-typeset td > .bj-badge,
+.md-typeset th > .bj-badge {
+  margin: -0.15em 0;
+  vertical-align: baseline;
+}
+.md-typeset :is(h1, h2, h3, h4) > .bj-badge {
+  margin-left: 0.35em;
+}
+
+/* An image for each scheme: class bj-img-dark on one, bj-img-light on the other. */
+.bj-figure img {
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+  border: 1px solid var(--bj-border);
+  background: var(--bj-surface);
+}
+.bj-img-light {
+  display: none;
+}
+.bj-img-dark {
+  display: block;
+}
+[data-md-color-scheme="default"] .bj-img-dark {
+  display: none;
+}
+[data-md-color-scheme="default"] .bj-img-light {
+  display: block;
+}
+
+/* Footer: dark in both schemes */
+.md-footer {
+  background: var(--bj-bg);
+  color: var(--bj-text);
+  box-shadow: none;
+  border-top: 1px solid var(--bj-border);
+}
+.md-footer-meta {
+  background: var(--bj-bg);
+}
+.bj-footer .md-footer-meta__inner {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 1.25rem 0.8rem;
+}
+.bj-footer-tagline {
+  font-family: var(--bj-font-sans);
+  font-weight: 500;
+  font-size: 0.92rem;
+  color: var(--bj-text);
+}
+.bj-footer-meta {
+  font-family: var(--bj-font-sans);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--bj-text-muted);
+}
+.bj-footer-meta a {
+  color: var(--bj-accent);
+}
+.bj-footer-meta a:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.bj-footer-meta code {
+  font-family: var(--bj-font-mono);
+  font-size: 0.9em;
+  background: var(--bj-surface);
+  border: 1px solid var(--bj-border);
+  color: var(--bj-text);
+  padding: 0.05em 0.3em;
+  border-radius: 4px;
+}
+
+/* Back-to-top button */
+.md-top {
+  background: var(--bj-surface);
+  color: var(--bj-text);
+  border: 1px solid var(--bj-border);
+  box-shadow: none;
+}
+
+/* Focus */
+:focus {
+  outline: none;
+}
+:focus-visible {
+  outline: 2px solid var(--bj-accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition-duration: 0s !important;
+  }
+}

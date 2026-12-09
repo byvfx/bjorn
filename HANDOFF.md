@@ -7,7 +7,8 @@ lists every entry by date). At the end of a session: fix what changed here, then
 at the end of the log.
 
 The VFX AI Agent Harness: one specialist agent per DCC, each driving a persistent sidecar over
-JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). The spec,
+JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (public; pull
+requests from collaborators only, set 12-08). The spec,
 `docs/ARCHITECTURE_SPEC.md`, is the single source of truth; AGENTS.md has the conventions.
 
 ## Where the build is
@@ -114,6 +115,10 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
   (section 5.10). The workspace packages resolve by name through `tsconfig.json` paths, the
   vitest alias and `tools/workspace-packages.mjs`: add a new package to all three.
   `pnpm cron-bridge [--once]` runs it.
+- The docs site (12-08, branch `docs/site-and-readme`): 21 pages in `docs-site/`, MkDocs
+  Material with a provisional look (`tokens.css`; the user is doing the brand), `docs.yml`
+  builds it strictly and publishes to <https://byvfx.github.io/bjorn/> once Pages is set to
+  "GitHub Actions". The README was rewritten with it. Not decided: a LICENSE (the repo has none).
 - Tests on #11: 510 in vitest (one skipped), 491 in pytest (four skipped). CI runs both on
   ubuntu (Python 3.11, with the live bus) and windows (Python 3.12, live-bus tests skipped).
 

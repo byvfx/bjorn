@@ -1,0 +1,187 @@
+# Developing
+
+How the repository is laid out, which tools it uses, the checks every change must pass, the
+language rules, how a new package is registered, and the project's process for decisions, pull
+requests and reviews. The last section covers editing these docs.
+
+## Repository layout
+
+| Path | What it is |
+| :--- | :--- |
+| `packages/contracts` | The wire contracts: JSON Schemas with zod and pydantic models. See [Contracts](contracts.md). |
+| `packages/sidecars/common-py` | `vfx_sidecar_common`, the NDJSON JSON-RPC server every sidecar is built on. |
+| `packages/sidecars/mock-worker` | `vfx_mock_worker`, the in-memory sidecar. See [The mock worker](mock-worker.md). |
+| `packages/orchestrator` | The control plane as a library: supervisor, sidecar client, path map, audit log, redactor, dispatcher, Pi host, model routing. Its config is in `config/`. |
+| `packages/cron-bridge` | The cron bridge and `schedules.json`. See [Schedules and the cron bridge](schedules.md). |
+| `packages/cli` | The `harness` command. See [The harness CLI](harness-cli.md). |
+| `recipes/` | YAML recipes. See [Recipes](recipes.md). |
+| `infra/` | Docker Compose for NATS, and the stream and consumer settings as JSON files. |
+| `tests/contract` | Contract tests, vitest (`*.test.ts`) and pytest (`test_*.py`) side by side, and the shared fixtures. |
+| `tests/orchestrator`, `tests/cron-bridge`, `tests/cli` | The TypeScript packages' tests. |
+| `tools/codereview` | The runner and prompt for the outside review of a pull request. |
+| `tools/workspace-packages.mjs` | A Node resolve hook that maps the workspace package names to their sources. |
+| `docs/ARCHITECTURE_SPEC.md` | The architecture spec: the design, the build plan and the decision log. |
+| `docs/log/` | The session diary, one file per month. |
+| `docs-site/`, `mkdocs.yml` | This site. |
+| `AGENTS.md`, `HANDOFF.md` | Conventions for contributors and coding agents, and the current state of the build. |
+
+## Toolchain
+
+| Side | Tools |
+| :--- | :--- |
+| TypeScript | pnpm (pinned by `packageManager`), Node 22, TypeScript in strict mode, vitest, zod, ajv, and the `@nats-io/transport-node` and `@nats-io/jetstream` clients |
+| Python | uv workspaces, Python 3.11 or newer, pydantic v2, jsonschema, pytest with pytest-asyncio, ruff |
+| Bus | NATS JetStream in Docker Compose |
+
+```sh
+pnpm install
+uv sync
+pnpm bus:up
+```
+
+ruff's version and rule set are pinned in the root `pyproject.toml`, so lint is the same on
+every machine and in CI. The Pi Durable packages are pinned to an exact version.
+
+## Checks
+
+These four commands are what CI runs
+([`.github/workflows/check.yml`](https://github.com/byvfx/bjorn/blob/main/.github/workflows/check.yml)).
+Run them before pushing:
+
+```sh
+uv run ruff check packages tests tools
+pnpm typecheck
+pnpm test
+uv run pytest -q
+```
+
+- `pnpm test` needs `pnpm bus:up` for its live-bus tests. `SKIP_NATS_TESTS=1` skips them.
+- `VFX_PYTHON` names the Python that runs the mock worker in the vitest suites when it is not
+  the one in `.venv`.
+- CI runs on Ubuntu with Python 3.11 and the live bus, and on Windows with Python 3.12 and the
+  live-bus tests skipped. Both must stay green.
+- A change that touches only Markdown in the repository root or under `docs/` does not start
+  the check workflow.
+
+## Language rules
+
+**TypeScript is run as written.** There is no build step: Node runs the `.ts` files directly
+and `tsc` only typechecks.
+
+- Relative imports end in `.ts`.
+- Only erasable syntax: no enums, no parameter properties. `tsconfig.json` enforces it with
+  `erasableSyntaxOnly`.
+
+**Python targets 3.11.** That is the floor in the root `pyproject.toml`, ruff's target version,
+and what Linux CI runs.
+
+The contracts add their own rules for schemas and models. They are listed under
+[Contracts](contracts.md#rules-that-keep-the-validators-in-agreement).
+
+## Registering a new workspace package
+
+Workspace packages are not linked into `node_modules`. `pnpm-workspace.yaml` uses
+`nodeLinker: hoisted` and does not hoist workspace packages, so that a checkout on a network
+share works. A TypeScript package that others import by name is therefore registered in three
+places, all mapping the name to its `src/index.ts`:
+
+| File | Entry | Used by |
+| :--- | :--- | :--- |
+| `tsconfig.json` | `compilerOptions.paths` | `pnpm typecheck` and editors |
+| `vitest.config.ts` | `resolve.alias` | `pnpm test` |
+| `tools/workspace-packages.mjs` | `PACKAGES` | Entry points run by plain Node |
+
+An entry point run by plain Node needs the hook on its command line, as the two scripts in the
+root `package.json` have it:
+
+```sh
+node --import ./tools/workspace-packages.mjs packages/cli/src/main.ts
+```
+
+A Python package is added to the uv workspace in the root `pyproject.toml`: under
+`[tool.uv.workspace]` `members`, under `[tool.uv.sources]`, and in the `dev` dependency group.
+
+## One phase at a time and decisions first
+
+The [architecture spec](https://github.com/byvfx/bjorn/blob/main/docs/ARCHITECTURE_SPEC.md) is
+the single source of truth. Two rules follow from it.
+
+- **One phase at a time.** The spec's build plan is a list of phases, each with acceptance
+  criteria. Work stops for review when a phase's criteria pass, and the next phase does not
+  start before that. The [roadmap](roadmap.md) shows where the build is.
+- **Decisions first.** Nobody invents an RPC method, an envelope field or an error code. A
+  change to the wire is a row in the spec's decision log (an ADR) first, agreed with the
+  maintainer, then the schema, then the code.
+
+A contract change is then four edits: the schema, the zod model, the pydantic model, and
+fixtures. See [Contracts](contracts.md#changing-a-contract).
+
+## Pull requests and reviews
+
+This is the project's own process, as `AGENTS.md` states it. Pull requests are open to
+collaborators only.
+
+- Code changes go through a pull request, never straight to `main`.
+- Every push gets two reviews. The first is the author's own code review: before the first
+  push it covers the whole branch against `main` and its findings are fixed before the pull
+  request opens, and on a later push it covers what that push adds.
+- The second is an outside model's review, run once the push is up. It sends the diff against
+  `main` and the changed files to one model and posts the review as a single comment on the
+  pull request, edited in place on later pushes:
+
+    ```sh
+    uv run python tools/codereview/run.py --pr <number>
+    ```
+
+- A big pull request (a whole phase, a new package, or a change to the sidecar server's
+  locking, caching or cancellation) gets a second outside model as well, with `--model qwen`.
+  That review is printed, not posted, since the pull request keeps one review comment.
+- Each finding is checked by running it, not by reading it. The real ones are fixed, and every
+  finding and what became of it goes in the log under `docs/log/`.
+- A pull request merges only when both reviews are handled, CI is green and the maintainer
+  says so. Green CI alone is not enough.
+- Notes-only changes and Dependabot pull requests need no review.
+
+The runner needs the `clippa` command and its OpenRouter key on the machine. `--dry-run` makes
+no model call and reports the size and cost.
+
+## Commit messages
+
+Commit messages are plain descriptive sentences that say what the change does, with no
+prefixes.
+
+## Secrets
+
+Secrets come from environment variables or the OS keychain, and never go in a tracked file, a
+fixture, a state object, an envelope, a checkpoint or a log line. That includes test code: a
+token in a fixture is a made-up string. See [Configuration](configuration.md#secrets).
+
+## Editing these docs
+
+The pages live in `docs-site/`, one flat folder of lowercase file names. The site is MkDocs
+with the Material theme, configured in `mkdocs.yml`.
+
+Build it with every warning treated as an error:
+
+```sh
+uv run --no-project --python 3.12 --with-requirements requirements-docs.txt mkdocs build --strict
+```
+
+Preview it locally with the same command, using `serve`:
+
+```sh
+uv run --no-project --python 3.12 --with-requirements requirements-docs.txt mkdocs serve
+```
+
+- A new page must be added to `nav` in `mkdocs.yml`. A page left out of the nav is a warning,
+  and so fails the strict build.
+- Link to another page by file name, as `[text](file.md)`. A link to a page or an anchor that
+  does not exist fails the strict build.
+- Link to source files on GitHub, not by relative path.
+- CI runs the strict build on every pull request that touches the site, and a push to `main`
+  publishes it.
+- The docs tools are listed in `requirements-docs.txt` and are separate from the application's
+  lockfiles.
+
+Keep the pages accurate about what is built. A statement should be checkable in a file, and a
+feature that exists only in the spec is marked as planned.

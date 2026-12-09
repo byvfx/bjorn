@@ -1,0 +1,22 @@
+{% extends "main.html" %}
+{% block extrahead %}
+  {{ super() }}
+  <script>document.documentElement.classList.add("bj-home");</script>
+{% endblock %}
+{% block hero %}
+  <section class="bj-hero" aria-label="Bjorn">
+    <div class="bj-hero-inner md-grid">
+      <div class="bj-hero-brand">
+        <img src="{{ 'assets/bjorn-mark.svg' | url }}" alt="" width="48" height="48">
+        <span class="bj-wordmark">bjorn</span>
+      </div>
+      <h1 class="bj-hero-tagline">Every mutation has a checkpoint.<br>Every publish has a person.</h1>
+      <p class="bj-hero-lead">A harness that runs one specialist AI agent per DCC, each driving its own persistent sidecar over JSON-RPC, coordinated over NATS JetStream with a human approval gate.</p>
+      <p class="bj-hero-status">Phase 1 of 5: the control plane runs against a mock worker. No real DCC is wired up yet.</p>
+      <p class="bj-hero-actions">
+        <a class="bj-btn bj-btn-primary" href="{{ 'getting-started/' | url }}">Getting started</a>
+        <a class="bj-btn bj-btn-secondary" href="{{ 'overview/' | url }}">Overview</a>
+      </p>
+    </div>
+  </section>
+{% endblock %}
