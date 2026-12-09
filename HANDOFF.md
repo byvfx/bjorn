@@ -75,8 +75,11 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Waiting on the user
 
-- **Phase 2's PR 1 to merge**, on the user's word, once both reviews are handled and CI is
-  green.
+- **Phase 2's PR 1 to merge** (https://github.com/byvfx/bjorn/pull/26): both reviews are
+  handled and CI is green. On the user's word.
+- **One detail of ADR-029 to settle with PR 2:** whose `governance.initiator` a handoff's
+  event carries. Section 6.9 does not say. Proposed to the user on 12-09, not answered: the
+  finished event's, so whoever started the chain stays its initiator in the audit log.
 - **ADR-023 is proposed:** spec section 5.9 lists what the four new contracts settle that the
   spec's examples leave open (required keys of `agents.json`, the two optional jail keys of
   `path_map.json`, the audit line's required fields and open `data`, recipe parameter types).
