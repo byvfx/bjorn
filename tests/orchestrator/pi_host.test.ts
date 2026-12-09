@@ -493,6 +493,28 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(now).not.toEqual(own);
   });
 
+  test("after a respawn the next event lists the new sidecar's checkpoints into the state", async () => {
+    const run = await setup();
+    const v001 = join(run.root, "shows", "TEST_SHOW", "sh010_layout_v001.usda");
+    const dispatcher = run.dispatcher(run.host({ sidecars: run.supervisor }));
+    const lists = () => run.lines().filter((line) => line.idempotency_key?.startsWith(`list:${SESSION}:`)).length;
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("first")))]);
+    expect(await dispatcher.handle(new Message_(envelope({ workfile: v001 })))).toBe("completed");
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("second")))]);
+    const second = envelope({ key: KEY2, event_id: "evt_test_0002" });
+    delete second.pipeline.workfile;
+    const before = lists();
+    expect(await dispatcher.handle(new Message_(second))).toBe("completed");
+    expect(lists()).toBe(before); // the same session on the same sidecar: listed already
+    // A respawn (whose handshake opens the workfile, so the next attach is a no-op) is listed again.
+    await run.supervisor.restart("usd");
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("third")))]);
+    const third = envelope({ key: "sh010:layout:usd:v001:third", event_id: "evt_test_0003" });
+    delete third.pipeline.workfile;
+    expect(await dispatcher.handle(new Message_(third))).toBe("completed");
+    expect(lists()).toBe(before + 1);
+  });
+
   test("a workfile under a root path_map.json does not mount here is refused, and the session keeps its own", async () => {
     const run = await setup();
     const here = currentPlatform();

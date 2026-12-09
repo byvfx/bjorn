@@ -490,16 +490,18 @@ export class PiHost implements SessionHost {
     try {
       const opened = await attach.call(this.#options.sidecars, dcc, sent, session.sessionId);
       if (opened) await this.#markReopened(dcc);
-      // The state's checkpoints are the sidecar's stack: listed again after an open, or when another
-      // session used the sidecar since this one last listed it (it opened this workfile, or changed it).
-      if (opened || scene?.listedFor !== session.sessionId) {
+      // The state's checkpoints are the sidecar's stack: listed again after an open, when another
+      // session used the sidecar since this one last listed it (it opened this workfile, or changed
+      // it), or when the sidecar is another process (a respawn keeps only what it can restore).
+      const lister = `${session.sessionId} on ${this.#sidecarIdentity(dcc) ?? "?"}`;
+      if (opened || scene?.listedFor !== lister) {
         const checkpoints = await this.#listCheckpoints(session, traceId);
         if (checkpoints !== undefined) {
           await this.#commitState(session, (current) => {
             if (current !== null) current.checkpoints = checkpoints;
             return current;
           });
-          if (scene !== undefined) scene.listedFor = session.sessionId;
+          if (scene !== undefined) scene.listedFor = lister;
         }
       }
     } catch (error) {
