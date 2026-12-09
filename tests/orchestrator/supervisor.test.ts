@@ -1,7 +1,7 @@
 // SidecarSupervisor against the real mock worker (spec 5.5, 5.11): handshake, respawn with the
 // checkpoint reloaded, the watchdog, the circuit breaker, a sidecar per session, and reaping on
-// shutdown.
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// shutdown. At the end, the real OpenUSD worker under the same supervisor.
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { AuditEntry, type DccKind, Sidecar } from "@vfx-harness/contracts";
@@ -715,5 +715,44 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
     writeFileSync(sidecar.scratchDir, "");
     await vi.waitFor(() => expect(run.halted).toHaveLength(1), { timeout: 30_000, interval: 100 });
     expect(sidecar.halted).toBe(true);
+  });
+});
+
+// The real OpenUSD worker (6.9, ADR-030) under the same supervisor: the flags, the token, the
+// handshake, and a checkpoint that outlives the process.
+describe("the usd-worker under the supervisor", { timeout: 60_000 }, () => {
+  const USD = [python, "-m", "vfx_usd_worker"];
+  const prim = (name: string) => ({ op: "create_node", parent: "/World", node_type: "Xform", name }) as const;
+
+  test("a killed usd-worker is respawned, reopens its stage and restores its newest checkpoint", async () => {
+    const run = setup();
+    mkdirSync(join(run.root, "shows"), { recursive: true });
+    writeFileSync(run.workfile, '#usda 1.0\n(\n    defaultPrim = "World"\n)\ndef Xform "World"\n{\n}\n');
+    const sidecar = await run.supervisor.start({ dcc: "usd", command: USD, workfile: run.workfile });
+    expect(sidecar.status).toBe("warm");
+    const client = run.supervisor.client(own("usd"));
+    await client.call("scene.mutate", { ops: [prim("a")] }, call("a"));
+    await client.call("scene.mutate", { ops: [prim("b")] }, call("b"));
+    const oldPid = sidecar.workerPid!;
+
+    killTree(oldPid, "SIGKILL");
+    await vi.waitFor(
+      () => {
+        expect(sidecar.status).toBe("warm");
+        expect(sidecar.workerPid).not.toBe(oldPid);
+      },
+      { timeout: 30_000, interval: 100 },
+    );
+    // The edit layer died with the process; the checkpoint taken before "b" is in the scratch dir.
+    expect(await nodes(run, "usd")).toEqual(["/", "/World", "/World/a"]);
+    const again = run.supervisor.client(own("usd"));
+    expect((await again.request("scene.mutate", { ops: [prim("a")] }, call("a"))).replayed).toBe(true);
+    expect((await again.request("scene.mutate", { ops: [prim("b")] }, call("b"))).replayed).toBe(false);
+    expect(auditLines(run).find((line) => line.kind === "checkpoint_rollback")).toMatchObject({
+      outcome: "ok",
+      data: { reason: "sidecar_respawn" },
+    });
+    // The workfile was never written.
+    expect(readFileSync(run.workfile, "utf8")).not.toContain('"a"');
   });
 });
