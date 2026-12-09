@@ -12,6 +12,22 @@ import { type AuditInput, type AuditLog, utcTimestamp } from "./audit_log.ts";
 import { Redactor, withoutSecrets } from "./redact.ts";
 import { type CallOptions, RpcCallError, SidecarClient } from "./sidecar_client.ts";
 
+/** Errors from `attach` and a handshake after which the scene may not be what it was. */
+const replaced = new WeakSet<object>();
+const sceneReplaced = (error: unknown): unknown => {
+  if (typeof error === "object" && error !== null) replaced.add(error);
+  return error;
+};
+/** `scene.open` answers that leave the scene as it was: refused, or busy. */
+const UNTOUCHED = new Set<number>([ERROR_CODES.INVALID_PARAMS, ERROR_CODES.DCC_SCENE_ERROR, ERROR_CODES.BUSY_LOCKED]);
+
+/**
+ * A failed `SidecarSupervisor.attach` that may still have replaced the scene (its `scene.open`
+ * went through, or got no answer), so whatever no checkpoint held is gone.
+ */
+export function attachReplacedScene(error: unknown): boolean {
+  return typeof error === "object" && error !== null && replaced.has(error);
+}
 export const AUTH_TOKEN_ENV = "VFX_SIDECAR_AUTH_TOKEN";
 
 export interface SidecarSpec {
@@ -498,9 +514,32 @@ export class SidecarSupervisor {
     reason: "sidecar_start" | "sidecar_respawn" | "session_attach",
     sessionId?: string,
   ): Promise<void> {
-    let ref = this.#options.checkpointRef?.(sidecar.dcc);
+    const ref = this.#options.checkpointRef?.(sidecar.dcc);
     const open = ref === null ? { workfile, reset_checkpoints: true } : { workfile };
-    await client.call("scene.open", open, this.#callOptions(sidecar.dcc, "open", 120_000, sessionId));
+    try {
+      await client.call("scene.open", open, this.#callOptions(sidecar.dcc, "open", 120_000, sessionId));
+    } catch (error) {
+      // Refused or busy: the scene is as it was. Anything else (no answer, a timeout) may have opened it.
+      const untouched = error instanceof RpcCallError && UNTOUCHED.has(error.code);
+      throw untouched ? error : sceneReplaced(error);
+    }
+    try {
+      await this.#restore(sidecar, client, workfile, generation, reason, ref, sessionId);
+    } catch (error) {
+      throw sceneReplaced(error); // opened: what the scene held is gone, restored or not
+    }
+  }
+
+  /** After `scene.open`: the rollback to the checkpoint `checkpointRef` names or the newest verified. */
+  async #restore(
+    sidecar: ManagedSidecar,
+    client: SidecarClient,
+    workfile: string,
+    generation: number,
+    reason: "sidecar_start" | "sidecar_respawn" | "session_attach",
+    ref: string | null | undefined,
+    sessionId: string | undefined,
+  ): Promise<void> {
     // Opened: from here a respawn opens it again, even if the rollback below fails. It counts as
     // open (an attach of it a no-op) only once the rollback is done too, so a failed one is retried.
     const current = sidecar.generation === generation;

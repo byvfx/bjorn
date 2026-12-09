@@ -24,6 +24,7 @@ import {
   PiHost,
   PathResolver,
   type PiHostOptions,
+  RpcCallError,
   SidecarSupervisor,
   currentPlatform,
 } from "../../packages/orchestrator/src/index.ts";
@@ -432,6 +433,33 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(await dispatcher.handle(new Message_(event, 2))).toBe("completed");
     expect(JSON.stringify(run.seen.at(-2)?.messages.at(-1))).toContain("workfile was opened again");
     expect(run.supervisor.get("usd")?.workfile).toBe(v001);
+    expect((await run.nodes()).filter((path) => path.startsWith("/obj/fx"))).toEqual(["/obj/fx1"]);
+  });
+
+  test("an attach that failed before opening anything (busy) asks for no redo", async () => {
+    const run = await setup();
+    const v001 = join(run.root, "shows", "TEST_SHOW", "sh010_layout_v001.usda");
+    let busy = false;
+    const sidecars: PiHostOptions["sidecars"] = {
+      client: (dcc) => run.supervisor.client(dcc),
+      get: (dcc) => run.supervisor.get(dcc),
+      attach: async (dcc, workfile, sessionId) => {
+        if (busy) throw new RpcCallError(-32005, "BUSY_LOCKED");
+        return run.supervisor.attach(dcc, workfile, sessionId);
+      },
+    };
+    const dispatcher = run.dispatcher(run.host({ sidecars }));
+    const look = () => toolUse("scene_inspect", { target: "/" });
+    // fx1, then five looks: max_turns_per_event ends the run unanswered, and the event is naked.
+    run.ollama.setResponses([step(run, createFx), ...Array.from({ length: 5 }, () => step(run, look))]);
+    const event = envelope({ workfile: v001 });
+    expect(await dispatcher.handle(new Message_(event))).toBe("retry");
+    busy = true;
+    expect(await dispatcher.handle(new Message_(event, 2))).toBe("retry");
+    busy = false;
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("staged fx1")))]);
+    expect(await dispatcher.handle(new Message_(event, 3))).toBe("completed");
+    expect(JSON.stringify(run.seen.map((seen) => seen.messages.at(-1)))).not.toContain("opened again");
     expect((await run.nodes()).filter((path) => path.startsWith("/obj/fx"))).toEqual(["/obj/fx1"]);
   });
 

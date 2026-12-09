@@ -70,6 +70,7 @@ import { LeaseHeldError, type SessionHost, SidecarBusyError } from "./dispatcher
 import { LlmRouter, type Route, type RouteContext, RoutingError, TriggerCounter, llmName } from "./llm_routing.ts";
 import { PathMapError, type PathResolver } from "./path_map.ts";
 import { type ParamsOf, RpcCallError, type SidecarClient } from "./sidecar_client.ts";
+import { attachReplacedScene } from "./supervisor.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -506,8 +507,9 @@ export class PiHost implements SessionHost {
       }
     } catch (error) {
       if (scene !== undefined && scene.workfile === sent) scene.workfile = undefined; // not known now
-      // Opened, then its checkpoint not restored: the scene was replaced all the same.
-      if (!refusedWorkfile(error) && !(error instanceof SidecarBusyError)) await this.#markReopened(dcc);
+      // Opened (or perhaps opened: no answer), then its checkpoint not restored: the scene was
+      // replaced all the same. A refused or busy open left it as it was.
+      if (attachReplacedScene(error)) await this.#markReopened(dcc);
       throw error;
     }
   }

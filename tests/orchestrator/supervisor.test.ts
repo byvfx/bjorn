@@ -11,6 +11,7 @@ import {
   type RpcCallError,
   SidecarSupervisor,
   type SupervisorOptions,
+  attachReplacedScene,
   holdsLock,
   isAlive,
   killTree,
@@ -420,14 +421,21 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
     // A second workfile opens, but its checkpoint cannot be restored (-32004).
     ref = "chk_usd_sh010_999999";
     const second = join(run.root, "shows", "sh010_v002.usda");
-    await expect(run.supervisor.attach("usd", second)).rejects.toMatchObject({ code: -32004 });
+    const failed = await run.supervisor.attach("usd", second).catch((error: unknown) => error);
+    expect(failed).toMatchObject({ code: -32004 });
+    expect(attachReplacedScene(failed)).toBe(true); // opened, then not restored: the scene was replaced
     expect(run.supervisor.get("usd")?.workfile).toBe(second); // a respawn opens it again
+    // A workfile outside the jail is refused by scene.open itself: the scene is as it was.
+    const refused = await run.supervisor.attach("usd", join(run.root, "elsewhere.usda")).catch((error: unknown) => error);
+    expect(refused).toMatchObject({ code: -32001 });
+    expect(attachReplacedScene(refused)).toBe(false);
+    expect(run.supervisor.get("usd")?.workfile).toBe(second);
     await expect(run.supervisor.attach("usd", second)).rejects.toMatchObject({ code: -32004 });
-    expect(opens()).toBe(3);
+    expect(opens()).toBe(4); // v001, v002, the refused one, v002 again
     ref = undefined; // the newest verified checkpoint: none yet, so nothing to restore
     await run.supervisor.attach("usd", second);
     await run.supervisor.attach("usd", second);
-    expect(opens()).toBe(4);
+    expect(opens()).toBe(5);
   });
 
   test("the circuit opens after maxCrashes crashes in the window, and nothing respawns after", async () => {
