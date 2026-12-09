@@ -108,6 +108,11 @@ export type PendingEvent = {
   tries: number;
   /** The event's prompt is in the transcript: a retry continues the run instead of sending it again. */
   placed?: boolean;
+  /**
+   * A retry found nothing to continue (the transcript ended with an answer, a later event's): the
+   * prompt is sent again, and says this of the changes the event had made. Until it is placed.
+   */
+  again?: AskedAgain;
   /** A scene.mutate went through: the event ends on a checkpoint of its own. */
   mutated?: boolean;
   /** The sidecar process the event's changes were made in (`<pid>@<endpoint>`). */
@@ -124,6 +129,9 @@ export type PendingEvent = {
   /** Set for an event with `requires_approval`: what a request for one of its calls is built from. */
   gate?: GateContext;
 };
+
+/** What an event asked again is told of its earlier changes: it had made none, they are in the scene, or a rollback dropped them. */
+type AskedAgain = "plain" | "kept" | "gone";
 
 /** The parts of an event's envelope an approval request repeats (ADR-025). */
 type GateContext = {
@@ -270,6 +278,19 @@ const RESTART_NOTICE = [
   "The DCC scene was rolled back to its latest verified checkpoint during this event: its sidecar restarted, or its workfile was opened again.",
   "The changes you made earlier in this event are gone. Inspect the scene, make them again, then answer with what you did.",
 ].join(" ");
+
+/**
+ * Put before an event's prompt when it is sent again: its run ended unanswered, and by its retry
+ * the transcript ended with an answer (a later event's, as a rule), so a continue had nothing to
+ * answer. An event that had changed the scene is told whether its changes are still there, as
+ * after a restart.
+ */
+const ASKED_AGAIN = "This event is asked again: your earlier run for it ended before the event was finished.";
+const AGAIN_NOTICE: Readonly<Record<AskedAgain, string>> = {
+  plain: ASKED_AGAIN,
+  kept: `${ASKED_AGAIN} The changes you made earlier in this event are still in the scene: inspect it and make only what is missing, then answer with what you did.`,
+  gone: `${ASKED_AGAIN} ${RESTART_NOTICE}`,
+};
 
 /** Events that run nothing in a scene: a rejection settles a held call, a request is for a person. */
 const sceneless = (envelope: EventEnvelope): boolean =>
@@ -688,7 +709,7 @@ export class PiHost implements SessionHost {
    */
   async #runEvent(session: OpenSession, envelope: EventEnvelope, resume?: { content: string }): Promise<void> {
     const key = envelope.durability.idempotency_key;
-    const pending = await this.#admit(session, envelope);
+    let pending = await this.#admit(session, envelope);
     session.triggers = new TriggerCounter();
     const triggers = envelope.routing.mode === "a2a_task" ? ["a2a_negotiation"] : [];
     session.route = this.#router.start(this.#routeContext(session, pending), triggers);
@@ -696,13 +717,34 @@ export class PiHost implements SessionHost {
       { model: modelRef(session.route), maxTurns: session.agent.max_turns_per_event },
       context,
     );
-    const requestId = `${key}#${pending.tries}`;
     // A prompt that never reached the transcript (withdrawn before it was placed) is sent again.
-    const submission =
-      pending.placed === true
-        ? await session.root.submit({ type: "continue", requestId }, context)
-        : await session.root.submit({ type: "input", content: resume?.content ?? prompt(envelope), requestId }, context);
-    const settled = await this.#redoAfterRestarts(session, key, await submission.wait(context));
+    const ask = async (entry: PendingEvent) => {
+      const content = resume?.content ?? prompt(envelope);
+      const submission = await session.root.submit(
+        {
+          type: "input",
+          content: entry.again === undefined ? content : `${AGAIN_NOTICE[entry.again]}\n\n${content}`,
+          requestId: `${key}#${entry.tries}`,
+        },
+        context,
+      );
+      return submission.wait(context);
+    };
+    let waited: Awaited<ReturnType<typeof ask>>;
+    if (pending.placed === true) {
+      const continued = await session.root.submit({ type: "continue", requestId: `${key}#${pending.tries}` }, context);
+      waited = await continued.wait(context);
+      // Nothing to continue: the transcript ends with an answer, as a rule a later event's (it
+      // completed while this one waited for its retry). The event is asked anew, under its next
+      // request id.
+      if (waited.status === "unanswered" && waited.reason === "nothing_to_answer") {
+        pending = await this.#askAgain(session, key, pending);
+        waited = await ask(pending);
+      }
+    } else {
+      waited = await ask(pending);
+    }
+    const settled = await this.#redoAfterRestarts(session, key, waited);
     if (settled.status === "done") {
       await this.#finish(session, key, "completed");
       return;
@@ -713,9 +755,41 @@ export class PiHost implements SessionHost {
       const entry = turns.pending[key];
       if (entry === undefined) return;
       entry.tries = pending.tries + 1;
-      if (placed) entry.placed = true;
+      if (placed) {
+        entry.placed = true;
+        delete entry.again; // said, in the transcript
+      }
     }, context);
     throw new TurnFailedError(`the turn for ${key} ended unanswered: ${settled.reason ?? "unknown"}`);
+  }
+
+  /**
+   * The event's continue found nothing to answer: its prompt goes out again as a new submission
+   * (`tries` names it), saying what holds of the changes its earlier run made. Rolled back since
+   * (a restart, a reopen), they are redone on this prompt: counted and marked as a redo is, so the
+   * answer is not taken for one made before the rollback. Committed before the prompt is sent, so
+   * a host that dies in between sends the same one.
+   */
+  async #askAgain(session: OpenSession, key: string, pending: PendingEvent): Promise<PendingEvent> {
+    const rolledBack = this.#rolledBack(session, pending);
+    const restarts = (pending.restarts ?? 0) + 1;
+    if (rolledBack && restarts > MAX_REDOS) throw this.#tooManyRollbacks(session, key, restarts);
+    const again: AskedAgain = rolledBack ? "gone" : pending.mutated === true ? "kept" : "plain";
+    return session.root.commit(async (tx) => {
+      // A deep copy when the entry is gone (settled meanwhile): nothing is written for it.
+      const entry = (await tx.doc(TurnDoc)).pending[key] ?? (JSON.parse(JSON.stringify(pending)) as PendingEvent);
+      entry.tries = pending.tries + 1;
+      entry.again = again;
+      delete entry.placed;
+      if (rolledBack) {
+        entry.restarts = restarts;
+        delete entry.mutated;
+        delete entry.sidecar;
+        delete entry.reopened;
+      }
+      // A copy: the draft is only valid inside the commit.
+      return JSON.parse(JSON.stringify(entry)) as PendingEvent;
+    }, context);
   }
 
   /**
@@ -843,13 +917,9 @@ export class PiHost implements SessionHost {
       if (pending === undefined) return settled;
       let redo = pending.redo;
       if (redo === undefined) {
-        const now = this.#sidecarIdentity(session);
-        const restarted = pending.sidecar !== undefined && now !== undefined && pending.sidecar !== now;
-        if (pending.mutated !== true || !(restarted || pending.reopened === true)) return settled;
+        if (!this.#rolledBack(session, pending)) return settled;
         const next = (pending.restarts ?? 0) + 1;
-        if (next > MAX_REDOS) {
-          throw new TurnFailedError(`the ${session.agent.dcc} scene was rolled back under ${key} ${next} times (a sidecar restart or a workfile opened again)`);
-        }
+        if (next > MAX_REDOS) throw this.#tooManyRollbacks(session, key, next);
         redo = next;
         await session.root.commit(async (tx) => {
           const entry = (await tx.doc(TurnDoc)).pending[key];
@@ -872,6 +942,21 @@ export class PiHost implements SessionHost {
       }, context);
     }
     return settled;
+  }
+
+  /**
+   * The scene was rolled back under the event's changes: its sidecar is another process than the
+   * one they were made in (a respawn reloads the latest verified checkpoint), or its workfile was
+   * opened again.
+   */
+  #rolledBack(session: OpenSession, pending: Readonly<PendingEvent>): boolean {
+    const now = this.#sidecarIdentity(session);
+    const restarted = pending.sidecar !== undefined && now !== undefined && pending.sidecar !== now;
+    return pending.mutated === true && (restarted || pending.reopened === true);
+  }
+
+  #tooManyRollbacks(session: OpenSession, key: string, times: number): TurnFailedError {
+    return new TurnFailedError(`the ${session.agent.dcc} scene was rolled back under ${key} ${times} times (a sidecar restart or a workfile opened again)`);
   }
 
   #sidecarIdentity(session: OpenSession): string | undefined {

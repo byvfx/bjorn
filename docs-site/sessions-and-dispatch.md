@@ -110,6 +110,14 @@ events and anything that is not a valid envelope. In order:
    delay of `backoff_ms × attempt`. When the attempt reaches `max_attempts`, the message is
    dead-lettered as `max_attempts_exceeded` and the key is recorded as failed.
 
+A retry does not start the event over. When the failed try's prompt reached the conversation,
+the host continues the run from where it stopped, such as the tool results a turn limit left.
+When the session has answered another event since, the conversation ends with that answer and
+there is nothing to continue: the host sends the event's prompt again, with a note that it is
+asked again. An event that had changed the scene is told what became of its changes: still in
+the scene, so it makes only what is missing, or rolled back since by a respawn or a reopened
+workfile, so it makes them again (see [Crash recovery](#crash-recovery)).
+
 Dead letters are described in [Event bus](event-bus.md#dead-letters).
 
 ### Handed back is not failed
@@ -137,9 +145,8 @@ another process holds the session's lease: the session is that process's to writ
 
 !!! note "Open"
     A message whose last delivery ends with the host dying, or with the dead-letter stream out
-    of reach, is dropped by the bus with only JetStream's own advisory. Events are not expired by `ttl_sec`. A failed event whose
-    session finished another event before the retry cannot be continued, and fails each
-    retry until it is dead-lettered.
+    of reach, is dropped by the bus with only JetStream's own advisory. Events are not expired
+    by `ttl_sec`.
 
 ## A session's workfile
 
