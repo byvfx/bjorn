@@ -30,7 +30,16 @@ requests from collaborators only, set 12-08). The spec,
   the sidecar library needs inside Blender (pydantic) goes into a folder of its own per
   Blender version that the worker puts on its path: nothing under Program Files is touched.
   The licensed DCCs and the GPU are on the user's Windows machine, so development stays there
-  (the user has a Mac too; not used). **Next: PR 1, the ADR rows, to agree with the user.**
+  (the user has a Mac too; not used). **Five PRs now**: reading for PR 1 found that Phase 1 gave an
+  agent no way to publish the next agent's event, so the handoff is a PR of its own in the
+  host, testable on the mock worker, before the two workers. **PR 1** (branch
+  `phase-2/decisions-and-contracts`): ADR-029 to ADR-032, accepted by the user on 12-09, are
+  spec section 6.9, and `agents_config.v1` has the optional `handoffs` key (schema, both
+  models, fixtures). Nothing reads the key yet. **Next: PR 2, the handoff in the host** (6.9's
+  first block: load and check each handoff's recipe at start, publish when an event completes
+  with an exported artifact, before its key is recorded; `emitted_topic` in the cycle record).
+  Then `usd-worker` (with `usd-core`, declared in its own package), `blender-worker`, and the
+  acceptance test.
 - **Phase 1 is on main (12-09).** It was built
   (user, 12-07) as seven PRs in this order, each with both reviews and the user's word to
   merge: (1) decisions + the four new contracts + the `@nats-io` client,
@@ -66,6 +75,11 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Waiting on the user
 
+- **Phase 2's PR 1 to merge** (https://github.com/byvfx/bjorn/pull/26): both reviews are
+  handled and CI is green. On the user's word.
+- **One detail of ADR-029 to settle with PR 2:** whose `governance.initiator` a handoff's
+  event carries. Section 6.9 does not say. Proposed to the user on 12-09, not answered: the
+  finished event's, so whoever started the chain stays its initiator in the audit log.
 - **ADR-023 is proposed:** spec section 5.9 lists what the four new contracts settle that the
   spec's examples leave open (required keys of `agents.json`, the two optional jail keys of
   `path_map.json`, the audit line's required fields and open `data`, recipe parameter types).

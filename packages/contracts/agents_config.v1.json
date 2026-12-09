@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://vfx-agent-harness.invalid/contracts/agents_config.v1.json",
   "title": "agents.json v1",
-  "description": "Per-agent LLM routing, turn ceilings and sidecar launch command (spec sections 5.6 and 5.9, ADR-014, ADR-023). Read by the orchestrator from packages/orchestrator/config/agents.json.",
+  "description": "Per-agent LLM routing, turn ceilings, sidecar launch command and handoffs (spec sections 5.6, 5.9 and 6.9, ADR-014, ADR-023, ADR-029). Read by the orchestrator from packages/orchestrator/config/agents.json.",
   "$ref": "#/$defs/AgentsConfig",
   "$defs": {
     "NonEmptyString": {
@@ -17,6 +17,16 @@
     "DccKind": {
       "enum": ["houdini", "blender", "nuke", "usd", "comfyui"]
     },
+    "FrameRange": {
+      "description": "[first_frame, last_frame].",
+      "type": "array",
+      "prefixItems": [
+        { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 }
+      ],
+      "items": false,
+      "minItems": 2
+    },
     "LlmRef": {
       "description": "A model at a provider. Both are open strings: the routing is provider-agnostic.",
       "type": "object",
@@ -25,6 +35,31 @@
         "model": { "$ref": "#/$defs/NonEmptyString" }
       },
       "required": ["provider", "model"],
+      "additionalProperties": false
+    },
+    "HandoffRecipe": {
+      "description": "The recipe a handoff runs (ADR-029): its path, relative to agents.json, and the values of its parameters other than show, sequence, shot and artifact_uri, which the finished event gives.",
+      "type": "object",
+      "properties": {
+        "path": { "$ref": "#/$defs/NonEmptyString" },
+        "parameters": {
+          "type": "object",
+          "propertyNames": {
+            "allOf": [{ "$ref": "#/$defs/Token" }, { "not": { "enum": ["show", "sequence", "shot", "artifact_uri"] } }]
+          },
+          "additionalProperties": { "anyOf": [{ "$ref": "#/$defs/NonEmptyString" }, { "$ref": "#/$defs/FrameRange" }] }
+        }
+      },
+      "required": ["path"],
+      "additionalProperties": false
+    },
+    "Handoff": {
+      "description": "What the host publishes when an event of this agent completes with an exported artifact (spec section 6.9). An object, so a later key can say when it applies.",
+      "type": "object",
+      "properties": {
+        "recipe": { "$ref": "#/$defs/HandoffRecipe" }
+      },
+      "required": ["recipe"],
       "additionalProperties": false
     },
     "AgentEntry": {
@@ -46,6 +81,11 @@
           "type": "array",
           "items": { "$ref": "#/$defs/NonEmptyString" },
           "minItems": 1
+        },
+        "handoffs": {
+          "description": "ADR-029. Each is published once per completed event that exported an artifact.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/Handoff" }
         }
       },
       "required": [

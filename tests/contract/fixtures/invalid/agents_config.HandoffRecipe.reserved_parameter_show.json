@@ -1,0 +1,11 @@
+{
+  "schema": "agents_config.v1.json",
+  "definition": "HandoffRecipe",
+  "why": "show comes from the finished event: the entry may not set it.",
+  "data": {
+    "path": "../../../recipes/usd_stage_layout.yaml",
+    "parameters": {
+      "show": "TEST_SHOW"
+    }
+  }
+}

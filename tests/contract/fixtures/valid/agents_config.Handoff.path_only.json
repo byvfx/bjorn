@@ -1,0 +1,10 @@
+{
+  "schema": "agents_config.v1.json",
+  "definition": "Handoff",
+  "why": "A recipe that needs nothing beyond show, sequence, shot and artifact_uri.",
+  "data": {
+    "recipe": {
+      "path": "../../../recipes/usd_stage_layout.yaml"
+    }
+  }
+}

@@ -52,6 +52,7 @@ file:
 | `max_tokens_per_turn` | Yes | Integer, 1 or more. |
 | `max_turns_per_event` | Yes | Integer, 1 or more. |
 | `sidecar_cmd` | Yes | The program and its arguments, at least one element. The supervisor appends the sidecar flags. |
+| `handoffs` | No | What to publish when one of the agent's events completes with an exported file: a list of `{ "recipe": { "path", "parameters"? } }`, the path relative to this file. **Planned:** the file may carry it, and the orchestrator does not act on it yet. |
 
 `provider` and `model` are open strings. The model catalog has built-in settings for two
 providers: `ollama` at `http://127.0.0.1:11434/v1`, which needs no key, and `openrouter` at
