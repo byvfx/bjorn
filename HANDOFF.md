@@ -39,11 +39,11 @@ requests from collaborators only, set 12-08). The spec,
   (now `PathResolver.hostPaths` on every sidecar call, 6.6). It is PR #19, **merged on the
   user's word on 12-09** (merge `30a9a89`). Its last review round: mine found one bug, fixed;
   Grok's two findings are logged under the stop rule and belong to the next PR (below).
-- **After Phase 1: PR #22 (12-09), branch `sidecar-per-session`, open.** One sidecar per
+- **After Phase 1: PR #22, merged 12-09 on the user's word.** One sidecar per
   session (ADR-027) and an event's failed tries counted apart from the bus's deliveries
   (ADR-028), both accepted by the user on 12-09; spec section 5.11 has the detail and 5.2, 5.4,
   5.5, 5.10 and 6.1 are amended. It also takes the four leftovers of #19's reviews. Both
-  reviews are in the 12-09 log entry. **It waits for the user's word to merge.**
+  reviews (mine, and three rounds of Grok's) are in the 12-09 log entry.
 - **Session ids carry show and sequence now:** `pi_sess_<dcc>_<show>_<sequence>_<shot>` for
   `harness run`, the shipped schedules and the orchestrator's supervisor (fixed in #17).
 - **Decided for Phase 1 (user, 12-07):** ADR-020 (the NATS client is `@nats-io/transport-node`
@@ -75,25 +75,28 @@ requests from collaborators only, set 12-08). The spec,
 - Open questions in spec section 11: OQ-005 (64-bit ComfyUI seeds against the 2^53 − 1
   integer cap), OQ-008 (a code for cancellation), OQ-009 (mock checkpoints are in memory;
   Phase 1 needs them on disk, PR 3).
-- **PR #22 to merge** (https://github.com/byvfx/bjorn/pull/22): on the user's word, once CI is
-  green.
+- **PR #23 to merge** (https://github.com/byvfx/bjorn/pull/23, from a session of its own): the
+  fix for the retry bug below. It was cut from #22's branch and has main merged in since #22
+  merged; its reviews are in its own log entry. On the user's word.
+- **Left open by #22's last review:** the dispatcher knows "the event under way, delivered
+  again" by its idempotency key, not by the bus's message. A second message with the same key
+  (a publish past the stream's duplicate window) that reaches its last delivery while the
+  first is in its turn is handed back and dropped without a dead letter, and a failure of the
+  first is then dead-lettered early. The fix is the stream sequence on `BusMessage`.
 - **OQ-011, opened by ADR-027:** every session named by `harness run --session` keeps a DCC
   process (and a licence) until the orchestrator stops. Stop idle ones, cap them, or leave it
   to the TD: to decide before a licensed DCC (Phase 4).
 - **Left open by ADR-028:** a message whose last delivery (the 250th) ends with the host dying
   or with the dead-letter stream out of reach is still dropped by the bus; events are not
   expired by `ttl_sec`.
-- **PR #23 to merge, after #22** (https://github.com/byvfx/bjorn/pull/23, 12-09, branch
-  `fix/continue-after-another-event`, cut from `sidecar-per-session`). It fixes what was found
-  while building #22 and is older than it: an event that failed after its prompt was placed (a
-  turn limit, say) and whose session completed another event before its retry ended
-  `nothing_to_answer` on every retry, until it was dead-lettered at `max_attempts`. Now
-  `PiHost.#runEvent` sends the prompt again when a continue finds nothing to answer, and says
-  what the host knows of the changes the event had made: no rollback dropped them (a later
-  event may have changed them, which the host does not track), or a rollback did (then redone
-  once, counted as a redo). No change to the wire. Both reviews are in the 12-09 log entry. It
-  is against main already, so until #22 merges its diff shows #22's changes too. It waits for
-  the user's word.
+- **The retry bug found while building #22 (older than it), fixed in PR #23:** an event that
+  failed after its prompt was placed (a turn limit, say) and whose session completed another
+  event before its retry ended `nothing_to_answer` on every retry, until it was dead-lettered
+  at `max_attempts`. A single-session shot can hit it. With #23, `PiHost.#runEvent` sends the
+  prompt again when a continue finds nothing to answer, and says what the host knows of the
+  changes the event had made: no rollback dropped them (a later event may have changed them,
+  which the host does not track), or a rollback did (then redone once, counted as a redo). No
+  change to the wire. Until #23 merges, main still has the bug.
 - **A design question from PR 4:** the session lease lives in the session's own Pi Durable
   store, which has no cross-process lock, so two live hosts racing for one expired lease can
   both take it. PR 4 shrinks the window to milliseconds (lease before recovery); closing it
@@ -167,7 +170,7 @@ requests from collaborators only, set 12-08). The spec,
   kill-mid-turn and SIGTERM tests run the orchestrator as a child process),
   `SidecarSupervisor.attach`, `PathResolver.hostPaths`, `OrchestratorOptions.leaseTtlSec` and
   `paths`.
-- PR #22 (open): `SidecarSupervisor` keeps a sidecar per session (`ensure` starts one at a
+- PR #22: `SidecarSupervisor` keeps a sidecar per session (`ensure` starts one at a
   session's first event; `sidecarName` names its scratch dir and socket), `PiHost` drives the
   session's own, the dispatcher counts failed tries in memory and hands back busy, lease-held
   and queued messages uncounted (`max_deliver: 250`, `max_deliveries_exceeded` on the last
@@ -210,6 +213,11 @@ requests from collaborators only, set 12-08). The spec,
   draft `tx.doc()` returns is dead after its commit (copy out with JSON, not `structuredClone`);
   a faux tool call needs `stopReason: "toolUse"`; opening a store to write recovers its tasks,
   so look at a lease with `readOnly: true` first.
+- A test that fails now and then on the Windows runner (seen 12-09 on a notes-only push of
+  #22): "an onState hook that throws neither kills a healthy sidecar nor stops a respawn" in
+  `tests/orchestrator/supervisor.test.ts` sleeps one second and wants more than four pings
+  at a 100 ms interval; a slow runner answered exactly four. Run the job again. The fix is to
+  wait for the fifth ping (`vi.waitFor`) instead of sleeping.
 - Since #22 a sidecar's scratch dir is `<scratch root>/<session_id>_<hash>`. A folder named
   `<dcc>-<show>_<sequence>_<shot>_<hash>` is from before and can be deleted (its checkpoints
   are not read any more).
