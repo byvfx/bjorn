@@ -1,6 +1,6 @@
-// SidecarSupervisor (spec section 5.5, ADR-013): spawns each DCC sidecar with the Section 6.1
-// flags, watches it with worker.ping, respawns a crashed one with backoff and puts its scene back,
-// and reaps every child on shutdown.
+// SidecarSupervisor (spec sections 5.5 and 5.11, ADR-013, ADR-027): spawns a sidecar for each
+// session with the Section 6.1 flags, watches it with worker.ping, respawns a crashed one with
+// backoff and puts its scene back, and reaps every child on shutdown.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
@@ -44,6 +44,11 @@ export interface SidecarSpec {
   dcc: DccKind;
   /** `sidecar_cmd` from agents.json; the supervisor appends the Section 6.1 flags. */
   command: readonly string[];
+  /**
+   * The session the sidecar serves, and the name it is supervised by (ADR-027). Default: the
+   * DCC's own session of the shot, as `SupervisorOptions.sessionId` names it.
+   */
+  sessionId?: string;
   /** Opened in the handshake, and again after each respawn. */
   workfile?: string;
 }
@@ -51,23 +56,25 @@ export interface SidecarSpec {
 export interface SupervisorOptions {
   shot: string;
   /**
-   * Names each sidecar's scratch dir and Unix socket (`<dcc>-<instance>`); default `shot`. The
-   * orchestrator, one process per shot (ADR-026), names it `shotInstance(target)`, so two shots
-   * of one name in different sequences share neither.
+   * Tells this supervisor's sidecars from another shot's in the names of their scratch dirs and
+   * Unix sockets (`sidecarName`); default `shot`. The orchestrator, one process per shot
+   * (ADR-026), names it `shotInstance(target)`, so two shots of one name in different sequences
+   * share neither.
    */
   instance?: string;
-  /** Each sidecar gets `<scratchRoot>/<dcc>-<instance>` as its `--scratch-dir`. */
+  /** Each sidecar gets `<scratchRoot>/<sidecarName>` as its `--scratch-dir`. */
   scratchRoot: string;
   /** `--allowed-root` and `--publish-prefix` flags, as `PathResolver.sidecarFlags()` makes them. */
   jailFlags?: readonly string[];
   /** `unix` (Linux, macOS) or `tcp` (the Windows fallback). Default: by platform. */
   transport?: "unix" | "tcp";
-  /** Where Unix sockets go, as `pi-<dcc>-<instance>.sock` (default: the OS temp dir, as /tmp). */
+  /** Where Unix sockets go, as `pi-<sidecarName>.sock` (default: the OS temp dir, as /tmp). */
   socketDir?: string;
   audit?: AuditLog;
   /** Learns each sidecar's token, so no log line can hold it. Default: the audit log's. */
   redactor?: Redactor;
   env?: NodeJS.ProcessEnv;
+  /** A DCC's own session of the shot: whose sidecar a spec with no `sessionId` starts. */
   sessionId?: (dcc: DccKind) => string;
   /**
    * The latest verified `checkpoint_ref` in the session's PiDccAppState, restored after
@@ -75,11 +82,11 @@ export interface SupervisorOptions {
    * run (`reset_checkpoints`). Left out or `undefined`: the sidecar's newest verified checkpoint,
    * on a first start as on a respawn, so the scene and the checkpoints it reports always agree.
    */
-  checkpointRef?: (dcc: DccKind) => string | null | undefined;
-  /** Every change of a sidecar's PiDccAppState `sidecar` block. */
-  onState?: (dcc: DccKind, sidecar: Sidecar) => void;
+  checkpointRef?: (sessionId: string, dcc: DccKind) => string | null | undefined;
+  /** Every change of a session's PiDccAppState `sidecar` block. */
+  onState?: (sessionId: string, sidecar: Sidecar, dcc: DccKind) => void;
   /** The circuit opened: the session halts and a TD is alerted. */
-  onHalt?: (dcc: DccKind, reason: string) => void;
+  onHalt?: (sessionId: string, reason: string, dcc: DccKind) => void;
   pingIntervalMs?: number;
   pingTimeoutMs?: number;
   missedPingsLimit?: number;
@@ -109,6 +116,10 @@ const DEFAULTS = {
 /** One supervised sidecar, as the supervisor sees it now. */
 export class ManagedSidecar {
   readonly spec: SidecarSpec;
+  /** The one session it serves. */
+  readonly sessionId: string;
+  /** Its name in its scratch dir and socket (`sidecarName`). */
+  readonly name: string;
   readonly scratchDir: string;
   /** The process the supervisor spawned (a launcher such as `uv` may stand before the worker). */
   child: ChildProcess | null = null;
@@ -146,8 +157,10 @@ export class ManagedSidecar {
   /** An attach under way: a second one waits for it. */
   attaching: Promise<void> | null = null;
 
-  constructor(spec: SidecarSpec, scratchDir: string) {
+  constructor(spec: SidecarSpec, sessionId: string, name: string, scratchDir: string) {
     this.spec = spec;
+    this.sessionId = sessionId;
+    this.name = name;
     this.scratchDir = scratchDir;
     this.workfile = spec.workfile;
   }
@@ -194,13 +207,23 @@ export function killTree(pid: number, signal: NodeJS.Signals = "SIGTERM"): void 
 const SOCKET_PATH_MAX = 103;
 
 /**
- * `<dir>/pi-<dcc>-<instance>.sock`, or `<dir>/pi-<dcc>-<hash of instance>.sock` when that would
- * not fit `sun_path`, so a shot with long names still gets a socket it can bind.
+ * A session's sidecar in the names of its scratch dir and socket (ADR-027):
+ * `<session_id>_<hash>`, the hash of the supervisor's instance (the shot) and the session id, so
+ * one session id under two shots shares neither. A character a file name may not hold becomes `-`.
  */
-export function socketPath(dir: string, dcc: DccKind, instance: string): string {
-  const named = join(dir, `pi-${dcc}-${instance}.sock`);
+export function sidecarName(instance: string, sessionId: string): string {
+  const hash = createHash("sha256").update(JSON.stringify([instance, sessionId])).digest("hex").slice(0, 8);
+  return `${sessionId.replace(/[^A-Za-z0-9_.-]/g, "-")}_${hash}`;
+}
+
+/**
+ * `<dir>/pi-<name>.sock`, or `<dir>/pi-<hash of name>.sock` when that would not fit `sun_path`,
+ * so a session with a long name still gets a socket it can bind.
+ */
+export function socketPath(dir: string, name: string): string {
+  const named = join(dir, `pi-${name}.sock`);
   if (Buffer.byteLength(named) <= SOCKET_PATH_MAX) return named;
-  return join(dir, `pi-${dcc}-${createHash("sha256").update(instance).digest("hex").slice(0, 12)}.sock`);
+  return join(dir, `pi-${createHash("sha256").update(name).digest("hex").slice(0, 16)}.sock`);
 }
 
 export function isAlive(pid: number): boolean {
@@ -214,7 +237,10 @@ export function isAlive(pid: number): boolean {
 
 export class SidecarSupervisor {
   readonly #options: SupervisorOptions & typeof DEFAULTS;
-  readonly #sidecars = new Map<DccKind, ManagedSidecar>();
+  /** By session id: a sidecar serves one session (ADR-027). */
+  readonly #sidecars = new Map<string, ManagedSidecar>();
+  /** First starts under way, so a second request for one session's sidecar waits on the first. */
+  readonly #starting = new Map<string, Promise<ManagedSidecar>>();
   readonly #redactor: Redactor;
   #stopping = false;
 
@@ -223,8 +249,14 @@ export class SidecarSupervisor {
     this.#redactor = options.redactor ?? options.audit?.redactor ?? new Redactor(options.env);
   }
 
-  get(dcc: DccKind): ManagedSidecar | undefined {
-    return this.#sidecars.get(dcc);
+  /** The sidecar of a session, if it has one. */
+  get(sessionId: string): ManagedSidecar | undefined {
+    return this.#sidecars.get(sessionId);
+  }
+
+  /** The id of a DCC's own session of the shot (the default of `SidecarSpec.sessionId`). */
+  ownSession(dcc: DccKind): string {
+    return this.#options.sessionId?.(dcc) ?? `pi_sess_${dcc}_${this.#options.shot}`;
   }
 
   /** Every supervised sidecar, in the order they were started. */
@@ -236,9 +268,9 @@ export class SidecarSupervisor {
    * A sidecar's crashes within `crashWindowMs` of now. `ManagedSidecar.crashes` is pruned only
    * at the next crash, so it may still hold crashes from long ago.
    */
-  recentCrashes(dcc: DccKind): number {
+  recentCrashes(sessionId: string): number {
     const now = Date.now();
-    return this.#sidecars.get(dcc)?.crashes.filter((at) => now - at < this.#options.crashWindowMs).length ?? 0;
+    return this.#sidecars.get(sessionId)?.crashes.filter((at) => now - at < this.#options.crashWindowMs).length ?? 0;
   }
 
   /** `shutdown()` has begun: nothing starts or restarts from here. */
@@ -250,24 +282,48 @@ export class SidecarSupervisor {
    * The client of a sidecar that is up: its handshake done, so its scene and checkpoints are
    * restored. Until then a call could be applied and then undone by the handshake's rollback.
    */
-  client(dcc: DccKind): SidecarClient {
-    const sidecar = this.#sidecars.get(dcc);
-    const client = sidecar?.client;
-    if (!sidecar || !client || client.closed) throw new SupervisorError(`the ${dcc} sidecar is not running`);
-    if (sidecar.stopping) throw new SupervisorError(`the ${dcc} sidecar is stopping`);
+  client(sessionId: string): SidecarClient {
+    const sidecar = this.#sidecars.get(sessionId);
+    if (!sidecar) throw new SupervisorError(`session ${sessionId} has no sidecar`);
+    const of = `the ${sidecar.dcc} sidecar of ${sessionId}`;
+    const client = sidecar.client;
+    if (!client || client.closed) throw new SupervisorError(`${of} is not running`);
+    if (sidecar.stopping) throw new SupervisorError(`${of} is stopping`);
     if (sidecar.status !== "warm" && sidecar.status !== "busy") {
-      throw new SupervisorError(`the ${dcc} sidecar is ${sidecar.status === "crashed" ? "respawning" : "starting"}`);
+      throw new SupervisorError(`${of} is ${sidecar.status === "crashed" ? "respawning" : "starting"}`);
     }
     return client;
   }
 
-  /** Spawn a sidecar and finish its handshake (`worker.ping`, `scene.open`, a rollback). */
+  /**
+   * Spawn a session's sidecar and finish its handshake (`worker.ping`, `scene.open`, a
+   * rollback). A session has one sidecar: a second start for it is refused.
+   */
   async start(spec: SidecarSpec): Promise<ManagedSidecar> {
     if (this.#stopping) throw new SupervisorError("the supervisor is shutting down");
-    if (this.#sidecars.has(spec.dcc)) throw new SupervisorError(`a ${spec.dcc} sidecar is supervised already`);
-    const sidecar = new ManagedSidecar(spec, join(this.#options.scratchRoot, `${spec.dcc}-${this.#instance}`));
-    this.#sidecars.set(spec.dcc, sidecar);
-    await this.#launch(sidecar, { respawn: false });
+    const sessionId = spec.sessionId ?? this.ownSession(spec.dcc);
+    if (this.#sidecars.has(sessionId)) throw new SupervisorError(`session ${sessionId} has a sidecar already`);
+    const name = sidecarName(this.#instance, sessionId);
+    const sidecar = new ManagedSidecar(spec, sessionId, name, join(this.#options.scratchRoot, name));
+    this.#sidecars.set(sessionId, sidecar);
+    const starting = this.#launch(sidecar, { respawn: false })
+      .then(() => sidecar)
+      .finally(() => this.#starting.delete(sessionId));
+    this.#starting.set(sessionId, starting);
+    return starting;
+  }
+
+  /**
+   * The session's sidecar, started now if it has none (ADR-027: a session other than a DCC's own
+   * gets its sidecar at its first event, and one whose start failed is tried again). A start
+   * under way is waited for, so two callers never spawn two.
+   */
+  async ensure(spec: SidecarSpec): Promise<ManagedSidecar> {
+    const sessionId = spec.sessionId ?? this.ownSession(spec.dcc);
+    // Looked up and started in one step: nothing runs between the look and the start, so a
+    // second caller finds the start under way and never a sidecar that is not up yet.
+    const sidecar = await (this.#starting.get(sessionId) ?? this.#sidecars.get(sessionId) ?? this.start(spec));
+    if (sidecar.dcc !== spec.dcc) throw new SupervisorError(`session ${sessionId} has a ${sidecar.dcc} sidecar, not a ${spec.dcc} one`);
     return sidecar;
   }
 
@@ -279,24 +335,27 @@ export class SidecarSupervisor {
    * Resolves true when it opened the workfile (whatever the scene held and no checkpoint had is
    * gone), false for the no-op.
    */
-  async attach(dcc: DccKind, workfile: string, sessionId?: string): Promise<boolean> {
-    const sidecar = this.#sidecars.get(dcc);
-    if (!sidecar) throw new SupervisorError(`no ${dcc} sidecar is supervised`);
+  async attach(sessionId: string, workfile: string): Promise<boolean> {
+    const sidecar = this.#sidecars.get(sessionId);
+    if (!sidecar) throw new SupervisorError(`session ${sessionId} has no sidecar`);
     while (sidecar.attaching !== null) await sidecar.attaching.catch(() => {});
     if (sameHostPath(sidecar.workfile, workfile) && sidecar.opened === sidecar.generation) return false;
-    const client = this.client(dcc);
+    const client = this.client(sessionId);
     const generation = sidecar.generation;
-    sidecar.attaching = this.#openScene(sidecar, client, workfile, generation, "session_attach", sessionId).finally(() => {
+    sidecar.attaching = this.#openScene(sidecar, client, workfile, generation, "session_attach").finally(() => {
       sidecar.attaching = null;
     });
     await sidecar.attaching;
     return true;
   }
 
-  /** Kill a sidecar and start it again now (`harness workers restart`), without the backoff. */
-  async restart(dcc: DccKind): Promise<void> {
-    const sidecar = this.#sidecars.get(dcc);
-    if (!sidecar) throw new SupervisorError(`no ${dcc} sidecar is supervised`);
+  /** Kill a session's sidecar and start it again now (`harness workers restart`), without the backoff. */
+  async restart(sessionId: string): Promise<void> {
+    // A first start under way is waited for, not killed from under its caller: then the sidecar
+    // is up and is restarted, or its start failed and there is none to restart.
+    await this.#starting.get(sessionId)?.catch(() => {});
+    const sidecar = this.#sidecars.get(sessionId);
+    if (!sidecar) throw new SupervisorError(`session ${sessionId} has no sidecar`);
     const stopping = new SupervisorError("the supervisor is shutting down");
     if (this.#stopping) throw stopping;
     await this.#stop(sidecar);
@@ -345,11 +404,11 @@ export class SidecarSupervisor {
 
   // --- one sidecar's life ---
 
-  #callOptions(dcc: DccKind, key: string, timeoutMs = 10_000, sessionId?: string): CallOptions {
+  #callOptions(sidecar: ManagedSidecar, key: string, timeoutMs = 10_000): CallOptions {
     return {
-      traceId: `trc_supervisor_${dcc}_${this.#options.shot}`,
-      sessionId: sessionId ?? this.#sessionId(dcc),
-      idempotencyKey: `supervisor:${dcc}:${key}:${Date.now()}`,
+      traceId: `trc_supervisor_${sidecar.dcc}_${this.#options.shot}`,
+      sessionId: sidecar.sessionId,
+      idempotencyKey: `supervisor:${sidecar.dcc}:${key}:${Date.now()}`,
       timeoutMs,
     };
   }
@@ -358,14 +417,10 @@ export class SidecarSupervisor {
     return this.#options.instance ?? this.#options.shot;
   }
 
-  #sessionId(dcc: DccKind): string {
-    return this.#options.sessionId?.(dcc) ?? `pi_sess_${dcc}_${this.#options.shot}`;
-  }
-
   #setStatus(sidecar: ManagedSidecar, status: SidecarStatus): void {
     sidecar.status = status;
     try {
-      this.#options.onState?.(sidecar.dcc, sidecar.state());
+      this.#options.onState?.(sidecar.sessionId, sidecar.state(), sidecar.dcc);
     } catch (error) {
       // The host's hook is a report: if it throws, the sidecar is no less alive. Letting it through
       // would count an answered ping as missed, leave a started sidecar with no watchdog, or end
@@ -376,7 +431,7 @@ export class SidecarSupervisor {
 
   #halt(sidecar: ManagedSidecar, reason: string): void {
     try {
-      this.#options.onHalt?.(sidecar.dcc, reason);
+      this.#options.onHalt?.(sidecar.sessionId, reason, sidecar.dcc);
     } catch (error) {
       // Called from #crashed, which nothing awaits: a throw would end the process, and with it
       // every other session, with the sidecars left running.
@@ -384,9 +439,9 @@ export class SidecarSupervisor {
     }
   }
 
-  #audit(sidecar: ManagedSidecar, entry: Omit<AuditInput, "dcc" | "session_id">, sessionId?: string): void {
+  #audit(sidecar: ManagedSidecar, entry: Omit<AuditInput, "dcc" | "session_id">): void {
     try {
-      this.#options.audit?.write({ dcc: sidecar.dcc, session_id: sessionId ?? this.#sessionId(sidecar.dcc), ...entry });
+      this.#options.audit?.write({ dcc: sidecar.dcc, session_id: sidecar.sessionId, ...entry });
     } catch (error) {
       // A line that cannot be written must not stop a respawn or turn a rollback into a crash.
       process.emitWarning(`could not write the ${entry.kind} audit line: ${(error as Error).message}`);
@@ -406,7 +461,7 @@ export class SidecarSupervisor {
       if (!respawn) {
         // A first start that fails is the caller's to handle: no respawning behind its back.
         await this.#stop(sidecar);
-        this.#sidecars.delete(sidecar.dcc);
+        this.#sidecars.delete(sidecar.sessionId);
       } else if (sidecar.generation === generation && !this.#stopping) {
         // Another crash: the kill's exit handles it, or this call when there is no exit to
         // come (the child is gone already, or none was spawned: the scratch dir, the command).
@@ -445,7 +500,7 @@ export class SidecarSupervisor {
     if (token !== null) this.#redactor.add(token);
     const flags = ["--dcc", sidecar.dcc, "--shot", options.shot, "--scratch-dir", sidecar.scratchDir];
     if (transport === "unix") {
-      sidecar.socketPath = socketPath(options.socketDir ?? tmpdir(), sidecar.dcc, this.#instance);
+      sidecar.socketPath = socketPath(options.socketDir ?? tmpdir(), sidecar.name);
       flags.unshift("--socket", sidecar.socketPath);
     } else {
       flags.unshift("--tcp-host", "127.0.0.1", "--tcp-port", "0");
@@ -508,7 +563,7 @@ export class SidecarSupervisor {
 
   async #handshake(sidecar: ManagedSidecar, respawn: boolean): Promise<void> {
     const client = sidecar.client!;
-    const ping = await client.call("worker.ping", {}, this.#callOptions(sidecar.dcc, "ping"));
+    const ping = await client.call("worker.ping", {}, this.#callOptions(sidecar, "ping"));
     sidecar.workerPid = ping.pid;
     sidecar.lastPingAt = utcTimestamp(this.#now());
     if (sidecar.workfile === undefined) return;
@@ -522,12 +577,11 @@ export class SidecarSupervisor {
     workfile: string,
     generation: number,
     reason: "sidecar_start" | "sidecar_respawn" | "session_attach",
-    sessionId?: string,
   ): Promise<void> {
-    const ref = this.#options.checkpointRef?.(sidecar.dcc);
+    const ref = this.#options.checkpointRef?.(sidecar.sessionId, sidecar.dcc);
     const open = ref === null ? { workfile, reset_checkpoints: true } : { workfile };
     try {
-      await client.call("scene.open", open, this.#callOptions(sidecar.dcc, "open", 120_000, sessionId));
+      await client.call("scene.open", open, this.#callOptions(sidecar, "open", 120_000));
     } catch (error) {
       // Refused or busy: the scene is as it was. Anything else (no answer, a timeout) may have opened it.
       const untouched = error instanceof RpcCallError && UNTOUCHED.has(error.code);
@@ -537,7 +591,7 @@ export class SidecarSupervisor {
       throw untouched ? error : sceneReplaced(error);
     }
     try {
-      await this.#restore(sidecar, client, workfile, generation, reason, ref, sessionId);
+      await this.#restore(sidecar, client, workfile, generation, reason, ref);
     } catch (error) {
       throw sceneReplaced(error); // opened: what the scene held is gone, restored or not
     }
@@ -551,7 +605,6 @@ export class SidecarSupervisor {
     generation: number,
     reason: "sidecar_start" | "sidecar_respawn" | "session_attach",
     ref: string | null | undefined,
-    sessionId: string | undefined,
   ): Promise<void> {
     // Opened: from here a respawn opens it again, even if the rollback below fails. It counts as
     // open (an attach of it a no-op) only once the rollback is done too, so a failed one is retried.
@@ -561,7 +614,7 @@ export class SidecarSupervisor {
       sidecar.opened = -1; // whatever was open before, this one is not done until its rollback is
     }
     if (ref === undefined) {
-      const listed = await client.call("scene.checkpoint", { action: "list" }, this.#callOptions(sidecar.dcc, "list", 10_000, sessionId));
+      const listed = await client.call("scene.checkpoint", { action: "list" }, this.#callOptions(sidecar, "list", 10_000));
       ref = listed.checkpoints?.filter((checkpoint) => checkpoint.verified).at(-1)?.checkpoint_ref ?? null;
     }
     if (!ref) {
@@ -572,7 +625,7 @@ export class SidecarSupervisor {
     const rolled = await client.call(
       "scene.checkpoint",
       { action: "rollback", checkpoint_ref: ref },
-      this.#callOptions(sidecar.dcc, "rollback", 120_000, sessionId),
+      this.#callOptions(sidecar, "rollback", 120_000),
     );
     this.#audit(sidecar, {
       level: "info",
@@ -581,7 +634,7 @@ export class SidecarSupervisor {
       duration_ms: Date.now() - started,
       outcome: "ok",
       data: { reason },
-    }, sessionId);
+    });
     if (current && sidecar.generation === generation) sidecar.opened = generation;
   }
 
@@ -600,7 +653,7 @@ export class SidecarSupervisor {
     sidecar.pinging = true;
     try {
       const ping = await client.call("worker.ping", {}, {
-        ...this.#callOptions(sidecar.dcc, "ping", options.pingTimeoutMs),
+        ...this.#callOptions(sidecar, "ping", options.pingTimeoutMs),
         graceMs: 0,
       });
       if (sidecar.generation !== generation) return;
@@ -706,9 +759,9 @@ export class SidecarSupervisor {
     const until = Date.now() + 2_000;
     try {
       while (!client.closed && Date.now() < until) {
-        const ping = await client.call("worker.ping", {}, { ...this.#callOptions(sidecar.dcc, "ping", 2_000), graceMs: 0 });
+        const ping = await client.call("worker.ping", {}, { ...this.#callOptions(sidecar, "ping", 2_000), graceMs: 0 });
         if (ping.active_task_id) {
-          await client.call("worker.cancel", { task_id: ping.active_task_id }, { ...this.#callOptions(sidecar.dcc, "cancel", 2_000), graceMs: 0 });
+          await client.call("worker.cancel", { task_id: ping.active_task_id }, { ...this.#callOptions(sidecar, "cancel", 2_000), graceMs: 0 });
         }
         // The cancel is answered first; the cancelled call's own -32001 CANCELLED follows once
         // its task unwinds. Closing now would answer that call "connection closed".

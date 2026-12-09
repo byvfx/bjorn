@@ -1,4 +1,4 @@
-// One shot's orchestrator (spec 5.10, ADR-026): the shot's sidecars under a SidecarSupervisor, the
+// One shot's orchestrator (spec 5.10, 5.11, ADR-026): the shot's sidecars under a SidecarSupervisor, the
 // Pi Durable host, durable consumers of its own on VFX_EVENTS and on the decisions on
 // VFX_APPROVALS, and the `harness workers` responder. `main.ts` runs it from the command line.
 import { createHash } from "node:crypto";
@@ -26,7 +26,7 @@ export interface OrchestratorOptions {
   consumerConfig: Partial<ConsumerConfig>;
   /** The session stores, one `<session_id>.sqlite` each (shared by every shot's orchestrator). */
   dataDir: string;
-  /** Each sidecar's scratch dir is `<scratchRoot>/<dcc>-<shotInstance>`. */
+  /** Each sidecar's scratch dir is `<scratchRoot>/<session_id>_<hash>` (`sidecarName`). */
   scratchRoot: string;
   /** `PathResolver.sidecarFlags()`. */
   jailFlags?: readonly string[];
@@ -53,7 +53,7 @@ export interface RunningOrchestrator {
   readonly id: string;
   readonly supervisor: SidecarSupervisor;
   readonly host: PiHost;
-  /** The DCCs whose sidecars started. */
+  /** The DCCs whose own session's sidecar started with the orchestrator. */
   readonly started: readonly DccKind[];
   /** Settles when the consumers end: after `stop()`, or rejected when one fails. */
   readonly done: Promise<void>;
@@ -71,8 +71,8 @@ export function durableNames(target: ControlTarget): { events: string; decisions
 }
 
 /**
- * The shot's name in its sidecars' scratch dirs and sockets and in its durables:
- * `<show>_<sequence>_<shot>_<hash>`. `_` joins the parts and may be in one, so `a_b/c/d` and
+ * The shot's name in its durables, and what tells its sidecars' scratch dirs and sockets from
+ * another shot's (`sidecarName`): `<show>_<sequence>_<shot>_<hash>`. `_` joins the parts and may be in one, so `a_b/c/d` and
  * `a/b_c/d` would be one name without the hash of the three parts; a character a file or
  * durable name may not hold (`.`, `*`, `>`, a space) becomes `-`.
  */
@@ -87,8 +87,10 @@ export const shotSessionId = (dcc: DccKind, target: ControlTarget): string =>
   `pi_sess_${dcc}_${target.show}_${target.sequence}_${target.shot}`;
 
 /**
- * Start the shot's sidecars (one that fails to start is logged and left out; none starting is an
- * error), then the host, the consumers and the `harness workers` responder.
+ * Start the sidecar of each agent's own session of the shot (one that fails to start is logged
+ * and tried again at that session's next event; none starting is an error), then the host, the
+ * consumers and the `harness workers` responder. Any other session's sidecar starts at its first
+ * event (ADR-027).
  */
 export async function startOrchestrator(options: OrchestratorOptions): Promise<RunningOrchestrator> {
   const { target, agents, nc, audit } = options;
@@ -100,9 +102,9 @@ export async function startOrchestrator(options: OrchestratorOptions): Promise<R
     instance: shotInstance(target),
     scratchRoot: options.scratchRoot,
     sessionId: (dcc) => shotSessionId(dcc, target),
-    onHalt: (dcc, reason) => {
-      log(`the ${dcc} sidecar of ${targetText(target)} is halted: ${reason} (harness workers restart ${dcc} --target ${targetText(target)})`);
-      options.supervisor?.onHalt?.(dcc, reason);
+    onHalt: (sessionId, reason, dcc) => {
+      log(`the ${dcc} sidecar of session ${sessionId} (${targetText(target)}) is halted: ${reason} (harness workers restart ${dcc} --target ${targetText(target)} --session ${sessionId})`);
+      options.supervisor?.onHalt?.(sessionId, reason, dcc);
     },
     ...(options.jailFlags === undefined ? {} : { jailFlags: options.jailFlags }),
     ...(audit === undefined ? {} : { audit }),
@@ -156,6 +158,8 @@ export async function startOrchestrator(options: OrchestratorOptions): Promise<R
       deadLetters: new JetStreamDeadLetters(js),
       ...(audit === undefined ? {} : { audit }),
       ...(options.overlapPolicy === undefined ? {} : { overlapPolicy: options.overlapPolicy }),
+      // The last delivery the bus makes is dead-lettered, not handed back to be dropped (5.11).
+      ...(typeof options.consumerConfig.max_deliver === "number" ? { maxDeliver: options.consumerConfig.max_deliver } : {}),
     }),
     target,
   );

@@ -41,8 +41,8 @@ export const USAGE = `usage:
   harness sessions list | inspect <session_id>
   harness approve [<trace_id>] [--approval <id>] [--reason "..."]
   harness reject <trace_id> --reason "..." [--approval <id>]
-  harness workers status|ping [<dcc>] [--target show/sequence/shot]
-  harness workers restart <dcc> --target show/sequence/shot
+  harness workers status|ping [<dcc>] [--target show/sequence/shot] [--session <id>]
+  harness workers restart <dcc> --target show/sequence/shot [--session <id>]
 
   --agents <path>     agents.json (default packages/orchestrator/config/agents.json, or HARNESS_AGENTS)
   --schedules <path>  schedules.json (default packages/cron-bridge/schedules.json, or HARNESS_SCHEDULES)
@@ -269,7 +269,12 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
       if (parsedVerb.data === "restart" && (dcc === undefined || target === undefined)) {
         throw new UsageError("workers restart needs a dcc and --target show/sequence/shot");
       }
-      const request = workersRequest(parsedVerb.data, user, dcc, target);
+      // A sidecar serves one session (ADR-027): --session names the one meant.
+      const session = option("session");
+      if (session !== undefined && !/^[A-Za-z0-9_.-]+$/.test(session)) {
+        throw new UsageError(`workers --session "${session}": a session id holds only letters, digits, _ . -`);
+      }
+      const request = workersRequest(parsedVerb.data, user, dcc, target, session);
       return withBus(io, async ({ nc }) => {
         let answers;
         try {
@@ -277,12 +282,20 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
             // A restart's answer comes once the sidecar is up again, perhaps a minute later, and an
             // orchestrator that does not serve the target never answers: ask first whether one
             // does, so a mistyped target is not a two-minute wait.
-            const served = await askWorkers(nc, workersRequest("status", user, dcc, target));
+            const served = await askWorkers(nc, workersRequest("status", user, dcc, target, session));
             const refusal = served.replies.find((reply) => reply.error !== undefined);
             if (served.replies.length === 0 || refusal !== undefined) {
               if (refusal !== undefined) for (const line of replyLines(refusal)) io.out(line);
               else io.err(`harness: no orchestrator serves ${targetText(target!)}`);
               return 1;
+            }
+            // A restart drops what no checkpoint holds, so it restarts the one sidecar it names:
+            // with several sessions of the DCC, say which (the orchestrator refuses it too).
+            const several = served.replies.find((reply) => (reply.workers?.length ?? 0) > 1);
+            if (several !== undefined) {
+              for (const line of replyLines(several)) io.out(line);
+              io.err(`harness: ${targetText(target!)} has several ${dcc} sidecars: name one with --session <id>`);
+              return 2;
             }
           }
           answers = await askWorkers(nc, request);

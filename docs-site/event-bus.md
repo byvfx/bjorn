@@ -126,7 +126,7 @@ in by its caller, and the ones the orchestrator passes are
 | :--- | :--- | :--- |
 | `ack_policy` | `explicit` | A message is done only when the dispatcher says so. |
 | `ack_wait` | 120 seconds | An unacknowledged message is redelivered after this. |
-| `max_deliver` | 3 | The bus stops redelivering after three deliveries. |
+| `max_deliver` | 250 | A backstop. The dispatcher counts an event's failed tries itself and dead-letters a message on its last delivery ([Sessions and dispatch](sessions-and-dispatch.md#handed-back-is-not-failed)). |
 
 `consumeEvents` creates the consumer, or updates an existing one so a change to the file takes
 effect, and hands up to five messages at a time to the dispatcher (five is the default). Two
@@ -154,7 +154,7 @@ consumers fails, the other is stopped and the process exits: a shot is not half 
 
 ## Dead letters
 
-A message goes to the dead-letter stream for one of three reasons, recorded as `data.reason`
+A message goes to the dead-letter stream for one of four reasons, recorded as `data.reason`
 in a `dlq_routed` audit line:
 
 | Reason | When |
@@ -162,6 +162,7 @@ in a `dlq_routed` audit line:
 | `invalid_envelope` | The message is not JSON or does not match `EventEnvelope v1`. |
 | `max_hops_exceeded` | `trace.hop_count` is above `trace.max_hops`. |
 | `max_attempts_exceeded` | The turn failed and the attempt count has reached `durability.max_attempts`. |
+| `max_deliveries_exceeded` | The message is on the bus's last delivery (`max_deliver`) and would have been handed back or retried once more. |
 
 The dead letter is published to `dlq.<original subject>` on `VFX_DLQ` as the exact bytes that
 arrived, so a TD reads the event as it was sent. The reason is in the audit line, not in the
@@ -194,14 +195,15 @@ request/reply on `harness.control.workers.<verb>`, where the verb is `status`, `
 `WorkersRequest` and each reply a `WorkersReply`, both from the `harness_control.v1` contract.
 
 - Every running orchestrator subscribes to `harness.control.workers.*`.
-- A request may name a `target` (show, sequence, shot) and a `dcc`. `restart` must name both.
+- A request may name a `target` (show, sequence, shot), a `dcc` and a `session_id`. `restart`
+  must name the target and the DCC, and the session too when the DCC has several sidecars.
 - Every orchestrator that serves the target answers with one reply, and any orchestrator
   answers when no target is named. One that serves another shot stays silent, so the CLI
   collects replies for a short time instead of waiting for a fixed number.
 - A reply carries the orchestrator's id (`<host>:<pid>`), its target, and either `workers` or
   an `error`. An error uses `-32602` (`INVALID_PARAMS`) or `-32603` (`INTERNAL_ERROR`) with
-  the reason in `data.detail`: `VERB_MISMATCH`, `NO_SUCH_WORKER`, `RESTART_FAILED` or
-  `SHUTTING_DOWN`.
+  the reason in `data.detail`: `VERB_MISMATCH`, `NO_SUCH_WORKER`, `AMBIGUOUS_WORKER`,
+  `RESTART_FAILED` or `SHUTTING_DOWN`.
 - A request that is not a valid `WorkersRequest` is not answered.
 
 The command's syntax and output are in [The harness CLI](harness-cli.md), and the shapes are

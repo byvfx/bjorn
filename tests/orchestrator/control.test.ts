@@ -1,10 +1,10 @@
-// `harness workers` on the orchestrator's side (spec 5.10, ADR-026): WorkerControl's answers from
+// `harness workers` on the orchestrator's side (spec 5.10, 5.11, ADR-026, ADR-027): WorkerControl's answers from
 // a real supervisor running the mock worker, and from a fake one for the failures a real sidecar
 // will not show on demand; the shot gate in front of the dispatcher; the durable names.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
-import { type ControlTarget, type DccKind, type Sidecar, WorkersReply } from "@vfx-harness/contracts";
+import { type ControlTarget, type Sidecar, WorkersReply } from "@vfx-harness/contracts";
 import { afterEach, describe, expect, test } from "vitest";
 import {
   type BusMessage,
@@ -21,6 +21,7 @@ import {
   pingFailure,
   sameHostPath,
   shotInstance,
+  sidecarName,
   socketPath,
 } from "../../packages/orchestrator/src/index.ts";
 import { bytes, envelope } from "./envelopes.ts";
@@ -31,6 +32,9 @@ const python = resolve(
 const MOCK = [python, "-m", "vfx_mock_worker"];
 const TARGET: ControlTarget = { show: "TEST_SHOW", sequence: "sq010", shot: "sh010" };
 const SUBJECT = (verb: string) => `harness.control.workers.${verb}`;
+/** The usd agent's own session of the shot, as the supervisor names it by default, and a second one. */
+const OWN = "pi_sess_usd_sh010";
+const ALT = "pi_sess_usd_lookdev_alt";
 
 const request = (fields: Record<string, unknown>) =>
   bytes({ spec_version: "1.0", request_id: controlRequestId(), initiator: "cli:tester", ...fields });
@@ -60,12 +64,13 @@ describe("WorkerControl with the mock worker", { timeout: 60_000 }, () => {
 
   test("status, ping and restart answer from the supervisor; a restart brings up a new worker", async () => {
     const { supervisor, control, root } = await running();
-    // The instance names the scratch dir, so two sh010s of different sequences share none.
-    expect(supervisor.get("usd")!.scratchDir).toBe(join(root, "scratch", "usd-TEST_SHOW_sq010_sh010"));
+    // The session and the instance name the scratch dir, so neither two sessions of the shot
+    // nor two sh010s of different sequences share one.
+    expect(supervisor.get(OWN)!.scratchDir).toBe(join(root, "scratch", sidecarName("TEST_SHOW_sq010_sh010", OWN)));
 
     const status = await control.answer(SUBJECT("status"), request({ verb: "status" }));
     expect(WorkersReply.parse(status)).toEqual(status);
-    expect(status).toMatchObject({ orchestrator: "host:1", target: TARGET, workers: [{ dcc: "usd", halted: false, crashes: 0 }] });
+    expect(status).toMatchObject({ orchestrator: "host:1", target: TARGET, workers: [{ dcc: "usd", session_id: OWN, halted: false, crashes: 0 }] });
     const before = status!.workers![0]!.sidecar;
     expect(before.status).toBe("warm");
     expect(before.pid).toEqual(expect.any(Number));
@@ -81,31 +86,59 @@ describe("WorkerControl with the mock worker", { timeout: 60_000 }, () => {
     expect(restart!.workers![0]!.sidecar.pid).not.toBe(before.pid);
   });
 
-  test("a request for another shot is not answered; a dcc not supervised is NO_SUCH_WORKER", async () => {
+  test("a request for another shot is not answered; a dcc or a session with no sidecar is NO_SUCH_WORKER", async () => {
     const { control } = await running();
     expect(await control.answer(SUBJECT("status"), request({ verb: "status", target: { ...TARGET, sequence: "sq020" } }))).toBeNull();
+    const refused = { error: { code: -32602, message: "INVALID_PARAMS", data: { detail: "NO_SUCH_WORKER" } } };
     const missing = await control.answer(SUBJECT("ping"), request({ verb: "ping", dcc: "nuke" }));
-    expect(missing).toMatchObject({ error: { code: -32602, message: "INVALID_PARAMS", data: { detail: "NO_SUCH_WORKER" } } });
+    expect(missing).toMatchObject(refused);
     expect(missing).not.toHaveProperty("workers");
+    expect(await control.answer(SUBJECT("status"), request({ verb: "status", session_id: ALT }))).toMatchObject(refused);
+    // A dcc and a session must agree: the session is usd's.
+    expect(await control.answer(SUBJECT("status"), request({ verb: "status", dcc: "nuke", session_id: OWN }))).toMatchObject(refused);
+  });
+
+  test("two sessions of a DCC are two workers; a restart of the DCC must name which (ADR-027)", async () => {
+    const { supervisor, control } = await running();
+    await supervisor.start({ dcc: "usd", command: MOCK, sessionId: ALT });
+    const status = await control.answer(SUBJECT("status"), request({ verb: "status", dcc: "usd" }));
+    expect(WorkersReply.parse(status)).toEqual(status);
+    expect(status!.workers!.map((worker) => worker.session_id)).toEqual([OWN, ALT]);
+    const pids = Object.fromEntries(status!.workers!.map((worker) => [worker.session_id, worker.sidecar.pid]));
+    expect(pids[OWN]).not.toBe(pids[ALT]);
+
+    const one = await control.answer(SUBJECT("ping"), request({ verb: "ping", session_id: ALT }));
+    expect(one!.workers).toMatchObject([{ dcc: "usd", session_id: ALT, ping: { ok: true } }]);
+
+    // A restart drops what no checkpoint holds: it never takes two sidecars at once.
+    const both = await control.answer(SUBJECT("restart"), request({ verb: "restart", dcc: "usd", target: TARGET }));
+    expect(both).toMatchObject({ error: { code: -32602, message: "INVALID_PARAMS", data: { detail: "AMBIGUOUS_WORKER" } } });
+    expect(supervisor.get(OWN)!.state().pid).toBe(pids[OWN]);
+    expect(supervisor.get(ALT)!.state().pid).toBe(pids[ALT]);
+
+    const named = await control.answer(SUBJECT("restart"), request({ verb: "restart", dcc: "usd", target: TARGET, session_id: ALT }));
+    expect(named!.workers).toMatchObject([{ session_id: ALT, sidecar: { status: "warm" } }]);
+    expect(named!.workers![0]!.sidecar.pid).not.toBe(pids[ALT]);
+    expect(supervisor.get(OWN)!.state().pid).toBe(pids[OWN]); // the other session's is left alone
   });
 });
 
 /** A supervisor whose sidecars and failures a test sets. */
 function fake(overrides: Partial<ControlledSupervisor> = {}) {
   const state: Sidecar = { endpoint: "tcp://127.0.0.1:9400", pid: 4242, status: "warm", last_ping_at: "2026-12-08T10:00:00Z" };
-  const usd: ControlledSidecar = { dcc: "usd", halted: false, state: () => state };
-  const restarts: DccKind[] = [];
-  const supervisor: ControlledSupervisor & { restarts: DccKind[] } = {
+  const usd: ControlledSidecar = { dcc: "usd", sessionId: OWN, halted: false, state: () => state };
+  const restarts: string[] = [];
+  const supervisor: ControlledSupervisor & { restarts: string[] } = {
     restarts,
     shuttingDown: false,
     sidecars: () => [usd],
-    get: (dcc) => (dcc === "usd" ? usd : undefined),
+    get: (sessionId) => (sessionId === OWN ? usd : undefined),
     client: () => {
-      throw new SupervisorError("the usd sidecar is respawning");
+      throw new SupervisorError(`the usd sidecar of ${OWN} is respawning`);
     },
     recentCrashes: () => 2,
-    restart: async (dcc) => {
-      restarts.push(dcc);
+    restart: async (sessionId) => {
+      restarts.push(sessionId);
       await new Promise((resolve) => setTimeout(resolve, 20));
     },
     ...overrides,
@@ -121,7 +154,7 @@ describe("WorkerControl's refusals", () => {
   test("a ping that cannot be sent is a failed ping with its token, and the reply still lists the worker", async () => {
     const reply = await control(fake()).answer(SUBJECT("ping"), request({ verb: "ping" }));
     expect(reply!.workers).toEqual([
-      expect.objectContaining({ dcc: "usd", crashes: 2, ping: { ok: false, detail: "NOT_RUNNING" } }),
+      expect.objectContaining({ dcc: "usd", session_id: OWN, crashes: 2, ping: { ok: false, detail: "NOT_RUNNING" } }),
     ]);
   });
 
@@ -142,7 +175,7 @@ describe("WorkerControl's refusals", () => {
     const supervisor = fake({ restart: async () => Promise.reject(new Error("the usd sidecar did not listen within 60000 ms")) });
     const reply = await control(supervisor).answer(SUBJECT("restart"), request({ verb: "restart", dcc: "usd", target: TARGET }));
     expect(reply).toMatchObject({ error: { code: -32603, message: "INTERNAL_ERROR", data: { detail: "RESTART_FAILED" } } });
-    expect(problems).toEqual(["could not restart the usd sidecar (cli:tester): the usd sidecar did not listen within 60000 ms"]);
+    expect(problems).toEqual([`could not restart the usd sidecar of ${OWN} (cli:tester): the usd sidecar did not listen within 60000 ms`]);
   });
 
   test("two restarts of one sidecar at once are one restart", async () => {
@@ -152,7 +185,7 @@ describe("WorkerControl's refusals", () => {
       answering.answer(SUBJECT("restart"), request({ verb: "restart", dcc: "usd", target: TARGET })),
       answering.answer(SUBJECT("restart"), request({ verb: "restart", dcc: "usd", target: TARGET })),
     ]);
-    expect(supervisor.restarts).toEqual(["usd"]);
+    expect(supervisor.restarts).toEqual([OWN]);
     expect(replies.every((reply) => reply?.workers?.length === 1)).toBe(true);
   });
 
@@ -182,7 +215,7 @@ class Message implements BusMessage {
 }
 
 test("a failed ping's detail is a token, never the error's text", () => {
-  expect(pingFailure(new SupervisorError("the usd sidecar is starting"))).toBe("NOT_RUNNING");
+  expect(pingFailure(new SupervisorError(`the usd sidecar of ${OWN} is starting`))).toBe("NOT_RUNNING");
   expect(pingFailure(new RpcCallError(0, "no answer to worker.ping within 5000 ms"))).toBe("TIMEOUT");
   expect(pingFailure(new RpcCallError(0, "the sidecar connection closed"))).toBe("DISCONNECTED");
   expect(pingFailure(new RpcCallError(-32005, "BUSY"))).toBe("BUSY");
@@ -209,16 +242,27 @@ describe("one shot's orchestrator", () => {
     // `_` joins the parts, so a_b/c and a/b_c must still differ.
     expect(durableNames({ show: "a_b", sequence: "c", shot: "d" }).events).not.toBe(durableNames({ show: "a", sequence: "b_c", shot: "d" }).events);
     expect(durableNames({ show: "my show.v2", sequence: "sq>1", shot: "sh*1" }).events).toMatch(/^[A-Za-z0-9_-]+$/);
-    // The sidecars' scratch dirs and sockets are named the same way (Qwen on #18).
+    // The shot's instance tells its sidecars' files from another shot's (Qwen on #18).
     expect(shotInstance({ show: "a_b", sequence: "c", shot: "d" })).not.toBe(shotInstance({ show: "a", sequence: "b_c", shot: "d" }));
     expect(shotInstance(TARGET)).toMatch(/^TEST_SHOW_sq010_sh010_[0-9a-f]{8}$/);
-    // A Unix socket path must fit sun_path: long names fall back to a hash of the instance.
-    expect(socketPath("/tmp", "usd", shotInstance(TARGET))).toBe(`/tmp/pi-usd-${shotInstance(TARGET)}.sock`.replaceAll("/", sep));
-    const long = shotInstance({ show: "A_VERY_LONG_FEATURE_PROJECT_NAME_2027_DIRECTORS_CUT", sequence: "sq0100_previs", shot: "sh0100_comp_alt" });
-    const fallback = socketPath("/tmp", "comfyui", long);
+  });
+
+  test("a sidecar's scratch dir and socket are named by its session and its shot (ADR-027)", () => {
+    const instance = shotInstance(TARGET);
+    const name = sidecarName(instance, "pi_sess_usd_TEST_SHOW_sq010_sh010");
+    expect(name).toMatch(/^pi_sess_usd_TEST_SHOW_sq010_sh010_[0-9a-f]{8}$/);
+    // Two sessions of a shot share neither, nor does one session id under two shots.
+    expect(sidecarName(instance, ALT)).not.toBe(name);
+    expect(sidecarName(shotInstance({ ...TARGET, sequence: "sq020" }), ALT)).not.toBe(sidecarName(instance, ALT));
+    // A session id is the host's to check; whatever it holds, the name is one file name.
+    expect(sidecarName(instance, "a/b\\c d")).toMatch(/^a-b-c-d_[0-9a-f]{8}$/);
+    // A Unix socket path must fit sun_path: a long name falls back to a hash of it.
+    expect(socketPath("/tmp", name)).toBe(`/tmp/pi-${name}.sock`.replaceAll("/", sep));
+    const long = sidecarName(instance, "pi_sess_comfyui_A_VERY_LONG_FEATURE_PROJECT_NAME_2027_DIRECTORS_CUT_sq0100_previs_sh0100_comp_alt");
+    const fallback = socketPath("/tmp", long);
     expect(Buffer.byteLength(fallback)).toBeLessThanOrEqual(103);
-    expect(fallback).toMatch(/pi-comfyui-[0-9a-f]{12}\.sock$/);
-    expect(socketPath("/tmp", "comfyui", `${long}x`)).not.toBe(fallback);
+    expect(fallback).toMatch(/pi-[0-9a-f]{16}\.sock$/);
+    expect(socketPath("/tmp", `${long}x`)).not.toBe(fallback);
   });
 
   test("sameHostPath: one Windows file in any case and with either slash; elsewhere as written", () => {

@@ -4,6 +4,7 @@
   "why": "ping is left out when not asked, never null.",
   "data": {
     "dcc": "nuke",
+    "session_id": "pi_sess_nuke_TEST_SHOW_sq010_sh010",
     "sidecar": {
       "endpoint": "tcp://127.0.0.1:9400",
       "pid": 4242,

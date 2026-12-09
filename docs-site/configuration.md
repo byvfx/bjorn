@@ -119,7 +119,7 @@ Both have their own pages: [Schedules and the cron bridge](schedules.md) and
 | `infra/nats/streams/VFX_EVENTS.json` | Subjects `schedule.>`, `houdini.>`, `blender.>`, `nuke.>`, `usd.>`, `comfyui.>`, `a2a.>`; kept 7 days; duplicate window 15 minutes |
 | `infra/nats/streams/VFX_APPROVALS.json` | Subjects `workflow.approval_requested`, `workflow.approved`, `workflow.rejected`; kept 7 days; duplicate window 15 minutes |
 | `infra/nats/streams/VFX_DLQ.json` | Subject `dlq.>`; kept 30 days |
-| `infra/nats/consumer-defaults.json` | Durable pull consumers: explicit acks, `ack_wait` 120 seconds, `max_deliver` 3 |
+| `infra/nats/consumer-defaults.json` | Durable pull consumers: explicit acks, `ack_wait` 120 seconds, `max_deliver` 250 |
 
 The files are in the JetStream API's own format, so durations are nanoseconds: `900000000000`
 is 15 minutes. After editing a stream file, run `pnpm bus:up` again. See
@@ -155,7 +155,8 @@ the `HARNESS_*` variables: its files are set by flags only. The path map reads
 
 1. It loads the files above, builds the model catalog and connects to the bus. A provider in
    `agents.json` other than `ollama` and `openrouter` has no settings and refuses the start.
-2. It starts one sidecar per agent in `agents.json`: the agent's `sidecar_cmd`, then the
+2. It starts one sidecar per agent in `agents.json`, for the agent's own session of the shot
+   (another session gets its own at its first event): the agent's `sidecar_cmd`, then the
    transport flags, `--dcc`, `--shot`, `--scratch-dir`, and the path map's `--allowed-root`
    and `--publish-prefix` flags. On Windows the transport is loopback TCP on a free port
    (`--tcp-host 127.0.0.1 --tcp-port 0`) with a token the supervisor generates. Elsewhere it
@@ -175,8 +176,8 @@ Every orchestrator's consumer gets every event, because a subject names no shot.
 | Thing | Name |
 | :--- | :--- |
 | Durable consumers | `orchestrator_<show>_<sequence>_<shot>_<hash>_events` and `..._decisions` |
-| A sidecar's scratch folder | `<scratch root>/<dcc>-<show>_<sequence>_<shot>_<hash>` |
-| A sidecar's Unix socket | `pi-<dcc>-<show>_<sequence>_<shot>_<hash>.sock`, or `pi-<dcc>-<12 hex digits>.sock` when that path would be longer than 103 bytes |
+| A sidecar's scratch folder | `<scratch root>/<session_id>_<hash>`, the hash taken over the shot and the session id |
+| A sidecar's Unix socket | `pi-<session_id>_<hash>.sock`, or `pi-<16 hex digits>.sock` when that path would be longer than 103 bytes |
 | A DCC's session | `pi_sess_<dcc>_<show>_<sequence>_<shot>` |
 
 `<hash>` is the first 8 hex digits of a SHA-256 over the three parts, so two different shots
@@ -241,7 +242,7 @@ review. It is a development tool, not part of the harness.
 | :--- | :--- | :--- |
 | `<sessions dir>/<session_id>.sqlite` | The orchestrator's Pi host | One store per session. `pnpm orchestrator` writes them to `data/sessions` unless `--sessions` names another folder, and `harness sessions` reads them, by default from the same place. |
 | `<audit dir>/audit.jsonl` | The orchestrator's `AuditLog` | `pnpm orchestrator` writes it to `logs/`, which is git-ignored, unless `--logs` names another folder. Rotated at the first line of a new UTC day to `audit-YYYY-MM-DD.jsonl`. Several orchestrators append to the one file. |
-| `<scratch root>/<dcc>-<show>_<sequence>_<shot>_<hash>/` | The orchestrator's supervisor | Each supervised sidecar's `--scratch-dir`, created before the sidecar starts. |
+| `<scratch root>/<session_id>_<hash>/` | The orchestrator's supervisor | Each supervised sidecar's `--scratch-dir`, created before the sidecar starts. |
 | `<scratch dir>/mock-checkpoints.json` | The mock worker | Its checkpoints and their idempotency keys. |
 
 ## Secrets

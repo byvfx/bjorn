@@ -100,7 +100,7 @@ process.stdin.on("data", (chunk: string) => {
     if (command === "stop") stop();
     if (command === "inspect") {
       void orchestrator.supervisor
-        .client(orchestrator.started[0]!)
+        .client(orchestrator.supervisor.ownSession(orchestrator.started[0]!))
         .call("scene.inspect", { target: "/" }, { traceId: "trc_e2e_inspect", sessionId: "e2e", idempotencyKey: `inspect:${Date.now()}`, timeoutMs: 10_000 })
         .then((result) => say({ nodes: result.items.map((item) => String(item.path)).sort() }))
         .catch((error: Error) => say({ error: error.message }));

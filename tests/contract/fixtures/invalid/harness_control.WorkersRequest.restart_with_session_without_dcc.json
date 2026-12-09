@@ -1,0 +1,17 @@
+{
+  "schema": "harness_control.v1.json",
+  "definition": "WorkersRequest",
+  "why": "A session_id does not stand in for the dcc a restart names.",
+  "data": {
+    "spec_version": "1.0",
+    "verb": "restart",
+    "request_id": "ctl_0123456789abcdef0123456789",
+    "initiator": "cli:tester",
+    "target": {
+      "show": "TEST_SHOW",
+      "sequence": "sq010",
+      "shot": "sh010"
+    },
+    "session_id": "pi_sess_usd_lookdev_alt"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "schema": "harness_control.v1.json",
+  "definition": "WorkersRequest",
+  "why": "session_id is left out when no session is named, never null.",
+  "data": {
+    "spec_version": "1.0",
+    "verb": "restart",
+    "request_id": "ctl_0123456789abcdef0123456789",
+    "initiator": "cli:tester",
+    "dcc": "usd",
+    "target": {
+      "show": "TEST_SHOW",
+      "sequence": "sq010",
+      "shot": "sh010"
+    },
+    "session_id": null
+  }
+}

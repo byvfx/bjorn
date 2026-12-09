@@ -463,6 +463,8 @@ describe("the harness command", () => {
       [["workers", "restart", "usd"], "harness: workers restart needs a dcc and --target show/sequence/shot"],
       [["workers", "restart", "--target", "TEST_SHOW/sq010/sh010"], "harness: workers restart needs a dcc and --target show/sequence/shot"],
       [["workers", "reboot"], "harness: workers reboot: status, ping or restart"],
+      [["workers", "status", "--session", ""], 'harness: workers --session "": a session id holds only letters, digits, _ . -'],
+      [["workers", "ping", "--session", "a/b"], 'harness: workers --session "a/b": a session id holds only letters, digits, _ . -'],
       [["workers", "status", "maya"], "harness: workers: maya is not a dcc (houdini, blender, nuke, usd, comfyui)"],
       [["workers", "status", "--target", "TEST_SHOW/sh010"], "harness: --target TEST_SHOW/sh010: write it as show/sequence/shot"],
       [["workers", "ping", "--target", "a/b/c", "--target", "d/e/f"], "harness: workers takes one --target"],
@@ -484,13 +486,13 @@ describe("harness workers' lines", () => {
       replyLines({
         ...base,
         workers: [
-          { dcc: "usd", sidecar, halted: false, crashes: 0, ping: { ok: true, ms: 3 } },
-          { dcc: "nuke", sidecar: { ...sidecar, pid: null, status: "crashed" }, halted: true, crashes: 5, ping: { ok: false, detail: "NOT_RUNNING" } },
+          { dcc: "usd", session_id: "pi_sess_usd_S_q_h", sidecar, halted: false, crashes: 0, ping: { ok: true, ms: 3 } },
+          { dcc: "nuke", session_id: "nuke_alt", sidecar: { ...sidecar, pid: null, status: "crashed" }, halted: true, crashes: 5, ping: { ok: false, detail: "NOT_RUNNING" } },
         ],
       }),
     ).toEqual([
-      "S/q/h (host:7) usd: warm, pid 4242, last ping 2026-12-08T10:00:00Z, ping ok in 3 ms",
-      "S/q/h (host:7) nuke: HALTED, last ping 2026-12-08T10:00:00Z, 5 crashes in the window, ping failed: NOT_RUNNING",
+      "S/q/h (host:7) usd (pi_sess_usd_S_q_h): warm, pid 4242, last ping 2026-12-08T10:00:00Z, ping ok in 3 ms",
+      "S/q/h (host:7) nuke (nuke_alt): HALTED, last ping 2026-12-08T10:00:00Z, 5 crashes in the window, ping failed: NOT_RUNNING",
     ]);
     expect(replyLines({ ...base, error: { code: -32602, message: "INVALID_PARAMS", data: { detail: "NO_SUCH_WORKER" } } })).toEqual([
       "S/q/h (host:7): INVALID_PARAMS NO_SUCH_WORKER",
@@ -503,6 +505,8 @@ describe("harness workers' lines", () => {
     expect(first).toEqual({ spec_version: "1.0", verb: "status", request_id: expect.stringMatching(/^ctl_[0-9a-f]{26}$/), initiator: "cli:tester" });
     expect(workersRequest("status", "tester").request_id).not.toBe(first.request_id);
     expect(workersRequest("restart", "tester", "usd", { show: "S", sequence: "q", shot: "h" })).toMatchObject({ dcc: "usd", target: { show: "S" } });
+    expect(workersRequest("ping", "tester", undefined, undefined, "pi_sess_usd_alt")).toMatchObject({ verb: "ping", session_id: "pi_sess_usd_alt" });
+    expect(workersRequest("status", "tester")).not.toHaveProperty("session_id");
     expect(() => workersRequest("restart", "tester", "usd")).toThrow();
   });
 });

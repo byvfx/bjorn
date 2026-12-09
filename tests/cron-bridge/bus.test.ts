@@ -92,8 +92,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the bridge and the dispatc
           idempotency_template: `{{shot}}:cron_test_${run}:{{fire_iso_minute}}`,
           auth_scope: ["usd:stage_read"],
           requires_approval: false,
-          // A session each: none waits on another, so no tick depends on a busy nak (which
-          // counts against max_deliver; see HANDOFF.md).
+          // A session each: none waits on another, so no tick waits out a busy hand-back.
           targets: shots.map((shot) => ({ show: "TEST_SHOW", sequence: "sq010", shot })),
         },
       ],
@@ -156,7 +155,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the bridge and the dispatc
     const info = await jsm.consumers.info("VFX_EVENTS", durable);
     expect(info.num_pending).toBe(0);
     expect(info.num_ack_pending).toBe(0);
-    expect(info.config).toMatchObject({ ack_policy: "explicit", max_deliver: 3 });
+    expect(info.config).toMatchObject({ ack_policy: "explicit", max_deliver: 250 });
 
     // The orchestrator started again after consumer-defaults.json changed: the durable is
     // updated, not refused as "consumer already exists".
@@ -165,11 +164,11 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the bridge and the dispatc
       jsm,
       dispatcher,
       durable,
-      consumerConfig: { ...consumerDefaults, max_deliver: 4 },
+      consumerConfig: { ...consumerDefaults, max_deliver: 251 },
       filterSubjects: [topic, loop],
       signal: AbortSignal.abort(),
     });
-    expect((await jsm.consumers.info("VFX_EVENTS", durable)).config.max_deliver).toBe(4);
+    expect((await jsm.consumers.info("VFX_EVENTS", durable)).config.max_deliver).toBe(251);
   });
 
   test("a shutdown that aborts while the consumer is starting still ends the loop", async () => {

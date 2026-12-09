@@ -29,7 +29,7 @@ first, agreed with the user, then the schema, then the code.
   contract tests and (from Phase 1) the orchestrator's tests run against. Faults are injected with
   `--fault NAME[:COUNT]` or `MOCK_WORKER_FAULTS`. Its checkpoints, with their idempotency keys,
   are written to `mock-checkpoints.json` in `--scratch-dir`, so a respawned mock has them back.
-- `packages/orchestrator` (TypeScript, Phase 1): `SidecarSupervisor` (spawns each sidecar with the
+- `packages/orchestrator` (TypeScript, Phase 1): `SidecarSupervisor` (one sidecar per session, ADR-027: spawns each with the
   6.1 flags and a fresh token, pings, respawns with backoff and rolls back to the latest
   checkpoint, reaps the process tree), `SidecarClient`, `PathResolver` for
   `config/path_map.json`, the `AuditLog` (`logs/audit.jsonl`, rotated daily) and the `Redactor`

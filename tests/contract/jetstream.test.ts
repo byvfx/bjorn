@@ -73,11 +73,11 @@ describe("the topology files state what the spec states", () => {
     expect(byName.VFX_EVENTS?.duplicate_window).toBeGreaterThan(5 * MINUTE);
   });
 
-  test("consumers: explicit acks, ack_wait 120s, max_deliver 3", () => {
+  test("consumers: explicit acks, ack_wait 120s, max_deliver 250 (a backstop, ADR-028)", () => {
     expect(consumerDefaults).toEqual({
       ack_policy: "explicit",
       ack_wait: 120 * SECOND,
-      max_deliver: 3,
+      max_deliver: 250,
     });
   });
 });
@@ -178,7 +178,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("a live JetStream", () => {
     expect(info.config).toMatchObject({
       ack_policy: "explicit",
       ack_wait: 120 * SECOND,
-      max_deliver: 3,
+      max_deliver: 250,
     });
 
     const consumer = await js.consumers.get("VFX_EVENTS", durable);

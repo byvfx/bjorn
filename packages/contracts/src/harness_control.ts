@@ -1,4 +1,4 @@
-// `harness workers` over NATS request/reply (spec section 5.10, ADR-026). Mirrors
+// `harness workers` over NATS request/reply (spec sections 5.10 and 5.11, ADR-026, ADR-027). Mirrors
 // harness_control.v1.json definition for definition.
 import { z } from "zod";
 import { DccKind, Sidecar } from "./app_state.ts";
@@ -29,6 +29,7 @@ export const WorkersRequest = z
     initiator: NonEmptyString,
     dcc: DccKind.optional(),
     target: ControlTarget.optional(),
+    session_id: NonEmptyString.optional(),
   })
   .superRefine((request, ctx) => {
     if (request.verb !== "restart") return;
@@ -56,6 +57,7 @@ export type PingOutcome = z.infer<typeof PingOutcome>;
 
 export const Worker = z.strictObject({
   dcc: DccKind,
+  session_id: NonEmptyString,
   sidecar: Sidecar,
   halted: z.boolean(),
   crashes: NonNegativeInt,

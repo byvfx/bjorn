@@ -39,6 +39,11 @@ requests from collaborators only, set 12-08). The spec,
   (now `PathResolver.hostPaths` on every sidecar call, 6.6). It is PR #19, **merged on the
   user's word on 12-09** (merge `30a9a89`). Its last review round: mine found one bug, fixed;
   Grok's two findings are logged under the stop rule and belong to the next PR (below).
+- **After Phase 1: PR #22, merged 12-09 on the user's word.** One sidecar per
+  session (ADR-027) and an event's failed tries counted apart from the bus's deliveries
+  (ADR-028), both accepted by the user on 12-09; spec section 5.11 has the detail and 5.2, 5.4,
+  5.5, 5.10 and 6.1 are amended. It also takes the four leftovers of #19's reviews. Both
+  reviews (mine, and three rounds of Grok's) are in the 12-09 log entry.
 - **Session ids carry show and sequence now:** `pi_sess_<dcc>_<show>_<sequence>_<shot>` for
   `harness run`, the shipped schedules and the orchestrator's supervisor (fixed in #17).
 - **Decided for Phase 1 (user, 12-07):** ADR-020 (the NATS client is `@nats-io/transport-node`
@@ -53,7 +58,7 @@ requests from collaborators only, set 12-08). The spec,
 ## Waiting on the user
 
 - **Phase 1's review (12-09).** Everything in section 9's Phase 1 is on main; Phase 2 starts on
-  the user's word. The next PR below was decided before that review and comes first.
+  the user's word. PR #22 (above) was decided before that review and comes first.
 - **ADR-023 is proposed:** spec section 5.9 lists what the four new contracts settle that the
   spec's examples leave open (required keys of `agents.json`, the two optional jail keys of
   `path_map.json`, the audit line's required fields and open `data`, recipe parameter types).
@@ -70,33 +75,33 @@ requests from collaborators only, set 12-08). The spec,
 - Open questions in spec section 11: OQ-005 (64-bit ComfyUI seeds against the 2^53 − 1
   integer cap), OQ-008 (a code for cancellation), OQ-009 (mock checkpoints are in memory;
   Phase 1 needs them on disk, PR 3).
-- **A spec question from PR 4:** busy, queued and lease_held naks count as JetStream
-  deliveries, so with `max_deliver: 3` (5.4) a message naked busy twice during a long cook gets
-  one real try, and one naked three times is dropped with no dead letter. **Decided (user,
-  12-08):** raise `max_deliver` and count failures apart from busy redeliveries, in the next PR
-  (an ADR row first, since 5.2 and 5.4 change).
-- **Next PR (user, 12-08): one sidecar per session,** in place of one per DCC shared by its
-  sessions, with the `max_deliver` change above. Most of #19's review findings were in the
-  sharing (busy naks, a shared scene's users, reopens marked across sessions), which this
-  removes. `harness_control.v1` names a sidecar by DCC and will need the session: a wire change,
-  so an ADR row agreed with the user first. A licensed DCC uses a licence per sidecar. Build it
-  in a new session on `C:\Bjorn`. It also takes what the last reviews of #19 left (12-09 log):
-  a `scene.open` that meets a cook's lock for longer than its 120 s wait fails the event as a
-  counted try (it should be a redelivery that is not counted, which needs the `max_deliver`
-  change first), `prepare` gives the bus no working signal while it waits, a failed commit in
-  `#markReopened` is not marked again on the retry, and a decision that is a new store's first
-  event sets the session's workfile.
+- **PR #23 to merge** (https://github.com/byvfx/bjorn/pull/23, from a session of its own): the
+  fix for the retry bug below. It was cut from #22's branch, so it takes main in first; its
+  reviews are in its own log entry. On the user's word.
+- **Left open by #22's last review:** the dispatcher knows "the event under way, delivered
+  again" by its idempotency key, not by the bus's message. A second message with the same key
+  (a publish past the stream's duplicate window) that reaches its last delivery while the
+  first is in its turn is handed back and dropped without a dead letter, and a failure of the
+  first is then dead-lettered early. The fix is the stream sequence on `BusMessage`.
+- **OQ-011, opened by ADR-027:** every session named by `harness run --session` keeps a DCC
+  process (and a licence) until the orchestrator stops. Stop idle ones, cap them, or leave it
+  to the TD: to decide before a licensed DCC (Phase 4).
+- **Left open by ADR-028:** a message whose last delivery (the 250th) ends with the host dying
+  or with the dead-letter stream out of reach is still dropped by the bus; events are not
+  expired by `ttl_sec`.
+- **Found while building #22, older than it:** an event that failed after its prompt was
+  placed (a turn limit, say) cannot be continued once another event of the same session has
+  completed in between: `#runEvent` submits `continue`, the transcript ends with the other
+  event's answer, and every retry ends `nothing_to_answer` until the event is dead-lettered at
+  `max_attempts`. A single-session shot can hit it. The likely fix: send the prompt again
+  when a continue finds nothing to answer. PR #23.
 - **A design question from PR 4:** the session lease lives in the session's own Pi Durable
   store, which has no cross-process lock, so two live hosts racing for one expired lease can
   both take it. PR 4 shrinks the window to milliseconds (lease before recovery); closing it
   needs a lock outside the store (a lock file beside it, or NATS KV). Only matters if two
   orchestrator processes ever share a sessions directory.
-- **PR 5 made one of these likelier:** `consumeEvents` handles up to five messages at once, so
-  two events for one busy session nak each other more often (the `max_deliver` question above).
-  **So does PR 7:** an event of a second session of a DCC that needs another workfile is naked
-  busy for as long as the first session's turn uses the sidecar, which can be minutes.
-  The loader also refuses two schedules with the same idempotency template even when their
-  crons never meet (kept on purpose; the message says to add `{{schedule_id}}`).
+- **From PR 5:** the loader refuses two schedules with the same idempotency template even
+  when their crons never meet (kept on purpose; the message says to add `{{schedule_id}}`).
 - **From PR 6b, the replay policy:** each shot's orchestrator has its own durables, and a new
   one replays VFX_EVENTS' seven days. That runs an event sent before the shot's orchestrator
   first started, but also dead-letters again any non-envelope in that history (VFX_DLQ dedups
@@ -110,14 +115,8 @@ requests from collaborators only, set 12-08). The spec,
   schedules.json have no field for one), so a shot whose first event is a recipe or a schedule
   has no scene open, and its scene calls answer `NO_SCENE_OPEN`. Adding a workfile (template) to
   recipe.v1 or schedules.json is a contract change, so an ADR first: the user's call.
-  Related (Qwen on #19): a session with no workfile yet works on whatever scene the sidecar has
-  open, which with `harness run --session` can be another session's of the same DCC.
-  And (DeepSeek on #19, from before it): two sessions on one workfile each keep their own
-  checkpoint list. A session lists the sidecar's again when it comes back after another used
-  it, but while both run turns at once one's list can miss a checkpoint the other made, and a
-  crash recovery of the first then rolls back past it, dropping the other's work. Closing it
-  means recovering to the sidecar's newest verified checkpoint instead of the session's, a
-  change to 5.3's recovery: the user's call.
+  Since #22 such a session has no scene at all, never another session's, and two sessions on
+  one workfile each have their own copy and checkpoints.
 - The old checkout. Work is in `C:\Bjorn` since 12-08 (the app cannot make a worktree on a
   network drive). The copy on the `G:` share is still there, on the merged branch
   `phase-1/e2e-acceptance`, and on 12-09 two sessions pushed to #19 at once, one from each
@@ -169,6 +168,11 @@ requests from collaborators only, set 12-08). The spec,
   kill-mid-turn and SIGTERM tests run the orchestrator as a child process),
   `SidecarSupervisor.attach`, `PathResolver.hostPaths`, `OrchestratorOptions.leaseTtlSec` and
   `paths`.
+- PR #22: `SidecarSupervisor` keeps a sidecar per session (`ensure` starts one at a
+  session's first event; `sidecarName` names its scratch dir and socket), `PiHost` drives the
+  session's own, the dispatcher counts failed tries in memory and hands back busy, lease-held
+  and queued messages uncounted (`max_deliver: 250`, `max_deliveries_exceeded` on the last
+  delivery), and `harness workers` takes `--session` (`Worker.session_id`, `AMBIGUOUS_WORKER`).
 - CI runs vitest and pytest on ubuntu (Python 3.11, with the live bus, so the e2e tests run
   there) and windows (Python 3.12, live-bus tests skipped).
 
@@ -207,6 +211,14 @@ requests from collaborators only, set 12-08). The spec,
   draft `tx.doc()` returns is dead after its commit (copy out with JSON, not `structuredClone`);
   a faux tool call needs `stopReason: "toolUse"`; opening a store to write recovers its tasks,
   so look at a lease with `readOnly: true` first.
+- A test that fails now and then on the Windows runner (seen 12-09 on a notes-only push of
+  #22): "an onState hook that throws neither kills a healthy sidecar nor stops a respawn" in
+  `tests/orchestrator/supervisor.test.ts` sleeps one second and wants more than four pings
+  at a 100 ms interval; a slow runner answered exactly four. Run the job again. The fix is to
+  wait for the fifth ping (`vi.waitFor`) instead of sleeping.
+- Since #22 a sidecar's scratch dir is `<scratch root>/<session_id>_<hash>`. A folder named
+  `<dcc>-<show>_<sequence>_<shot>_<hash>` is from before and can be deleted (its checkpoints
+  are not read any more).
 - Several orchestrators share `logs/audit.jsonl`: on a new day's first write a process whose
   remembered day is stale may append the other's first lines to yesterday's rotated file.
 - Windows has no signals: only Ctrl+C in the orchestrator's own console stops it cleanly; a

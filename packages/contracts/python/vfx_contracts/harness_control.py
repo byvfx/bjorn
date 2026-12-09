@@ -1,4 +1,4 @@
-"""``harness workers`` over NATS request/reply (spec section 5.10, ADR-026). Mirrors
+"""``harness workers`` over NATS request/reply (spec sections 5.10 and 5.11, ADR-026, ADR-027). Mirrors
 harness_control.v1.json definition for definition."""
 
 from __future__ import annotations
@@ -49,6 +49,7 @@ class WorkersRequest(ContractModel):
     initiator: NonEmptyString
     dcc: DccKind | None = None
     target: ControlTarget | None = None
+    session_id: NonEmptyString | None = None
 
     @model_validator(mode="after")
     def _restart_names_its_worker(self) -> WorkersRequest:
@@ -76,6 +77,7 @@ class PingOutcome(ContractModel):
 
 class Worker(ContractModel):
     dcc: DccKind
+    session_id: NonEmptyString
     sidecar: Sidecar
     halted: bool
     crashes: NonNegativeInt
