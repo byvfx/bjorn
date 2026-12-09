@@ -388,9 +388,12 @@ describe("PiHost", { timeout: 120_000 }, () => {
           reached();
           options?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
         }),
-      // The next owner: the first event's turn goes on (fx1b), then the new event's (fx2).
+      // The next owner: the first event's turn goes on (fx1b) in v001, opened again at its last
+      // verified checkpoint, which has no fx1; told so, the model makes fx1 again. Then fx2.
       step(run, create("fx1b")),
       step(run, () => fauxAssistantMessage(fauxText("staged fx1 and fx1b"))),
+      step(run, create("fx1")),
+      step(run, () => fauxAssistantMessage(fauxText("made fx1 again"))),
       step(run, create("fx2")),
       step(run, () => fauxAssistantMessage(fauxText("staged fx2"))),
     ]);
@@ -415,9 +418,13 @@ describe("PiHost", { timeout: 120_000 }, () => {
     // The new event's workfile, the crashed event's for its turn, then the new event's again.
     expect(attached).toEqual([v002, v002, v001, v002]);
     expect((await run.nodes()).filter((path) => path.startsWith("/obj/fx"))).toEqual(["/obj/fx2"]);
+    expect(JSON.stringify(run.seen[3]?.messages.at(-1))).toContain("workfile was opened again");
     const state = await second.state(SESSION);
     expect(state?.processed_keys[KEY]?.status).toBe("completed");
     expect(state?.processed_keys[KEY2]?.status).toBe("completed");
+    // fx1, lost to the reopen, was made again: fx1, fx1b, fx1, then the new event's fx2. (The mock
+    // keeps one workfile's checkpoints, so v001 cannot be looked at again once v002 is open.)
+    expect(run.lines().filter((line) => line.method === "scene.mutate" && line.outcome === "ok")).toHaveLength(4);
   });
 
   test("an event naming another agent is refused for a session already open, as for one not open yet", async () => {

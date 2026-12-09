@@ -104,6 +104,8 @@ export type PendingEvent = {
   sidecar?: string;
   /** The session's workfile when the event was admitted: a crashed turn goes on in it. */
   workfile?: string;
+  /** Its workfile was opened again after its changes, which rolled them back: the model redoes them. */
+  reopened?: boolean;
   /** Times the sidecar restarted under the event and the model was asked to redo its changes. */
   restarts?: number;
   /** A redo prompt is owed or out: its number, so a crash before it settles sends the same one. */
@@ -234,9 +236,12 @@ const BUSY_BACKOFF_MAX_MS = 5_000;
 /** Restarts under one event the model is asked to redo; past that the event fails and retries. */
 const MAX_REDOS = 2;
 
-/** Told to the model when its sidecar restarted after the event's changes (5.3: a respawn rolls back). */
+/**
+ * Told to the model when its scene was rolled back after the event's changes: the sidecar
+ * restarted (5.3: a respawn rolls back), or the workfile was opened again (6.2: so does an attach).
+ */
 const RESTART_NOTICE = [
-  "The DCC sidecar restarted during this event, and its scene was rolled back to the latest verified checkpoint.",
+  "The DCC scene was rolled back to its latest verified checkpoint during this event: its sidecar restarted, or its workfile was opened again.",
   "The changes you made earlier in this event are gone. Inspect the scene, make them again, then answer with what you did.",
 ].join(" ");
 
@@ -692,12 +697,18 @@ export class PiHost implements SessionHost {
       const record = inspection.submissions.find((s) => s.requestId === requestId);
       if (record === undefined) continue; // never admitted, or settled: its own redelivery handles it
       // Its turn goes on in the workfile it was given, not in the one this event names.
-      if (pending.workfile !== undefined && pending.workfile !== workfile) {
-        await this.#openWorkfile(session, pending.workfile);
+      // Opening it again rolls it back to its newest verified checkpoint, which an event that
+      // changed the scene and never finished has not made: the model is told, and redoes them.
+      const reopen = pending.workfile !== undefined && pending.workfile !== workfile;
+      if (reopen) {
+        await this.#openWorkfile(session, pending.workfile!);
         moved = true;
       }
       await session.root.commit(async (tx) => {
-        (await tx.doc(TurnDoc)).current = other;
+        const turns = await tx.doc(TurnDoc);
+        turns.current = other;
+        const entry = turns.pending[other];
+        if (reopen && entry?.mutated === true) entry.reopened = true;
       }, context);
       const submission = await session.harness.submission(record.id, context);
       const waited = await submission?.wait(context);
@@ -723,9 +734,8 @@ export class PiHost implements SessionHost {
       let redo = pending.redo;
       if (redo === undefined) {
         const now = this.#sidecarIdentity(session.agent.dcc);
-        if (pending.mutated !== true || pending.sidecar === undefined || now === undefined || pending.sidecar === now) {
-          return settled;
-        }
+        const restarted = pending.sidecar !== undefined && now !== undefined && pending.sidecar !== now;
+        if (pending.mutated !== true || !(restarted || pending.reopened === true)) return settled;
         const next = (pending.restarts ?? 0) + 1;
         if (next > MAX_REDOS) {
           throw new TurnFailedError(`the ${session.agent.dcc} sidecar restarted under ${key} ${next} times`);
@@ -738,6 +748,7 @@ export class PiHost implements SessionHost {
           entry.restarts = next;
           delete entry.mutated;
           delete entry.sidecar;
+          delete entry.reopened;
         }, context);
       }
       const submission = await session.root.submit(
