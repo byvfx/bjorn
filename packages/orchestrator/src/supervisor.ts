@@ -351,6 +351,9 @@ export class SidecarSupervisor {
 
   /** Kill a session's sidecar and start it again now (`harness workers restart`), without the backoff. */
   async restart(sessionId: string): Promise<void> {
+    // A first start under way is waited for, not killed from under its caller: then the sidecar
+    // is up and is restarted, or its start failed and there is none to restart.
+    await this.#starting.get(sessionId)?.catch(() => {});
     const sidecar = this.#sidecars.get(sessionId);
     if (!sidecar) throw new SupervisorError(`session ${sessionId} has no sidecar`);
     const stopping = new SupervisorError("the supervisor is shutting down");

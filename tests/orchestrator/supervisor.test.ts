@@ -667,6 +667,34 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
     expect(mended.status).toBe("warm");
   });
 
+  test("a restart that comes during a session's first start waits for it: the sidecar stays supervised, one process (Grok on #22)", async () => {
+    const run = setup();
+    const alt = "pi_sess_usd_lookdev_alt";
+    // A sidecar that takes a while to listen, as a real DCC does.
+    const slow = [
+      python,
+      "-c",
+      "import runpy, sys, time; time.sleep(1.5); sys.argv = ['vfx_mock_worker', *sys.argv[1:]]; runpy.run_module('vfx_mock_worker', run_name='__main__')",
+    ];
+    const starting = run.supervisor.ensure({ dcc: "usd", command: slow, sessionId: alt });
+    await new Promise((done) => setTimeout(done, 300));
+    expect(run.supervisor.get(alt)?.status).not.toBe("warm");
+    await run.supervisor.restart(alt);
+    const sidecar = await starting;
+    expect(run.supervisor.get(alt)).toBe(sidecar);
+    expect(sidecar.status).toBe("warm");
+    expect(run.supervisor.sidecars()).toHaveLength(1);
+    await run.supervisor.client(alt).call("worker.ping", {}, { ...call("ping"), sessionId: alt });
+    // The session's next event finds it, and starts no second one.
+    expect(await run.supervisor.ensure({ dcc: "usd", command: slow, sessionId: alt })).toBe(sidecar);
+    // A restart of a first start that fails has nothing to restart, and says so.
+    const broken = run.supervisor.ensure({ dcc: "nuke", command: [python, "-c", "import sys, time; time.sleep(1); sys.exit(4)"], sessionId: "pi_sess_nuke_alt" });
+    broken.catch(() => {});
+    await new Promise((done) => setTimeout(done, 200));
+    await expect(run.supervisor.restart("pi_sess_nuke_alt")).rejects.toThrow("has no sidecar");
+    await expect(broken).rejects.toThrow("exited (4) before it listened");
+  });
+
   test("restart after shutdown is refused and spawns nothing", async () => {
     const run = setup();
     const usd = await run.supervisor.start({ dcc: "usd", command: MOCK });
