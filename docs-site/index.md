@@ -16,8 +16,10 @@ for final waits for a person to approve it.
     The parts of the control plane are built and tested against a mock worker: contracts, the
     sidecar server, the supervisor, sessions, the bus, schedules, recipes, the `harness` CLI
     and the approval gate. The orchestrator runs as one process per shot
-    (`pnpm orchestrator`), and `harness workers` reports on the sidecars it supervises. No real
-    DCC is wired up yet: the end-to-end acceptance tests of Phase 1 pass against the mock. The
+    (`pnpm orchestrator`), and `harness workers` reports on the sidecars it supervises. The
+    end-to-end acceptance tests of Phase 1 pass against the mock. The first real worker, for
+    OpenUSD, is built and tested under the supervisor; no agent has driven it in a chain yet,
+    and the other DCCs have no worker. The
     [roadmap](roadmap.md) says what is built, what is in progress and what is planned.
 
 ```mermaid
@@ -71,6 +73,7 @@ flowchart LR
 - [Schedules and the cron bridge](schedules.md)
 - [Configuration](configuration.md)
 - [The mock worker](mock-worker.md)
+- [The USD worker](usd-worker.md)
 
 </div>
 
@@ -104,5 +107,6 @@ and every phase keeps them.
 | Everything is on the record | Calls, rollbacks, approvals and dead letters each append a line to the audit log. |
 
 Not all of this is exercised end to end yet. A handoff from one agent to the next is built and
-tested with the mock worker standing in for both DCCs; the real DCC workers are not built. The
+tested with the mock worker standing in for both DCCs; of the real DCC workers only the
+[USD worker](usd-worker.md) is built. The
 [roadmap](roadmap.md) has the detail.

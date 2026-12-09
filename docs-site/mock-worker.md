@@ -13,8 +13,8 @@ real sidecar will use (`packages/sidecars/common-py`), so the framing, the token
 single-mutation lock, the idempotency cache, `timeout_ms`, `worker.ping` and `worker.cancel`
 are the real ones. Only the scene is fake.
 
-It is also the only worker that exists today. No Houdini, Blender, Nuke, OpenUSD or ComfyUI
-worker is built yet.
+The one real worker built so far is the [USD worker](usd-worker.md). No Houdini, Blender, Nuke
+or ComfyUI worker is built yet.
 
 ## Starting it
 

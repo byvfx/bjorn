@@ -24,11 +24,19 @@ first, agreed with the user, then the schema, then the code.
   uses. It owns framing, params validation, the single-mutation lock (`-32005`), the idempotency
   cache (`-32006`), `timeout_ms` (`-32003`), `worker.ping`/`worker.cancel` and the standard CLI
   flags. A sidecar subclasses `SidecarWorker` and raises `RpcError`; it never writes to the
-  socket itself except through `CallContext.progress`.
+  socket itself except through `CallContext.progress`. `CheckpointStack` is the checkpoints of
+  one workfile with the idempotency keys each holds, and their file in `--scratch-dir`: a
+  worker gives it a snapshot and how to write and read one.
 - `packages/sidecars/mock-worker` (`vfx_mock_worker`): the deterministic in-memory sidecar the
   contract tests and (from Phase 1) the orchestrator's tests run against. Faults are injected with
   `--fault NAME[:COUNT]` or `MOCK_WORKER_FAULTS`. Its checkpoints, with their idempotency keys,
   are written to `mock-checkpoints.json` in `--scratch-dir`, so a respawned mock has them back.
+- `packages/sidecars/usd-worker` (`vfx_usd_worker`, Phase 2, spec 6.9): the OpenUSD sidecar,
+  on `pxr` from the `usd-core` wheel (pinned to one release in its own `pyproject.toml`).
+  `worker.py` has the methods, `values.py` JSON to USD values and back, `rules.py` the three
+  validation rules on `pxr.UsdValidation`, `export.py` the commit. Edits go to an anonymous
+  layer; the root layer's file is never written. Its tests are `tests/contract/test_usd_*.py`,
+  on real `.usda` files, and one under the supervisor in `tests/orchestrator`.
 - `packages/orchestrator` (TypeScript, Phase 1): `SidecarSupervisor` (one sidecar per session, ADR-027: spawns each with the
   6.1 flags and a fresh token, pings, respawns with backoff and rolls back to the latest
   checkpoint, reaps the process tree), `SidecarClient`, `PathResolver` for
@@ -90,6 +98,7 @@ first, agreed with the user, then the schema, then the code.
   `uv run mock-worker --tcp-port 9400 --dcc mock --shot sh010 --scratch-dir <dir>`
   (`--socket <path>` on Linux/macOS, which needs no token), and send NDJSON lines with that
   string in `meta.auth_token`. Paths must lie under `--scratch-dir` or an `--allowed-root`.
+  The USD worker the same way: `uv run usd-worker ... --dcc usd --allowed-root <show root>`.
 - The orchestrator by hand: `pnpm orchestrator --target <show>/<sequence>/<shot>` starts what
   it can of `config/agents.json` (pass `--agents <path>` with a mock-worker `sidecar_cmd` where
   no DCC is installed); `pnpm harness workers status` then lists its sidecars. On Windows Ctrl+C

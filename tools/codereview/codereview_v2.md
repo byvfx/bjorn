@@ -4,7 +4,8 @@ application over JSON-RPC 2.0 framed as newline-delimited JSON, and publishes ev
 JetStream. The repository is built one phase at a time. What exists so far: the wire contracts
 (`packages/contracts`: JSON Schemas with matching zod and pydantic models), the Python server
 every sidecar is built on (`packages/sidecars/common-py`), an in-memory mock sidecar
-(`packages/sidecars/mock-worker`), the local bus topology (`infra/`) and the contract tests
+(`packages/sidecars/mock-worker`), the OpenUSD sidecar (`packages/sidecars/usd-worker`, on `pxr`
+from the `usd-core` wheel), the local bus topology (`infra/`) and the contract tests
 (`tests/contract`). A pull request may add the next phase's packages.
 
 You get the PR's diff against main, then the changed files in full (some may be left out when

@@ -79,7 +79,8 @@ endpoint, and the host only ever uses the endpoint of the DCC a session belongs 
 | Common sidecar server | `packages/sidecars/common-py` | Python | <span class="bj-badge bj-badge-built">Built</span> |
 | Mock worker | `packages/sidecars/mock-worker` | Python | <span class="bj-badge bj-badge-built">Built</span> |
 | Orchestrator entry point, worker control | `packages/orchestrator/src/main.ts`, `orchestrator.ts`, `control.ts` | TypeScript | <span class="bj-badge bj-badge-built">Built</span> |
-| Houdini, Blender, Nuke, USD, ComfyUI workers | `packages/sidecars/` | Python | <span class="bj-badge bj-badge-planned">Planned</span> |
+| USD worker | `packages/sidecars/usd-worker` | Python | <span class="bj-badge bj-badge-built">Built</span> |
+| Houdini, Blender, Nuke, ComfyUI workers | `packages/sidecars/` | Python | <span class="bj-badge bj-badge-planned">Planned</span> |
 
 The control plane is TypeScript because Pi Durable is, and it shares `packages/contracts` with
 the cron bridge and the CLI. The sidecars are Python because Houdini, Blender and Nuke embed
@@ -108,7 +109,8 @@ process serves one shot. It holds the layers from the dispatcher down:
 !!! note "Planned"
     One process for a whole sequence is recorded as later work (ADR-026). Everything here
     runs against the [mock worker](mock-worker.md), the end-to-end acceptance tests of Phase 1
-    included: the real DCC workers come in Phases 2 to 4.
+    included. The [USD worker](usd-worker.md) is the first real one, tested under the
+    supervisor; the other DCC workers come in Phases 2 to 4.
 
 ## Core invariants
 

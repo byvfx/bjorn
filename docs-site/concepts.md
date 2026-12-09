@@ -19,8 +19,8 @@ refuses a config where two agents claim the same DCC. An agent has four tools an
 
 A digital content creation application. Bjorn knows five kinds: `houdini`, `blender`, `nuke`,
 `usd` and `comfyui`. A sixth value, `mock`, exists only on the sidecar side (the `--dcc` flag
-and the `dcc` a `scene.open` result reports), for the [mock worker](mock-worker.md). No worker for a real DCC is built yet; the [roadmap](roadmap.md)
-has the order.
+and the `dcc` a `scene.open` result reports), for the [mock worker](mock-worker.md). Of the five, only `usd` has a worker so far, the
+[USD worker](usd-worker.md); the [roadmap](roadmap.md) has the order of the rest.
 
 ### Sidecar (worker)
 
