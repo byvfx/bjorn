@@ -408,6 +408,28 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
     expect(auditLines(run).filter((line) => line.method === "scene.checkpoint" && line.error_code === -32004)).toHaveLength(1);
   });
 
+  test("attach: a workfile whose rollback failed is not open, so the next attach of it tries again", async () => {
+    let ref: string | null | undefined = null;
+    const run = setup({ checkpointRef: () => ref });
+    await run.supervisor.start({ dcc: "usd", command: MOCK });
+    await run.supervisor.attach("usd", run.workfile);
+    const opens = () => auditLines(run).filter((line) => line.method === "scene.open").length;
+    expect(opens()).toBe(1);
+    await run.supervisor.attach("usd", run.workfile); // open: a no-op
+    expect(opens()).toBe(1);
+    // A second workfile opens, but its checkpoint cannot be restored (-32004).
+    ref = "chk_usd_sh010_999999";
+    const second = join(run.root, "shows", "sh010_v002.usda");
+    await expect(run.supervisor.attach("usd", second)).rejects.toMatchObject({ code: -32004 });
+    expect(run.supervisor.get("usd")?.workfile).toBe(second); // a respawn opens it again
+    await expect(run.supervisor.attach("usd", second)).rejects.toMatchObject({ code: -32004 });
+    expect(opens()).toBe(3);
+    ref = undefined; // the newest verified checkpoint: none yet, so nothing to restore
+    await run.supervisor.attach("usd", second);
+    await run.supervisor.attach("usd", second);
+    expect(opens()).toBe(4);
+  });
+
   test("the circuit opens after maxCrashes crashes in the window, and nothing respawns after", async () => {
     const run = setup({ maxCrashes: 3 });
     const marker = join(run.root, "started-once");

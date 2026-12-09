@@ -90,7 +90,8 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
   schedules.json have no field for one), so a shot whose first event is a recipe or a schedule
   has no scene open, and its scene calls answer `NO_SCENE_OPEN`. Adding a workfile (template) to
   recipe.v1 or schedules.json is a contract change, so an ADR first: the user's call.
-- Where the checkout lives. It is on a network share (`G:`), which costs symlinks, Docker bind
+  Related (Qwen on #19): a session with no workfile yet works on whatever scene the sidecar has
+  open, which with `harness run --session` can be another session's of the same DCC.- Where the checkout lives. It is on a network share (`G:`), which costs symlinks, Docker bind
   mounts and speed (see Gotchas). A local drive would remove all three.
 - **ADR-024 is proposed (12-08), notes only:** Bjorn is to orchestrate the user's own tools too.
   Spec section 6.8 has the shape: BIF (`byvfx/bif`, the USD scene assembler; Ivar is its

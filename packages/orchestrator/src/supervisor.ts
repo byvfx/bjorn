@@ -500,7 +500,10 @@ export class SidecarSupervisor {
     // Opened: from here a respawn opens it again, even if the rollback below fails. It counts as
     // open (an attach of it a no-op) only once the rollback is done too, so a failed one is retried.
     const current = sidecar.generation === generation;
-    if (current) sidecar.workfile = workfile;
+    if (current) {
+      sidecar.workfile = workfile;
+      sidecar.opened = -1; // whatever was open before, this one is not done until its rollback is
+    }
     if (ref === undefined) {
       const listed = await client.call("scene.checkpoint", { action: "list" }, this.#callOptions(sidecar.dcc, "list"));
       ref = listed.checkpoints?.filter((checkpoint) => checkpoint.verified).at(-1)?.checkpoint_ref ?? null;

@@ -345,6 +345,81 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(await dispatcher.handle(new Message_(next))).toBe("completed");
   });
 
+  test("a second session of the DCC waits (busy) while the first's turn uses the sidecar on another workfile", async () => {
+    const run = await setup();
+    const shows = join(run.root, "shows", "TEST_SHOW");
+    const [v001, v002] = [join(shows, "sh010_layout_v001.usda"), join(shows, "sh010_layout_v002.usda")];
+    const dispatcher = run.dispatcher(run.host({ sidecars: run.supervisor }));
+    const other = envelope({ session: "pi_sess_usd_alt", key: KEY2, event_id: "evt_test_0002", workfile: v002 });
+    const waited = new Message_(other);
+    run.ollama.setResponses([
+      // Mid-turn, between two model calls: the other session's event must not move the scene.
+      async (context, _options, _state, model) => {
+        run.seen.push({ model: `${model.provider}/${model.id}`, messages: [...context.messages] });
+        expect(await dispatcher.handle(waited)).toBe("busy");
+        return createFx();
+      },
+      step(run, () => fauxAssistantMessage(fauxText("staged fx1"))),
+      step(run, () => toolUse("scene_mutate", { ops: [{ op: "create_node", parent: "/obj", node_type: "null", name: "fx2" }] })),
+      step(run, () => fauxAssistantMessage(fauxText("staged fx2"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ workfile: v001 })))).toBe("completed");
+    expect(waited.calls).toEqual([`nak:${other.durability.backoff_ms}`]);
+    expect(run.supervisor.get("usd")?.workfile).toBe(v001);
+    expect(await run.nodes()).toContain("/obj/fx1"); // fx1 went into v001
+    // Once the first is done, the other runs, in its own workfile.
+    expect(await dispatcher.handle(new Message_(other, 2))).toBe("completed");
+    expect(run.supervisor.get("usd")?.workfile).toBe(v002);
+    expect((await run.nodes()).filter((path) => path.startsWith("/obj/fx"))).toEqual(["/obj/fx2"]);
+  });
+
+  test("a crashed event's turn, finished by the next owner, goes on in its own workfile, not the new event's", async () => {
+    const run = await setup();
+    const shows = join(run.root, "shows", "TEST_SHOW");
+    const [v001, v002] = [join(shows, "sh010_layout_v001.usda"), join(shows, "sh010_layout_v002.usda")];
+    const create = (name: string) => () => toolUse("scene_mutate", { ops: [{ op: "create_node", parent: "/obj", node_type: "null", name }] });
+    const first = run.host({ ownerId: "host-a:1", leaseTtlSec: 60, sidecars: run.supervisor });
+    let reached = () => {};
+    const hung = new Promise<void>((done) => (reached = done));
+    run.ollama.setResponses([
+      step(run, create("fx1")),
+      (_context, options) =>
+        new Promise((_resolve, reject) => {
+          reached();
+          options?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+        }),
+      // The next owner: the first event's turn goes on (fx1b), then the new event's (fx2).
+      step(run, create("fx1b")),
+      step(run, () => fauxAssistantMessage(fauxText("staged fx1 and fx1b"))),
+      step(run, create("fx2")),
+      step(run, () => fauxAssistantMessage(fauxText("staged fx2"))),
+    ]);
+    const dying = run.dispatcher(first).handle(new Message_(envelope({ workfile: v001 })));
+    await hung;
+    await first.close();
+    await dying.catch(() => {});
+
+    const attached: string[] = [];
+    const sidecars: PiHostOptions["sidecars"] = {
+      client: (dcc) => run.supervisor.client(dcc),
+      get: (dcc) => run.supervisor.get(dcc),
+      attach: (dcc, workfile) => {
+        attached.push(workfile);
+        return run.supervisor.attach(dcc, workfile);
+      },
+    };
+    const later = new Date(Date.now() + 61_000);
+    const second = run.host({ ownerId: "host-b:2", leaseTtlSec: 60, now: () => later, sidecars });
+    const next = envelope({ key: KEY2, event_id: "evt_test_0002", workfile: v002 });
+    expect(await run.dispatcher(second).handle(new Message_(next))).toBe("completed");
+    // The new event's workfile, the crashed event's for its turn, then the new event's again.
+    expect(attached).toEqual([v002, v002, v001, v002]);
+    expect((await run.nodes()).filter((path) => path.startsWith("/obj/fx"))).toEqual(["/obj/fx2"]);
+    const state = await second.state(SESSION);
+    expect(state?.processed_keys[KEY]?.status).toBe("completed");
+    expect(state?.processed_keys[KEY2]?.status).toBe("completed");
+  });
+
   test("an event naming another agent is refused for a session already open, as for one not open yet", async () => {
     const run = await setup();
     const host = run.host();

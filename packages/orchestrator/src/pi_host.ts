@@ -66,7 +66,7 @@ import {
 } from "./app_state.ts";
 import { utcTimestamp, type AuditInput, type AuditLog } from "./audit_log.ts";
 import { type CycleRecord, cycleSummary, pinnedInvariants, pruneToolResults } from "./compaction.ts";
-import { LeaseHeldError, type SessionHost } from "./dispatcher.ts";
+import { LeaseHeldError, type SessionHost, SidecarBusyError } from "./dispatcher.ts";
 import { LlmRouter, type Route, type RouteContext, RoutingError, TriggerCounter, llmName } from "./llm_routing.ts";
 import type { PathResolver } from "./path_map.ts";
 import { type ParamsOf, RpcCallError, type SidecarClient } from "./sidecar_client.ts";
@@ -102,6 +102,8 @@ export type PendingEvent = {
   mutated?: boolean;
   /** The sidecar process the event's changes were made in (`<pid>@<endpoint>`). */
   sidecar?: string;
+  /** The session's workfile when the event was admitted: a crashed turn goes on in it. */
+  workfile?: string;
   /** Times the sidecar restarted under the event and the model was asked to redo its changes. */
   restarts?: number;
   /** A redo prompt is owed or out: its number, so a crash before it settles sends the same one. */
@@ -238,6 +240,11 @@ const RESTART_NOTICE = [
   "The changes you made earlier in this event are gone. Inspect the scene, make them again, then answer with what you did.",
 ].join(" ");
 
+/** The sidecar refused the workfile itself (outside the jail, unreadable), not "not now". */
+const refusedWorkfile = (error: unknown): boolean =>
+  error instanceof RpcCallError &&
+  (error.code === ERROR_CODES.INVALID_PARAMS || (error.code === ERROR_CODES.DCC_SCENE_ERROR && error.detail !== "CANCELLED"));
+
 /** The in_flight work a sidecar was given: a call held for approval never reached one. */
 const sent = (tasks: PiDccAppState["in_flight"]) => tasks.filter((task) => task.status !== "awaiting_approval");
 /** The approval id a `workflow.approved` or `workflow.rejected` answers, or undefined. */
@@ -259,6 +266,8 @@ export class PiHost implements SessionHost {
   readonly #ownerId: string;
   readonly #sessions = new Map<string, OpenSession>();
   readonly #opening = new Map<string, Promise<OpenSession>>();
+  /** Each DCC's sidecar: the workfile this host last opened in it, and the sessions using it now. */
+  readonly #scenes = new Map<DccKind, { workfile: string | undefined; users: Map<string, number> }>();
   /** Keeps the lease of every open session alive, between events too, until it is closed. */
   #heartbeat: ReturnType<typeof setInterval> | null = null;
   #closed = false;
@@ -350,15 +359,17 @@ export class PiHost implements SessionHost {
     // The scene comes first (6.2: scene.open on the session's attach): a recovery or a turn on a
     // sidecar with no workfile open would meet NO_SCENE_OPEN. The workfile is the latest an
     // event named; "unset" when none has.
-    const workfile = state.pipeline_target.workfile;
-    if (workfile !== "unset") {
+    const release = this.#holdScene(session);
+    try {
+      const workfile = state.pipeline_target.workfile;
       try {
-        await this.#options.sidecars.attach?.(session.agent.dcc, this.#options.paths?.hostPaths(workfile) ?? workfile);
+        await this.#openWorkfile(session, workfile);
       } catch (error) {
-        // A workfile that cannot be opened is not the session's: the next event that names none
-        // (a recipe's) goes on with the one it had, not with this one.
+        // A workfile the sidecar refuses is not the session's: the next event that names none (a
+        // recipe's) goes on with the one it had. One it could not open for now (busy, a rollback
+        // that failed) stays, and the event is tried again.
         const had = previous?.pipeline_target.workfile ?? "unset";
-        if (had !== workfile) {
+        if (refusedWorkfile(error) && had !== workfile) {
           await this.#commitState(session, (current) => {
             if (current !== null && current.pipeline_target.workfile === workfile) current.pipeline_target.workfile = had;
             return current;
@@ -366,7 +377,14 @@ export class PiHost implements SessionHost {
         }
         throw error;
       }
+      return await this.#settleOwed(session, state, envelope, now);
+    } finally {
+      release();
     }
+  }
+
+  /** What `prepare` owes once the scene is open: expired holds dropped, an earlier owner's work recovered. */
+  async #settleOwed(session: OpenSession, state: PiDccAppState, envelope: EventEnvelope, now: Date): Promise<PiDccAppState | null> {
     const turns = await session.harness.snapshot(TurnDoc, context);
     // The decision being handled is left for #runDecision, which judges it by when it was made.
     const deciding = decidedCall(envelope);
@@ -417,11 +435,58 @@ export class PiHost implements SessionHost {
     }, context);
   }
 
+  /**
+   * Mark the session as using its DCC's sidecar (one sidecar serves every session of its DCC in
+   * this process) until the returned release: while it does, no other session may open another
+   * workfile in it. A session uses it from its `prepare` to its turn's end.
+   */
+  #holdScene(session: OpenSession): () => void {
+    const dcc = session.agent.dcc;
+    let scene = this.#scenes.get(dcc);
+    if (scene === undefined) this.#scenes.set(dcc, (scene = { workfile: undefined, users: new Map() }));
+    const held = scene;
+    held.users.set(session.sessionId, (held.users.get(session.sessionId) ?? 0) + 1);
+    return () => {
+      const count = (held.users.get(session.sessionId) ?? 1) - 1;
+      if (count > 0) held.users.set(session.sessionId, count);
+      else held.users.delete(session.sessionId);
+    };
+  }
+
+  /**
+   * Open `workfile` (a logical URI or a host path) in the session's sidecar (6.2), a no-op while
+   * it is open. Refused with SidecarBusyError while another session uses the sidecar on another
+   * workfile; "unset" (no event has named one) works on whatever is open.
+   */
+  async #openWorkfile(session: OpenSession, workfile: string): Promise<void> {
+    const attach = this.#options.sidecars.attach;
+    if (attach === undefined || workfile === "unset") return;
+    const dcc = session.agent.dcc;
+    const sent = this.#options.paths?.hostPaths(workfile) ?? workfile;
+    const scene = this.#scenes.get(dcc);
+    const others = [...(scene?.users.keys() ?? [])].filter((id) => id !== session.sessionId);
+    if (scene !== undefined && scene.workfile !== sent && others.length > 0) {
+      throw new SidecarBusyError(`the ${dcc} sidecar is in use by ${others.join(", ")} on another workfile`);
+    }
+    // Claimed before the open, so a session that comes meanwhile sees the workfile it will have.
+    if (scene !== undefined) scene.workfile = sent;
+    try {
+      await attach.call(this.#options.sidecars, dcc, sent);
+    } catch (error) {
+      if (scene !== undefined && scene.workfile === sent) scene.workfile = undefined; // not known now
+      throw error;
+    }
+  }
+
   async runTurn(envelope: EventEnvelope, signals: { working: () => void }): Promise<void> {
     const session = await this.#open(envelope);
     session.working = signals.working;
+    const release = this.#holdScene(session);
     try {
-      await this.#drainOthers(session, envelope.durability.idempotency_key);
+      // The scene again: another session may have used the sidecar since this event's prepare.
+      const workfile = (await session.harness.snapshot(AppStateDoc, context))?.state?.pipeline_target.workfile ?? "unset";
+      await this.#openWorkfile(session, workfile);
+      await this.#drainOthers(session, envelope.durability.idempotency_key, workfile);
       if (envelope.topic === "workflow.approved" || envelope.topic === "workflow.rejected") {
         await this.#runDecision(session, envelope);
       } else if (envelope.topic === "workflow.approval_requested") {
@@ -431,6 +496,7 @@ export class PiHost implements SessionHost {
         await this.#runEvent(session, envelope);
       }
     } finally {
+      release();
       session.working = null;
     }
   }
@@ -479,6 +545,8 @@ export class PiHost implements SessionHost {
         content_flags: [...envelope.governance.content_flags],
         tries: 1,
       };
+      const workfile = (await tx.doc(AppStateDoc)).state?.pipeline_target.workfile;
+      if (workfile !== undefined && workfile !== "unset") fresh.workfile = workfile;
       if (envelope.governance.requires_approval) {
         fresh.gate = {
           initiator: envelope.governance.initiator,
@@ -614,14 +682,20 @@ export class PiHost implements SessionHost {
   }
 
   /** Events of an earlier process still pending (a crash): let each settle first, in order. */
-  async #drainOthers(session: OpenSession, key: string): Promise<void> {
+  async #drainOthers(session: OpenSession, key: string, workfile: string): Promise<void> {
     const turns = await session.harness.snapshot(TurnDoc, context);
     const inspection = await session.harness.inspect(context);
+    let moved = false;
     for (const [other, pending] of Object.entries(turns?.pending ?? {})) {
       if (other === key) continue;
       const requestId = `${other}#${pending.tries}`;
       const record = inspection.submissions.find((s) => s.requestId === requestId);
       if (record === undefined) continue; // never admitted, or settled: its own redelivery handles it
+      // Its turn goes on in the workfile it was given, not in the one this event names.
+      if (pending.workfile !== undefined && pending.workfile !== workfile) {
+        await this.#openWorkfile(session, pending.workfile);
+        moved = true;
+      }
       await session.root.commit(async (tx) => {
         (await tx.doc(TurnDoc)).current = other;
       }, context);
@@ -630,6 +704,7 @@ export class PiHost implements SessionHost {
       const settled = waited === undefined ? undefined : await this.#redoAfterRestarts(session, other, waited);
       if (settled?.status === "done") await this.#finish(session, other, "completed");
     }
+    if (moved) await this.#openWorkfile(session, workfile);
   }
 
   /**
