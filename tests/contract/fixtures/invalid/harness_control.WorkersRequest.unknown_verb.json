@@ -1,0 +1,11 @@
+{
+  "schema": "harness_control.v1.json",
+  "definition": "WorkersRequest",
+  "why": "Only status, ping and restart.",
+  "data": {
+    "spec_version": "1.0",
+    "verb": "stop",
+    "request_id": "ctl_0123456789abcdef0123456789",
+    "initiator": "cli:tester"
+  }
+}

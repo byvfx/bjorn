@@ -1,0 +1,6 @@
+{
+  "schema": "harness_control.v1.json",
+  "definition": "PingOutcome",
+  "why": "A failed ping names why in a token (spec 5.10): an error's text, which may carry paths or endpoints, is refused.",
+  "data": { "ok": false, "detail": "the nuke sidecar is respawning" }
+}

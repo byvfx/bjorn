@@ -1,0 +1,10 @@
+{
+  "schema": "harness_control.v1.json",
+  "definition": "ControlTarget",
+  "why": "Every part of the target is non-empty.",
+  "data": {
+    "show": "TEST_SHOW",
+    "sequence": "sq010",
+    "shot": ""
+  }
+}

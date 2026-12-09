@@ -1,0 +1,22 @@
+{
+  "schema": "harness_control.v1.json",
+  "definition": "WorkersReply",
+  "why": "A restart of a worker this orchestrator does not run.",
+  "data": {
+    "spec_version": "1.0",
+    "request_id": "ctl_0123456789abcdef0123456789",
+    "orchestrator": "render01:5120",
+    "target": {
+      "show": "TEST_SHOW",
+      "sequence": "sq010",
+      "shot": "sh010"
+    },
+    "error": {
+      "code": -32602,
+      "message": "INVALID_PARAMS",
+      "data": {
+        "detail": "NO_SUCH_WORKER"
+      }
+    }
+  }
+}

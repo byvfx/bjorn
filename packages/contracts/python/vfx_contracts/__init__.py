@@ -13,6 +13,7 @@ from . import (
     app_state,
     audit_entry,
     event_envelope,
+    harness_control,
     path_map,
     recipe,
     rpc_protocol,
@@ -33,6 +34,7 @@ __all__ = [
     "audit_entry",
     "definition_names",
     "event_envelope",
+    "harness_control",
     "load_schema",
     "model_adapter",
     "path_map",
@@ -58,6 +60,9 @@ MODEL_REGISTRY: dict[str, dict[str, Any]] = {
     "path_map.v1.json": _models(path_map, definition_names("path_map.v1.json")),
     "audit_entry.v1.json": _models(audit_entry, definition_names("audit_entry.v1.json")),
     "recipe.v1.json": _models(recipe, definition_names("recipe.v1.json")),
+    "harness_control.v1.json": _models(
+        harness_control, definition_names("harness_control.v1.json")
+    ),
 }
 """The pydantic type for every definition in every schema file, under the definition's own name.
 

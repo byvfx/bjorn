@@ -2,7 +2,7 @@
 // flags, watches it with worker.ping, respawns a crashed one with backoff and puts its scene back,
 // and reaps every child on shutdown.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,13 +24,19 @@ export interface SidecarSpec {
 
 export interface SupervisorOptions {
   shot: string;
-  /** Each sidecar gets `<scratchRoot>/<dcc>-<shot>` as its `--scratch-dir`. */
+  /**
+   * Names each sidecar's scratch dir and Unix socket (`<dcc>-<instance>`); default `shot`. The
+   * orchestrator, one process per shot (ADR-026), names it `shotInstance(target)`, so two shots
+   * of one name in different sequences share neither.
+   */
+  instance?: string;
+  /** Each sidecar gets `<scratchRoot>/<dcc>-<instance>` as its `--scratch-dir`. */
   scratchRoot: string;
   /** `--allowed-root` and `--publish-prefix` flags, as `PathResolver.sidecarFlags()` makes them. */
   jailFlags?: readonly string[];
   /** `unix` (Linux, macOS) or `tcp` (the Windows fallback). Default: by platform. */
   transport?: "unix" | "tcp";
-  /** Where Unix sockets go, as `pi-<dcc>-<shot>.sock` (default: the OS temp dir, as /tmp). */
+  /** Where Unix sockets go, as `pi-<dcc>-<instance>.sock` (default: the OS temp dir, as /tmp). */
   socketDir?: string;
   audit?: AuditLog;
   /** Learns each sidecar's token, so no log line can hold it. Default: the audit log's. */
@@ -151,6 +157,19 @@ export function killTree(pid: number, signal: NodeJS.Signals = "SIGTERM"): void 
   }
 }
 
+/** A Unix socket path's bytes must fit `sun_path`: 108 on Linux, 104 on macOS, with its NUL. */
+const SOCKET_PATH_MAX = 103;
+
+/**
+ * `<dir>/pi-<dcc>-<instance>.sock`, or `<dir>/pi-<dcc>-<hash of instance>.sock` when that would
+ * not fit `sun_path`, so a shot with long names still gets a socket it can bind.
+ */
+export function socketPath(dir: string, dcc: DccKind, instance: string): string {
+  const named = join(dir, `pi-${dcc}-${instance}.sock`);
+  if (Buffer.byteLength(named) <= SOCKET_PATH_MAX) return named;
+  return join(dir, `pi-${dcc}-${createHash("sha256").update(instance).digest("hex").slice(0, 12)}.sock`);
+}
+
 export function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -175,7 +194,25 @@ export class SidecarSupervisor {
     return this.#sidecars.get(dcc);
   }
 
-  /** The connected client of a warm or busy sidecar. */
+  /** Every supervised sidecar, in the order they were started. */
+  sidecars(): ManagedSidecar[] {
+    return [...this.#sidecars.values()];
+  }
+
+  /**
+   * A sidecar's crashes within `crashWindowMs` of now. `ManagedSidecar.crashes` is pruned only
+   * at the next crash, so it may still hold crashes from long ago.
+   */
+  recentCrashes(dcc: DccKind): number {
+    const now = Date.now();
+    return this.#sidecars.get(dcc)?.crashes.filter((at) => now - at < this.#options.crashWindowMs).length ?? 0;
+  }
+
+  /** `shutdown()` has begun: nothing starts or restarts from here. */
+  get shuttingDown(): boolean {
+    return this.#stopping;
+  }
+
   /**
    * The client of a sidecar that is up: its handshake done, so its scene and checkpoints are
    * restored. Until then a call could be applied and then undone by the handshake's rollback.
@@ -195,7 +232,7 @@ export class SidecarSupervisor {
   async start(spec: SidecarSpec): Promise<ManagedSidecar> {
     if (this.#stopping) throw new SupervisorError("the supervisor is shutting down");
     if (this.#sidecars.has(spec.dcc)) throw new SupervisorError(`a ${spec.dcc} sidecar is supervised already`);
-    const sidecar = new ManagedSidecar(spec, join(this.#options.scratchRoot, `${spec.dcc}-${this.#options.shot}`));
+    const sidecar = new ManagedSidecar(spec, join(this.#options.scratchRoot, `${spec.dcc}-${this.#instance}`));
     this.#sidecars.set(spec.dcc, sidecar);
     await this.#launch(sidecar, { respawn: false });
     return sidecar;
@@ -260,6 +297,10 @@ export class SidecarSupervisor {
       idempotencyKey: `supervisor:${dcc}:${key}:${Date.now()}`,
       timeoutMs,
     };
+  }
+
+  get #instance(): string {
+    return this.#options.instance ?? this.#options.shot;
   }
 
   #sessionId(dcc: DccKind): string {
@@ -349,7 +390,7 @@ export class SidecarSupervisor {
     if (token !== null) this.#redactor.add(token);
     const flags = ["--dcc", sidecar.dcc, "--shot", options.shot, "--scratch-dir", sidecar.scratchDir];
     if (transport === "unix") {
-      sidecar.socketPath = join(options.socketDir ?? tmpdir(), `pi-${sidecar.dcc}-${options.shot}.sock`);
+      sidecar.socketPath = socketPath(options.socketDir ?? tmpdir(), sidecar.dcc, this.#instance);
       flags.unshift("--socket", sidecar.socketPath);
     } else {
       flags.unshift("--tcp-host", "127.0.0.1", "--tcp-port", "0");

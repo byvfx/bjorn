@@ -33,7 +33,10 @@ first, agreed with the user, then the schema, then the code.
   6.1 flags and a fresh token, pings, respawns with backoff and rolls back to the latest
   checkpoint, reaps the process tree), `SidecarClient`, `PathResolver` for
   `config/path_map.json`, the `AuditLog` (`logs/audit.jsonl`, rotated daily) and the `Redactor`
-  every line goes through. Its tests are in `tests/orchestrator`.
+  every line goes through. `startOrchestrator` (`src/orchestrator.ts`) puts one shot's pieces
+  together and `src/main.ts` runs it: `pnpm orchestrator --target show/sequence/shot`, one process
+  per shot (ADR-026), which also answers `harness workers` (`src/control.ts`) over core NATS.
+  Its tests are in `tests/orchestrator`; `*.bus.test.ts` there need the bus.
 - `infra/`: `docker-compose.yml` (NATS JetStream on 127.0.0.1 and a one-shot `nats-init`), and
   `infra/nats/` with the stream and consumer settings as JSON files in the JetStream API's own
   format (durations in nanoseconds). The tests read the same files.
@@ -82,6 +85,10 @@ first, agreed with the user, then the schema, then the code.
   `uv run mock-worker --tcp-port 9400 --dcc mock --shot sh010 --scratch-dir <dir>`
   (`--socket <path>` on Linux/macOS, which needs no token), and send NDJSON lines with that
   string in `meta.auth_token`. Paths must lie under `--scratch-dir` or an `--allowed-root`.
+- The orchestrator by hand: `pnpm orchestrator --target <show>/<sequence>/<shot>` starts what
+  it can of `config/agents.json` (pass `--agents <path>` with a mock-worker `sidecar_cmd` where
+  no DCC is installed); `pnpm harness workers status` then lists its sidecars. On Windows Ctrl+C
+  in its console stops it cleanly; ending it any other way leaves its sidecars to the OS.
 - This checkout may be on a network share, which has no symlinks and which Docker Desktop
   cannot bind-mount. That is why `pnpm-workspace.yaml` uses `nodeLinker: hoisted` without linking
   workspace packages (`@vfx-harness/contracts` resolves through `tsconfig.json` paths and the

@@ -1,0 +1,9 @@
+{
+  "schema": "harness_control.v1.json",
+  "definition": "ControlError",
+  "why": "Only JSON-RPC's own -32602 and -32603: no new code.",
+  "data": {
+    "code": -32001,
+    "message": "INVALID_PARAMS"
+  }
+}
