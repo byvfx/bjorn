@@ -1,4 +1,4 @@
-# Bjorn handoff (current state, 2026-12-08)
+# Bjorn handoff (current state, 2026-12-09)
 
 This file is the **current state** between sessions: what is built, what the user decided, what
 is waiting on them, open work, gotchas. Keep it short: update the sections in place, don't append
@@ -35,11 +35,12 @@ requests from collaborators only, set 12-08). The spec,
   (branch `phase-1/e2e-acceptance`): `tests/e2e`, every Phase 1 item checked off in section 9,
   and two gaps the tests found, fixed: the orchestrator never opened a workfile (now
   `SidecarSupervisor.attach` when a session attaches, 5.5) and never translated logical URIs
-  (now `PathResolver.hostPaths` on every sidecar call, 6.6). It is PR #19. **Where it stopped
-  (12-09):** the fixes for Grok's review of `7546286` are pushed (`5327572`; typecheck, ruff
-  and vitest passed locally: 631, 1 skipped) without a Grok round on them yet: next, check CI,
-  run `run.py --pr 19` once, apply the stop rule, then the user's word to merge.
-  Phase 1 then stops for review before Phase 2.
+  (now `PathResolver.hostPaths` on every sidecar call, 6.6). It is PR #19. **Where it stands
+  (12-09):** main is merged in (it conflicted after #20, so no CI ran), the docs pages say what
+  this branch does, and both reviews of the head (`4a2a458`) are handled: mine found one bug,
+  fixed; Grok's two findings are logged under the stop rule and belong to the next PR (below).
+  CI is green on ubuntu and windows. It waits on the user's word to merge, and a push of code
+  before then needs both reviews again. Phase 1 then stops for review before Phase 2.
 - **Session ids carry show and sequence now:** `pi_sess_<dcc>_<show>_<sequence>_<shot>` for
   `harness run`, the shipped schedules and the orchestrator's supervisor (fixed in #17).
 - **Decided for Phase 1 (user, 12-07):** ADR-020 (the NATS client is `@nats-io/transport-node`
@@ -79,7 +80,12 @@ requests from collaborators only, set 12-08). The spec,
   sharing (busy naks, a shared scene's users, reopens marked across sessions), which this
   removes. `harness_control.v1` names a sidecar by DCC and will need the session: a wire change,
   so an ADR row agreed with the user first. A licensed DCC uses a licence per sidecar. Build it
-  in a new session on `C:\Bjorn`.
+  in a new session on `C:\Bjorn`. It also takes what the last reviews of #19 left (12-09 log):
+  a `scene.open` that meets a cook's lock for longer than its 120 s wait fails the event as a
+  counted try (it should be a redelivery that is not counted, which needs the `max_deliver`
+  change first), `prepare` gives the bus no working signal while it waits, a failed commit in
+  `#markReopened` is not marked again on the retry, and a decision that is a new store's first
+  event sets the session's workfile.
 - **A design question from PR 4:** the session lease lives in the session's own Pi Durable
   store, which has no cross-process lock, so two live hosts racing for one expired lease can
   both take it. PR 4 shrinks the window to milliseconds (lease before recovery); closing it
@@ -112,8 +118,11 @@ requests from collaborators only, set 12-08). The spec,
   crash recovery of the first then rolls back past it, dropping the other's work. Closing it
   means recovering to the sidecar's newest verified checkpoint instead of the session's, a
   change to 5.3's recovery: the user's call.
-- Where the checkout lives. It is on a network share (`G:`), which costs symlinks, Docker bind
-  mounts and speed (see Gotchas). A local drive would remove all three.
+- The old checkout. Work is in `C:\Bjorn` since 12-08 (the app cannot make a worktree on a
+  network drive). The copy on the `G:` share is still there, and on 12-09 two sessions pushed
+  to #19 at once, one from each copy: deleting the G: copy is the user's call. The share's
+  workarounds (`nodeLinker: hoisted`, the built `nats-init` image, see Gotchas) are harmless
+  on C: and still in place.
 - **ADR-024 is proposed (12-08), notes only:** Bjorn is to orchestrate the user's own tools too.
   Spec section 6.8 has the shape: BIF (`byvfx/bif`, the USD scene assembler; Ivar is its
   renderer and lives inside it) as a sixth worker kind `bif` beside `usd`; Floki (`byvfx/floki`,
