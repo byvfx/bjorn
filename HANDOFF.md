@@ -22,8 +22,9 @@ requests from collaborators only, set 12-08). The spec,
   back cut short too often. AGENTS.md (Checks) has the rule and `tools/codereview/run.py` runs
   it. Copilot is out: a review request was dropped silently (12-07; the repo is public, so the
   cause is not what was assumed then).
-- **Phase 1 is under way (user, 12-07), as seven PRs in this order,** each with both reviews
-  and the user's word to merge: (1) decisions + the four new contracts + the `@nats-io` client,
+- **Phase 1 is on main (12-09) and stops for the user's review before Phase 2.** It was built
+  (user, 12-07) as seven PRs in this order, each with both reviews and the user's word to
+  merge: (1) decisions + the four new contracts + the `@nats-io` client,
   branch `phase-1/decisions-and-contracts`; (2) the sidecar security layer (path jail,
   write-once publish, TCP token, jail flags); (3) `SidecarSupervisor`, path map and audit log;
   (4) the Pi Durable host, dispatcher, compaction and LLM routing; (5) the cron bridge;
@@ -35,12 +36,9 @@ requests from collaborators only, set 12-08). The spec,
   (branch `phase-1/e2e-acceptance`): `tests/e2e`, every Phase 1 item checked off in section 9,
   and two gaps the tests found, fixed: the orchestrator never opened a workfile (now
   `SidecarSupervisor.attach` when a session attaches, 5.5) and never translated logical URIs
-  (now `PathResolver.hostPaths` on every sidecar call, 6.6). It is PR #19. **Where it stands
-  (12-09):** main is merged in (it conflicted after #20, so no CI ran), the docs pages say what
-  this branch does, and both reviews of the head (`4a2a458`) are handled: mine found one bug,
-  fixed; Grok's two findings are logged under the stop rule and belong to the next PR (below).
-  CI is green on ubuntu and windows. It waits on the user's word to merge, and a push of code
-  before then needs both reviews again. Phase 1 then stops for review before Phase 2.
+  (now `PathResolver.hostPaths` on every sidecar call, 6.6). It is PR #19, **merged on the
+  user's word on 12-09** (merge `30a9a89`). Its last review round: mine found one bug, fixed;
+  Grok's two findings are logged under the stop rule and belong to the next PR (below).
 - **Session ids carry show and sequence now:** `pi_sess_<dcc>_<show>_<sequence>_<shot>` for
   `harness run`, the shipped schedules and the orchestrator's supervisor (fixed in #17).
 - **Decided for Phase 1 (user, 12-07):** ADR-020 (the NATS client is `@nats-io/transport-node`
@@ -54,6 +52,8 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Waiting on the user
 
+- **Phase 1's review (12-09).** Everything in section 9's Phase 1 is on main; Phase 2 starts on
+  the user's word. The next PR below was decided before that review and comes first.
 - **ADR-023 is proposed:** spec section 5.9 lists what the four new contracts settle that the
   spec's examples leave open (required keys of `agents.json`, the two optional jail keys of
   `path_map.json`, the audit line's required fields and open `data`, recipe parameter types).
@@ -119,8 +119,9 @@ requests from collaborators only, set 12-08). The spec,
   means recovering to the sidecar's newest verified checkpoint instead of the session's, a
   change to 5.3's recovery: the user's call.
 - The old checkout. Work is in `C:\Bjorn` since 12-08 (the app cannot make a worktree on a
-  network drive). The copy on the `G:` share is still there, and on 12-09 two sessions pushed
-  to #19 at once, one from each copy: deleting the G: copy is the user's call. The share's
+  network drive). The copy on the `G:` share is still there, on the merged branch
+  `phase-1/e2e-acceptance`, and on 12-09 two sessions pushed to #19 at once, one from each
+  copy: deleting the G: copy is the user's call. The share's
   workarounds (`nodeLinker: hoisted`, the built `nats-init` image, see Gotchas) are harmless
   on C: and still in place.
 - **ADR-024 is proposed (12-08), notes only:** Bjorn is to orchestrate the user's own tools too.
@@ -164,7 +165,7 @@ requests from collaborators only, set 12-08). The spec,
   and publishes to <https://byvfx.github.io/bjorn/> from main (Pages is set to "GitHub
   Actions" since 12-08). The README was rewritten with it. Not decided: a LICENSE (the repo
   has none).
-- PR 7 (not on main yet): `tests/e2e` (the seven acceptance criteria on a live bus; the
+- PR 7 (#19, on main): `tests/e2e` (the seven acceptance criteria on a live bus; the
   kill-mid-turn and SIGTERM tests run the orchestrator as a child process),
   `SidecarSupervisor.attach`, `PathResolver.hostPaths`, `OrchestratorOptions.leaseTtlSec` and
   `paths`.
