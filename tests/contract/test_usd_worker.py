@@ -213,6 +213,23 @@ async def test_opening_again_reloads_the_file_and_drops_what_was_staged(
 # --- scene.inspect ---
 
 
+async def test_a_stage_that_was_left_does_not_leave_its_staged_sublayers_to_the_next(
+    usd: RpcClient, show: Show
+) -> None:
+    """USD holds one layer per file: what the left stage staged on its root layer in memory
+    would show in a stage that refers to that file."""
+    await mutate(
+        usd, {"op": "add_sublayer", "layer_uri": show.layout.as_posix(), "position": "weakest"}, key="stage"
+    )
+    over = show.workfile.with_name("over.usda")
+    over.write_text(
+        '#usda 1.0\n(\n    defaultPrim = "Top"\n)\ndef Xform "Top" (\n    references = @./sh010.usda@\n)\n{\n}\n',
+        encoding="utf-8",
+    )
+    await usd.result("scene.open", {"workfile": over.as_posix()}, key="over")
+    assert list(await prims(usd)) == ["/", "/Top", "/Top/Set", "/Top/Set/seat", "/Top/old"]
+
+
 async def test_inspect_is_bounded_by_depth_limit_query_and_fields(usd: RpcClient) -> None:
     assert list(await prims(usd, "/World", depth=1)) == ["/World", "/World/Set", "/World/old"]
     assert list(await prims(usd, "/World/Set", depth=0)) == ["/World/Set"]
@@ -620,16 +637,21 @@ async def test_a_killed_export_would_leave_no_version_folder(show: Show) -> None
     assert not [path for path in publish.parent.iterdir() if ".tmp" in path.name]
 
     # A commit that fails part-way takes back the file that had reached its name.
+    # and puts back the file it had replaced.
     third, blocked = publish / "v002" / "c.usda", publish / "v003" / "d.usda"
     blocked.mkdir(parents=True)  # a folder where the file should go
+    work = show.shot / "usd" / "work.usda"
+    work.write_text("the artist's file", encoding="utf-8")
     batch = Batch(dry_run=False)
     batch.write(layer, third, 0)
-    batch.write(layer, blocked, 1)
+    batch.write(layer, work, 1)
+    batch.write(layer, blocked, 2)
     with pytest.raises(OSError):
         batch.commit()
     batch.discard()
     assert not third.parent.exists() and blocked.is_dir()
-    assert not [path for path in publish.parent.iterdir() if ".tmp" in path.name]
+    assert work.read_text(encoding="utf-8") == "the artist's file"
+    assert sorted(path.name for path in publish.parent.iterdir()) == ["publish", "sh010.usda", "work.usda"]
 
 
 # --- scene.validate ---

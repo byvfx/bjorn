@@ -137,7 +137,8 @@ too.
 - The jail and write-once publishing apply: a second file into a published version folder is
   `PUBLISH_IMMUTABLE`. Outside the publish prefixes a file already at `output_uri` is replaced.
 - The file is written under a temporary name and moved to its place when the whole batch went
-  through. A failed batch leaves no file and no folder it made. The temporary file is put in
+  through. A failed batch leaves no file and no folder it made, and puts back a file it had
+  replaced. The temporary file is put in
   the nearest folder that already exists, and the version folder is made only at the move, so
   a worker killed while it writes does not leave a version folder that write-once publishing
   would count as taken.

@@ -44,7 +44,7 @@ requests from collaborators only, set 12-08). The spec,
   (`handoff.bus.test.ts`). A handoff that cannot be published fails its own event's try only,
   also when the next event of the session finishes a crashed event's turn
   (`HandoffNotPublishedError`). **PR 3, the `usd-worker`, is built and up for review**
-  (branch `phase-2/usd-worker`): `packages/sidecars/usd-worker` on `usd-core==26.11`, the
+  (https://github.com/byvfx/bjorn/pull/28, branch `phase-2/usd-worker`): `packages/sidecars/usd-worker` on `usd-core==26.11`, the
   checkpoint stack moved from the mock into `vfx_sidecar_common.CheckpointStack`, tests on
   real `.usda` files and one under the real supervisor, a docs page. Then `blender-worker`
   (with ADR-032's blocking calls beside the loop, in common-py, for both workers), then the

@@ -191,6 +191,12 @@ class UsdWorker(SidecarWorker):
         if root is None or stage is None:
             raise RpcError(ErrorCode.DCC_SCENE_ERROR, "WORKFILE_UNREADABLE", workfile=workfile)
         root.SetPermissionToSave(False)  # nothing here saves it; now nothing can
+        left = self._scene
+        if left is not None and left.root != root:
+            # The stage being left staged its sublayers on its root layer, in memory, and
+            # USD holds one layer per file: a stage that refers to that file would get
+            # them. The layer goes back to the list its file has.
+            left.root.subLayerPaths[:] = list(left.opened.sublayers)
         stage.SetEditTarget(Usd.EditTarget(edit))
         self._checkpoints.opened(workfile, reset=reset_checkpoints)
         self._scene = _Scene(

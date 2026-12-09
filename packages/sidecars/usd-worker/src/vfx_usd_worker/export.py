@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath
 
@@ -161,6 +162,8 @@ class Batch:
     too."""
     _folders: list[Path] = field(default_factory=list)
     _moved: list[Path] = field(default_factory=list)
+    _replaced: list[tuple[Path, Path]] = field(default_factory=list)
+    """A file a move replaced and the copy kept of it until the batch is through."""
 
     def write(self, layer: Sdf.Layer, output: Path, index: int) -> None:
         """Write ``layer`` to a temporary file on ``output``'s way. Raises ``OSError`` when it
@@ -180,22 +183,41 @@ class Batch:
     def commit(self) -> None:
         """Every file to its final name, in folders made now. Raises ``OSError`` when one
         cannot be moved: ``discard`` then takes back the ones that were."""
-        for output, partial in self.pending.items():
+        last = len(self.pending) - 1
+        for position, (output, partial) in enumerate(self.pending.items()):
             for folder in reversed(output.parents):
                 if not folder.exists():
                     folder.mkdir()
                     self._folders.append(folder)
-            new = not output.exists()
-            os.replace(partial, output)
-            if new:
+            if not output.exists():
+                os.replace(partial, output)
                 self._moved.append(output)
+                continue
+            if position < last:
+                # A later move may still fail, and a replaced file is gone: keep a copy of it
+                # until the batch is through. The last move has nothing after it to fail.
+                kept = partial.with_name(partial.name.replace(".tmp", ".old", 1))
+                try:
+                    shutil.copy2(output, kept)
+                except OSError:
+                    kept.unlink(missing_ok=True)  # half a copy must never be put back
+                    raise
+                self._replaced.append((output, kept))
+            os.replace(partial, output)
+        for _, kept in self._replaced:
+            with contextlib.suppress(OSError):
+                kept.unlink(missing_ok=True)
         self.pending.clear()
         self._folders.clear()
         self._moved.clear()
+        self._replaced.clear()
 
     def discard(self) -> None:
         """A failed batch: no temporary file stays, nor a new file that reached its name, nor
-        a folder made for one. A file that replaced an older one cannot be taken back."""
+        a folder made for one, and a file a move replaced is put back."""
+        for output, kept in self._replaced:
+            with contextlib.suppress(OSError):
+                os.replace(kept, output)
         for leftover in (*self.pending.values(), *self._moved):
             with contextlib.suppress(OSError):
                 leftover.unlink(missing_ok=True)
@@ -205,4 +227,5 @@ class Batch:
         self.pending.clear()
         self._folders.clear()
         self._moved.clear()
+        self._replaced.clear()
         self.written.clear()
