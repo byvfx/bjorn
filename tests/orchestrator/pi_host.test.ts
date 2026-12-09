@@ -232,6 +232,23 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(after?.pipeline_target.frame_range).toEqual([1001, 1120]);
   });
 
+  test("an attach whose scene.open meets a cook's lock (-32005) waits it out, not reported as failed", async () => {
+    const run = await setup(["--step-delay-ms", "300"]);
+    const v002 = join(run.root, "shows", "TEST_SHOW", "sh010_layout_v002.usda");
+    const dispatcher = run.dispatcher(run.host({ sidecars: run.supervisor }));
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("on v002")))]);
+    const cook = run.supervisor.client("usd").call(
+      "scene.mutate",
+      { ops: [{ op: "create_node", parent: "/obj", node_type: "null", name: "busy" }, { op: "cook_or_render", target: "/obj/busy" }] },
+      { traceId: "t", sessionId: "s", idempotencyKey: "outside-cook", timeoutMs: 30_000 },
+    );
+    await new Promise((done) => setTimeout(done, 100));
+    expect(await dispatcher.handle(new Message_(envelope({ workfile: v002 })))).toBe("completed");
+    await cook;
+    expect(run.supervisor.get("usd")?.workfile).toBe(v002);
+    expect(run.lines().filter((line) => line.method === "scene.open").map((line) => line.error_code ?? null)).toContain(-32005);
+  });
+
   test("a mutate that meets another call's lock (-32005) is backed off and retried, not reported as failed", async () => {
     const run = await setup(["--step-delay-ms", "300"]);
     const dispatcher = run.dispatcher(run.host());
@@ -436,15 +453,18 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect((await run.nodes()).filter((path) => path.startsWith("/obj/fx"))).toEqual(["/obj/fx1"]);
   });
 
-  test("an attach that failed before opening anything (busy) asks for no redo", async () => {
+  test("an attach that met a lock before opening anything (busy) waits, and asks for no redo", async () => {
     const run = await setup();
     const v001 = join(run.root, "shows", "TEST_SHOW", "sh010_layout_v001.usda");
-    let busy = false;
+    let busy = 0;
     const sidecars: PiHostOptions["sidecars"] = {
       client: (dcc) => run.supervisor.client(dcc),
       get: (dcc) => run.supervisor.get(dcc),
       attach: async (dcc, workfile, sessionId) => {
-        if (busy) throw new RpcCallError(-32005, "BUSY_LOCKED");
+        if (busy > 0) {
+          busy--;
+          throw new RpcCallError(-32005, "BUSY_LOCKED");
+        }
         return run.supervisor.attach(dcc, workfile, sessionId);
       },
     };
@@ -454,11 +474,11 @@ describe("PiHost", { timeout: 120_000 }, () => {
     run.ollama.setResponses([step(run, createFx), ...Array.from({ length: 5 }, () => step(run, look))]);
     const event = envelope({ workfile: v001 });
     expect(await dispatcher.handle(new Message_(event))).toBe("retry");
-    busy = true;
-    expect(await dispatcher.handle(new Message_(event, 2))).toBe("retry");
-    busy = false;
+    // The redelivery's attach meets the lock twice: backed off in place (6.5), then the event goes on.
+    busy = 2;
     run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("staged fx1")))]);
-    expect(await dispatcher.handle(new Message_(event, 3))).toBe("completed");
+    expect(await dispatcher.handle(new Message_(event, 2))).toBe("completed");
+    expect(busy).toBe(0);
     expect(JSON.stringify(run.seen.map((seen) => seen.messages.at(-1)))).not.toContain("opened again");
     expect((await run.nodes()).filter((path) => path.startsWith("/obj/fx"))).toEqual(["/obj/fx1"]);
   });
@@ -872,6 +892,33 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(run.supervisor.get("usd")?.workfile).toBe(v001);
   });
 
+  test("an approved call runs in the workfile it was held in, though the session moved on", async () => {
+    const run = await setup();
+    const shows = join(run.root, "shows", "TEST_SHOW");
+    const [v001, v002] = [join(shows, "sh010_layout_v001.usda"), join(shows, "sh010_layout_v002.usda")];
+    const { requests, dispatcher } = gated(run, { sidecars: run.supervisor });
+    run.ollama.setResponses([
+      step(run, () => fauxAssistantMessage(fauxText("on v001"))),
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+      step(run, () => fauxAssistantMessage(fauxText("on v002"))),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 exported"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ workfile: v001 })))).toBe("completed");
+    // An event that names no workfile holds an export in the session's, v001.
+    const bare = envelope({ key: KEY2, event_id: "evt_test_0002", requires_approval: true });
+    delete bare.pipeline.workfile;
+    expect(await dispatcher.handle(new Message_(bare))).toBe("completed");
+    expect(requests[0]?.pipeline.workfile).toBe(v001);
+    const moved = envelope({ key: "sh010:layout:usd:v002:third", event_id: "evt_test_0003", workfile: v002 });
+    expect(await dispatcher.handle(new Message_(moved))).toBe("completed");
+    expect(run.supervisor.get("usd")?.workfile).toBe(v002);
+    // Approved later: it runs in v001, where it was held, not in v002.
+    expect(await dispatcher.handle(decide(requests[0]!, "approved"))).toBe("completed");
+    expect(run.supervisor.get("usd")?.workfile).toBe(v001);
+    expect(await run.nodes()).toContain("/obj/fx1");
+  });
+
   test("an export is held and asked for; approved, it runs once and the session resumes", async () => {
     const run = await setup();
     const { host, requests, dispatcher } = gated(run);
@@ -1039,7 +1086,10 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     await dispatcher.handle(new Message_(envelope({ requires_approval: true })));
     expect(requests[0]?.payload.expires_at).toBe("2026-12-08T10:01:00Z");
     now = new Date("2026-12-08T10:02:00Z");
-    // The session's next event drops it.
+    // Whatever comes next for the session drops it: a replay of the event, though it runs nothing.
+    expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true }), 2))).toBe("duplicate");
+    expect(decisions(run)).toEqual(["requested", "expired"]);
+    expect((await host.state(SESSION))?.in_flight).toEqual([]);
     expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" })))).toBe("completed");
     expect(decisions(run)).toEqual(["requested", "expired"]);
     expect(await dispatcher.handle(decide(requests[0]!, "approved", null, now))).toBe("completed");

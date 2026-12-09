@@ -437,9 +437,10 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 1 acceptance on a li
     mkdirSync(dirname(published("v001")), { recursive: true });
     writeFileSync(published("v001"), "#usda 1.0\n");
     const outside = join(tmpdir(), `not-a-root-${run}`, "sh010_fx.usd");
-    ollama.setResponses([
-      mutate(node("fx1"), exportTo(outside)),
-      mutate(node("fx1"), exportTo(uri("v001"))),
+    const before = asked.length;
+    ollama.setResponses([mutate(node("fx1"), exportTo(outside)), mutate(node("fx1"), exportTo(uri("v001")))]);
+    // Two scene errors: the agent escalates (dcc_scene_error_twice), and the cloud model goes on.
+    openrouter.setResponses([
       mutate(node("fx1"), exportTo(uri("v002"))),
       mutate(exportTo(published("v002"))), // the same file, named by its host path
       mutate(node("fx2"), exportTo(`plates://${shot.target.show}/sh010_fx.usd`, "/obj/fx2")), // a root path_map.json lacks
@@ -462,6 +463,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 1 acceptance on a li
       [-32001, "PUBLISH_IMMUTABLE"],
       [-32001, "PATH_OUTSIDE_SANDBOX"],
     ]);
+    expect(asked.slice(before)).toEqual([...Array(2).fill("ollama/primary-14b"), ...Array(4).fill("openrouter/cloud-model")]);
     // The session's workfile, opened as this host's path.
     expect(orchestrator.supervisor.get("usd")?.workfile).toBe(shot.workfile("usd", "sh010_layout_v001.usda"));
     // A refused batch changed nothing: only the one that went through made fx1.

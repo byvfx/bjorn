@@ -108,7 +108,7 @@ export type PendingEvent = {
   workfile?: string;
   /** Its workfile was opened again after its changes, which rolled them back: the model redoes them. */
   reopened?: boolean;
-  /** Times the sidecar restarted under the event and the model was asked to redo its changes. */
+  /** Times the scene was rolled back under the event (a restart, a reopen) and the model asked to redo its changes. */
   restarts?: number;
   /** A redo prompt is owed or out: its number, so a crash before it settles sends the same one. */
   redo?: number;
@@ -235,6 +235,8 @@ const actionOf = (key: string): string => key.slice(key.lastIndexOf(":") + 1) ||
 const BUSY_BACKOFF_MS = 1_000;
 const BUSY_BACKOFF_MAX_MS = 5_000;
 
+/** How long an attach waits out a lock another call holds: the supervisor's own scene.open timeout. */
+const OPEN_TIMEOUT_MS = 120_000;
 /** Restarts under one event the model is asked to redo; past that the event fails and retries. */
 const MAX_REDOS = 2;
 
@@ -374,10 +376,12 @@ export class PiHost implements SessionHost {
       if (error instanceof LeaseHeldError) await this.#evict(session);
       throw error;
     }
-    // A duplicate the dispatcher acks touches no sidecar: not even when another session holds it.
-    if (Object.hasOwn(state.processed_keys, envelope.durability.idempotency_key)) return state;
-    // A rejection or a request runs nothing in a scene: no sidecar holds it up, nor a recovery.
-    if (sceneless(envelope)) return await this.#settleOwed(session, state, envelope, now, false);
+    // A duplicate the dispatcher acks, a rejection or a request runs nothing in a scene: no
+    // sidecar holds it up, even one another session uses, and a recovery waits for the next event.
+    // What ran out of time is dropped all the same.
+    if (Object.hasOwn(state.processed_keys, envelope.durability.idempotency_key) || sceneless(envelope)) {
+      return await this.#settleOwed(session, state, envelope, now, false);
+    }
     // The scene comes first (6.2: scene.open on the session's attach): a recovery or a turn on a
     // sidecar with no workfile open would meet NO_SCENE_OPEN. The workfile is the latest an
     // event named; "unset" when none has.
@@ -391,7 +395,8 @@ export class PiHost implements SessionHost {
         // recipe's) goes on with the one it had. One it could not open for now (busy, a rollback
         // that failed) stays, and the event is tried again.
         const had = previous?.pipeline_target.workfile ?? "unset";
-        if (refusedWorkfile(error) && had !== workfile) {
+        // Refused by scene.open itself: one opened whose rollback then failed is the sidecar's now.
+        if (refusedWorkfile(error) && !attachReplacedScene(error) && had !== workfile) {
           await this.#commitState(session, (current) => {
             if (current !== null && current.pipeline_target.workfile === workfile) current.pipeline_target.workfile = had;
             return current;
@@ -501,7 +506,22 @@ export class PiHost implements SessionHost {
     // Claimed before the open, so a session that comes meanwhile sees the workfile it will have.
     if (scene !== undefined) scene.workfile = sent;
     try {
-      const opened = await attach.call(this.#options.sidecars, dcc, sent, session.sessionId);
+      // scene.open takes the single-mutation lock: met while a cook holds it (-32005), it is
+      // backed off and tried again until the open's own timeout, and counts as no failure (6.5).
+      const deadline = Date.now() + OPEN_TIMEOUT_MS;
+      let opened: boolean;
+      for (let tries = 1; ; tries++) {
+        try {
+          opened = await attach.call(this.#options.sidecars, dcc, sent, session.sessionId);
+          break;
+        } catch (error) {
+          const wait = Math.min(BUSY_BACKOFF_MS * tries, BUSY_BACKOFF_MAX_MS);
+          const locked = error instanceof RpcCallError && error.code === ERROR_CODES.BUSY_LOCKED && !attachReplacedScene(error);
+          if (!locked || Date.now() + wait >= deadline) throw error;
+          session.working?.();
+          await new Promise((done) => setTimeout(done, wait));
+        }
+      }
       if (opened) await this.#markReopened(dcc);
       // The state's checkpoints are the sidecar's stack: listed again after an open, when another
       // session used the sidecar since this one last listed it (it opened this workfile, or changed
@@ -531,13 +551,18 @@ export class PiHost implements SessionHost {
    * unfinished event of its sessions here that changed the scene has its changes redone.
    */
   async #markReopened(dcc: DccKind): Promise<void> {
-    for (const session of this.#sessions.values()) {
+    for (const session of [...this.#sessions.values()]) {
       if (session.agent.dcc !== dcc) continue;
-      await session.root.commit(async (tx) => {
-        for (const entry of Object.values((await tx.doc(TurnDoc)).pending)) {
-          if (entry.mutated === true) entry.reopened = true;
-        }
-      }, context);
+      // Each on its own: a session closed meanwhile (taken over) must not cost the rest their mark.
+      try {
+        await session.root.commit(async (tx) => {
+          for (const entry of Object.values((await tx.doc(TurnDoc)).pending)) {
+            if (entry.mutated === true) entry.reopened = true;
+          }
+        }, context);
+      } catch (error) {
+        if (this.#sessions.get(session.sessionId) === session) throw error;
+      }
     }
   }
 
@@ -547,9 +572,13 @@ export class PiHost implements SessionHost {
     const release = this.#holdScene(session);
     try {
       // The scene again: another session may have used the sidecar since this event's prepare.
-      const workfile = (await session.harness.snapshot(AppStateDoc, context))?.state?.pipeline_target.workfile ?? "unset";
-      if (!sceneless(envelope)) await this.#openWorkfile(session, workfile, envelope.trace.trace_id);
-      await this.#drainOthers(session, envelope.durability.idempotency_key, workfile, envelope.trace.trace_id);
+      // A rejection or a request needs none, nor the drain of a crashed turn, which needs its
+      // own workfile: that waits for the session's next event, so no sidecar holds these up.
+      if (!sceneless(envelope)) {
+        const workfile = (await session.harness.snapshot(AppStateDoc, context))?.state?.pipeline_target.workfile ?? "unset";
+        await this.#openWorkfile(session, workfile, envelope.trace.trace_id);
+        await this.#drainOthers(session, envelope.durability.idempotency_key, workfile, envelope.trace.trace_id);
+      }
       if (envelope.topic === "workflow.approved" || envelope.topic === "workflow.rejected") {
         await this.#runDecision(session, envelope);
       } else if (envelope.topic === "workflow.approval_requested") {
@@ -792,7 +821,7 @@ export class PiHost implements SessionHost {
         if (pending.mutated !== true || !(restarted || pending.reopened === true)) return settled;
         const next = (pending.restarts ?? 0) + 1;
         if (next > MAX_REDOS) {
-          throw new TurnFailedError(`the ${session.agent.dcc} sidecar restarted under ${key} ${next} times`);
+          throw new TurnFailedError(`the ${session.agent.dcc} scene was rolled back under ${key} ${next} times (a sidecar restart or a workfile opened again)`);
         }
         redo = next;
         await session.root.commit(async (tx) => {
@@ -1161,7 +1190,9 @@ export class PiHost implements SessionHost {
         max_attempts: gate.max_attempts,
         backoff_ms: gate.backoff_ms,
         ttl_sec: gate.ttl_sec,
-        pipeline: gate.pipeline,
+        // The workfile the call was held in, which the event may not have named: the decision
+        // opens it, so the call runs there however far the session has moved on meanwhile.
+        pipeline: event.workfile === undefined ? gate.pipeline : { ...gate.pipeline, workfile: event.workfile },
         governance: {
           initiator: gate.initiator,
           auth_scope: event.auth_scope,

@@ -16,9 +16,10 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
   (PR https://github.com/byvfx/bjorn/pull/1, merge `f13a14b`). Its five items are checked off
   in spec section 9. The reviews it went through and what each found are in the 12-07 log
   entry.
-- **Reviews (user, 12-07):** the local `code-review` and DeepSeek on every push, Qwen as well
-  on a big PR; AGENTS.md (Checks) has the rule and `tools/codereview/run.py` runs it. Copilot
-  is out: this private repo drops a review request silently.
+- **Reviews (user, 12-07; the outside one changed 12-08):** the local `code-review` and Grok
+  (`x-ai/grok-4.7`) on every push, Grok's posted on the PR. DeepSeek is out: its answers came
+  back cut short too often. AGENTS.md (Checks) has the rule and `tools/codereview/run.py` runs
+  it. Copilot is out: this private repo drops a review request silently.
 - **Phase 1 is under way (user, 12-07), as seven PRs in this order,** each with both reviews
   and the user's word to merge: (1) decisions + the four new contracts + the `@nats-io` client,
   branch `phase-1/decisions-and-contracts`; (2) the sidecar security layer (path jail,
@@ -75,6 +76,8 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
   orchestrator processes ever share a sessions directory.
 - **PR 5 made one of these likelier:** `consumeEvents` handles up to five messages at once, so
   two events for one busy session nak each other more often (the `max_deliver` question above).
+  **So does PR 7:** an event of a second session of a DCC that needs another workfile is naked
+  busy for as long as the first session's turn uses the sidecar, which can be minutes.
   The loader also refuses two schedules with the same idempotency template even when their
   crons never meet (kept on purpose; the message says to add `{{schedule_id}}`).
 - **From PR 6b, the replay policy:** each shot's orchestrator has its own durables, and a new

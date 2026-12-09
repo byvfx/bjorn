@@ -2,8 +2,8 @@
 project's prompt and paths. One model call on the diff against the base plus the changed files.
 
     uv run python tools/codereview/run.py --dry-run        what would be sent, and its cost
-    uv run python tools/codereview/run.py --pr 1           DeepSeek, posted on the pull request
-    uv run python tools/codereview/run.py --model qwen     Qwen, printed (a big pull request)
+    uv run python tools/codereview/run.py --pr 1           Grok, posted on the pull request
+    uv run python tools/codereview/run.py --model qwen     Qwen, printed (a second opinion)
 
 Needs the `clippa` command and its OpenRouter key (clippa's own config). clippa keeps one review
 comment on a pull request and edits it in place, so only the default model is posted.
@@ -26,10 +26,11 @@ HERE = Path(os.path.abspath(__file__)).parent
 ROOT = HERE.parents[1]
 
 MODELS = {
-    "deepseek": "openrouter:deepseek/deepseek-v4.1-flash-1017",  # every push
-    "qwen": "openrouter:qwen/qwen4-max",  # added on a big pull request
+    "grok": "openrouter:x-ai/grok-4.7",  # every push (500k context)
+    "deepseek": "openrouter:deepseek/deepseek-v4.1-flash-1017",
+    "qwen": "openrouter:qwen/qwen4-max",
 }
-POSTED = "deepseek"
+POSTED = "grok"  # the user, 2026-12-08: DeepSeek's answers came back cut short too often
 PROMPT_VERSION = "v2"  # codereview_v2.md, beside this file
 
 # What counts as code. The fixtures are left out: with them the files no longer fit in one
@@ -90,7 +91,8 @@ def main() -> int:
         # to its own prompt, which describes another project.
         "CLIPPA_CODEREVIEW_PROMPT_VERSION": PROMPT_VERSION,
         # clippa's default (600,000) is already passed by a phase-sized branch, and a file over
-        # the limit goes as its diff alone. Both models take a million tokens.
+        # the limit goes as its diff alone. DeepSeek and Qwen take a million tokens, Grok half
+        # that: 1,200,000 characters is about 300,000 tokens.
         "CLIPPA_CODEREVIEW_MAX_CHARS": "1200000",
         "PYTHONIOENCODING": "utf-8",
     }
