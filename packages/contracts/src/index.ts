@@ -6,6 +6,7 @@ import * as auditEntry from "./audit_entry.ts";
 import * as common from "./common.ts";
 import type { SchemaFile } from "./common.ts";
 import * as eventEnvelope from "./event_envelope.ts";
+import * as harnessControl from "./harness_control.ts";
 import * as pathMap from "./path_map.ts";
 import * as recipe from "./recipe.ts";
 import * as rpcProtocol from "./rpc_protocol.ts";
@@ -19,6 +20,19 @@ export * from "./app_state.ts";
 export * from "./audit_entry.ts";
 export * from "./common.ts";
 export * from "./event_envelope.ts";
+export {
+  CONTROL_ERRORS,
+  CONTROL_SUBJECT_PREFIX,
+  ControlError,
+  ControlErrorData,
+  ControlTarget,
+  PingOutcome,
+  RequestId,
+  Verb,
+  Worker,
+  WorkersReply,
+  WorkersRequest,
+} from "./harness_control.ts";
 export {
   DEFAULT_PUBLISH_PREFIXES,
   LogicalUri,
@@ -181,6 +195,22 @@ export const MODEL_REGISTRY: Record<SchemaFile, Record<string, z.ZodType>> = {
     RecipeParameter: recipe.RecipeParameter,
     RecipeGovernance: recipe.RecipeGovernance,
     Recipe: recipe.Recipe,
+  },
+  "harness_control.v1.json": {
+    NonEmptyString,
+    Timestamp,
+    DccKind: appState.DccKind,
+    SidecarStatus: appState.SidecarStatus,
+    Sidecar: appState.Sidecar,
+    Verb: harnessControl.Verb,
+    RequestId: harnessControl.RequestId,
+    ControlTarget: harnessControl.ControlTarget,
+    WorkersRequest: harnessControl.WorkersRequest,
+    PingOutcome: harnessControl.PingOutcome,
+    Worker: harnessControl.Worker,
+    ControlErrorData: harnessControl.ControlErrorData,
+    ControlError: harnessControl.ControlError,
+    WorkersReply: harnessControl.WorkersReply,
   },
 };
 

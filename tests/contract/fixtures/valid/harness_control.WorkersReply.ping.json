@@ -1,0 +1,47 @@
+{
+  "schema": "harness_control.v1.json",
+  "definition": "WorkersReply",
+  "why": "A ping reply: one answered, one halted that did not.",
+  "data": {
+    "spec_version": "1.0",
+    "request_id": "ctl_0123456789abcdef0123456789",
+    "orchestrator": "render01:5120",
+    "target": {
+      "show": "TEST_SHOW",
+      "sequence": "sq010",
+      "shot": "sh010"
+    },
+    "workers": [
+      {
+        "dcc": "nuke",
+        "sidecar": {
+          "endpoint": "tcp://127.0.0.1:9400",
+          "pid": 4242,
+          "status": "warm",
+          "last_ping_at": "2026-12-08T20:15:00Z"
+        },
+        "halted": false,
+        "crashes": 0,
+        "ping": {
+          "ok": true,
+          "ms": 12
+        }
+      },
+      {
+        "dcc": "houdini",
+        "sidecar": {
+          "endpoint": "tcp://127.0.0.1:9400",
+          "pid": 4242,
+          "status": "stopped",
+          "last_ping_at": "2026-12-08T20:15:00Z"
+        },
+        "halted": true,
+        "crashes": 0,
+        "ping": {
+          "ok": false,
+          "detail": "NOT_RUNNING"
+        }
+      }
+    ]
+  }
+}

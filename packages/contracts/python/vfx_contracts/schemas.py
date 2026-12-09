@@ -22,6 +22,7 @@ SCHEMA_FILES = (
     "path_map.v1.json",
     "audit_entry.v1.json",
     "recipe.v1.json",
+    "harness_control.v1.json",
 )
 
 

@@ -1,0 +1,9 @@
+{
+  "schema": "harness_control.v1.json",
+  "definition": "PingOutcome",
+  "why": "An integral float is an integer.",
+  "data": {
+    "ok": true,
+    "ms": 5.0
+  }
+}

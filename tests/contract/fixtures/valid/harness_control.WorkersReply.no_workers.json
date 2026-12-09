@@ -1,0 +1,16 @@
+{
+  "schema": "harness_control.v1.json",
+  "definition": "WorkersReply",
+  "why": "An orchestrator with no sidecars answers with an empty list.",
+  "data": {
+    "spec_version": "1.0",
+    "request_id": "ctl_0123456789abcdef0123456789",
+    "orchestrator": "render01:5120",
+    "target": {
+      "show": "TEST_SHOW",
+      "sequence": "sq010",
+      "shot": "sh010"
+    },
+    "workers": []
+  }
+}

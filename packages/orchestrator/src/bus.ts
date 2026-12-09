@@ -2,8 +2,8 @@
 // dead-letter queue, and the pull-consumer loop that feeds VFX_EVENTS to the dispatcher.
 import { createHash } from "node:crypto";
 import type { ConsumerConfig, JetStreamClient, JetStreamManager, JsMsg } from "@nats-io/jetstream";
-import type { JsonObject } from "@vfx-harness/contracts";
-import type { BusMessage, DeadLetterQueue, Dispatcher } from "./dispatcher.ts";
+import { EventEnvelope, type JsonObject } from "@vfx-harness/contracts";
+import type { BusMessage, DeadLetterQueue } from "./dispatcher.ts";
 
 export function busMessage(message: JsMsg): BusMessage {
   return {
@@ -36,10 +36,43 @@ export class JetStreamDeadLetters implements DeadLetterQueue {
   }
 }
 
+/** What a consumer hands each message to: the `Dispatcher`, or `forShot`'s gate in front of it. */
+export interface MessageHandler {
+  handle(message: BusMessage): Promise<unknown>;
+}
+
+/**
+ * One shot's orchestrator in front of its dispatcher (ADR-026). Every orchestrator's durable
+ * consumer gets every event, since a subject names no shot: an event for another shot is acked
+ * here without running or recording it, as its own orchestrator gets it too. A message that is
+ * not an envelope goes on to the dispatcher, which dead-letters it (VFX_DLQ keeps one copy).
+ */
+export function forShot(dispatcher: MessageHandler, target: { show: string; sequence: string; shot: string }): MessageHandler {
+  return {
+    handle: async (message) => {
+      const parsed = (() => {
+        try {
+          return EventEnvelope.safeParse(JSON.parse(new TextDecoder().decode(message.data)));
+        } catch {
+          return null;
+        }
+      })();
+      if (parsed?.success) {
+        const { show, sequence, shot } = parsed.data.pipeline;
+        if (show !== target.show || sequence !== target.sequence || shot !== target.shot) {
+          message.ack();
+          return "other_shot" as const;
+        }
+      }
+      return dispatcher.handle(message);
+    },
+  };
+}
+
 export interface ConsumeOptions {
   js: JetStreamClient;
   jsm: JetStreamManager;
-  dispatcher: Dispatcher;
+  dispatcher: MessageHandler;
   /** The durable consumer's name on the stream. */
   durable: string;
   /**

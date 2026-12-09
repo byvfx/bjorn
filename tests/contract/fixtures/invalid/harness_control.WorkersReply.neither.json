@@ -1,0 +1,15 @@
+{
+  "schema": "harness_control.v1.json",
+  "definition": "WorkersReply",
+  "why": "A reply has workers or an error.",
+  "data": {
+    "spec_version": "1.0",
+    "request_id": "ctl_0123456789abcdef0123456789",
+    "orchestrator": "render01:5120",
+    "target": {
+      "show": "TEST_SHOW",
+      "sequence": "sq010",
+      "shot": "sh010"
+    }
+  }
+}

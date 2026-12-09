@@ -26,17 +26,15 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
   (4) the Pi Durable host, dispatcher, compaction and LLM routing; (5) the cron bridge;
   (6) the `harness` CLI, recipes and approvals; (7) the e2e acceptance tests and the section 9
   check-offs. The kickoff prompt is spec section 12.2.
-- **Phase 1 progress (12-08):** PRs 1 to 4 merged to main (#6, #7, #8, and #10, which brought
-  PR 4 after #9 had been merged into an already-merged base). PR 5, the cron bridge, is **#11**
-  (branch `phase-1/cron-bridge`) against main, with my review, Qwen and DeepSeek done and
-  their findings fixed and logged; it waits on the user's word. PR 6, the `harness` CLI,
-  recipes and the approval gate (ADR-025, decided by the user 12-08), is on
-  `phase-1/cli-recipes-approvals`, stacked on #11. Still to come: PR 6b (`harness workers`
-  over request/reply, the `harness_control.v1` contract, the orchestrator entry point) and
-  PR 7 (e2e acceptance, section 9 check-offs).
-- **For the user (PR 6):** the default session id `pi_sess_<dcc>_<shot>` leaves out show and
-  sequence, so sh010 of two shows would share a session. It is spec 3's convention and the
-  shipped schedules', so it was kept; changing it is a convention change.
+- **Phase 1 progress (12-08):** PRs 1 to 6 merged to main (#6, #7, #8, #10, #11 the cron
+  bridge, #17 the CLI, recipes and approval gate). **PR 6b is #18** (branch
+  `phase-1/harness-workers`): the `harness_control.v1` contract, `harness workers
+  status|ping|restart` and `pnpm orchestrator --target show/sequence/shot` (ADR-026, decided
+  12-08: one process per shot, a sequence later; restart needs `--target`). My review's,
+  Qwen's and DeepSeek's findings are fixed and logged; it waits on the user's word. Last: PR 7
+  (e2e acceptance, section 9 check-offs).
+- **Session ids carry show and sequence now:** `pi_sess_<dcc>_<show>_<sequence>_<shot>` for
+  `harness run`, the shipped schedules and the orchestrator's supervisor (fixed in #17).
 - **Decided for Phase 1 (user, 12-07):** ADR-020 (the NATS client is `@nats-io/transport-node`
   + `@nats-io/jetstream`; OQ-007 closed), ADR-021 (TCP token in `VFX_SIDECAR_AUTH_TOKEN`,
   missing or wrong answers `-32600` detail `UNAUTHORIZED`; OQ-006 closed), ADR-022 (new
@@ -78,6 +76,14 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
   two events for one busy session nak each other more often (the `max_deliver` question above).
   The loader also refuses two schedules with the same idempotency template even when their
   crons never meet (kept on purpose; the message says to add `{{schedule_id}}`).
+- **From PR 6b, the replay policy:** each shot's orchestrator has its own durables, and a new
+  one replays VFX_EVENTS' seven days. That runs an event sent before the shot's orchestrator
+  first started, but also dead-letters again any non-envelope in that history (VFX_DLQ dedups
+  for 15 min only), and nothing expires an event by `ttl_sec`. The fix (a start time for new
+  durables, expiry by `ttl_sec`) is the user's call.
+- **Also from PR 6b (Qwen):** `pi_sess_<dcc>_<show>_<sequence>_<shot>` joins with `_`, which a
+  name may hold, so `a_b/c/d` and `a/b_c/d` name one session. Scratch dirs, sockets and durables
+  carry a hash now; the session id is #17's convention, so changing it is the user's call.
 - Where the checkout lives. It is on a network share (`G:`), which costs symlinks, Docker bind
   mounts and speed (see Gotchas). A local drive would remove all three.
 - **ADR-024 is proposed (12-08), notes only:** Bjorn is to orchestrate the user's own tools too.
@@ -109,18 +115,20 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
 - `packages/cron-bridge` (PR 5, #11): `schedules.json` (5.1's example), its own cron matcher
   in each schedule's timezone, the deterministic envelope per fire, the 5-minute lookback (a
   fire whose publish failed is retried for 10);
-- PR 6 (not on main yet): `packages/cli` (`pnpm harness run|schedule|sessions|approve|reject`),
-  `recipes/*.yaml` with a `recipe` key in schedules.json, and the approval gate in `PiHost`
-  (section 5.10). The workspace packages resolve by name through `tsconfig.json` paths, the
-  vitest alias and `tools/workspace-packages.mjs`: add a new package to all three.
-  `pnpm cron-bridge [--once]` runs it.
-- Tests on #11: 510 in vitest (one skipped), 491 in pytest (four skipped). CI runs both on
+- `packages/cli` (#17): `pnpm harness run|schedule|sessions|approve|reject`, `recipes/*.yaml`
+  with a `recipe` key in schedules.json, and the approval gate in `PiHost` (section 5.10). The
+  workspace packages resolve by name through `tsconfig.json` paths, the vitest alias and
+  `tools/workspace-packages.mjs`: add a new package to all three. `pnpm cron-bridge [--once]`
+  runs the bridge.
+- #18 (not on main yet): `harness_control.v1`, `WorkerControl` (`control.ts`),
+  `startOrchestrator` and `main.ts` (`pnpm orchestrator --target ...`), `harness workers`.
+- Tests on #18: 606 in vitest (one skipped), 519 in pytest (four skipped). CI runs both on
   ubuntu (Python 3.11, with the live bus) and windows (Python 3.12, live-bus tests skipped).
 
 ## Not built yet, on purpose
 
-- The `harness` CLI, recipes and approvals (PR 6); the e2e acceptance tests and section 9's
-  Phase 1 check-offs (PR 7). No orchestrator `main` yet: the parts are libraries with tests.
+- The e2e acceptance tests and section 9's Phase 1 check-offs (PR 7). One orchestrator process
+  for a whole sequence (ADR-026: later).
 - Agent harness optimization (user, 12-08: in the plans, not in Phase 1). Four issues: #12
   (full agent traces per `trace_id`, to check before Phase 2), #13 (a scored eval set on real
   local models), #14 (a scene digest before the first model call), #15 (a Meta-Harness style
@@ -151,5 +159,9 @@ JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (private). Th
   draft `tx.doc()` returns is dead after its commit (copy out with JSON, not `structuredClone`);
   a faux tool call needs `stopReason: "toolUse"`; opening a store to write recovers its tasks,
   so look at a lease with `readOnly: true` first.
+- Several orchestrators share `logs/audit.jsonl`: on a new day's first write a process whose
+  remembered day is stale may append the other's first lines to yesterday's rotated file.
+- Windows has no signals: only Ctrl+C in the orchestrator's own console stops it cleanly; a
+  `taskkill` without `/T` leaves its sidecars running.
 - pytest takes ~105 s with `.venv` on the share and ~36 s with `UV_PROJECT_ENVIRONMENT` on a
   local disk.

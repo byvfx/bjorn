@@ -1,0 +1,11 @@
+{
+  "schema": "harness_control.v1.json",
+  "definition": "WorkersRequest",
+  "why": "status names neither a dcc nor a target: every orchestrator answers.",
+  "data": {
+    "spec_version": "1.0",
+    "verb": "status",
+    "request_id": "ctl_0123456789abcdef0123456789",
+    "initiator": "cli:tester"
+  }
+}
