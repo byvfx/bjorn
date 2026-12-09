@@ -3,7 +3,11 @@
 
    Every colour and font family the site uses is set here. extra.css only refers to
    these names, and javascripts/extra.js reads them for Mermaid (it keeps a copy of
-   the two palettes as a fallback). */
+   the two palettes as a fallback).
+
+   Write every colour as a 3- or 6-digit hex (#RRGGBB). Mermaid works its shades out
+   from hex only, so extra.js ignores any other form and falls back to its own copy:
+   when a value changes here, change it in extra.js's FALLBACK too. */
 
 @font-face {
   font-family: "IBM Plex Sans";

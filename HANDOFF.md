@@ -19,7 +19,8 @@ requests from collaborators only, set 12-08). The spec,
   entry.
 - **Reviews (user, 12-07):** the local `code-review` and DeepSeek on every push, Qwen as well
   on a big PR; AGENTS.md (Checks) has the rule and `tools/codereview/run.py` runs it. Copilot
-  is out: this private repo drops a review request silently.
+  is out: a review request was dropped silently (12-07; the repo is public, so the cause is
+  not what was assumed then).
 - **Phase 1 is under way (user, 12-07), as seven PRs in this order,** each with both reviews
   and the user's word to merge: (1) decisions + the four new contracts + the `@nats-io` client,
   branch `phase-1/decisions-and-contracts`; (2) the sidecar security layer (path jail,
@@ -27,12 +28,9 @@ requests from collaborators only, set 12-08). The spec,
   (4) the Pi Durable host, dispatcher, compaction and LLM routing; (5) the cron bridge;
   (6) the `harness` CLI, recipes and approvals; (7) the e2e acceptance tests and the section 9
   check-offs. The kickoff prompt is spec section 12.2.
-- **Phase 1 progress (12-08):** PRs 1 to 4 merged to main (#6, #7, #8, and #10, which brought
-  PR 4 after #9 had been merged into an already-merged base). PR 5, the cron bridge, is **#11**
-  (branch `phase-1/cron-bridge`) against main, with my review, Qwen and DeepSeek done and
-  their findings fixed and logged; it waits on the user's word. PR 6, the `harness` CLI,
-  recipes and the approval gate (ADR-025, decided by the user 12-08), is on
-  `phase-1/cli-recipes-approvals`, stacked on #11. Still to come: PR 6b (`harness workers`
+- **Phase 1 progress (12-08):** PRs 1 to 6 merged to main: #6, #7, #8, #10 (which brought
+  PR 4 after #9 had been merged into an already-merged base), #11 (the cron bridge) and #17
+  (the `harness` CLI, recipes and the approval gate, ADR-025). Still to come: PR 6b (`harness workers`
   over request/reply, the `harness_control.v1` contract, the orchestrator entry point) and
   PR 7 (e2e acceptance, section 9 check-offs).
 - **For the user (PR 6):** the default session id `pi_sess_<dcc>_<shot>` leaves out show and
@@ -110,7 +108,7 @@ requests from collaborators only, set 12-08). The spec,
 - `packages/cron-bridge` (PR 5, #11): `schedules.json` (5.1's example), its own cron matcher
   in each schedule's timezone, the deterministic envelope per fire, the 5-minute lookback (a
   fire whose publish failed is retried for 10);
-- PR 6 (not on main yet): `packages/cli` (`pnpm harness run|schedule|sessions|approve|reject`),
+- PR 6 (#17, on main): `packages/cli` (`pnpm harness run|schedule|sessions|approve|reject`),
   `recipes/*.yaml` with a `recipe` key in schedules.json, and the approval gate in `PiHost`
   (section 5.10). The workspace packages resolve by name through `tsconfig.json` paths, the
   vitest alias and `tools/workspace-packages.mjs`: add a new package to all three.
@@ -124,7 +122,7 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Not built yet, on purpose
 
-- The `harness` CLI, recipes and approvals (PR 6); the e2e acceptance tests and section 9's
+- `harness workers` and the orchestrator's entry point (PR 6b); the e2e acceptance tests and section 9's
   Phase 1 check-offs (PR 7). No orchestrator `main` yet: the parts are libraries with tests.
 - Agent harness optimization (user, 12-08: in the plans, not in Phase 1). Four issues: #12
   (full agent traces per `trace_id`, to check before Phase 2), #13 (a scored eval set on real

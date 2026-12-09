@@ -4,13 +4,14 @@ site_url: https://byvfx.github.io/bjorn/
 repo_url: https://github.com/byvfx/bjorn
 repo_name: byvfx/bjorn
 edit_uri: ""
-copyright: Every mutation has a checkpoint. Every publish has a person.
 docs_dir: docs-site
 site_dir: site
 
 watch:
   - overrides
 
+# overrides/partials/footer.html replaces Material's footer, so `copyright` and the
+# `navigation.footer` feature would do nothing here.
 theme:
   name: material
   custom_dir: overrides
@@ -30,7 +31,6 @@ theme:
     - navigation.sections
     - navigation.tracking
     - navigation.top
-    - navigation.footer
     - toc.follow
     - search.highlight
     - content.code.copy
