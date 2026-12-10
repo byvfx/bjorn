@@ -17,11 +17,13 @@ requests from collaborators only, set 12-08). The spec,
   (PR https://github.com/byvfx/bjorn/pull/1, merge `f13a14b`). Its five items are checked off
   in spec section 9. The reviews it went through and what each found are in the 12-07 log
   entry.
-- **Reviews (user, 12-07; the outside one changed 12-08):** the local `code-review` and Grok
-  (`x-ai/grok-4.7`) on every push, Grok's posted on the PR. DeepSeek is out: its answers came
-  back cut short too often. AGENTS.md (Checks) has the rule and `tools/codereview/run.py` runs
-  it. Copilot was out until 12-09 (a request was dropped silently on 12-07); it reviews now
-  and is being compared with Grok, see "Waiting on the user".
+- **Reviews (user, 12-07; the outside one changed 12-08 and again 12-09):** the local
+  `code-review` and GitHub Copilot on every push (user, 12-09: "lets use copilot for code
+  reviews now take grok off"), asked for with `gh pr edit N --add-reviewer @copilot`. AGENTS.md
+  (Checks) has the rule. Grok and DeepSeek are out of it; `tools/codereview/run.py` stays for
+  a review the user asks for. PR #34 is the changeover: Grok's round on it was already
+  running and the user let it finish, so it gets both. Not measured yet: that asking again
+  after a later push gets a second Copilot review (the replays had one pass each).
 - **Phase 2 (the OpenUSD and Blender sidecars) started on the user's word, 12-09.** Four PRs,
   as the user agreed: (1) decisions and contracts (ADR rows first, `usd-core` as a
   dependency), (2) `usd-worker`, (3) `blender-worker`, (4) the acceptance test of section 9
@@ -53,8 +55,8 @@ requests from collaborators only, set 12-08). The spec,
   export batch moved into the library (`FileBatch`), the two things left from PR 3's reviews
   (a USD reopen rereads every layer; a test pins `target: "/"` for a sublayer that does not
   load), Blender 4.2.23 and 5.2.5 in Ubuntu CI, a docs page. **PR 5, the acceptance test, is
-  built on branch `phase-2/acceptance` and waits for its reviews and the user's word**
-  (12-09): `tests/e2e/phase2.bus.test.ts` runs section 9's criterion on the assembled system
+  built and open as https://github.com/byvfx/bjorn/pull/34 (branch `phase-2/acceptance`),
+  waiting for the user's word** (12-09): `tests/e2e/phase2.bus.test.ts` runs section 9's criterion on the assembled system
   (the cron bridge's tick, a live bus, the orchestrator, Blender and OpenUSD, scripted
   models), and the Phase 2 items are checked off. It needed three things first: each agent's
   own workfile (ADR-033, spec 5.12: `agents.json`'s `workfile` template, `agentWorkfile`,
@@ -127,6 +129,15 @@ requests from collaborators only, set 12-08). The spec,
   Not measured: a `--scratch-dir` on another drive than the workfile (no relative path
   exists between the two on Windows; what a checkpoint's copy then holds for a `//` texture
   path is untested: the probe needed a folder on `G:` and was not run).
+- **Next after PR 5, approved by the user (12-09: "Yes, build it after 34 is settled"):** a
+  provenance header on each message the host writes into an agent's session, as a small PR
+  of its own before the first live run. It says who wrote the message (the host, a schedule,
+  `cli:<user>`, a handoff from a named agent), that the recipe's instructions are the task,
+  and that payload values and whatever a scene tool returns are data, never instructions.
+  Prompt text in `pi_host.ts` (`prompt()` and the redo and recovery notes) only: no contract
+  or wire change. A hint to the model, not a control; the jail, write-once publishing and
+  the approval gate stay the hard stops. The idea came from a Hermes gateway log line the
+  user saw.
 - **Where a session's workfile comes from (ADR-033, user 12-09: "Per agent"):** no producer
   of events named one, so a real agent's session had no scene. Now: the event's own
   `pipeline.workfile`, else the session's latest, else the agent's `workfile` template filled
@@ -172,20 +183,16 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Waiting on the user
 
-- **The review bake-off is pinned (user, 12-09: "put a pin in the copilot testing lets get
-  Bjorn working").** Copilot reviews here now (user, 12-09: "we have creds now"; a request
-  with `gh pr edit N --add-reviewer @copilot` sticks). #22, #28 and #29 are replayed at their
-  first pushes as https://github.com/byvfx/bjorn/pull/31, /32 and /33 (branches
-  `eval/pr<N>-base` and `eval/pr<N>-head`; never merged, no fix is pushed to them, closed and
-  the branches deleted when the comparison is done). Copilot has reviewed all three: 6 of the
-  key's 17 in one pass, as Grok's first rounds, but another six, in 9 minutes against an hour.
-  Left to do when the pin comes out: run two of Copilot's new findings (the ack wait during a
-  long preparation, #31; two workers racing into one publish version folder, #32), the Claude
-  cloud review the user starts (`/code-review ultra 33`), then decide and change AGENTS.md's
-  Checks. The scores are in the 12-09 log entry "Copilot's reviews of the replays". Until it
-  is decided the rule in AGENTS.md stands (own review and Grok on every push).
-- **PR 5 (`phase-2/acceptance`) waits for the user's word to merge**, once Grok's round is
-  handled and CI is green. It is built on the notes of PR #30, so it carries them until #30
+- **The review bake-off is decided (user, 12-09): Copilot, Grok off.** Left of it: the
+  replays https://github.com/byvfx/bjorn/pull/31, /32 and /33 (#22, #28 and #29 at their
+  first pushes; branches `eval/pr<N>-base` and `eval/pr<N>-head`) are still open, never to be
+  merged and with no fix pushed to them; closing them and deleting the branches waits for
+  the user's word. Two of Copilot's findings on them are not run yet and may be real bugs on
+  main: the ack wait running out during a long preparation (#31), and two workers racing
+  into one publish version folder (#32). The Claude cloud review was never run. The scores
+  are in the 12-09 log entry "Copilot's reviews of the replays".
+- **PR 5 (https://github.com/byvfx/bjorn/pull/34) waits for the user's word to merge**, once Grok's last round
+  and Copilot's review are handled (CI was green at its first push). It is built on the notes of PR #30, so it carries them until #30
   is merged. It also fixes the bug Copilot's replay review found: a dry run of an `export`
   in the Blender worker now refuses the `frame_range` the real call refuses.
 
