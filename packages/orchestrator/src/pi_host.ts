@@ -25,6 +25,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import {
   ApprovalGatePayload,
   type Checkpoint,
+  DccContext,
   type DccKind,
   type EventEnvelope,
   type InFlightKind,
@@ -46,7 +47,7 @@ import {
   errorCodeName,
 } from "@vfx-harness/contracts";
 import type { z } from "zod";
-import type { Agents, NamedAgent } from "./agents.ts";
+import { type Agents, type NamedAgent, agentWorkfile } from "./agents.ts";
 import {
   APPROVAL_TTL_SEC,
   type ApprovalPublisher,
@@ -448,6 +449,7 @@ export class PiHost implements SessionHost {
         // An event that runs nothing moves the session nowhere, a new one neither: a decision that
         // is a store's first event names the workfile of a request this session never made.
         if (quiet) fresh.pipeline_target.workfile = "unset";
+        else fresh.pipeline_target.workfile = this.#workfileOr(session, fresh.pipeline_target);
         return fresh;
       }
       if (current.lease.owner_id !== this.#ownerId) {
@@ -461,6 +463,7 @@ export class PiHost implements SessionHost {
       // A key already processed is a duplicate the dispatcher acks: it moves the session nowhere.
       if (!Object.hasOwn(current.processed_keys, envelope.durability.idempotency_key) && !quiet) {
         current.pipeline_target = pipelineTargetFor(envelope, current.pipeline_target);
+        current.pipeline_target.workfile = this.#workfileOr(session, current.pipeline_target);
       }
       return current;
     };
@@ -488,7 +491,7 @@ export class PiHost implements SessionHost {
     }
     // The scene comes first (6.2: scene.open on the session's attach): a recovery or a turn on a
     // sidecar with no workfile open would meet NO_SCENE_OPEN. The workfile is the latest an
-    // event named; "unset" when none has.
+    // event named; when none has, the agent's own of the shot (ADR-033), or "unset".
     const workfile = state.pipeline_target.workfile;
     try {
       await this.#openWorkfile(session, workfile, envelope.trace.trace_id);
@@ -509,6 +512,15 @@ export class PiHost implements SessionHost {
     // An open lists the workfile's own checkpoints into the state: a recovery rolls back to one.
     state = (await session.harness.snapshot(AppStateDoc, context))?.state ?? state;
     return await this.#settleOwed(session, state, envelope, now);
+  }
+
+  /**
+   * The session's workfile where no event has named one (ADR-033, 5.12): the agent's own of the
+   * shot, by its template in agents.json. "unset" stays for an agent that has none.
+   */
+  #workfileOr(session: OpenSession, target: PiDccAppState["pipeline_target"]): string {
+    if (target.workfile !== "unset") return target.workfile;
+    return agentWorkfile(session.agent, target) ?? "unset";
   }
 
   /** What `prepare` owes once the scene is open: expired holds dropped, an earlier owner's work recovered. */
@@ -614,13 +626,17 @@ export class PiHost implements SessionHost {
     const on = this.#sidecarIdentity(session) ?? "?";
     if (opened || session.listedOn !== on) {
       const checkpoints = await this.#listCheckpoints(session, traceId);
-      if (checkpoints !== undefined) {
+      // What the worker says of the scene it has now (6.9): read after an open, and from a
+      // respawned sidecar, whose scene is the checkpoint's.
+      const dccContext = await this.#readDccContext(session, traceId);
+      if (checkpoints !== undefined || dccContext !== undefined) {
         await this.#commitState(session, (current) => {
-          if (current !== null) current.checkpoints = checkpoints;
+          if (current !== null && checkpoints !== undefined) current.checkpoints = checkpoints;
+          if (current !== null && dccContext !== undefined) current.dcc_context = dccContext;
           return current;
         });
-        session.listedOn = on;
       }
+      if (checkpoints !== undefined) session.listedOn = on;
     }
   }
 
@@ -1229,6 +1245,7 @@ export class PiHost implements SessionHost {
       await client.call("scene.checkpoint", { action: "rollback", checkpoint_ref: checkpoint.checkpoint_id }, options("rollback"));
     }
     const checkpoints = await this.#listCheckpoints(session, envelope.trace.trace_id);
+    const dccContext = checkpoint === undefined ? undefined : await this.#readDccContext(session, envelope.trace.trace_id);
     this.#write(session, envelope.trace.trace_id, {
       level: "warn",
       kind: "checkpoint_rollback",
@@ -1247,6 +1264,7 @@ export class PiHost implements SessionHost {
         // A call held for approval was never sent, so there is nothing of it to reconcile: it stays.
         doc.state.in_flight = doc.state.in_flight.filter((task) => task.status === "awaiting_approval");
         if (checkpoints !== undefined) doc.state.checkpoints = checkpoints;
+        if (dccContext !== undefined) doc.state.dcc_context = dccContext;
       }
       delete (await tx.doc(TurnDoc)).recover_from;
     }, context);
@@ -1615,7 +1633,10 @@ export class PiHost implements SessionHost {
     }
   }
 
-  /** Keep the rollback stack, and the event's artifact and whether it changed the scene, in step with the sidecar. */
+  /**
+   * Keep the rollback stack, the worker's account of the scene, and the event's artifact and
+   * whether it changed the scene, in step with the sidecar.
+   */
   async #afterCall<M extends RequestMethod>(
     session: OpenSession,
     method: M,
@@ -1630,10 +1651,14 @@ export class PiHost implements SessionHost {
     const artifact = mutated ? artifactOf(result) : undefined;
     if (!mutated && !stackChanged) return;
     const checkpoints = stackChanged ? await this.#listCheckpoints(session, event.trace_id) : undefined;
+    // After each mutation and each rollback (6.9); a checkpoint made changes nothing in the scene.
+    const sceneChanged = mutated || (method === "scene.checkpoint" && (params as { action?: string }).action === "rollback");
+    const dccContext = sceneChanged ? await this.#readDccContext(session, event.trace_id) : undefined;
     const sidecar = mutated ? this.#sidecarIdentity(session) : undefined;
     await session.root.commit(async (tx) => {
       const doc = await tx.doc(AppStateDoc);
       if (doc.state !== null && checkpoints !== undefined) doc.state.checkpoints = checkpoints;
+      if (doc.state !== null && dccContext !== undefined) doc.state.dcc_context = dccContext;
       const turns = await tx.doc(TurnDoc);
       const pending = turns.pending[event.idempotency_key];
       if (pending !== undefined && mutated) pending.mutated = true;
@@ -1651,6 +1676,40 @@ export class PiHost implements SessionHost {
       const pending = (await tx.doc(TurnDoc)).pending[event.idempotency_key];
       if (pending?.artifact_uri !== undefined) pending.artifact_failed = true;
     }, context);
+  }
+
+  /**
+   * The worker's own account of its scene, for `PiDccAppState.dcc_context` (6.9, ADR-032):
+   * `scene.inspect` on `/` with `fields: ["dcc_context"]`, which a real worker answers with one
+   * item, `{ dcc_context }`. Undefined when the worker answers no such item (the mock), one that
+   * is not this DCC's context, or nothing at all: the stored one then stays as it is.
+   */
+  async #readDccContext(session: OpenSession, traceId: string): Promise<DccContext | undefined> {
+    const { dcc } = session.agent;
+    try {
+      const result = await this.#options.sidecars.client(session.sessionId).call(
+        "scene.inspect",
+        { target: "/", fields: ["dcc_context"], limit: 1 },
+        {
+          traceId,
+          sessionId: session.sessionId,
+          idempotencyKey: `context:${session.sessionId}:${randomUUID()}`, // a read: never answered from the cache
+          timeoutMs: this.#options.rpcTimeoutMs ?? 30_000,
+        },
+      );
+      const item = result.items.find((entry) => Object.hasOwn(entry, "dcc_context"));
+      if (item === undefined) return undefined;
+      const parsed = DccContext.safeParse(item.dcc_context);
+      if (!parsed.success || parsed.data.kind !== dcc) {
+        // The message names no value: a context may hold paths, and a warning is not the audit log.
+        process.emitWarning(`the ${dcc} sidecar answered a dcc_context that is not a ${dcc} context: left as it was`);
+        return undefined;
+      }
+      return parsed.data;
+    } catch (error) {
+      process.emitWarning(`could not read the ${dcc} context: ${(error as Error).message}`);
+      return undefined;
+    }
   }
 
   /** The sidecar's own rollback stack (it says which checkpoints are verified), as PiDccAppState holds it. */

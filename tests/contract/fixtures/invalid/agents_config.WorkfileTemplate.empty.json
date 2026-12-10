@@ -1,0 +1,6 @@
+{
+  "schema": "agents_config.v1.json",
+  "definition": "WorkfileTemplate",
+  "why": "A workfile has a name.",
+  "data": ""
+}

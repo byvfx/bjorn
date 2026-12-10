@@ -62,19 +62,26 @@ first, agreed with the user, then the schema, then the code.
   `config/path_map.json`, the `AuditLog` (`logs/audit.jsonl`, rotated daily) and the `Redactor`
   every line goes through. `Handoffs` (`src/handoffs.ts`, 6.9) reads the recipes `agents.json`
   names under `handoffs`, and the host publishes one when an event completes with an export.
+  A session no event has given a workfile opens its agent's own, the `workfile` template of
+  its `agents.json` entry (`agentWorkfile` in `src/agents.ts`, spec 5.12, ADR-033), and the
+  host keeps the worker's `dcc_context` in the session's state (6.9).
   `startOrchestrator` (`src/orchestrator.ts`) puts one shot's pieces
   together and `src/main.ts` runs it: `pnpm orchestrator --target show/sequence/shot`, one process
   per shot (ADR-026), which also answers `harness workers` (`src/control.ts`) over core NATS.
   Its tests are in `tests/orchestrator`; `*.bus.test.ts` there need the bus.
 - `tests/e2e`: Phase 1's acceptance on the assembled system (`phase1.bus.test.ts`, needs the
   bus): orchestrators in process, and in a process of their own (`orchestrator_child.ts`) where
-  a test kills or signals one, with the mock worker and pi-ai's faux models.
+  a test kills or signals one, with the mock worker and pi-ai's faux models. Phase 2's
+  (`phase2.bus.test.ts`, needs the bus and `VFX_BLENDER`) runs the cron bridge's tick, the
+  orchestrator, the Blender worker and the USD worker with the shipped layout recipes
+  (`recipes/blender_layout_sweep.yaml`, `recipes/usd_stage_layout.yaml`) and faux models.
 - `infra/`: `docker-compose.yml` (NATS JetStream on 127.0.0.1 and a one-shot `nats-init`), and
   `infra/nats/` with the stream and consumer settings as JSON files in the JetStream API's own
   format (durations in nanoseconds). The tests read the same files.
 - `tests/contract`: vitest (`*.test.ts`) and pytest (`test_*.py`) side by side.
-- `tools/codereview`: the outside review of a pull request (see Checks): the prompt and a
-  runner for clippa's `codereview`.
+- `tools/codereview`: a prompt and a runner for clippa's `codereview`, which sends a pull
+  request to another model. No longer part of the review rule (see Checks): run when the
+  user asks for one.
 - `docs-site/`, `overrides/`, `mkdocs.yml`: the docs site, MkDocs Material, published to
   <https://byvfx.github.io/bjorn/> by `.github/workflows/docs.yml`. A page says what the code
   does today and marks the rest "Planned": a change that makes a page wrong edits the page in
@@ -153,18 +160,23 @@ first, agreed with the user, then the schema, then the code.
   - **Yours:** the `code-review` skill at high effort. Before the first push, on the branch
     against main, with its findings fixed before the PR opens; on a later push, on what that
     push adds.
-  - **Grok's** (user, 2026-12-08, in place of DeepSeek, whose answers came back cut short too
-    often): `uv run python tools/codereview/run.py --pr N` once the push is up (`x-ai/grok-4.7`,
-    about 13 minutes and $0.80 for a whole phase). It sends the diff against main and the
-    changed files to one model through clippa's `codereview` and posts the review as one comment
-    on the PR, edited in place on later pushes; a push that changes no code is not reviewed
-    again. `--model deepseek` or `--model qwen` prints another model's review, posting nothing.
+  - **Copilot's** (user, 2026-12-09, in place of Grok: on three merged pull requests replayed
+    at their first pushes, one pass of about 9 minutes found as many of the known bugs as
+    Grok's first rounds did in an hour, and one that no review had): once the push is up,
+    `gh pr edit N --add-reviewer @copilot`, and again after a later push that changes code; a
+    push that changes no code is not reviewed again. It reads this file and `CLAUDE.md` as
+    its instructions, so the rules here are its prompt, and answers with a summary and inline
+    comments on the PR. Reply in the thread of each comment with what changed, or with the
+    run that shows it wrong, and resolve it.
   - Check each finding by running it, not by reading it: on PR #1 half of what three models
     reported was wrong, stated with confidence. Fix the real ones, and put every finding and
     what became of it in the log.
-  - The runner needs the `clippa` command with its OpenRouter key on this machine. The prompt
-    is `tools/codereview/codereview_v2.md`: keep its list of project rules in step with this
-    file. GitHub Copilot does not review this repository (a request is dropped silently).
+  - Another model's review, when the user asks for one:
+    `uv run python tools/codereview/run.py --pr N` posts Grok's (`x-ai/grok-4.7`) as one comment
+    on the PR, and `--model deepseek` or `--model qwen` prints another's, posting nothing. It
+    needs the `clippa` command with its OpenRouter key on this machine. Its prompt,
+    `tools/codereview/codereview_v2.md`, has its own list of project rules: bring it in step
+    with this file before a run.
 - Merge only when both reviews are handled, CI is green and the user says so. Green CI alone
   isn't enough. Notes-only changes (HANDOFF.md, the log) and Dependabot PRs need no review: merge on
   green CI where it runs and the user's word.

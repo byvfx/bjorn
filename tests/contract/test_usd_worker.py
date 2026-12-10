@@ -802,6 +802,44 @@ async def test_a_failed_validation_is_undone_by_a_rollback(usd: RpcClient, show:
     assert (await usd.result("scene.inspect", {"target": "/"}, key="clean"))["dirty"] is False
 
 
+async def test_a_version_staged_under_an_older_one_is_hidden_from_validation(
+    usd: RpcClient, show: Show
+) -> None:
+    """Why the layout recipe stages a published version as the strongest sublayer. Two
+    versions of one layout say something of the same prim, and validation reads the stage as
+    composed: under the older version the newer one's broken path is never seen."""
+    texture = show.shot / "layout" / "textures" / "planks.png"
+    texture.parent.mkdir(parents=True)
+    texture.write_bytes(b"png")
+
+    def version(name: str, file: Path) -> str:
+        path = show.shot / "layout" / "publish" / name / "sh010_layout.usda"
+        path.parent.mkdir(parents=True)
+        path.write_text(
+            '#usda 1.0\n\nover "World"\n{\n    def DomeLight "dome"\n    {\n'
+            f"        asset inputs:texture:file = @{file.as_posix()}@\n    }}\n}}\n",
+            encoding="utf-8",
+        )
+        return path.as_posix()
+
+    older = version("v010", texture)
+    newer = version("v011", texture.with_name("gone.png"))
+    rules = {"rules": ["composition_arcs", "asset_paths"]}
+    await mutate(usd, {"op": "add_sublayer", "layer_uri": older, "position": "weakest"}, key="older")
+    await usd.result("scene.validate", rules, key="v-older")
+
+    under = await mutate(usd, {"op": "add_sublayer", "layer_uri": newer, "position": "weakest"}, key="under")
+    await usd.result("scene.validate", rules, key="v-hidden")  # passes: the older path wins
+
+    await usd.result(
+        "scene.checkpoint", {"action": "rollback", "checkpoint_ref": under["checkpoint_ref"]}, key="rb"
+    )
+    await mutate(usd, {"op": "add_sublayer", "layer_uri": newer, "position": "strongest"}, key="over")
+    error = await usd.error(VALIDATION_FAILED, "scene.validate", rules, key="v-seen")
+    assert error["data"]["detail"] == "UNRESOLVED_ASSET_PATH"
+    assert "gone.png" in error["data"]["issues"][0]["detail"]
+
+
 # --- scene.checkpoint ---
 
 

@@ -1,0 +1,21 @@
+schema_version: "1.0"
+name: "blender_layout_sweep"
+description: "Check the shot's layout scene in Blender and publish its layout collection as a USD layer for the USD agent to stage."
+target_agent: "blender_agent"
+topic: "schedule.blender.layout_sweep"
+parameters:
+  show: { type: "string", required: true }
+  sequence: { type: "string", required: true }
+  shot: { type: "string", required: true }
+  collection: { type: "string", default: "layout" }
+instructions: |
+  Inspect the layout scene of {{show}}/{{sequence}}/{{shot}} and validate it. If it passes, export the collection (the target collections/{{collection}}) as a USD layer to shows://{{show}}/{{sequence}}/{{shot}}/publish/layout/<version>/{{shot}}_layout.usda, where <version> is the first of v001, v002, ... that is not published yet: a published version is never written again, and a dry run of the export tells you whether one is taken. If validation fails, export nothing and report the issues.
+validation_rules:
+  - "camera"
+  - "unapplied_transforms"
+  - "missing_textures"
+governance:
+  auth_scope: ["blender:read", "usd:export"]
+  requires_approval: false
+  routing_policy: "allow_cloud_escalation"
+  content_flags: []

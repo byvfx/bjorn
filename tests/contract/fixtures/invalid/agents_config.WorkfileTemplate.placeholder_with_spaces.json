@@ -1,0 +1,6 @@
+{
+  "schema": "agents_config.v1.json",
+  "definition": "WorkfileTemplate",
+  "why": "The placeholder is spelled exactly: no spaces inside the braces.",
+  "data": "shows://{{ show }}/{{shot}}.blend"
+}

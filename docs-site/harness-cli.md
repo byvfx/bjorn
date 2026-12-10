@@ -62,7 +62,7 @@ printed with the credentials replaced by `***`.
 ## harness run
 
 ```sh
-pnpm harness run --recipe <path> [--param name=value ...] [--session <id>]
+pnpm harness run --recipe <path> [--param name=value ...] [--session <id>] [--workfile <uri>]
 ```
 
 Loads the [recipe](recipes.md), resolves its parameters and publishes one
@@ -73,6 +73,7 @@ Loads the [recipe](recipes.md), resolves its parameters and publishes one
 | `--recipe <path>` | The recipe file. Required. |
 | `--param name=value` | One parameter, repeatable. The value may itself contain `=`. A name given twice is refused. |
 | `--session <id>` | The session to run in. Default: `pi_sess_<dcc>_<show>_<sequence>_<shot>`. Only letters, digits, `_`, `.` and `-` are allowed. |
+| `--workfile <uri>` | The file the session works in from this run on: a logical URI or a host path, put in the event's `pipeline.workfile`. Default: none, and the session keeps its own, or opens its agent's (see [a session's workfile](sessions-and-dispatch.md#a-sessions-workfile)). The word `unset` is refused: it is what a session's state says while it has no workfile. |
 
 The recipe must declare `show`, `sequence` and `shot`, and the run must give them. The envelope
 has `routing.source_agent` `harness_cli`, `governance.initiator` `cli:<user>`, the recipe's own

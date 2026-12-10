@@ -12,10 +12,11 @@ runs them all for one shot. The code is
 and
 [`main.ts`](https://github.com/byvfx/bjorn/blob/main/packages/orchestrator/src/main.ts).
 
-!!! note "Against the mock worker"
-    Everything on this page is built, and so far it has only run against the
-    [mock worker](mock-worker.md), the end-to-end acceptance tests of Phase 1 included: no
-    worker for a real DCC exists.
+!!! note "Mostly against the mock worker"
+    Everything on this page is built. Most of its tests run against the
+    [mock worker](mock-worker.md), the end-to-end acceptance tests of Phase 1 included.
+    Phase 2's acceptance test runs it with the [Blender worker](blender-worker.md) and the
+    [USD worker](usd-worker.md), with a scripted model.
 
 ## The orchestrator process
 
@@ -133,8 +134,7 @@ record gets `emitted_topic`.
 !!! note "Planned"
     The audit log has no line of its own for a published handoff: the next agent's
     `event_received` line, in the same trace, is the record of it. A kind for it would be a
-    contract change. Both agents in the tests drive the mock worker: the USD worker and the
-    Blender worker are built but not yet in that chain, which is Phase 2's acceptance test.
+    contract change.
 
 ## The dispatcher algorithm
 
@@ -214,7 +214,11 @@ session's is not stopped, and nothing caps the sessions of a shot. Each one beyo
 own is one more DCC process, and one more licence where the DCC has them.
 
 A session's workfile is the latest one an event named in `pipeline.workfile`; it is kept in
-`pipeline_target` and an event that names none works in it. Before a turn, the host has the
+`pipeline_target` and an event that names none works in it. A session that no event has given
+one takes its agent's own: the `workfile` template of the agent's entry in
+[`agents.json`](configuration.md#agentsjson), with the event's show, sequence and shot filled
+in (ADR-033). From then on that is the session's workfile, as if an event had named it. Before
+a turn, the host has the
 supervisor open it in the session's sidecar: `scene.open`, then a rollback to the newest
 verified checkpoint when there is one. Opening the workfile that is already open does nothing.
 
@@ -232,9 +236,17 @@ verified checkpoint when there is one. Opening the workfile that is already open
   neither sees the other's changes until one is exported or published.
 - `scene.open` waits out a cook's lock (`-32005`) for up to 120 seconds without failing the
   event. After that the event is handed back as busy, which is not a failed try.
-- Until an event has named a workfile, nothing is opened: `harness run` and the schedules
-  name none, so a session that has only seen those has no scene, and the mock worker answers
-  its scene calls `NO_SCENE_OPEN`.
+- The agent's template fills in only where the session has no workfile. It never replaces
+  one an event named, and a template changed in `agents.json` reaches the sessions that have
+  none yet. [`harness run --workfile`](harness-cli.md#harness-run) names another file for a
+  run, and so moves the session to it.
+- The word `unset` is what the state holds while a session has no workfile. An event whose
+  `pipeline.workfile` is that word names none, and the session keeps the one it has.
+- A schedule's ticks and a handoff's events name no workfile. So a session of an agent
+  without a `workfile` that has only seen those has no scene, and its scene calls are
+  answered `NO_SCENE_OPEN`.
+- A template that fills in to a path the sidecar refuses fails the event's try like any other
+  refused workfile, and the session is left without one, so the next try fills it in again.
 
 ## What a session's state holds
 
@@ -250,7 +262,7 @@ pipeline facts from the conversation.
 | `checkpoints` | The rollback stack as the sidecar reports it, newest last, capped at 10. |
 | `in_flight` | Long work under way: a cook, an export, a generation, or a call `awaiting_approval`. |
 | `processed_keys` | The replay ledger: each key's status (`completed`, `failed`, `skipped`) and time, capped at 200, oldest out first. |
-| `dcc_context` | A per-DCC block. It starts empty; the real workers fill it in from Phase 2. |
+| `dcc_context` | A per-DCC block: the worker's own account of its scene. It starts empty. The host asks a real worker for it after it opens the workfile and after each mutation or rollback (the [USD worker's](usd-worker.md#inspect) and the [Blender worker's](blender-worker.md#inspect) pages say what theirs holds); the mock worker gives none, so its sessions keep the empty one. |
 
 The full shape is in [Contracts](contracts.md). `harness sessions inspect` reads the store
 read-only and prints a summary of it, without disturbing a running host; see

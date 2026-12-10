@@ -69,7 +69,8 @@ A mock-only flag such as `--fault` can go in `sidecar_cmd` itself. The superviso
 `listening on <endpoint>` line from the worker's stderr to find it, then sends `worker.ping`.
 
 The entry point passes no `--workfile`. The orchestrator sends `scene.open` when an event of
-the session names a workfile in `pipeline.workfile` (see
+the session names a workfile in `pipeline.workfile`, or when the agent's entry has a
+`workfile` of its own (see
 [a session's workfile](sessions-and-dispatch.md#a-sessions-workfile)); until then a mock worker
 started this way has no scene open and answers scene calls with `NO_SCENE_OPEN`.
 

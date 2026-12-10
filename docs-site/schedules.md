@@ -25,7 +25,8 @@ See [Getting started](getting-started.md#start-the-orchestrator-for-one-shot).
 ## The schedules file
 
 `packages/cron-bridge/schedules.json` holds one object with a `schedules` list. This is one of
-the five shipped entries:
+the five shipped entries (a second, `nightly_blender_layout_check`, runs
+`recipes/blender_layout_sweep.yaml`):
 
 ```json
 {

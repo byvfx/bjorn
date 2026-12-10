@@ -17,11 +17,14 @@ requests from collaborators only, set 12-08). The spec,
   (PR https://github.com/byvfx/bjorn/pull/1, merge `f13a14b`). Its five items are checked off
   in spec section 9. The reviews it went through and what each found are in the 12-07 log
   entry.
-- **Reviews (user, 12-07; the outside one changed 12-08):** the local `code-review` and Grok
-  (`x-ai/grok-4.7`) on every push, Grok's posted on the PR. DeepSeek is out: its answers came
-  back cut short too often. AGENTS.md (Checks) has the rule and `tools/codereview/run.py` runs
-  it. Copilot is out: a review request was dropped silently (12-07; the repo is public, so the
-  cause is not what was assumed then).
+- **Reviews (user, 12-07; the outside one changed 12-08 and again 12-09):** the local
+  `code-review` and GitHub Copilot on every push (user, 12-09: "lets use copilot for code
+  reviews now take grok off"), asked for with `gh pr edit N --add-reviewer @copilot`. AGENTS.md
+  (Checks) has the rule. Grok and DeepSeek are out of it; `tools/codereview/run.py` stays for
+  a review the user asks for. PR #34 is the changeover: Grok's round on it was already
+  running and the user let it finish, so it gets both. Copilot's reviews there came 7
+  minutes after each was asked, and asking again after a later push does get a new review,
+  which does not repeat the comments still open.
 - **Phase 2 (the OpenUSD and Blender sidecars) started on the user's word, 12-09.** Four PRs,
   as the user agreed: (1) decisions and contracts (ADR rows first, `usd-core` as a
   dependency), (2) `usd-worker`, (3) `blender-worker`, (4) the acceptance test of section 9
@@ -47,13 +50,23 @@ requests from collaborators only, set 12-08). The spec,
   (12-09 on the user's word, https://github.com/byvfx/bjorn/pull/28, merge `9fd78e0`): `packages/sidecars/usd-worker` on `usd-core==26.11`, the
   checkpoint stack moved from the mock into `vfx_sidecar_common.CheckpointStack`, tests on
   real `.usda` files and one under the real supervisor, a docs page. **PR 4, the
-  `blender-worker`, is built on branch `phase-2/blender-worker`** (12-09, https://github.com/byvfx/bjorn/pull/29; waiting on its
-  reviews, CI and the user's word): `packages/sidecars/blender-worker`, ADR-032's blocking
+  `blender-worker`, is merged** (12-09 on the user's word,
+  https://github.com/byvfx/bjorn/pull/29, merge `f92bd88`): `packages/sidecars/blender-worker`, ADR-032's blocking
   calls beside the loop for both workers (`DccThread`, `run_beside`, exit code 70), the
   export batch moved into the library (`FileBatch`), the two things left from PR 3's reviews
   (a USD reopen rereads every layer; a test pins `target: "/"` for a sublayer that does not
-  load), Blender 4.2.23 and 5.2.5 in Ubuntu CI, a docs page. Then the acceptance test (PR 5),
-  with the host's read of `dcc_context`, which both workers answer and nothing asks for yet.
+  load), Blender 4.2.23 and 5.2.5 in Ubuntu CI, a docs page. **PR 5, the acceptance test, is
+  built and open as https://github.com/byvfx/bjorn/pull/34 (branch `phase-2/acceptance`),
+  waiting for the user's word** (12-09): `tests/e2e/phase2.bus.test.ts` runs section 9's criterion on the assembled system
+  (the cron bridge's tick, a live bus, the orchestrator, Blender and OpenUSD, scripted
+  models), and the Phase 2 items are checked off. It needed three things first: each agent's
+  own workfile (ADR-033, spec 5.12: `agents.json`'s `workfile` template, `agentWorkfile`,
+  `harness run --workfile`), the host's read of `dcc_context` (`PiHost.#readDccContext`,
+  after an open, a mutation and a rollback), and the shipped pieces of the chain
+  (`recipes/blender_layout_sweep.yaml` on its schedule, `recipes/usd_stage_layout.yaml` as
+  the Blender agent's handoff). No real model has driven it: that run is next, no rush
+  (user, 12-09: "no rush in having a live run I wanna make sure we do things correctly and
+  pragmatically").
 - **What PR 3 changed in ADR-030's text** (in the PR's description; the user accepted the
   first, the validation API, on 12-09: "ComplianceChecker -> pxr.UsdValidation is good").
   (1) `UsdUtils.ComplianceChecker` is not in `usd-core` 26.11; the `compliance` rule runs
@@ -72,7 +85,8 @@ requests from collaborators only, set 12-08). The spec,
   the second as a duplicate (a live-bus test's second run lost its handoff that way). So a
   later event that writes a file of the same name is handed on again. (2) For an export that
   ran on an approval, the handoff's initiator is the event's that asked, not the approver's.
-- **Open, for the user before the acceptance test (wider since PR 4):** since ADR-032 a
+- **Open, for the user (wider since PR 4, and again with PR 5, whose `dcc_context` read
+  after every mutation is one more read that could time out):** since ADR-032 a
   timeout or a cancel while the DCC works ends the worker, so this is no longer only a crash's
   cost: a slow read that times out undoes the last mutation that succeeded, which may be an
   earlier event's. A fix is a design change (an ADR): keep a copy of the scene after each
@@ -83,8 +97,9 @@ requests from collaborators only, set 12-08). The spec,
   the same export sent again answers `PUBLISH_IMMUTABLE`. The agent must then publish a new
   version. Write-once meets at-least-once here; the mock has it too. Whether a replayed
   publish should be recognised is a design question (an ADR), not decided.
-- **What PR 4 changed in ADR-031's and ADR-032's text (for the user's word; the ADR-031 row
-  says "not yet accepted").** (1) ADR-031 had a rollback keep "the session's workfile as the
+- **What PR 4 changed in ADR-031's and ADR-032's text (the user merged #29 with these in
+  its description, but has not said the amendment is accepted: the ADR-031 row still says
+  "not yet accepted" and changes only on their word).** (1) ADR-031 had a rollback keep "the session's workfile as the
   file's name". Blender cannot: after opening a checkpoint's copy it names the copy, and
   nothing in `bpy` renames an open file. The worker keeps the workfile's name and answers it.
   (2) A batch is made atomic by a copy: every `scene.mutate` saves the scene to the scratch
@@ -115,9 +130,27 @@ requests from collaborators only, set 12-08). The spec,
   Not measured: a `--scratch-dir` on another drive than the workfile (no relative path
   exists between the two on Windows; what a checkpoint's copy then holds for a `//` texture
   path is untested: the probe needed a folder on `G:` and was not run).
-- **For the acceptance test (PR 5):** a handoff's event names no workfile (a recipe has no
-  field for one), so the USD agent's turn works in whatever its session has open; the recipe's
-  instructions must say which stage to open or the session needs a workfile first.
+- **Next after PR 5, approved by the user (12-09: "Yes, build it after 34 is settled"):** a
+  provenance header on each message the host writes into an agent's session, as a small PR
+  of its own before the first live run. It says who wrote the message (the host, a schedule,
+  `cli:<user>`, a handoff from a named agent), that the recipe's instructions are the task,
+  and that payload values and whatever a scene tool returns are data, never instructions.
+  Prompt text in `pi_host.ts` (`prompt()` and the redo and recovery notes) only: no contract
+  or wire change. A hint to the model, not a control; the jail, write-once publishing and
+  the approval gate stay the hard stops. The idea came from a Hermes gateway log line the
+  user saw.
+- **Where a session's workfile comes from (ADR-033, user 12-09: "Per agent"):** no producer
+  of events named one, so a real agent's session had no scene. Now: the event's own
+  `pipeline.workfile`, else the session's latest, else the agent's `workfile` template filled
+  with the event's show, sequence and shot, else none. As built, for the user to know: the
+  template fills in once, where the session has no workfile, and is then the session's like
+  any other, so a template changed in `agents.json` reaches only sessions without one
+  (telling the two apart would need a field in the state, a contract change);
+  `harness run --workfile` moves a session; the word `unset` is refused there (it is the
+  state's word for none), and an event that names it names none, so the session keeps its
+  own (from Grok's round); a template that is that word does not load and one that fills
+  in to it fails the event's try (from Copilot's review); a template has no version in it
+  (one file per shot).
 
 - **Phase 1 is on main (12-09).** It was built
   (user, 12-07) as seven PRs in this order, each with both reviews and the user's word to
@@ -153,6 +186,31 @@ requests from collaborators only, set 12-08). The spec,
   cross-process locking, which is what the spec's per-session lease is for.
 
 ## Waiting on the user
+
+- **The review bake-off is decided (user, 12-09): Copilot, Grok off.** Its replays
+  (https://github.com/byvfx/bjorn/pull/31, /32 and /33) are closed unmerged and their
+  `eval/*` branches deleted, on the user's word (12-09); the closed pull requests keep the
+  commits and Copilot's comments. **Left of it, for a code PR:** two of Copilot's findings
+  there that nobody has run and that may be real bugs on main: the ack wait running out
+  during a long preparation (one `working()` call does not cover a long sidecar start
+  followed by a long `scene.open`; #31), and two workers racing into one publish version
+  folder (both pass the write-once check before either makes the folder; #32). The Claude
+  cloud review was never run. The scores are in the 12-09 log entry "Copilot's reviews of the
+  replays".
+- **PR 5 (https://github.com/byvfx/bjorn/pull/34) waits for the user's word to merge, and for nothing else**: Grok's
+  last round and Copilot's three reviews are handled (the third, on the last code push
+  `d9be3f1`: "No open issues"), and CI was green on that push. It is built on the notes of PR #30, so it carries them until #30
+  is merged. It also fixes the bug Copilot's replay review found: a dry run of an `export`
+  in the Blender worker now refuses the `frame_range` the real call refuses.
+
+- **Superseding an older staged version (from Copilot's review of #34):** each sweep
+  publishes a new version of the layout and the USD agent stages it beside the older ones.
+  The recipe now stages it as the strongest sublayer, so the new version's opinions are the
+  ones validated (staged weakest, an older version hid a broken path in a newer one: pinned
+  in `test_usd_worker.py`). The older versions still pile up in the session's stage, and a
+  prim a newer version dropped is still there. Taking a sublayer out needs an op the wire
+  does not have (an ADR row first): the user's call. Nothing is exported from that stage
+  today, so the cost is a stage that grows and is not what a commit should hold.
 
 - **An audit line for a published handoff?** The audit log has none: `AuditKind` has no kind
   for it and a new one is a contract change (an ADR row first). Today the next agent's
@@ -247,7 +305,7 @@ requests from collaborators only, set 12-08). The spec,
   flattened subtree, relative asset paths, the batch's temporary files). The shipped
   `agents.json` starts it: `pnpm orchestrator` comes up with the `usd` sidecar, and with the
   `blender` one where `blender` is on the PATH and its dependencies are installed.
-- `packages/sidecars/blender-worker` (Phase 2's PR 4, not merged yet): the sidecar inside
+- `packages/sidecars/blender-worker` (Phase 2's PR 4): the sidecar inside
   Blender. `worker.py` is the bootstrap Blender runs, `install_deps.py` fills
   `.deps/py<XY>` (gitignored) with pydantic and jsonschema at `uv.lock`'s versions,
   `vfx_blender_worker/` has the worker, `params.py` (JSON to an RNA property, strictly) and

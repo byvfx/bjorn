@@ -52,6 +52,7 @@ file:
 | `max_tokens_per_turn` | Yes | Integer, 1 or more. |
 | `max_turns_per_event` | Yes | Integer, 1 or more. |
 | `sidecar_cmd` | Yes | The program and its arguments, at least one element. The supervisor appends the sidecar flags. |
+| `workfile` | No | The file this agent keeps of a shot, as a template: a logical URI or a host path in which `{{show}}`, `{{sequence}}` and `{{shot}}` stand for the event's. A session that no event has given a workfile opens it. See [a session's workfile](sessions-and-dispatch.md#a-sessions-workfile). |
 | `handoffs` | No | What to publish when one of the agent's events completes with an exported file: a list of `{ "recipe": { "path", "parameters"? } }`, the path relative to this file. See [Handoffs](sessions-and-dispatch.md#handoffs). |
 
 `provider` and `model` are open strings. The model catalog has built-in settings for two
@@ -59,7 +60,16 @@ providers: `ollama` at `http://127.0.0.1:11434/v1`, which needs no key, and `ope
 `https://openrouter.ai/api/v1`, whose key comes from `OPENROUTER_API_KEY`.
 [Model routing and content flags](routing-and-content-flags.md) explains how the tiers are used.
 
-A handoff's recipe is read when the orchestrator starts, and a fault in one stops it there with
+A `workfile` template may use those three placeholders and no other, each as often as the
+path needs. A single brace, another name in braces, an empty string, or the word `unset`
+(what a session's state says while it has no workfile) does not load. The
+shipped file gives the USD agent `shows://{{show}}/{{sequence}}/{{shot}}/usd/{{shot}}.usda`
+and the Blender agent `shows://{{show}}/{{sequence}}/{{shot}}/layout/{{shot}}_layout.blend`:
+change them to where your show keeps those files. A template names one file per shot, with no
+version in it; `harness run --workfile` names another file for a run.
+
+The shipped Blender agent hands its exports to the USD agent with
+`recipes/usd_stage_layout.yaml`. A handoff's recipe is read when the orchestrator starts, and a fault in one stops it there with
 every problem listed: a file that is not a recipe, a recipe whose `target_agent` is not in this
 file, one without a string parameter `artifact_uri`, a parameter the recipe does not have, two
 handoffs of one agent that name the same recipe, or a topic that `VFX_EVENTS` does not take. `parameters` gives the recipe's other

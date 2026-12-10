@@ -580,6 +580,8 @@ async def test_export_refuses_a_wrong_target_format_or_place_and_publishes_once(
         (export(work, frame_range=[1, 2**40]), "EXPORT_FAILED"),
     ]:
         assert (await refused(client, op))["detail"] == detail, op
+        # A dry run refuses what the real call refuses.
+        assert (await refused(client, op, dry_run=True))["detail"] == detail, op
     scene = await properties(client, "scenes/Scene")
     assert (scene["frame_start"], scene["frame_end"]) == (1, 250)
     assert not Path(work).exists() and list(shot.folder.glob(".*")) == []

@@ -1,4 +1,4 @@
-// agents.json v1 (spec sections 5.6 and 5.9). Mirrors agents_config.v1.json definition for
+// agents.json v1 (spec sections 5.6, 5.9 and 5.12). Mirrors agents_config.v1.json definition for
 // definition.
 import { z } from "zod";
 import { DccKind } from "./app_state.ts";
@@ -7,6 +7,16 @@ import { FrameRange, NonEmptyString, PositiveInt, patternOf } from "./common.ts"
 const FILE = "agents_config.v1.json";
 
 export const Token = z.string().regex(patternOf(FILE, "Token"));
+
+/** What a workfile template may name: the shot an event works on. */
+export const WORKFILE_PLACEHOLDERS = ["show", "sequence", "shot"] as const;
+
+/**
+ * Where an agent's workfile of a shot is (ADR-033): a logical URI or a host path in which
+ * `{{show}}`, `{{sequence}}` and `{{shot}}` stand for the event's.
+ */
+export const WorkfileTemplate = z.string().regex(patternOf(FILE, "WorkfileTemplate"));
+export type WorkfileTemplate = z.infer<typeof WorkfileTemplate>;
 
 export const LlmRef = z.strictObject({
   provider: NonEmptyString,
@@ -52,6 +62,8 @@ export const AgentEntry = z.strictObject({
   max_turns_per_event: PositiveInt,
   /** The program and its arguments; the supervisor appends the section 6.1 flags. */
   sidecar_cmd: z.array(NonEmptyString).min(1),
+  /** ADR-033. The workfile a session of this agent opens when no event of it has named one. */
+  workfile: WorkfileTemplate.optional(),
   /** ADR-029. Each is published once per completed event that exported an artifact. */
   handoffs: z.array(Handoff).optional(),
 });

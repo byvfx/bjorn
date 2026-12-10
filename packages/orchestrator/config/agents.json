@@ -8,7 +8,8 @@
       "escalate_on": ["validation_retry_exceeded", "a2a_negotiation"],
       "max_tokens_per_turn": 8192,
       "max_turns_per_event": 8,
-      "sidecar_cmd": ["uv", "run", "usd-worker"]
+      "sidecar_cmd": ["uv", "run", "usd-worker"],
+      "workfile": "shows://{{show}}/{{sequence}}/{{shot}}/usd/{{shot}}.usda"
     },
     "houdini_agent": {
       "dcc": "houdini",
@@ -28,7 +29,9 @@
       "escalate_on": ["dcc_scene_error_twice", "a2a_negotiation"],
       "max_tokens_per_turn": 8192,
       "max_turns_per_event": 10,
-      "sidecar_cmd": ["blender", "--background", "--python", "packages/sidecars/blender-worker/worker.py", "--"]
+      "sidecar_cmd": ["blender", "--background", "--python", "packages/sidecars/blender-worker/worker.py", "--"],
+      "workfile": "shows://{{show}}/{{sequence}}/{{shot}}/layout/{{shot}}_layout.blend",
+      "handoffs": [{ "recipe": { "path": "../../../recipes/usd_stage_layout.yaml" } }]
     },
     "nuke_agent": {
       "dcc": "nuke",

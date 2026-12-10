@@ -1,13 +1,15 @@
 // agents.json loading and multi-tier LLM routing (spec 5.6, 5.9, guardrail 5).
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { AuditEntry } from "@vfx-harness/contracts";
 import { afterEach, describe, expect, test } from "vitest";
 import {
   Agents,
   AgentsConfigError,
+  agentWorkfile,
   AuditLog,
+  Handoffs,
   LlmRouter,
   ModelCatalogError,
   RoutingError,
@@ -54,6 +56,41 @@ describe("agents.json", () => {
     expect(agents.all().map((agent) => agent.dcc).sort()).toEqual(["blender", "comfyui", "houdini", "nuke", "usd"]);
     expect(agents.forDcc("nuke")?.name).toBe("nuke_agent");
     expect(agents.get("usd_agent")?.max_turns_per_event).toBe(8);
+  });
+
+  test("the shipped config's handoff and workfiles are ones the orchestrator starts with", () => {
+    // What `pnpm orchestrator` does with the file at its start: a recipe path that is wrong, or a
+    // recipe that disagrees with the file, stops it there.
+    const agents = Agents.load(CONFIG);
+    expect(() => Handoffs.load(agents, dirname(CONFIG))).not.toThrow();
+    const shot = { show: "TEST_SHOW", sequence: "sq010", shot: "sh010" };
+    expect(agentWorkfile(agents.get("blender_agent")!, shot)).toBe("shows://TEST_SHOW/sq010/sh010/layout/sh010_layout.blend");
+    expect(agentWorkfile(agents.get("usd_agent")!, shot)).toBe("shows://TEST_SHOW/sq010/sh010/usd/sh010.usda");
+  });
+
+  test('a workfile template that is, or fills in to, "unset" is refused: it is the word for no workfile', () => {
+    const entry = config().agents.usd_agent!;
+    expect(() => Agents.from({ agents: { usd_agent: { ...entry, workfile: "unset" } } })).toThrow(/usd_agent\.workfile is "unset"/);
+    const named = { show: "TEST_SHOW", sequence: "sq010", shot: "unset" };
+    expect(() => agentWorkfile({ workfile: "{{shot}}" }, named)).toThrow(AgentsConfigError);
+    expect(() => agentWorkfile({ workfile: "{{shot}}" }, named)).toThrow(/TEST_SHOW\/sq010\/unset/);
+    // Only the whole path: the word inside one is a name like any other.
+    expect(agentWorkfile({ workfile: "shows://{{show}}/{{shot}}/{{shot}}.usda" }, named)).toBe("shows://TEST_SHOW/unset/unset.usda");
+  });
+
+  test("an agent's workfile template names its workfile of a shot (ADR-033)", () => {
+    const shot = { show: "TEST_SHOW", sequence: "sq010", shot: "sh010" };
+    expect(agentWorkfile({ workfile: "shows://{{show}}/{{sequence}}/{{shot}}/layout/{{shot}}_layout.blend" }, shot)).toBe(
+      "shows://TEST_SHOW/sq010/sh010/layout/sh010_layout.blend",
+    );
+    expect(agentWorkfile({ workfile: "Z:/lookdev/turntable.blend" }, shot)).toBe("Z:/lookdev/turntable.blend");
+    expect(agentWorkfile({}, shot)).toBeUndefined();
+    // A name is put in as it is, never read as a template again.
+    expect(agentWorkfile({ workfile: "shows://{{show}}/{{shot}}.usda" }, { ...shot, show: "{{shot}}" })).toBe("shows://{{shot}}/sh010.usda");
+    // The contract keeps any other placeholder out of agents.json.
+    const data = config();
+    data.agents.usd_agent = { ...data.agents.usd_agent, workfile: "shows://{{show}}/{{department}}/{{shot}}.usda" };
+    expect(() => Agents.from(data)).toThrow(/usd_agent\.workfile/);
   });
 
   test("two agents for one dcc are refused (ADR-001)", () => {

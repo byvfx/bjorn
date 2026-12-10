@@ -15,6 +15,7 @@ that keeps its scene in memory.
 | `pnpm harness ...`, `harness workers` included, and `pnpm cron-bridge` | <span class="bj-badge bj-badge-built">Built</span> |
 | `pnpm orchestrator --target show/sequence/shot`: one shot's orchestrator, which consumes that shot's events and runs its agents | <span class="bj-badge bj-badge-built">Built</span> |
 | The end-to-end acceptance tests of Phase 1 (`tests/e2e`, on the live bus with the mock worker) | <span class="bj-badge bj-badge-built">Built</span> |
+| The end-to-end acceptance test of Phase 2 (`tests/e2e`, on the live bus with Blender and OpenUSD) | <span class="bj-badge bj-badge-built">Built</span> |
 | One orchestrator process for a whole sequence | <span class="bj-badge bj-badge-planned">Planned</span> |
 | The [USD worker](usd-worker.md), on `usd-core` with no DCC installed | <span class="bj-badge bj-badge-built">Built</span> |
 | The [Blender worker](blender-worker.md), inside Blender 4.2 LTS or 5.2 | <span class="bj-badge bj-badge-built">Built</span> |
@@ -26,8 +27,9 @@ in `agents.json`. Of the shipped file's five workers the USD worker and the Blen
 built, so a hands-on run of another agent needs an agents file that starts the mock worker in its place, and any run
 of an event needs a model the agent can reach.
 [Start the orchestrator for one shot](#start-the-orchestrator-for-one-shot) has the steps.
-Phase 1's acceptance tests pass against the mock worker. The [roadmap](roadmap.md) has the
-order of what comes next.
+Phase 1's acceptance tests pass against the mock worker, and Phase 2's against Blender and
+OpenUSD with a scripted model. No real model has driven a real DCC yet. The
+[roadmap](roadmap.md) has the order of what comes next.
 
 ## Prerequisites
 
@@ -245,11 +247,13 @@ scripted stand-in for the model, not a real one.
 !!! note "A scene needs a workfile"
     The orchestrator opens the workfile an event names in `pipeline.workfile`, and the session
     keeps it for its later events (see
-    [a session's workfile](sessions-and-dispatch.md#a-sessions-workfile)). `harness run` and
-    the schedules name none yet, so a session whose events all come from them has no scene
-    open, and the mock worker answers every scene call the agent makes with `-32001` and
-    detail `NO_SCENE_OPEN`. The end-to-end tests in `tests/e2e` publish their first event
-    with a workfile.
+    [a session's workfile](sessions-and-dispatch.md#a-sessions-workfile)). A session no event
+    has given one opens its agent's `workfile` from
+    [`agents.json`](configuration.md#agentsjson). The agents file written above gives its
+    agent none, so either add a `workfile` to it or name one for the run with
+    `harness run --workfile`: a path under one of the roots in `path_map.json`, which the
+    mock worker checks and does not read. Without either, the mock worker answers every scene
+    call the agent makes with `-32001` and detail `NO_SCENE_OPEN`.
 
 Stop the orchestrator with Ctrl+C. It stops consuming, lets the messages under way finish,
 closes the sessions and reaps the sidecars. A second Ctrl+C kills the sidecars at once.

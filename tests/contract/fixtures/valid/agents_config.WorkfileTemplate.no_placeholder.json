@@ -1,0 +1,6 @@
+{
+  "schema": "agents_config.v1.json",
+  "definition": "WorkfileTemplate",
+  "why": "A fixed host path is a template too: every shot of the agent opens the one file.",
+  "data": "Z:/shows/TEST_SHOW/lookdev/turntable.blend"
+}
