@@ -201,7 +201,7 @@ Four rules. Each looks at the active scene, the one an export writes.
 | `unapplied_transforms` | A mesh object whose scale is not 1 | `UNAPPLIED_TRANSFORM` | The object |
 | `camera` | The scene has no active camera | `NO_CAMERA` | The scene |
 | `frame_range` | The scene's frame range is not `expected.frame_range` | `FRAME_RANGE_MISMATCH` | The scene |
-| `missing_textures` | An image in use whose file is not there. An image packed into the `.blend` is not checked | `MISSING_TEXTURE` | `images/<name>` |
+| `missing_textures` | An image the active scene uses (through its objects, their materials, a node group in one) whose file is not there. An image packed into the `.blend` is not checked, nor one only another scene uses | `MISSING_TEXTURE` | `images/<name>` |
 
 An issue fails the call with `-32002`: `data.detail` is the first issue's code and
 `data.issues` has the issues, at most 100, with the count in `data.issues_total` when there
@@ -249,6 +249,8 @@ thread. So the worker runs the server beside that thread:
   exit code 70. The supervisor respawns it and rolls it back to the newest checkpoint, which
   is the scene before that call: the promise that a cancelled call leaves the scene as it was
   is kept by the respawn. Such an exit counts as a crash toward the supervisor's limit.
+- A call that was cancelled moves no exported file into place. Once a batch has begun moving
+  its files, a cancel waits for it and the call answers with its result.
 
 ## Testing it
 

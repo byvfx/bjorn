@@ -10,8 +10,9 @@ inside `blender --background` on `bpy`), the local bus topology (`infra/`) and t
 tests (`tests/contract`). A real sidecar runs its blocking DCC calls on one thread beside the
 server's asyncio loop (`DccThread` in common-py): a call that is cancelled or times out while
 the DCC works on it is answered and then the process ends itself, by design, so that the
-supervisor's respawn restores the last checkpoint. A pull request may add the next phase's
-packages.
+supervisor's respawn restores the last checkpoint. Such a call moves no exported file into
+place: a worker passes `commit_point()` first, which raises in a cancelled call. A pull request
+may add the next phase's packages.
 
 You get the PR's diff against main, then the changed files in full (some may be left out when
 the PR is large). `docs/ARCHITECTURE_SPEC.md` is the single source of truth for the wire; its

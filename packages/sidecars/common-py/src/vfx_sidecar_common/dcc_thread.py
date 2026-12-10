@@ -12,7 +12,12 @@ a :class:`DccThread`, one call at a time in the order asked, and the loop stays 
 - when the call is cancelled (``worker.cancel``, or its ``timeout_ms`` ran out) before the
   function started, the function never runs. Cancelled while it runs, the call is marked
   ``abandoned``: the server answers it and then ends the process, since the scene is in a state
-  only the supervisor's respawn can undo (it restores the checkpoint).
+  only the supervisor's respawn can undo (it restores the checkpoint);
+- the function calls ``dcc.commit_point()`` before the step it cannot take back (moving its
+  exported files into place). That raises :class:`CallAbandoned` in a call that was cancelled,
+  so a call answered "failed" publishes nothing in the moment before the process ends. Past
+  the point a cancel waits for the function instead, and the call's answer is its result:
+  what is left is quick, and its files are in place.
 
 This helps where the DCC lets other Python threads run while it works. Blender's operators do
 (a USD export, opening and saving a file). Some of ``pxr`` does not (a layer's export, a
@@ -38,19 +43,28 @@ from typing import Any, TypeVar
 
 from .worker import CallContext
 
-__all__ = ["HEARTBEAT_S", "DccThread"]
+__all__ = ["COMMIT_GRACE_S", "HEARTBEAT_S", "CallAbandoned", "DccThread"]
 
 log = logging.getLogger("vfx_sidecar")
 
 HEARTBEAT_S = 5.0
 """Seconds between two ``worker.progress`` of a running call: 6.9 asks for ten at most."""
 
+COMMIT_GRACE_S = 30.0
+"""Seconds a cancelled call waits for a function past its commit point (a disk that hangs)
+before the call is abandoned after all."""
+
 T = TypeVar("T")
+
+
+class CallAbandoned(Exception):
+    """Raised by ``commit_point`` in a function whose call was cancelled while it ran."""
 
 
 class _State(enum.Enum):
     QUEUED = "queued"
     RUNNING = "running"
+    COMMITTING = "committing"
     DONE = "done"
     DROPPED = "dropped"
 
@@ -66,6 +80,8 @@ class _Job:
     result: Any = None
     error: BaseException | None = None
     progress: tuple[float, int, str] = (0.0, 0, "")
+    abandoned: bool = False
+    """The call was cancelled while the function ran: read and written under ``lock``."""
 
     def outcome(self) -> Any:
         if self.error is not None:
@@ -74,8 +90,11 @@ class _Job:
 
 
 class DccThread:
-    def __init__(self, *, heartbeat_s: float = HEARTBEAT_S) -> None:
+    def __init__(
+        self, *, heartbeat_s: float = HEARTBEAT_S, commit_grace_s: float = COMMIT_GRACE_S
+    ) -> None:
         self._heartbeat_s = heartbeat_s
+        self._commit_grace_s = commit_grace_s
         self._jobs: queue.SimpleQueue[_Job | None] = queue.SimpleQueue()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -141,6 +160,18 @@ class DccThread:
         with contextlib.suppress(RuntimeError):
             asyncio.run_coroutine_threadsafe(job.ctx.progress(*job.progress), job.loop)
 
+    def commit_point(self) -> None:
+        """From the function a call runs, before the step it cannot take back. Raises
+        :class:`CallAbandoned` when the call was cancelled: the function undoes what it did
+        and leaves. Otherwise a cancel from here on waits for the function."""
+        job = self._running
+        if job is None:
+            return
+        with job.lock:
+            if job.abandoned:
+                raise CallAbandoned
+            job.state = _State.COMMITTING
+
     # --- the loop's side ---
 
     async def call(
@@ -154,22 +185,39 @@ class DccThread:
         try:
             while not job.finished.done():
                 await asyncio.wait({job.finished}, timeout=self._heartbeat_s)
-                if ctx is not None and job.state is _State.RUNNING:
+                if ctx is not None and job.state in (_State.RUNNING, _State.COMMITTING):
                     await ctx.progress(*job.progress)
         except asyncio.CancelledError:
             with job.lock:
                 if job.state is _State.QUEUED:
                     job.state = _State.DROPPED
-                elif job.state is _State.RUNNING and ctx is not None:
-                    ctx.abandoned = True
+                elif job.state is _State.RUNNING:
+                    job.abandoned = True
                 state = job.state
+            if state is _State.COMMITTING:
+                state = await self._past_the_point(job, loop)
             if state is not _State.DONE:
-                if state is _State.RUNNING:
+                if state is not _State.DROPPED:
+                    if ctx is not None:
+                        ctx.abandoned = True
                     log.error("a DCC call that cannot be stopped was cancelled while it ran")
                 raise
             # It finished while being cancelled: the work stands, as the server says of a
             # handler that outruns its own timeout.
         return job.outcome()
+
+    async def _past_the_point(self, job: _Job, loop: asyncio.AbstractEventLoop) -> _State:
+        """Wait for a function that is past its commit point, whatever cancels this call
+        meanwhile. Its state when it is through, or when the wait has been too long."""
+        end = loop.time() + self._commit_grace_s
+        while not job.finished.done():
+            left = end - loop.time()
+            if left <= 0:
+                with job.lock:
+                    return job.state
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.wait({job.finished}, timeout=left)
+        return _State.DONE
 
 
 def _finish(finished: asyncio.Future[None]) -> None:

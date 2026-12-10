@@ -3,7 +3,9 @@ abandoned-call exit run (spec 6.9, ADR-032). It keeps no scene.
 
 ``scene.mutate`` with ``set_param`` on ``/hold`` sleeps ``value`` seconds on the DCC thread,
 or until ``release`` is set where a test holds the worker itself; ``scene.inspect`` goes
-through the DCC thread too, so it queues behind a mutation that sleeps.
+through the DCC thread too, so it queues behind a mutation that sleeps. A hold named
+``commit`` then passes its commit point, waits for ``finish`` and notes itself in
+``committed``, as a worker that moves its exported files into place.
 
 Run as a process: ``python stalling_worker.py [--beside] <the 6.1 flags>``. ``--beside`` puts
 the DCC calls on the main thread and the server beside it, as the Blender worker runs.
@@ -41,9 +43,16 @@ WORKFILE = "stalling"
 class StallingWorker(SidecarWorker):
     version = "0.0.1"
 
-    def __init__(self, config: SidecarConfig, *, heartbeat_s: float = 5.0, own_thread: bool = True):
+    def __init__(
+        self,
+        config: SidecarConfig,
+        *,
+        heartbeat_s: float = 5.0,
+        commit_grace_s: float = 30.0,
+        own_thread: bool = True,
+    ):
         super().__init__(config)
-        self.dcc = DccThread(heartbeat_s=heartbeat_s)
+        self.dcc = DccThread(heartbeat_s=heartbeat_s, commit_grace_s=commit_grace_s)
         self._own_thread = own_thread
         self.release = threading.Event()
         """Set by a test to end a hold before its seconds are over."""
@@ -51,6 +60,13 @@ class StallingWorker(SidecarWorker):
         """Set when a hold has begun on the DCC thread."""
         self.ran: list[str] = []
         self.threads: set[str] = set()
+        self.at_commit = threading.Event()
+        """Set when a ``commit`` hold is past its commit point."""
+        self.finish = threading.Event()
+        """Set by a test to let a hold that is past its commit point finish."""
+        self.committed: list[str] = []
+        self.left = threading.Event()
+        """Set when a hold has left the DCC thread, however it ended."""
 
     async def startup(self) -> None:
         if self._own_thread:
@@ -58,6 +74,7 @@ class StallingWorker(SidecarWorker):
 
     def closed(self) -> None:
         self.release.set()
+        self.finish.set()
         self.dcc.stop()
 
     def _hold(self, seconds: float, what: str) -> None:
@@ -68,9 +85,17 @@ class StallingWorker(SidecarWorker):
         assert self.dcc is not None
         self.dcc.report(25.0, 1, what)
         self.started.set()
-        end = time.monotonic() + seconds
-        while time.monotonic() < end and not self.release.is_set():
-            time.sleep(0.01)
+        try:
+            end = time.monotonic() + seconds
+            while time.monotonic() < end and not self.release.is_set():
+                time.sleep(0.01)
+            if what == "commit":
+                self.dcc.commit_point()
+                self.at_commit.set()
+                self.finish.wait(30)
+                self.committed.append(what)
+        finally:
+            self.left.set()
 
     async def scene_open(self, params, ctx: CallContext) -> SceneOpenResult:
         return SceneOpenResult(

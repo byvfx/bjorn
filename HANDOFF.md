@@ -47,7 +47,7 @@ requests from collaborators only, set 12-08). The spec,
   (12-09 on the user's word, https://github.com/byvfx/bjorn/pull/28, merge `9fd78e0`): `packages/sidecars/usd-worker` on `usd-core==26.11`, the
   checkpoint stack moved from the mock into `vfx_sidecar_common.CheckpointStack`, tests on
   real `.usda` files and one under the real supervisor, a docs page. **PR 4, the
-  `blender-worker`, is built on branch `phase-2/blender-worker`** (12-09; waiting on its
+  `blender-worker`, is built on branch `phase-2/blender-worker`** (12-09, https://github.com/byvfx/bjorn/pull/29; waiting on its
   reviews, CI and the user's word): `packages/sidecars/blender-worker`, ADR-032's blocking
   calls beside the loop for both workers (`DccThread`, `run_beside`, exit code 70), the
   export batch moved into the library (`FileBatch`), the two things left from PR 3's reviews
@@ -94,7 +94,11 @@ requests from collaborators only, set 12-08). The spec,
   that times out ends the worker too: the wording covers it, and the cost is the same as any
   crash (the respawn restores the newest checkpoint, the scene before the last mutation).
   The alternative, letting a read finish unanswered, leaves a hung read holding the DCC
-  thread for good with pings still answered.
+  thread for good with pings still answered. (6) From Grok's first round: a commit point.
+  A cancelled call moves no exported file into place, and a cancel that arrives while the
+  files are being moved waits for the call (30 s at most) and gets its result, so "failed"
+  never leaves a published version behind. (7) `export` refuses a file with none of the
+  target's objects in it, and `delete_node` a collection in no scene's collections.
 - **Known limits of PR 4, by measurement:** `pxr`'s `Layer.Export`, `Flatten` and their like
   hold Python's lock for the whole call (0.3 to 1 s per 100,000 prims), so the USD worker
   answers nothing during one and a single such call of about 90 s would get it killed by the

@@ -450,6 +450,9 @@ class BlenderWorker(SidecarWorker):
                     if output is not None:
                         outputs.append({"op_index": index, "op": op.op, **output})
                 if not dry_run:
+                    # A call that was cancelled puts nothing in place (ADR-032): it was
+                    # answered "failed", and this process is about to end.
+                    self.dcc.commit_point()
                     try:
                         batch.commit()
                     except OSError as error:

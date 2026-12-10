@@ -8,6 +8,7 @@ import asyncio
 import secrets
 import subprocess
 import sys
+import threading
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
@@ -41,7 +42,7 @@ async def stalling(tmp_path: Path) -> AsyncIterator[Started]:
         tcp_port=0,
         auth_token=secrets.token_urlsafe(24),
     )
-    worker = StallingWorker(config, heartbeat_s=0.05)
+    worker = StallingWorker(config, heartbeat_s=0.05, commit_grace_s=1.0)
     ended: list[int] = []
     server = SidecarServer(worker, end_process=ended.append)
     client = await RpcClient.connect(await server.start(config), config.auth_token)
@@ -49,6 +50,7 @@ async def stalling(tmp_path: Path) -> AsyncIterator[Started]:
     started.ended = ended
     yield started
     worker.release.set()
+    worker.finish.set()
     await client.close()
     await server.close()
     assert not client.contract_violations, client.contract_violations
@@ -56,6 +58,16 @@ async def stalling(tmp_path: Path) -> AsyncIterator[Started]:
 
 async def running(started: Started) -> None:
     await asyncio.wait_for(asyncio.to_thread(started.worker.started.wait), 10)
+
+
+async def reached(event: threading.Event) -> None:
+    await asyncio.wait_for(asyncio.to_thread(event.wait), 10)
+
+
+async def cancel_the_running_call(started: Started) -> None:
+    task_id = (await started.client.result("worker.ping", key="ping"))["active_task_id"]
+    cancelled = await started.client.result("worker.cancel", {"task_id": task_id}, key="cancel")
+    assert cancelled == {"task_id": task_id, "cancelled": True}
 
 
 async def test_ping_and_a_read_of_the_server_are_answered_while_a_dcc_call_blocks(
@@ -115,6 +127,67 @@ async def test_a_call_that_times_out_while_its_dcc_work_runs_ends_the_process_to
     stalling: Started,
 ) -> None:
     answer = await stalling.client.call("scene.mutate", hold(30), key="held", timeout_ms=200)
+    assert answer["error"]["code"] == -32003
+    await asyncio.sleep(0.2)
+    assert stalling.ended == [EXIT_ABANDONED]
+
+
+async def test_a_cancelled_call_puts_nothing_in_place_in_the_moment_before_the_process_ends(
+    stalling: Started,
+) -> None:
+    """Between the answer and the exit the DCC work goes on. Without a commit point an export
+    that finished just then moved its file to its published name, after the host had been
+    told the call failed: write-once then held the version against the retry."""
+    client, worker = stalling.client, stalling.worker
+    held = client.send("scene.mutate", hold(30, "commit"), key="held", timeout_ms=60_000)
+    await running(stalling)
+    await cancel_the_running_call(stalling)
+    answer = await asyncio.wait_for(held, 10)
+    assert answer["error"]["data"]["detail"] == "CANCELLED"
+    worker.release.set()  # the DCC work reaches its commit, as an export that ends just now
+    await reached(worker.left)
+    assert worker.committed == [] and not worker.at_commit.is_set()
+    await asyncio.sleep(0.2)
+    assert stalling.ended == [EXIT_ABANDONED]
+
+
+async def test_a_call_cancelled_past_its_commit_point_is_answered_with_its_result(
+    stalling: Started,
+) -> None:
+    client, worker = stalling.client, stalling.worker
+    held = client.send("scene.mutate", hold(0, "commit"), key="held", timeout_ms=60_000)
+    await reached(worker.at_commit)
+    await cancel_the_running_call(stalling)
+    await asyncio.sleep(0.2)
+    assert not held.done()  # the cancel waits for what is being put in place
+    worker.finish.set()
+    answer = await asyncio.wait_for(held, 10)
+    assert answer["result"]["diff_summary"] == "held commit"
+    assert worker.committed == ["commit"] and not stalling.ended
+
+
+async def test_a_call_that_times_out_past_its_commit_point_is_answered_with_its_result(
+    stalling: Started,
+) -> None:
+    client, worker = stalling.client, stalling.worker
+    held = client.send("scene.mutate", hold(0, "commit"), key="held", timeout_ms=200)
+    await reached(worker.at_commit)
+    await asyncio.sleep(0.5)
+    assert not held.done()
+    worker.finish.set()
+    answer = await asyncio.wait_for(held, 10)
+    assert answer["result"]["applied_ops"] == 1
+    assert worker.committed == ["commit"] and not stalling.ended
+
+
+async def test_a_commit_that_hangs_is_abandoned_once_its_grace_is_over(
+    stalling: Started,
+) -> None:
+    """A disk that hangs must not hold the worker for good: pings would still be answered."""
+    client = stalling.client
+    answer = await asyncio.wait_for(
+        client.call("scene.mutate", hold(0, "commit"), key="held", timeout_ms=200), 10
+    )
     assert answer["error"]["code"] == -32003
     await asyncio.sleep(0.2)
     assert stalling.ended == [EXIT_ABANDONED]

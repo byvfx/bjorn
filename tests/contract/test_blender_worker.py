@@ -704,6 +704,20 @@ async def test_a_rule_the_worker_does_not_have_or_cannot_run_is_refused_not_pass
     assert error["data"]["detail"] == "EXPECTED_MISSING"
 
 
+async def test_missing_textures_looks_at_the_active_scene_only(
+    blender: tuple[RpcClient, Shot], scenes: Path
+) -> None:
+    """Another scene's material reads a file that is not there: not this scene's issue, and
+    not in what an export of it writes."""
+    client, shot = blender
+    library = Shot(shot.root.parent / secrets.token_hex(4), scenes, "library.blend")
+    await client.result(
+        "scene.open", {"workfile": library.workfile.as_posix(), "reset_checkpoints": True}, key="lib"
+    )
+    result = await client.result("scene.validate", {"rules": ["missing_textures"]}, key="rule")
+    assert result == {"passed": True, "issues": []}
+
+
 # --- scene.checkpoint ---
 
 

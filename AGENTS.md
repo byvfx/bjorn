@@ -30,7 +30,9 @@ first, agreed with the user, then the schema, then the code.
   worker's blocking DCC calls one at a time beside the server's loop: its handlers are
   `return await self.dcc.call(ctx, self._scene_x, ...)`, and everything that touches the DCC
   runs inside such a call. A call cancelled while the DCC works on it sets
-  `ctx.abandoned`, and the server ends the process (exit code 70) once it has answered.
+  `ctx.abandoned`, and the server ends the process (exit code 70) once it has answered. A
+  worker calls `self.dcc.commit_point()` before the step it cannot take back (`batch.commit()`):
+  it raises in a cancelled call, and past it a cancel waits for the call's result.
   `run_beside` is the runner for a DCC that owns the main thread. `FileBatch` is the files of
   one batch of exports: written under temporary names, moved into place or discarded together.
 - `packages/sidecars/mock-worker` (`vfx_mock_worker`): the deterministic in-memory sidecar the

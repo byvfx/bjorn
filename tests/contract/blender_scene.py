@@ -19,7 +19,9 @@ needs it to.
 
 ``<folder>/library.blend`` has what the active scene does not hold: the collection ``lib``
 (the mesh ``part``) that only the empty ``inst`` uses, as its instance, and a second scene
-``other`` with the collection ``elsewhere`` (the mesh ``far``).
+``other`` with the collection ``elsewhere`` (the mesh ``far``, whose material reads
+``//tex/faraway.png``, a file that is not there). The active scene itself has nothing wrong
+with its textures.
 """
 
 import sys
@@ -103,8 +105,17 @@ def library() -> None:
     other = bpy.data.scenes.new("other")
     elsewhere = bpy.data.collections.new("elsewhere")
     other.collection.children.link(elsewhere)
-    elsewhere.objects.link(bpy.data.objects.new("far", sphere("far")))
+    far = bpy.data.objects.new("far", sphere("far"))
+    elsewhere.objects.link(far)
+    material = bpy.data.materials.new("far")
+    material.use_nodes = True
+    far.data.materials.append(material)
     bpy.ops.wm.save_as_mainfile(filepath=str(folder / "library.blend"))
+    image = bpy.data.images.new("faraway", 4, 4)
+    image.source = "FILE"
+    image.filepath = "//tex/faraway.png"
+    material.node_tree.nodes.new("ShaderNodeTexImage").image = image
+    bpy.ops.wm.save_mainfile()
 
 
 for name in wanted:

@@ -212,6 +212,11 @@ a time:
   rolls it back to the newest checkpoint, the scene before that call. This is how "leave the
   scene as it was" is kept for work that cannot be stopped. It counts as a crash toward the
   supervisor's limit.
+- Such a call publishes nothing. A worker passes a commit point before it moves its exported
+  files into place, and a call that was cancelled stops there. A cancel or a timeout that
+  arrives after the commit point waits for the call instead, and the answer is the call's
+  result: the files are in place, and what is left takes milliseconds. If that wait lasts 30
+  seconds (a disk that hangs), the call is given up after all and the worker ends.
 
 ## Progress notifications
 

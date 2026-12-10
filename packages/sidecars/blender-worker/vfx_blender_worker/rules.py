@@ -80,13 +80,34 @@ def _image_files(image: Any) -> list[str]:
     return [path]
 
 
+def _used_by(scene: Any) -> Callable[[Any], bool]:
+    """Whether a datablock is used by ``scene``, directly or through what the scene uses (its
+    collections, their objects, their materials, a node group inside one)."""
+    users = bpy.data.user_map()
+
+    def used(block: Any) -> bool:
+        seen, frontier = {block}, [block]
+        while frontier:
+            current = frontier.pop()
+            if current == scene:
+                return True
+            for user in users.get(current, ()):
+                if user not in seen:
+                    seen.add(user)
+                    frontier.append(user)
+        return False
+
+    return used
+
+
 def _missing_textures(expected: dict[str, Any]) -> list[ValidationIssue]:
     issues = []
+    used = _used_by(bpy.context.scene)
     for image in bpy.data.images:
         if image.source not in _FILE_SOURCES or image.packed_file is not None:
             continue  # generated, a render result, or carried inside the .blend
-        if image.users == 0 or not image.filepath:
-            continue
+        if not image.filepath or not used(image):
+            continue  # another scene's image is not this scene's fault
         missing = [path for path in _image_files(image) if not os.path.isfile(path)]
         if missing:
             issues.append(
