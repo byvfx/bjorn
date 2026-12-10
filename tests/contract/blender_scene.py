@@ -24,11 +24,13 @@ needs it to.
 with its textures.
 
 ``<folder>/sh010_layout.blend`` is the layout scene of Phase 2's acceptance test
-(``tests/e2e/phase2.bus.test.ts``), with two collections to publish: ``layout`` (the mesh
-``crate``, whose material's base colour reads ``//tex/planks.png``, which is on disk) and
-``dressing`` (the mesh ``banner``, whose base colour reads ``//tex/banner.png``, which is
-not). Blender writes a texture's path into the USD file whether the image is there or not
-(measured in 4.2 and 5.2), so the second collection exports a layer with a broken asset path.
+(``tests/e2e/phase2.bus.test.ts``). It passes the rules of the layout sweep's recipe: an
+active camera (``shotcam``), no scaled mesh, and every texture on disk. It has two
+collections to publish: ``layout`` (the mesh ``crate``, whose material's base colour reads
+``//tex/planks.png``) and ``dressing`` (the mesh ``banner``, which reads
+``//tex/banner.png``). Blender writes a texture's path into the USD file whether the image
+is there or not (measured in 4.2 and 5.2), so the test breaks an asset path by deleting
+``banner.png`` after the scene was validated and before ``dressing`` is exported.
 """
 
 import sys
@@ -128,11 +130,11 @@ def library() -> None:
 def layout() -> None:
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
+    shotcam = bpy.data.objects.new("shotcam", bpy.data.cameras.new("shotcam"))
+    scene.collection.objects.link(shotcam)
+    scene.camera = shotcam
     made = []
-    for collection_name, name, texture, on_disk in (
-        ("layout", "crate", "planks", True),
-        ("dressing", "banner", "banner", False),
-    ):
+    for collection_name, name, texture in (("layout", "crate", "planks"), ("dressing", "banner", "banner")):
         collection = bpy.data.collections.new(collection_name)
         scene.collection.children.link(collection)
         obj = bpy.data.objects.new(name, sphere(name))
@@ -141,10 +143,9 @@ def layout() -> None:
         material.use_nodes = True
         obj.data.materials.append(material)
         image = bpy.data.images.new(texture, 4, 4)
-        if on_disk:
-            image.filepath_raw = str(folder / "tex" / f"{texture}.png")
-            image.file_format = "PNG"
-            image.save()
+        image.filepath_raw = str(folder / "tex" / f"{texture}.png")
+        image.file_format = "PNG"
+        image.save()
         made.append((material, image, texture))
     bpy.ops.wm.save_as_mainfile(filepath=str(folder / "sh010_layout.blend"))
     for material, image, texture in made:

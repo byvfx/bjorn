@@ -22,8 +22,9 @@ requests from collaborators only, set 12-08). The spec,
   reviews now take grok off"), asked for with `gh pr edit N --add-reviewer @copilot`. AGENTS.md
   (Checks) has the rule. Grok and DeepSeek are out of it; `tools/codereview/run.py` stays for
   a review the user asks for. PR #34 is the changeover: Grok's round on it was already
-  running and the user let it finish, so it gets both. Not measured yet: that asking again
-  after a later push gets a second Copilot review (the replays had one pass each).
+  running and the user let it finish, so it gets both. Copilot's first review there came 7
+  minutes after it was asked. Not seen yet: a second review after asking again on a later
+  push (the replays had one pass each).
 - **Phase 2 (the OpenUSD and Blender sidecars) started on the user's word, 12-09.** Four PRs,
   as the user agreed: (1) decisions and contracts (ADR rows first, `usd-core` as a
   dependency), (2) `usd-worker`, (3) `blender-worker`, (4) the acceptance test of section 9
@@ -147,9 +148,9 @@ requests from collaborators only, set 12-08). The spec,
   (telling the two apart would need a field in the state, a contract change);
   `harness run --workfile` moves a session; the word `unset` is refused there (it is the
   state's word for none), and an event that names it names none, so the session keeps its
-  own (from Grok's round); a template has no version in it (one file per shot). Left as it
-  is: a template that itself fills in to the word `unset` (a bare `{{shot}}` for a shot of
-  that name) gives the session no scene instead of a refused workfile.
+  own (from Grok's round); a template that is that word does not load and one that fills
+  in to it fails the event's try (from Copilot's review); a template has no version in it
+  (one file per shot).
 
 - **Phase 1 is on main (12-09).** It was built
   (user, 12-07) as seven PRs in this order, each with both reviews and the user's word to
@@ -196,8 +197,9 @@ requests from collaborators only, set 12-08). The spec,
   folder (both pass the write-once check before either makes the folder; #32). The Claude
   cloud review was never run. The scores are in the 12-09 log entry "Copilot's reviews of the
   replays".
-- **PR 5 (https://github.com/byvfx/bjorn/pull/34) waits for the user's word to merge**, once Copilot's review is
-  handled (asked 12-10 05:59Z; Grok's last round is handled, CI was green at the first push). It is built on the notes of PR #30, so it carries them until #30
+- **PR 5 (https://github.com/byvfx/bjorn/pull/34) waits for the user's word to merge**: Grok's last round and
+  Copilot's first review are handled; Copilot is asked again for the pushes since, and CI
+  has to be green on the last one. It is built on the notes of PR #30, so it carries them until #30
   is merged. It also fixes the bug Copilot's replay review found: a dry run of an `export`
   in the Blender worker now refuses the `frame_range` the real call refuses.
 

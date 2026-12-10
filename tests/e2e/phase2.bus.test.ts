@@ -5,7 +5,9 @@
 //
 // Real: the cron bridge's tick, JetStream, the orchestrator, Blender (the `blender-worker`) and
 // OpenUSD (the `usd-worker`), the shipped recipes and the agents' workfile templates (ADR-033).
-// Scripted: the two models, so the run is the same every time.
+// Scripted: the two models, so the run is the same every time. Each follows its recipe: the
+// Blender agent validates its scene by the sweep's rules before it exports, so the broken
+// asset path is injected after that check, by taking a texture's file away.
 //
 // Needs `pnpm bus:up` and VFX_BLENDER naming a Blender whose worker dependencies are installed
 // (packages/sidecars/blender-worker/install_deps.py); skipped without either.
@@ -68,6 +70,8 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !BLENDER)("Phase 2 accept
   let orchestrator: RunningOrchestrator;
   let bridge: CronBridge;
   let stage: string;
+  /** The file of the texture the `dressing` collection's material reads. */
+  let banner: string;
   /** The bridge's clock: the top of an hour, moved on by the tests. */
   let clock = Date.UTC(2026, 11, 10, 1, 0, 30);
   const fired: EventEnvelope[] = [];
@@ -81,6 +85,12 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !BLENDER)("Phase 2 accept
   const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
     step(() => fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" }));
   const say = (text: string) => step(() => fauxAssistantMessage(fauxText(text)));
+  /** The sweep recipe's own rules, which the Blender agent checks before it exports. */
+  const SWEEP_RULES = ["camera", "unapplied_transforms", "missing_textures"];
+  const blenderValidations = (fire: EventEnvelope) =>
+    lines()
+      .filter((line) => line.kind === "rpc_call" && line.session_id === blender && line.trace_id === fire.trace.trace_id && line.method === "scene.validate")
+      .map((line) => line.outcome);
   const lines = () =>
     readFileSync(audit.path, "utf8")
       .trimEnd()
@@ -120,7 +130,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !BLENDER)("Phase 2 accept
     });
 
     // The shot on disk, where the agents' workfile templates say it is: Blender's layout scene
-    // (two collections, one with a texture that is not on disk) and the shot's USD stage.
+    // (a camera and two collections, each with a texture on disk) and the shot's USD stage.
     const layoutDir = dirname(resolver.toHost(`${shotUri}/layout/sh010_layout.blend`));
     stage = resolver.toHost(`${shotUri}/usd/sh010.usda`);
     mkdirSync(layoutDir, { recursive: true });
@@ -132,6 +142,8 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !BLENDER)("Phase 2 accept
       { encoding: "utf8", timeout: 120_000, windowsHide: true },
     );
     expect(built).toContain("BLENDER_SCENE_WRITTEN");
+    banner = join(layoutDir, "tex", "banner.png");
+    expect(existsSync(banner)).toBe(true);
 
     // The shipped recipes, on this run's topics.
     const shipped = (name: string, topic: string) => {
@@ -248,7 +260,9 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !BLENDER)("Phase 2 accept
 
   test("a scheduled Blender sweep exports a USD layout layer, the bus hands it to the USD agent, which stages and validates it", async () => {
     ollama.setResponses([
-      // The Blender agent, in the layout scene its workfile template names: publish the layout.
+      // The Blender agent, in the layout scene its workfile template names: check it by the
+      // recipe's rules, then publish the layout.
+      call("scene_validate", { rules: SWEEP_RULES }),
       call("scene_mutate", { ops: [{ op: "export", target: "collections/layout", output_uri: publish("v001") }] }),
       say("layout v001 published"),
       // The USD agent, for the event the host published: stage the layer, validate the stage.
@@ -259,10 +273,13 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !BLENDER)("Phase 2 accept
     const fire = await sweep();
     expect(fire).toMatchObject({ topic: sweepTopic, governance: { initiator: `schedule:layout_sweep_${run}` } });
     expect(fire.pipeline).not.toHaveProperty("workfile"); // a schedule names none: the agent's own is opened
+    expect(fire.payload).toMatchObject({ recipe: "blender_layout_sweep", validation_rules: SWEEP_RULES });
 
     await vi.waitFor(async () => expect((await handoffs()).map(([, entry]) => entry.status)).toEqual(["completed"]), { timeout: 120_000, interval: 250 });
 
-    // Blender: its own workfile of the shot, opened from the template, and the layer on disk.
+    // Blender: its own workfile of the shot, opened from the template, the scene valid by the
+    // recipe's rules, and the layer on disk.
+    expect(blenderValidations(fire)).toEqual(["ok"]);
     const blenderState = (await orchestrator.host.state(blender))!;
     expect(blenderState.pipeline_target.workfile).toBe(`${shotUri}/layout/sh010_layout.blend`);
     // The state records the file as the sidecar reported it, a host path; the handoff names it logically.
@@ -274,7 +291,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !BLENDER)("Phase 2 accept
     expect(layer).toMatch(/asset inputs:file = @[^@]*planks\.png@/);
 
     // The USD agent was told which file, by the shipped recipe's words, as a logical URI.
-    const asked = JSON.stringify(seen[2]?.find((message) => message.role === "user"));
+    const asked = JSON.stringify(seen.find((messages) => JSON.stringify(messages).includes("was published as")));
     expect(asked).toContain(`The layout of ${target.show}/sq010/sh010 was published as ${publish("v001")}.`);
     // It staged it in the shot's stage (its own template's file) and the stage validated.
     const usdState = (await orchestrator.host.state(usd))!;
@@ -294,11 +311,20 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !BLENDER)("Phase 2 accept
   });
 
   test("a layer with a broken asset path fails the USD agent's validation, and the stage is rolled back cleanly", async () => {
-    // The next hour's sweep publishes the collection whose texture is not on disk: Blender
-    // writes the path all the same, so v002 carries a broken asset path into the handoff.
+    // The next hour's sweep publishes the other collection. The scene passes Blender's own
+    // check, and then the injected fault: the texture's file is gone before the export.
+    // Blender writes its path all the same, so v002 carries a broken asset path into the handoff.
     clock += HOUR_MS;
     ollama.setResponses([
-      call("scene_mutate", { ops: [{ op: "export", target: "collections/dressing", output_uri: publish("v002") }] }),
+      call("scene_validate", { rules: SWEEP_RULES }),
+      (context) => {
+        seen.push([...context.messages]);
+        rmSync(banner, { force: true }); // a step may be asked again
+        return fauxAssistantMessage(
+          fauxToolCall("scene_mutate", { ops: [{ op: "export", target: "collections/dressing", output_uri: publish("v002") }] }),
+          { stopReason: "toolUse" },
+        );
+      },
       say("layout v002 published"),
       call("scene_mutate", { ops: [{ op: "add_sublayer", layer_uri: publish("v002"), position: "weakest" }] }),
       call("scene_validate", { rules: ["composition_arcs", "asset_paths"] }),
@@ -317,14 +343,17 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !BLENDER)("Phase 2 accept
       interval: 250,
     });
 
-    // Blender did publish v002, with the path of a file that is not there.
+    // Blender's check passed while the file was there, and it did publish v002, with the path
+    // of a file that is not there any more.
+    expect(blenderValidations(fire)).toEqual(["ok"]);
     expect((await orchestrator.host.state(blender))!.processed_keys[fire.durability.idempotency_key]).toMatchObject({
       status: "completed",
       artifact_uri: hostPath(publish("v002")),
     });
     const broken = /asset inputs:file = @([^@]*banner\.png)@/.exec(readFileSync(resolver.toHost(publish("v002")), "utf8"));
     expect(broken).not.toBeNull();
-    expect(existsSync(broken![1]!)).toBe(false);
+    expect(slash(broken![1]!)).toBe(slash(banner));
+    expect(existsSync(banner)).toBe(false);
 
     // The USD agent's validation failed on that path (-32002), and it rolled back.
     const calls = lines().filter((line) => line.kind === "rpc_call" && line.session_id === usd && line.trace_id === fire.trace.trace_id);

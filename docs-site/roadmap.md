@@ -108,9 +108,10 @@ worker's own scene context (`dcc_context`) into the session's state.
 
 The acceptance test (`tests/e2e/phase2.bus.test.ts`) runs the criterion below on the assembled
 system: the cron bridge's tick, a live bus, the orchestrator, Blender and OpenUSD, and the
-shipped recipes, with scripted models. The broken asset path is a texture that is not on disk,
-which Blender writes into the exported layer all the same. The Phase 2 items in section 9 of
-the spec are checked off.
+shipped recipes, with scripted models that follow them. The broken asset path is a texture
+whose file is taken away after Blender's own check passed and before its export: Blender
+writes the path into the exported layer all the same. The Phase 2 items in section 9 of the
+spec are checked off.
 
 !!! note "Planned"
     A run with a real model in place of the scripted ones. It needs no new code, only a model

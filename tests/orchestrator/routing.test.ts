@@ -68,6 +68,16 @@ describe("agents.json", () => {
     expect(agentWorkfile(agents.get("usd_agent")!, shot)).toBe("shows://TEST_SHOW/sq010/sh010/usd/sh010.usda");
   });
 
+  test('a workfile template that is, or fills in to, "unset" is refused: it is the word for no workfile', () => {
+    const entry = config().agents.usd_agent!;
+    expect(() => Agents.from({ agents: { usd_agent: { ...entry, workfile: "unset" } } })).toThrow(/usd_agent\.workfile is "unset"/);
+    const named = { show: "TEST_SHOW", sequence: "sq010", shot: "unset" };
+    expect(() => agentWorkfile({ workfile: "{{shot}}" }, named)).toThrow(AgentsConfigError);
+    expect(() => agentWorkfile({ workfile: "{{shot}}" }, named)).toThrow(/TEST_SHOW\/sq010\/unset/);
+    // Only the whole path: the word inside one is a name like any other.
+    expect(agentWorkfile({ workfile: "shows://{{show}}/{{shot}}/{{shot}}.usda" }, named)).toBe("shows://TEST_SHOW/unset/unset.usda");
+  });
+
   test("an agent's workfile template names its workfile of a shot (ADR-033)", () => {
     const shot = { show: "TEST_SHOW", sequence: "sq010", shot: "sh010" };
     expect(agentWorkfile({ workfile: "shows://{{show}}/{{sequence}}/{{shot}}/layout/{{shot}}_layout.blend" }, shot)).toBe(

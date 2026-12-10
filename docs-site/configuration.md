@@ -61,7 +61,8 @@ providers: `ollama` at `http://127.0.0.1:11434/v1`, which needs no key, and `ope
 [Model routing and content flags](routing-and-content-flags.md) explains how the tiers are used.
 
 A `workfile` template may use those three placeholders and no other, each as often as the
-path needs. A single brace, another name in braces, or an empty string does not load. The
+path needs. A single brace, another name in braces, an empty string, or the word `unset`
+(what a session's state says while it has no workfile) does not load. The
 shipped file gives the USD agent `shows://{{show}}/{{sequence}}/{{shot}}/usd/{{shot}}.usda`
 and the Blender agent `shows://{{show}}/{{sequence}}/{{shot}}/layout/{{shot}}_layout.blend`:
 change them to where your show keeps those files. A template names one file per shot, with no

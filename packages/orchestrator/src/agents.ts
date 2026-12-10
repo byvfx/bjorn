@@ -2,6 +2,7 @@
 // sidecar command. The schema checks each entry; this loader checks what a schema cannot.
 import { readFileSync } from "node:fs";
 import { type AgentEntry, AgentsConfig, type DccKind, WORKFILE_PLACEHOLDERS } from "@vfx-harness/contracts";
+import { NO_WORKFILE } from "./app_state.ts";
 
 export class AgentsConfigError extends Error {
   override name = "AgentsConfigError";
@@ -18,14 +19,23 @@ const PLACEHOLDER = new RegExp(`\\{\\{(${WORKFILE_PLACEHOLDERS.join("|")})\\}\\}
 /**
  * The agent's workfile of a shot (ADR-033): its `workfile` template with the shot's names in
  * place, or undefined for an agent with none. The names are the event's own, so the answer is
- * a path to check like any other: the path map and the sidecar's jail still judge it.
+ * a path to check like any other: the path map and the sidecar's jail still judge it. Throws
+ * where the answer is the state's word for no workfile.
  */
 export function agentWorkfile(
   agent: Pick<AgentEntry, "workfile">,
   target: Record<WorkfilePlaceholder, string>,
 ): string | undefined {
   // The contract leaves no placeholder but its own in a template.
-  return agent.workfile?.replace(PLACEHOLDER, (_, name: WorkfilePlaceholder) => target[name]);
+  const filled = agent.workfile?.replace(PLACEHOLDER, (_, name: WorkfilePlaceholder) => target[name]);
+  if (filled === NO_WORKFILE) {
+    // The state's word for a session without a workfile: taken as a path, the session would
+    // run with no scene and no word of why.
+    throw new AgentsConfigError(
+      `the agent's workfile template fills in to "${NO_WORKFILE}" for ${target.show}/${target.sequence}/${target.shot}: that is the word for a session without a workfile, not a file`,
+    );
+  }
+  return filled;
 }
 
 export class Agents {
@@ -50,6 +60,9 @@ export class Agents {
       const other = byDcc.get(entry.dcc);
       if (other) {
         throw new AgentsConfigError(`agents.json: ${other.name} and ${name} both drive ${entry.dcc}; a dcc has one agent`);
+      }
+      if (entry.workfile === NO_WORKFILE) {
+        throw new AgentsConfigError(`agents.json: ${name}.workfile is "${NO_WORKFILE}", the word for a session without a workfile, not a file`);
       }
       const agent = { name, ...entry };
       byName.set(name, agent);

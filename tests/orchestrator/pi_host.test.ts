@@ -1934,6 +1934,16 @@ describe("an agent's workfile (ADR-033)", { timeout: 120_000 }, () => {
     expect(run.lines().filter((line) => line.method === "scene.open" && line.session_id === ALT)).toEqual([]);
   });
 
+  test('a template that fills in to "unset" fails the event\'s try instead of running it without a scene', async () => {
+    const run = await setup();
+    const host = run.host({ sidecars: run.supervisor, agents: withWorkfile("{{shot}}") });
+    const event = bare(KEY2, "evt_test_0002");
+    event.pipeline.shot = "unset";
+    expect(await run.dispatcher(host).handle(new Message_(event))).toBe("retry");
+    expect(run.ollama.state.callCount).toBe(0);
+    expect(run.lines().filter((line) => line.method === "scene.open" && line.session_id === ALT)).toEqual([]);
+  });
+
   test("an agent's workfile the sidecar refuses fails the event's try, and is not kept as the session's", async () => {
     const run = await setup();
     // Outside the jail: the template is the TD's, the names in it the event's, and the sidecar judges the path.
