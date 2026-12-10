@@ -196,6 +196,23 @@ straight away; `cancelled: false` means no such task is running. The cancelled c
 answers its own caller with `-32001` and detail `CANCELLED`. A handler that is cancelled, by
 `worker.cancel` or by its timeout, must leave the scene as it was before the call.
 
+### A call the DCC cannot interrupt
+
+A call into `pxr` or `bpy` blocks until it returns, and nothing can stop it part-way. The
+[USD worker](usd-worker.md) and the [Blender worker](blender-worker.md) therefore run their DCC
+calls on one thread beside the server's loop (`DccThread` in the common library), one call at
+a time:
+
+- The loop goes on answering `worker.ping` and `worker.cancel`, and sends `worker.progress`
+  every five seconds while a DCC call runs.
+- A call that is cancelled or times out while it waits its turn is dropped. Nothing ran, and
+  the worker goes on.
+- A call that is cancelled or times out while the DCC is working on it is answered as above,
+  and then the worker ends its own process with exit code 70. The supervisor respawns it and
+  rolls it back to the newest checkpoint, the scene before that call. This is how "leave the
+  scene as it was" is kept for work that cannot be stopped. It counts as a crash toward the
+  supervisor's limit.
+
 ## Progress notifications
 
 A call that holds the lock can report progress. The sidecar sends `worker.progress` on the

@@ -91,15 +91,19 @@ open one, and keeps its checkpoints on disk, so the supervisor restores one afte
 rule or an op it does not have fails instead of passing. It is tested on real USD files and
 under the real supervisor; it is not yet in a chain with another agent.
 
+The [Blender worker](blender-worker.md) is built as well. It runs inside Blender 4.2 LTS in the
+background (with a smoke test on 5.2): it lists a file's scenes, collections, objects and
+cameras, sets properties strictly, checks transforms, the camera, the frame range and
+textures, exports a collection or the scene as USD, and keeps `.blend` checkpoints on disk.
+Its tests run inside a real Blender, on Linux in CI.
+
+For both workers a long call now runs beside the server's loop, so the worker keeps answering
+pings while the DCC works. A call the DCC cannot interrupt ends the worker once it is cancelled
+or times out, and the supervisor's respawn restores the last checkpoint.
+
 !!! note "Planned"
-    - A `blender-worker` running Blender 4.2 LTS in the background: scene inspection, camera
-      and transform validation, incremental `.blend` checkpoints, USD export.
-    - The same rule for the Blender worker: a rule or an operation the worker does not have
-      fails instead of passing.
-    - For both workers: a long call runs beside the server's loop, so the worker keeps
-      answering pings, and a call the DCC cannot interrupt ends the worker when it is
-      cancelled, so the supervisor's respawn restores the last checkpoint.
     - The host reads each worker's own scene context into the session's state.
+    - The acceptance test below: the two workers in one chain, over the bus.
 
 **Accepted when:** a scheduled Blender sweep exports a layout layer, the bus routes
 `blender.layout.published` to the USD agent, and the USD agent stages it, validates it, and

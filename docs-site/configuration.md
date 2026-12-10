@@ -67,11 +67,14 @@ values, a string or a pair of integers each. It may not set `show`, `sequence`, 
 `artifact_uri`, which come from the event that finished.
 
 !!! note "Planned"
-    The shipped file is the design's example. Of its `sidecar_cmd` values only the USD agent's
-    (`uv run usd-worker`, the [USD worker](usd-worker.md)) names a worker that is built; the
-    `houdini-worker`, `blender-worker`, `nuke-worker` and `comfyui-worker` are not. So
-    `pnpm orchestrator` with the shipped file starts the USD sidecar alone and reports the
-    other four as not started. To drive another agent, give it an agents file whose
+    The shipped file is the design's example. Of its `sidecar_cmd` values two name a worker
+    that is built: the USD agent's (`uv run usd-worker`, the [USD worker](usd-worker.md)) and
+    the Blender agent's (`blender --background --python ...`, the
+    [Blender worker](blender-worker.md), which needs a Blender on the `PATH` and
+    [its dependencies installed](blender-worker.md#installing-what-it-needs)). The
+    `houdini-worker`, `nuke-worker` and `comfyui-worker` are not built. So
+    `pnpm orchestrator` with the shipped file starts those two sidecars and reports the
+    other three as not started. To drive another agent, give it an agents file whose
     `sidecar_cmd` starts the mock worker, as in
     [Getting started](getting-started.md#start-the-orchestrator-for-one-shot).
 

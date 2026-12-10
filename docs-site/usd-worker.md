@@ -41,9 +41,9 @@ worker does afterwards writes that file.
 
 So the open file is always what it was on disk, a rollback is a matter of putting two things
 back (the edit layer and the sublayer list), and a published version is a new file each time.
-Opening the same workfile again reads the file again and drops what was staged. Only that
-file is read again: a file it references that changed on disk since may still be as the
-worker first read it. A restarted worker reads everything afresh.
+Opening the same workfile again reads the file again and drops what was staged. A file it
+references or sublayers is read again too if it changed on disk since. A file that changes
+under a stage that is open is not picked up until the next `scene.open`.
 
 A workfile that is not there is answered `-32001` with detail `WORKFILE_NOT_FOUND`, and one
 that is not a USD layer with `WORKFILE_UNREADABLE`. Either leaves the stage that was open as it
@@ -196,7 +196,18 @@ same code:
 
 A rollback does not take back a file an export wrote.
 
-!!! note "Planned"
-    The worker runs its USD calls on the server's own loop. A long validation or export of a
-    heavy stage therefore delays the answer to `worker.ping` and cannot be cancelled part-way.
-    Running them beside the loop comes with the Blender worker, which cannot do without it.
+## While USD works
+
+The worker runs its `pxr` calls on a thread of its own, beside the server's loop, as the
+[sidecar protocol](sidecar-protocol.md#a-call-the-dcc-cannot-interrupt) describes: one call at
+a time, `worker.progress` every five seconds, and a call that is cancelled or times out while
+USD is working on it ends the worker once it is answered, so that the supervisor's respawn
+restores the newest checkpoint.
+
+One limit is USD's own. Opening a stage and validating it let other Python threads run, but
+writing or flattening a layer (`export`) holds Python's lock for the whole call: about 0.3 to
+1 second per 100,000 prims, measured. During such a call the worker answers nothing, a ping
+included. The supervisor does not ping a worker whose call has sent progress in the last 45
+seconds, and after that gives it three missed pings, so only a single write of about a minute
+and a half would get the worker taken for hung. Running USD in a process of its own would lift
+the limit; nothing in Phase 2 needs it.

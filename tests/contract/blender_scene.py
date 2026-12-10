@@ -1,0 +1,89 @@
+"""Run inside Blender to write the files the blender-worker's tests open:
+
+    blender --background --factory-startup --python blender_scene.py -- <folder> [sh010] [heavy]
+
+(both files where none is named).
+
+``<folder>/sh010.blend`` is a small shot with one thing wrong for each validation rule:
+
+- scene ``Scene``, frames 1 to 250, no active camera (``camera``, ``frame_range``);
+- collection ``layout`` with the mesh ``crate`` at scale 2, 1, 1 (``unapplied_transforms``), the
+  empty ``locator`` and the camera ``shotcam``; collection ``props`` inside it with the mesh
+  ``barrel``, whose material reads ``//tex/gone.png``, a file that is not there
+  (``missing_textures``), and ``//tex/wood.png``, which is;
+- the empty ``loose`` in the scene's own collection, and ``child`` parented to ``locator``.
+
+``<folder>/heavy.blend`` has three hundred dense meshes: an animated export of it takes Blender
+about half a millisecond a frame, so a long frame range is a call that runs as long as a test
+needs it to.
+"""
+
+import sys
+from pathlib import Path
+
+import bmesh
+import bpy
+
+folder = Path(sys.argv[sys.argv.index("--") + 1])
+wanted = sys.argv[sys.argv.index("--") + 2 :] or ["sh010", "heavy"]
+(folder / "tex").mkdir(parents=True, exist_ok=True)
+
+
+def sphere(name: str, subdivisions: int = 1):
+    mesh = bpy.data.meshes.new(name)
+    build = bmesh.new()
+    bmesh.ops.create_icosphere(build, subdivisions=subdivisions, radius=1.0)
+    build.to_mesh(mesh)
+    build.free()
+    return mesh
+
+
+def sh010() -> None:
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    layout = bpy.data.collections.new("layout")
+    props = bpy.data.collections.new("props")
+    scene.collection.children.link(layout)
+    layout.children.link(props)
+
+    crate = bpy.data.objects.new("crate", sphere("crate"))
+    crate.scale = (2.0, 1.0, 1.0)
+    locator = bpy.data.objects.new("locator", None)
+    shotcam = bpy.data.objects.new("shotcam", bpy.data.cameras.new("shotcam"))
+    for obj in (crate, locator, shotcam):
+        layout.objects.link(obj)
+    child = bpy.data.objects.new("child", None)
+    child.parent = locator
+    layout.objects.link(child)
+    scene.collection.objects.link(bpy.data.objects.new("loose", None))
+
+    wood = bpy.data.images.new("wood", 4, 4)
+    wood.filepath_raw = str(folder / "tex" / "wood.png")
+    wood.file_format = "PNG"
+    wood.save()
+    barrel = bpy.data.objects.new("barrel", sphere("barrel"))
+    props.objects.link(barrel)
+    material = bpy.data.materials.new("barrel")
+    material.use_nodes = True
+    barrel.data.materials.append(material)
+    bpy.ops.wm.save_as_mainfile(filepath=str(folder / "sh010.blend"))
+    for name in ("wood", "gone"):
+        node = material.node_tree.nodes.new("ShaderNodeTexImage")
+        image = bpy.data.images["wood"] if name == "wood" else bpy.data.images.new("gone", 4, 4)
+        image.source = "FILE"
+        image.filepath = f"//tex/{name}.png"
+        node.image = image
+    bpy.ops.wm.save_mainfile()
+
+
+def heavy() -> None:
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    mesh = sphere("heavy", subdivisions=5)
+    for number in range(300):
+        bpy.context.scene.collection.objects.link(bpy.data.objects.new(f"heavy{number}", mesh.copy()))
+    bpy.ops.wm.save_as_mainfile(filepath=str(folder / "heavy.blend"))
+
+
+for name in wanted:
+    {"sh010": sh010, "heavy": heavy}[name]()
+print("BLENDER_SCENE_WRITTEN", flush=True)

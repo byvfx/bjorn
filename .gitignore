@@ -25,3 +25,6 @@ secrets/
 # Claude Code: its worktrees and this machine's own settings
 .claude/worktrees/
 .claude/settings.local.json
+
+# What install_deps.py installs for Blender's Python, beside the blender-worker
+.deps/

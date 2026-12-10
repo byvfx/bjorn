@@ -17,12 +17,13 @@ that keeps its scene in memory.
 | The end-to-end acceptance tests of Phase 1 (`tests/e2e`, on the live bus with the mock worker) | <span class="bj-badge bj-badge-built">Built</span> |
 | One orchestrator process for a whole sequence | <span class="bj-badge bj-badge-planned">Planned</span> |
 | The [USD worker](usd-worker.md), on `usd-core` with no DCC installed | <span class="bj-badge bj-badge-built">Built</span> |
-| Houdini, Blender, Nuke and ComfyUI workers | <span class="bj-badge bj-badge-planned">Planned</span> |
+| The [Blender worker](blender-worker.md), inside Blender 4.2 LTS or 5.2 | <span class="bj-badge bj-badge-built">Built</span> |
+| Houdini, Nuke and ComfyUI workers | <span class="bj-badge bj-badge-planned">Planned</span> |
 
 The host, the dispatcher and the supervisor live in `packages/orchestrator`, and
 `pnpm orchestrator` runs them as one process per shot. That process starts the sidecars named
-in `agents.json`. Of the shipped file's five workers only the USD worker is built, so a hands-on
-run of another agent needs an agents file that starts the mock worker in its place, and any run
+in `agents.json`. Of the shipped file's five workers the USD worker and the Blender worker are
+built, so a hands-on run of another agent needs an agents file that starts the mock worker in its place, and any run
 of an event needs a model the agent can reach.
 [Start the orchestrator for one shot](#start-the-orchestrator-for-one-shot) has the steps.
 Phase 1's acceptance tests pass against the mock worker. The [roadmap](roadmap.md) has the
@@ -155,9 +156,11 @@ exits.
 - **Linux, WSL2 or Windows.** `path_map.json` has no column for macOS, and the orchestrator
   refuses to start there.
 - **An agents file whose sidecars can start.** Of the five `sidecar_cmd` values in the
-  shipped `agents.json` only the USD agent's names a worker that is built. With that file
-  the orchestrator serves the shot with the USD sidecar alone and reports the other four as
-  not started. With a file none of whose sidecars start, it exits with code 2 and
+  shipped `agents.json` two name a worker that is built: the USD agent's, and the Blender
+  agent's, which starts only where `blender` is on the `PATH` and
+  [its dependencies are installed](blender-worker.md#installing-what-it-needs). With that
+  file the orchestrator serves the shot with the sidecars that start and reports the others
+  as not started. With a file none of whose sidecars start, it exits with code 2 and
   `orchestrator: no sidecar of agents.json started for TEST_SHOW/sq010/sh010`.
 - **A model for the agent, to run an event.** Starting the orchestrator and asking it about
   its sidecars need no model. A turn does: it is a request to the agent's `primary_llm`. The

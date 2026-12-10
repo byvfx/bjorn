@@ -1,6 +1,8 @@
 // SidecarSupervisor against the real mock worker (spec 5.5, 5.11): handshake, respawn with the
 // checkpoint reloaded, the watchdog, the circuit breaker, a sidecar per session, and reaping on
-// shutdown. At the end, the real OpenUSD worker under the same supervisor.
+// shutdown. At the end, the real OpenUSD worker under the same supervisor, and the real Blender
+// worker where VFX_BLENDER names a Blender.
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -754,5 +756,63 @@ describe("the usd-worker under the supervisor", { timeout: 60_000 }, () => {
     });
     // The workfile was never written.
     expect(readFileSync(run.workfile, "utf8")).not.toContain('"a"');
+  });
+});
+
+// The real Blender worker (6.9, ADR-031) under the same supervisor, inside a real Blender: its
+// dependencies must be installed (packages/sidecars/blender-worker/install_deps.py). What only a
+// supervisor shows is here: a call Blender cannot be told to stop ends the worker (ADR-032), and
+// the respawn that follows restores the newest checkpoint.
+const BLENDER = process.env.VFX_BLENDER;
+describe.skipIf(!BLENDER)("the blender-worker under the supervisor", { timeout: 120_000 }, () => {
+  const WORKER = [BLENDER!, "--background", "--factory-startup", "--python", resolve("packages/sidecars/blender-worker/worker.py"), "--"];
+  const empty = (name: string) => ({ op: "create_node", parent: "scenes/Scene", node_type: "EMPTY", name }) as const;
+
+  test("a call that outlives its timeout ends the worker, and the respawn restores its newest checkpoint", async () => {
+    const run = setup();
+    const shows = join(run.root, "shows");
+    const written = spawnSync(
+      BLENDER!,
+      ["--background", "--factory-startup", "--python", resolve("tests/contract/blender_scene.py"), "--", shows, "sh010"],
+      { encoding: "utf8", windowsHide: true },
+    );
+    expect(written.stdout).toContain("BLENDER_SCENE_WRITTEN");
+    const workfile = join(shows, "sh010.blend");
+    const before = readFileSync(workfile);
+
+    const sidecar = await run.supervisor.start({ dcc: "blender", command: WORKER, workfile });
+    expect(sidecar.status).toBe("warm");
+    const client = run.supervisor.client(own("blender"));
+    await client.call("scene.mutate", { ops: [empty("a")] }, call("a"));
+    await client.call("scene.mutate", { ops: [empty("b")] }, call("b"));
+    const oldPid = sidecar.workerPid!;
+
+    // Blender steps through every frame of an animated export and cannot be interrupted: a
+    // million frames is many seconds, in a call given half of one.
+    const exported = { op: "export" as const, target: "/", output_uri: join(shows, "long.usdc").replaceAll("\\", "/"), frame_range: [1, 1_000_000] as [number, number] };
+    const slow = client.call("scene.mutate", { ops: [empty("c"), exported] }, { ...call("c"), timeoutMs: 500 });
+    await expect(slow).rejects.toMatchObject({ code: -32003 });
+    await vi.waitFor(
+      () => {
+        expect(sidecar.status).toBe("warm");
+        expect(sidecar.workerPid).not.toBe(oldPid);
+      },
+      { timeout: 60_000, interval: 100 },
+    );
+    expect(run.states.some((state) => state.status === "crashed")).toBe(true);
+
+    // The newest checkpoint is the scene before "b": "a" is in it, "b" and "c" are not.
+    const objects = (await nodes(run, "blender")).filter((path) => /^objects\/[abc]$/.test(path));
+    expect(objects).toEqual(["objects/a"]);
+    const again = run.supervisor.client(own("blender"));
+    expect((await again.request("scene.mutate", { ops: [empty("a")] }, call("a"))).replayed).toBe(true);
+    expect((await again.request("scene.mutate", { ops: [empty("b")] }, call("b"))).replayed).toBe(false);
+    expect(auditLines(run).find((line) => line.kind === "checkpoint_rollback")).toMatchObject({
+      outcome: "ok",
+      data: { reason: "sidecar_respawn" },
+    });
+    // Neither the export nor the workfile was written.
+    expect(existsSync(join(shows, "long.usdc"))).toBe(false);
+    expect(readFileSync(workfile).equals(before)).toBe(true);
   });
 });

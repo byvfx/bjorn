@@ -57,6 +57,7 @@ nav:
       - Configuration: configuration.md
       - The mock worker: mock-worker.md
       - The USD worker: usd-worker.md
+      - The Blender worker: blender-worker.md
   - Reference:
       - Contracts: contracts.md
       - Error codes: error-codes.md

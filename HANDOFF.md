@@ -46,10 +46,14 @@ requests from collaborators only, set 12-08). The spec,
   (`HandoffNotPublishedError`). **PR 3, the `usd-worker`, is merged**
   (12-09 on the user's word, https://github.com/byvfx/bjorn/pull/28, merge `9fd78e0`): `packages/sidecars/usd-worker` on `usd-core==26.11`, the
   checkpoint stack moved from the mock into `vfx_sidecar_common.CheckpointStack`, tests on
-  real `.usda` files and one under the real supervisor, a docs page. Then `blender-worker`
-  (with ADR-032's blocking calls beside the loop, in common-py, for both workers), then the
-  acceptance test (with the host's read of `dcc_context`, which the worker answers and
-  nothing asks for yet).
+  real `.usda` files and one under the real supervisor, a docs page. **PR 4, the
+  `blender-worker`, is built on branch `phase-2/blender-worker`** (12-09; waiting on its
+  reviews, CI and the user's word): `packages/sidecars/blender-worker`, ADR-032's blocking
+  calls beside the loop for both workers (`DccThread`, `run_beside`, exit code 70), the
+  export batch moved into the library (`FileBatch`), the two things left from PR 3's reviews
+  (a USD reopen rereads every layer; a test pins `target: "/"` for a sublayer that does not
+  load), Blender 4.2.23 and 5.2.5 in Ubuntu CI, a docs page. Then the acceptance test (PR 5),
+  with the host's read of `dcc_context`, which both workers answer and nothing asks for yet.
 - **What PR 3 changed in ADR-030's text** (in the PR's description; the user accepted the
   first, the validation API, on 12-09: "ComplianceChecker -> pxr.UsdValidation is good").
   (1) `UsdUtils.ComplianceChecker` is not in `usd-core` 26.11; the `compliance` rule runs
@@ -74,11 +78,30 @@ requests from collaborators only, set 12-08). The spec,
   the same export sent again answers `PUBLISH_IMMUTABLE`. The agent must then publish a new
   version. Write-once meets at-least-once here; the mock has it too. Whether a replayed
   publish should be recognised is a design question (an ADR), not decided.
-- **Left from PR 3's reviews, for PR 4:** a test that a sublayer which does not load is
-  reported with `target: "/"` (true by a run, pinned by no test; Grok read the code the
-  other way twice). And a reopen of the open workfile rereads the root layer only: a
-  referenced file changed on disk since shows its old content until the worker restarts
-  (the worker's docs page says so). Reloading the stage's layers at open would fix it.
+- **What PR 4 changed in ADR-031's and ADR-032's text (for the user's word; the ADR-031 row
+  says "not yet accepted").** (1) ADR-031 had a rollback keep "the session's workfile as the
+  file's name". Blender cannot: after opening a checkpoint's copy it names the copy, and
+  nothing in `bpy` renames an open file. The worker keeps the workfile's name and answers it.
+  (2) A batch is made atomic by a copy: every `scene.mutate` saves the scene to the scratch
+  dir first (background Blender has no undo to lean on), reopens it after a failed batch or
+  a dry run, and keeps it as the checkpoint otherwise. So a mutation costs one save of the
+  file. (3) Tokens the worker adds under `-32001`: `PARAM_NOT_FOUND`, `PARAM_READ_ONLY`,
+  `UNSUPPORTED_TARGET`, `CHECKPOINT_FAILED`; `frame_range` without its expected range answers
+  `EXPECTED_MISSING` (the mock's token). (4) `set_param` is strict where Blender is silent (a
+  number outside the hard limits, a name it would change), a file-path property goes through
+  the jail, a deleted collection hands its contents up, `export` names textures by absolute
+  path and copies none. (5) Under ADR-032 as built, a read whose DCC work has started and
+  that times out ends the worker too: the wording covers it, and the cost is the same as any
+  crash (the respawn restores the newest checkpoint, the scene before the last mutation).
+  The alternative, letting a read finish unanswered, leaves a hung read holding the DCC
+  thread for good with pings still answered.
+- **Known limits of PR 4, by measurement:** `pxr`'s `Layer.Export`, `Flatten` and their like
+  hold Python's lock for the whole call (0.3 to 1 s per 100,000 prims), so the USD worker
+  answers nothing during one and a single such call of about 90 s would get it killed by the
+  watchdog; only a process of its own would lift that. Blender's operators release the lock.
+  Not measured: a `--scratch-dir` on another drive than the workfile (no relative path
+  exists between the two on Windows; what a checkpoint's copy then holds for a `//` texture
+  path is untested: the probe needed a folder on `G:` and was not run).
 - **For the acceptance test (PR 5):** a handoff's event names no workfile (a recipe has no
   field for one), so the USD agent's turn works in whatever its session has open; the recipe's
   instructions must say which stage to open or the session needs a workfile first.
@@ -209,7 +232,14 @@ requests from collaborators only, set 12-08). The spec,
   inspect, the five ops a stage has, validate, checkpoints), `values.py` (JSON to typed USD
   values, strictly), `rules.py` (the three rules), `export.py` (the commit merge, the
   flattened subtree, relative asset paths, the batch's temporary files). The shipped
-  `agents.json` starts it: `pnpm orchestrator` now comes up with the `usd` sidecar alone.
+  `agents.json` starts it: `pnpm orchestrator` comes up with the `usd` sidecar, and with the
+  `blender` one where `blender` is on the PATH and its dependencies are installed.
+- `packages/sidecars/blender-worker` (Phase 2's PR 4, not merged yet): the sidecar inside
+  Blender. `worker.py` is the bootstrap Blender runs, `install_deps.py` fills
+  `.deps/py<XY>` (gitignored) with pydantic and jsonschema at `uv.lock`'s versions,
+  `vfx_blender_worker/` has the worker, `params.py` (JSON to an RNA property, strictly) and
+  `rules.py` (the four rules). In common-py with it: `dcc_thread.py` (`DccThread`),
+  `runner.run_beside`, `batch.py` (`FileBatch`), `EXIT_ABANDONED`.
 - `packages/sidecars/mock-worker`: all nine ops on an in-memory scene, checkpoints (last 10),
   rollback, faults `validation_failed`, `cook_timeout`, `vram_oom`.
 - The sidecar security layer (PR 2, on main): path jail, write-once `/publish/`, the TCP token
@@ -245,7 +275,10 @@ requests from collaborators only, set 12-08). The spec,
   and queued messages uncounted (`max_deliver: 250`, `max_deliveries_exceeded` on the last
   delivery), and `harness workers` takes `--session` (`Worker.session_id`, `AMBIGUOUS_WORKER`).
 - CI runs vitest and pytest on ubuntu (Python 3.11, with the live bus, so the e2e tests run
-  there) and windows (Python 3.12, live-bus tests skipped).
+  there; since PR 4 with Blender 4.2.23 and 5.2.5, downloaded, checked against Blender's
+  checksums and cached) and windows (Python 3.12, live-bus and Blender tests skipped). So on
+  Windows the Blender tests only run on this machine: set `VFX_BLENDER` and
+  `VFX_BLENDER_SMOKE` (AGENTS.md has the paths' shape) before `uv run pytest` and `pnpm test`.
 
 ## Not built yet, on purpose
 
@@ -273,6 +306,20 @@ requests from collaborators only, set 12-08). The spec,
   before the second read; `Sdf.Layer.FindOrOpen` of a missing file is `None`, of a file that
   is not a layer a `Tf.ErrorException`. `pxr` prints composition warnings to stderr
   (`Warning: in _ReportErrors`): noise in pytest's output, not failures.
+- `bpy` (4.2 and 5.2 behave the same here), each found by running it: `bpy.ops.*` operators
+  release Python's lock while they work, `bpy.data.libraries.write` does not;
+  `save_as_mainfile(copy=True)` leaves `bpy.data.filepath` alone and rewrites the copy's
+  relative paths; after `open_mainfile` of a copy the copy is the file, for good; a failed
+  `open_mainfile` raises `RuntimeError` and leaves the scene; a datablock nothing uses is not
+  saved (an image, an object in no collection, a camera's data); a number outside a
+  property's hard limits is clamped silently and a taken name numbered; setting
+  `frame_start` past `frame_end` moves the end too; a script Blender runs with `--python`
+  that raises still exits 0 (the bootstrap calls `sys.exit` itself); `wm.usd_export` has
+  `export_textures` in 4.2 and `export_textures_mode` in 5.2; an animated export costs about
+  0.5 ms a frame on a scene of 300 dense meshes, which is how the tests make a call that
+  runs as long as they need.
+- A shell heredoc that writes a Python script halves its backslashes on this machine: write
+  an edit script with the Write tool, not `cat <<EOF`, when it holds `\n` in a string.
 - Network share: pnpm can't link there, so `nodeLinker: hoisted` and no workspace link;
   `@vfx-harness/contracts` resolves through `tsconfig.json` paths and the vitest alias. A new
   TypeScript package that imports another needs the same two entries. An entry point run by

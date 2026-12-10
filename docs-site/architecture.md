@@ -80,7 +80,8 @@ endpoint, and the host only ever uses the endpoint of the DCC a session belongs 
 | Mock worker | `packages/sidecars/mock-worker` | Python | <span class="bj-badge bj-badge-built">Built</span> |
 | Orchestrator entry point, worker control | `packages/orchestrator/src/main.ts`, `orchestrator.ts`, `control.ts` | TypeScript | <span class="bj-badge bj-badge-built">Built</span> |
 | USD worker | `packages/sidecars/usd-worker` | Python | <span class="bj-badge bj-badge-built">Built</span> |
-| Houdini, Blender, Nuke, ComfyUI workers | `packages/sidecars/` | Python | <span class="bj-badge bj-badge-planned">Planned</span> |
+| Blender worker | `packages/sidecars/blender-worker` | Python, inside Blender | <span class="bj-badge bj-badge-built">Built</span> |
+| Houdini, Nuke, ComfyUI workers | `packages/sidecars/` | Python | <span class="bj-badge bj-badge-planned">Planned</span> |
 
 The control plane is TypeScript because Pi Durable is, and it shares `packages/contracts` with
 the cron bridge and the CLI. The sidecars are Python because Houdini, Blender and Nuke embed

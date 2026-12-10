@@ -133,8 +133,8 @@ record gets `emitted_topic`.
 !!! note "Planned"
     The audit log has no line of its own for a published handoff: the next agent's
     `event_received` line, in the same trace, is the record of it. A kind for it would be a
-    contract change. Both agents in the tests drive the mock worker: the USD worker is built
-    but not yet in that chain, and the Blender worker is Phase 2's next piece.
+    contract change. Both agents in the tests drive the mock worker: the USD worker and the
+    Blender worker are built but not yet in that chain, which is Phase 2's acceptance test.
 
 ## The dispatcher algorithm
 

@@ -56,6 +56,39 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Install (Python)
         run: uv sync --locked
+      # The blender-worker's tests run inside a real Blender (spec 6.9): 4.2 LTS, which the worker
+      # is built against, and 5.2 for the smoke test. Linux only: on Windows no Blender is found
+      # and those tests are skipped. Each archive is checked against the checksum Blender
+      # publishes beside it; a new release means a new version, a new checksum and a new key.
+      - name: Cache Blender
+        if: runner.os == 'Linux'
+        id: blender-cache
+        uses: actions/cache@v6.1.0
+        with:
+          path: ~/blender
+          key: blender-linux-x64-4.2.23-5.2.5
+      - name: Download Blender
+        if: runner.os == 'Linux' && steps.blender-cache.outputs.cache-hit != 'true'
+        run: |
+          fetch() {  # series, version, sha256
+            archive="$RUNNER_TEMP/blender-$2.tar.xz"
+            curl -fsSL --retry 3 -o "$archive" "https://download.blender.org/release/Blender$1/blender-$2-linux-x64.tar.xz"
+            echo "$3  $archive" | sha256sum --check --quiet
+            mkdir -p "$HOME/blender/$1"
+            tar -xJf "$archive" -C "$HOME/blender/$1" --strip-components=1
+            rm "$archive"
+          }
+          fetch 4.2 4.2.23 bea0eb3146be13eae6225409a117b215184f41b7f79e799f97cb3abb8f6dc404
+          fetch 5.2 5.2.5 6a93f1316ea794dec3027129fbc05f48b368184be25a8f993dd0301a6020a204
+      - name: Blender's libraries and the worker's dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libegl1 libxkbcommon0 libsm6 libice6
+          uv run python packages/sidecars/blender-worker/install_deps.py --blender "$HOME/blender/4.2/blender"
+          uv run python packages/sidecars/blender-worker/install_deps.py --blender "$HOME/blender/5.2/blender"
+          echo "VFX_BLENDER=$HOME/blender/4.2/blender" >> "$GITHUB_ENV"
+          echo "VFX_BLENDER_SMOKE=$HOME/blender/5.2/blender" >> "$GITHUB_ENV"
       - name: Ruff
         run: uv run ruff check packages tests tools
       - name: Typecheck
