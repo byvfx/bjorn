@@ -155,18 +155,22 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Waiting on the user
 
-- **The review bake-off (user, 12-09: "Proceed with bake off"), blocked on Copilot.** The
-  user wants the best code review for this repo and thinks Copilot was the best; Copilot has
-  never reviewed here. #22, #28 and #29 are replayed at their first pushes as
-  https://github.com/byvfx/bjorn/pull/31, /32 and /33 (branches `eval/pr<N>-base` and
-  `eval/pr<N>-head`; never merged, closed and the branches deleted when the comparison is
-  done). A Copilot review request made with `gh` or the API returns success and leaves no
-  request, as on 12-07. To do, by the user: say which Copilot plan the `byvfx` account has
-  (code review is not in Free), and click Request next to Copilot under Reviewers on #33
-  (the docs name a case where only the button works). Also theirs to start: one Claude cloud
-  review (`/code-review ultra 33`). The answer key and Grok's scores are in the 12-09 log
-  entry "the review bake-off". Until it is decided the rule in AGENTS.md stands (own review
-  and Grok on every push).
+- **The review bake-off is pinned (user, 12-09: "put a pin in the copilot testing lets get
+  Bjorn working").** Copilot reviews here now (the account has a plan since 12-09; a request
+  with `gh pr edit N --add-reviewer @copilot` sticks). #22, #28 and #29 are replayed at their
+  first pushes as https://github.com/byvfx/bjorn/pull/31, /32 and /33 (branches
+  `eval/pr<N>-base` and `eval/pr<N>-head`; never merged, no fix is pushed to them, closed and
+  the branches deleted when the comparison is done). Copilot has reviewed all three: 6 of the
+  key's 17 in one pass, as Grok's first rounds, but another six, in 9 minutes against an hour.
+  Left to do when the pin comes out: run two of Copilot's new findings (the ack wait during a
+  long preparation, #31; two workers racing into one publish version folder, #32), the Claude
+  cloud review the user starts (`/code-review ultra 33`), then decide and change AGENTS.md's
+  Checks. The scores are in the 12-09 log entry "Copilot's reviews of the replays". Until it
+  is decided the rule in AGENTS.md stands (own review and Grok on every push).
+- **A bug Copilot's replay review found, open on main:** a dry run of an `export` op in the
+  Blender worker passes a `frame_range` the real call refuses (`[10, 5]`, `[-5, 5]`,
+  `[1, 2**40]`: `EXPORT_FAILED` for real, passed dry; run 12-09). The dry run returns before
+  the range is looked at. For the next code PR.
 
 - **An audit line for a published handoff?** The audit log has none: `AuditKind` has no kind
   for it and a new one is a contract change (an ADR row first). Today the next agent's
