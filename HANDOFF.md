@@ -43,8 +43,8 @@ requests from collaborators only, set 12-08). The spec,
   takes. Tested on the mock worker (`pi_host.test.ts`, "handoffs") and on a live bus
   (`handoff.bus.test.ts`). A handoff that cannot be published fails its own event's try only,
   also when the next event of the session finishes a crashed event's turn
-  (`HandoffNotPublishedError`). **PR 3, the `usd-worker`, is built and up for review**
-  (https://github.com/byvfx/bjorn/pull/28, branch `phase-2/usd-worker`): `packages/sidecars/usd-worker` on `usd-core==26.11`, the
+  (`HandoffNotPublishedError`). **PR 3, the `usd-worker`, is merged**
+  (12-09 on the user's word, https://github.com/byvfx/bjorn/pull/28, merge `9fd78e0`): `packages/sidecars/usd-worker` on `usd-core==26.11`, the
   checkpoint stack moved from the mock into `vfx_sidecar_common.CheckpointStack`, tests on
   real `.usda` files and one under the real supervisor, a docs page. Then `blender-worker`
   (with ADR-032's blocking calls beside the loop, in common-py, for both workers), then the
@@ -118,8 +118,6 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Waiting on the user
 
-- **Phase 2's PR 3 to merge** (https://github.com/byvfx/bjorn/pull/28): the user's word.
-  Both reviews are handled (five Grok rounds, the fifth with nothing new) and CI is green.
 - **An audit line for a published handoff?** The audit log has none: `AuditKind` has no kind
   for it and a new one is a contract change (an ADR row first). Today the next agent's
   `event_received` line, in the same trace, is the record. Not proposed yet.
