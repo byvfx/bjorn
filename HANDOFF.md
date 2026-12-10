@@ -197,9 +197,9 @@ requests from collaborators only, set 12-08). The spec,
   folder (both pass the write-once check before either makes the folder; #32). The Claude
   cloud review was never run. The scores are in the 12-09 log entry "Copilot's reviews of the
   replays".
-- **PR 5 (https://github.com/byvfx/bjorn/pull/34) waits for the user's word to merge**: Grok's last round and
-  Copilot's first review are handled; Copilot is asked again for the pushes since, and CI
-  has to be green on the last one. It is built on the notes of PR #30, so it carries them until #30
+- **PR 5 (https://github.com/byvfx/bjorn/pull/34) waits for the user's word to merge, and for nothing else**: Grok's
+  last round and Copilot's three reviews are handled (the third, on the last code push
+  `d9be3f1`: "No open issues"), and CI was green on that push. It is built on the notes of PR #30, so it carries them until #30
   is merged. It also fixes the bug Copilot's replay review found: a dry run of an `export`
   in the Blender worker now refuses the `frame_range` the real call refuses.
 
