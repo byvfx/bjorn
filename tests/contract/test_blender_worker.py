@@ -916,10 +916,18 @@ async def test_a_call_that_times_out_while_blender_works_is_answered_and_the_pro
         "scene.open", {"workfile": workfile}, key="open", timeout_ms=60_000
     )
     assert opened["active_checkpoint_ref"] == "chk_blender_sh010_000001"
-    # The handshake's rollback: the scene "kept" was applied to, and nothing of "lost".
+    # The handshake's rollback. The newest checkpoint is the scene before the last mutation
+    # that succeeded, so "kept" goes with "lost", as after any crash (5.5), and both keys
+    # apply afresh.
     await client.result("scene.checkpoint", {"action": "rollback"}, key="rb", timeout_ms=60_000)
-    assert "objects/lost" not in await paths(client, "scenes/Scene")
-    await mutate(client, *lost[:1], key="lost", timeout_ms=60_000)  # its key applies afresh
+    # Asked for by name: a listing of this scene is cut short at its first hundred objects.
+    for gone in ("objects/lost", "objects/kept"):
+        error = await client.error(-32001, "scene.inspect", {"target": gone}, key=gone)
+        assert error["data"]["detail"] == "NODE_NOT_FOUND"
+    await mutate(client, create("kept", parent="scenes/Scene"), key="kept", timeout_ms=60_000)
+    await mutate(client, *lost[:1], key="lost", timeout_ms=60_000)
+    for back in ("objects/kept", "objects/lost"):
+        assert await paths(client, back, depth=0) == [back]
 
 
 async def test_the_command_line_refuses_another_dcc_and_opens_a_workfile_it_is_given(

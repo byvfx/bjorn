@@ -209,9 +209,10 @@ a time:
   the worker goes on.
 - A call that is cancelled or times out while the DCC is working on it is answered as above,
   and then the worker ends its own process with exit code 70. The supervisor respawns it and
-  rolls it back to the newest checkpoint, the scene before that call. This is how "leave the
-  scene as it was" is kept for work that cannot be stopped. It counts as a crash toward the
-  supervisor's limit.
+  rolls it back to the newest checkpoint, as after any crash: nothing of the cancelled call
+  stays. The newest checkpoint is the scene before the last mutation that succeeded, so that
+  mutation is undone with it and its idempotency key forgotten. It counts as a crash toward
+  the supervisor's limit.
 - Such a call publishes nothing. A worker passes a commit point before it moves its exported
   files into place, and a call that was cancelled stops there. A cancel or a timeout that
   arrives after the commit point waits for the call instead, and the answer is the call's

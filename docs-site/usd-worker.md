@@ -202,7 +202,8 @@ The worker runs its `pxr` calls on a thread of its own, beside the server's loop
 [sidecar protocol](sidecar-protocol.md#a-call-the-dcc-cannot-interrupt) describes: one call at
 a time, `worker.progress` every five seconds, and a call that is cancelled or times out while
 USD is working on it ends the worker once it is answered, so that the supervisor's respawn
-restores the newest checkpoint. Such a call moves no exported file into place.
+restores the newest checkpoint (the stage before the last mutation that succeeded, as after
+any crash). Such a call moves no exported file into place.
 
 One limit is USD's own. Opening a stage and validating it let other Python threads run, but
 writing or flattening a layer (`export`) holds Python's lock for the whole call: about 0.3 to

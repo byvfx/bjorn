@@ -72,7 +72,12 @@ requests from collaborators only, set 12-08). The spec,
   the second as a duplicate (a live-bus test's second run lost its handoff that way). So a
   later event that writes a file of the same name is handed on again. (2) For an export that
   ran on an approval, the handoff's initiator is the event's that asked, not the approver's.
-- **Open, for the user before the acceptance test:** a respawn restores the newest
+- **Open, for the user before the acceptance test (wider since PR 4):** since ADR-032 a
+  timeout or a cancel while the DCC works ends the worker, so this is no longer only a crash's
+  cost: a slow read that times out undoes the last mutation that succeeded, which may be an
+  earlier event's. A fix is a design change (an ADR): keep a copy of the scene after each
+  mutation and have the respawn restore that, at the price of a second save per mutation in
+  Blender. As it stands: a respawn restores the newest
   checkpoint, which is the stage before the last mutation, and forgets that mutation's key.
   If that mutation published a file, the file stays: the stage no longer has the edits, and
   the same export sent again answers `PUBLISH_IMMUTABLE`. The agent must then publish a new

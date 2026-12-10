@@ -246,9 +246,10 @@ thread. So the worker runs the server beside that thread:
 - A call that is cancelled or times out while it waits is dropped, and the worker goes on.
 - A call that is cancelled or times out while Blender is working on it cannot be stopped. The
   worker answers it (`-32001` `CANCELLED`, or `-32003`) and then ends its own process with
-  exit code 70. The supervisor respawns it and rolls it back to the newest checkpoint, which
-  is the scene before that call: the promise that a cancelled call leaves the scene as it was
-  is kept by the respawn. Such an exit counts as a crash toward the supervisor's limit.
+  exit code 70. The supervisor respawns it and rolls it back to the newest checkpoint, as
+  after any crash. That checkpoint is the scene before the last mutation that succeeded, so
+  that mutation is undone too and its idempotency key forgotten: the host can send it again.
+  Such an exit counts as a crash toward the supervisor's limit.
 - A call that was cancelled moves no exported file into place. Once a batch has begun moving
   its files, a cancel waits for it and the call answers with its result.
 
