@@ -560,6 +560,7 @@ async def test_an_export_with_a_frame_range_is_animated_and_leaves_the_scenes_ra
     assert (stage.GetStartTimeCode(), stage.GetEndTimeCode()) == (1001.0, 1005.0)
     scene = await properties(client, "scenes/Scene")
     assert (scene["frame_start"], scene["frame_end"]) == (1, 250)
+    assert scene["frame_current"] == 1  # Blender puts the frame back after the export too
 
 
 async def test_export_refuses_a_wrong_target_format_or_place_and_publishes_once(

@@ -103,6 +103,10 @@ requests from collaborators only, set 12-08). The spec,
   hold Python's lock for the whole call (0.3 to 1 s per 100,000 prims), so the USD worker
   answers nothing during one and a single such call of about 90 s would get it killed by the
   watchdog; only a process of its own would lift that. Blender's operators release the lock.
+  A cancel waits 30 s for a call that is moving its exported files into place; a disk that
+  hangs longer and then recovers in the two seconds before the worker exits still leaves a
+  published file behind a "failed" answer (Grok's second round; nothing stops a thread inside
+  a file move).
   Not measured: a `--scratch-dir` on another drive than the workfile (no relative path
   exists between the two on Windows; what a checkpoint's copy then holds for a `//` texture
   path is untested: the probe needed a folder on `G:` and was not run).

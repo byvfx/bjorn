@@ -52,7 +52,10 @@ HEARTBEAT_S = 5.0
 
 COMMIT_GRACE_S = 30.0
 """Seconds a cancelled call waits for a function past its commit point (a disk that hangs)
-before the call is abandoned after all."""
+before the call is abandoned after all. Nothing can stop a thread inside a file move: should
+the move come through between that answer and the end of the process, the file is in place
+though the call was answered as failed. That takes a disk that hangs this long and then
+recovers within the next two seconds."""
 
 T = TypeVar("T")
 

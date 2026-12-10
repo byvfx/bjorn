@@ -65,9 +65,9 @@ MAX_LISTED = 100
 MAX_SUMMARY_OPS = 20
 MAX_ISSUES = 100
 MAX_NAME_BYTES = 63
+"""Blender cuts a longer datablock name short without a word."""
 ROOT_PRIM = "/root"
 """The prim an export puts everything under (Blender's default, set so that it stays it)."""
-"""Blender cuts a longer datablock name short without a word."""
 
 _COPY_NAME = re.compile(r"snap_[0-9a-f]{12}\.blend")
 
