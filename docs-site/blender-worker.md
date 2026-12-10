@@ -112,7 +112,10 @@ An item is `{ "path", "type" }`.
 - With `target` `/` and `fields` `["dcc_context"]`, the answer is one item,
   `{ "dcc_context": ... }`: the file's `BlenderContext` (see [Contracts](contracts.md)), with
   the active scene, its view layer, its camera object (empty where it has none) and
-  `export_collections`, the collections of the active scene that an `export` can name.
+  `export_collections`, the collections of the active scene that an `export` can name. The
+  list holds the first hundred by name, to keep a session's state small. For a scene with
+  more, inspect `scenes/<name>` with `query` `COLLECTION` and a `limit`: that listing says
+  when it is cut short (`truncated`, `total_matched`).
 
 !!! note "Planned"
     The host does not ask for `dcc_context` yet, so a session's state does not carry it. And
