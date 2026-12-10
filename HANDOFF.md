@@ -244,7 +244,9 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Waiting on the user
 
-- **ADR-035 is proposed (12-10): DaVinci Resolve as a worker kind, `resolve`.** The user
+- **ADR-035 is accepted (user, 12-10: "adr is good, resolve only"): DaVinci Resolve as a
+  worker kind, `resolve`, and no kind for Fusion Studio (OQ-012 resolved). Still the
+  user's: OQ-013 and its place in section 9 (below). Nothing is built.** The user
   asked for Resolve in the stack (a Studio licence is on this machine) and for the probes
   and a draft. Spec section 6.10 has the shape and every measurement (Resolve Studio
   21.2.0.6): it runs with `-nogui` and an outside Python 3.12 attaches 27 s after the
@@ -252,9 +254,11 @@ requests from collaborators only, set 12-08). The spec,
   error; a second instance exits; the workfile would be an exported project (`.drp`), and
   the same export the batch's copy and the checkpoint (0.17 s to write, 2.8 s to restore, on
   a 42 KB project); Fusion sees the EXR's layers; a missing file imports without a word.
-  To decide: accept the ADR, OQ-012 (one kind, or `fusion` for Fusion Studio too), OQ-013
-  (a second Resolve session on a machine: refused, queued, or its own machine), and where
-  it sits in section 9. Nothing is built and no contract changed. The probe's project was
+  To decide: OQ-013 (a second Resolve session on a machine: refused, which is what the
+  ADR does until told otherwise, queued, or its own machine), and where the worker sits in
+  section 9 (a phase of its own, or with Phase 4's licensed DCCs); the ADR has it after the
+  first live run. The contract change (`resolve` in the four kind enums, `resolve.>` in
+  `VFX_EVENTS`, a `ResolveContext`) is made when the worker is built. The probe's project was
   deleted from the user's local database and Resolve was quit.
 - **Nuke on this machine is Nuke Indie 17.0v3, and it did not start (12-10):** "A license
   for nukeindie was not found" (no RLM licence, and the login tokens of 07-21 hold none for
