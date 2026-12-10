@@ -260,14 +260,41 @@ requests from collaborators only, set 12-08). The spec,
   first live run. The contract change (`resolve` in the four kind enums, `resolve.>` in
   `VFX_EVENTS`, a `ResolveContext`) is made when the worker is built. The probe's project was
   deleted from the user's local database and Resolve was quit.
-- **Nuke on this machine is Nuke Indie 17.0v3, and it did not start (12-10):** "A license
-  for nukeindie was not found" (no RLM licence, and the login tokens of 07-21 hold none for
-  it), and the build says it expires on 2026-12-21. The user signs in themselves; then
-  `C:\BjornLive\tools\nuke_probe.py` is to be run again (`Nuke17.0.exe --indie -t`: it
-  reads the shot's EXRs, makes 30 nodes, undoes, writes EXR at 640 and 4096 wide and a
-  `.mov`, saves as `.nk` and `.nkind`, reopens). What Indie allows from a script
-  in terminal mode is not known here and decides whether Phase 4's Nuke worker can be
-  built on it.
+- **Nuke on this machine is Nuke Indie 17.0v3; the user reactivated its licence on 12-10
+  and it was probed in terminal mode (`Nuke17.0.exe --indie -t script.py`, Python 3.11.11,
+  about 3 s a start). To decide before Phase 4: is the Nuke worker built and tested on
+  Indie, given the limit below?** The build says it expires on 2026-12-21. Measured, with
+  the scripts in `C:\BjornLive\tools` (`nuke_probe.py` and `nuke_probe2` to `4`):
+  - **Indie hands Python 10 `Node` objects, then `None`** ("The Indie mode 10-node limit
+    for Node objects accessible in Python has been reached. Returning None." on stderr,
+    no exception). It counts every object handed out, the same node twice counts twice,
+    and dropping the references, `gc.collect()` and waiting give none back. The nodes are
+    still made: 25 asked for, 10 objects, 25 in the script. `nuke.allNodes()` answers 10
+    of 15 and then an empty list; `nuke.root()` is not counted. A `nuke.tcl()` call
+    starts the count again. That is a licence limit, so a worker that calls TCL to get
+    round it is the user's call and Foundry's terms', not a design choice of mine.
+  - Without `Node` objects everything a worker needs answered, by name: `nuke.tcl` creates,
+    connects, lists (`nodes`, `class`, `knobs`, `channels`, `input`) and deletes,
+    `nuke.knob("node.knob")` reads and sets, `nuke.execute("name", first, last)` renders.
+  - Reads: the shot's EXRs give 8 layers and 21 channels (`ViewLayer_Combined`, ...,
+    `ViewLayer_hero_mask`), and `rgba` is empty: a Blender multilayer EXR needs a Shuffle
+    of `ViewLayer_Combined` before a Write of `rgba`, or the Write fails with "No channels
+    selected". A Read of a file that is not there fails at render ("Read error: No such
+    file or directory").
+  - Renders: 24 EXR frames in 0.55 s, a 24-frame `.mov` in 0.58 s, all 21 channels to one
+    EXR and back. 4096 x 3112 renders, 4097 x 3112 is refused ("not allowed in Indie
+    mode. Maximum allowed pixel count is: 12746752").
+  - Scripts: a save asked for as `.nk` is written as `.nkind`, encrypted ("Nuke Indie mode
+    encrypted text"); `scriptSaveAs(overwrite=0)` refuses a file that exists; reopening
+    took 0.04 s. `scriptOpen` of a plain `.nk` is refused in Indie's terminal mode,
+    `scriptSource` of one works. So a checkpoint is a `.nkind` here and a `.nk` on a full
+    licence: a worker's tests cannot share workfiles between the two.
+  - Undo is off in terminal mode (`nuke.Undo.disabled()` is true, and `undo()` then does
+    nothing, silently). After `nuke.Undo.enable()`, `begin`, edits, `end`, `undo()` takes
+    back a batch made by TCL or by Python. One run ended in a segmentation fault at exit
+    after undoing a node whose Python object was still held.
+  - Not measured: a full Nuke licence (none here), a cancel during a render, a script of a
+    real size, the frame server.
 
 - **The review bake-off is decided (user, 12-09): Copilot, Grok off.** Its replays
   (https://github.com/byvfx/bjorn/pull/31, /32 and /33) are closed unmerged and their
