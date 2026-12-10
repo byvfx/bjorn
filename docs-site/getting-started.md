@@ -16,12 +16,14 @@ that keeps its scene in memory.
 | `pnpm orchestrator --target show/sequence/shot`: one shot's orchestrator, which consumes that shot's events and runs its agents | <span class="bj-badge bj-badge-built">Built</span> |
 | The end-to-end acceptance tests of Phase 1 (`tests/e2e`, on the live bus with the mock worker) | <span class="bj-badge bj-badge-built">Built</span> |
 | One orchestrator process for a whole sequence | <span class="bj-badge bj-badge-planned">Planned</span> |
-| Houdini, Blender, Nuke, OpenUSD and ComfyUI workers | <span class="bj-badge bj-badge-planned">Planned</span> |
+| The [USD worker](usd-worker.md), on `usd-core` with no DCC installed | <span class="bj-badge bj-badge-built">Built</span> |
+| Houdini, Blender, Nuke and ComfyUI workers | <span class="bj-badge bj-badge-planned">Planned</span> |
 
 The host, the dispatcher and the supervisor live in `packages/orchestrator`, and
 `pnpm orchestrator` runs them as one process per shot. That process starts the sidecars named
-in `agents.json`. The shipped file names DCC workers that are not built, so a hands-on run needs
-an agents file that starts the mock worker in their place, and a model the agent can reach.
+in `agents.json`. Of the shipped file's five workers only the USD worker is built, so a hands-on
+run of another agent needs an agents file that starts the mock worker in its place, and any run
+of an event needs a model the agent can reach.
 [Start the orchestrator for one shot](#start-the-orchestrator-for-one-shot) has the steps.
 Phase 1's acceptance tests pass against the mock worker. The [roadmap](roadmap.md) has the
 order of what comes next.
@@ -152,9 +154,10 @@ exits.
 - **The bus**, started with `pnpm bus:up`.
 - **Linux, WSL2 or Windows.** `path_map.json` has no column for macOS, and the orchestrator
   refuses to start there.
-- **An agents file whose sidecars can start.** Every `sidecar_cmd` in the shipped
-  `agents.json` names a worker that is not built. With that file each sidecar is reported as
-  not started, and the orchestrator exits with code 2 and
+- **An agents file whose sidecars can start.** Of the five `sidecar_cmd` values in the
+  shipped `agents.json` only the USD agent's names a worker that is built. With that file
+  the orchestrator serves the shot with the USD sidecar alone and reports the other four as
+  not started. With a file none of whose sidecars start, it exits with code 2 and
   `orchestrator: no sidecar of agents.json started for TEST_SHOW/sq010/sh010`.
 - **A model for the agent, to run an event.** Starting the orchestrator and asking it about
   its sidecars need no model. A turn does: it is a request to the agent's `primary_llm`. The

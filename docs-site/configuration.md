@@ -67,11 +67,12 @@ values, a string or a pair of integers each. It may not set `show`, `sequence`, 
 `artifact_uri`, which come from the event that finished.
 
 !!! note "Planned"
-    The shipped file is the design's example. Its `sidecar_cmd` values name workers that are
-    not built yet (`usd-worker`, `houdini-worker`, `blender-worker`, `nuke-worker`,
-    `comfyui-worker`). Only the mock worker exists, so `pnpm orchestrator` with the shipped
-    file starts no sidecar and exits. Give it an agents file whose `sidecar_cmd` starts the mock
-    worker, as in
+    The shipped file is the design's example. Of its `sidecar_cmd` values only the USD agent's
+    (`uv run usd-worker`, the [USD worker](usd-worker.md)) names a worker that is built; the
+    `houdini-worker`, `blender-worker`, `nuke-worker` and `comfyui-worker` are not. So
+    `pnpm orchestrator` with the shipped file starts the USD sidecar alone and reports the
+    other four as not started. To drive another agent, give it an agents file whose
+    `sidecar_cmd` starts the mock worker, as in
     [Getting started](getting-started.md#start-the-orchestrator-for-one-shot).
 
 ## path_map.json

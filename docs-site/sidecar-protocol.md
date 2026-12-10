@@ -6,7 +6,8 @@ progress and the shape of an error. The source is
 [`rpc_protocol.v1.json`](https://github.com/byvfx/bjorn/blob/main/packages/contracts/rpc_protocol.v1.json)
 and the server in
 [`packages/sidecars/common-py`](https://github.com/byvfx/bjorn/tree/main/packages/sidecars/common-py),
-which every sidecar shares. Only the [mock worker](mock-worker.md) implements it today.
+which every sidecar shares. The [mock worker](mock-worker.md) and the
+[USD worker](usd-worker.md) implement it today.
 
 ## Transport and framing
 
@@ -179,7 +180,8 @@ and the response has no `result` key:
   holds and forgets those applied after it, so undone work can be replayed. `scene.open`
   forgets all of them.
 - The cache is in memory and holds up to 1024 entries, oldest out first. A sidecar that writes
-  its checkpoints to disk can keep each checkpoint's keys with it; the mock worker does.
+  its checkpoints to disk can keep each checkpoint's keys with it; the mock and USD workers
+  do.
 
 The orchestrator's client reads `-32006` as a success and returns the cached result.
 

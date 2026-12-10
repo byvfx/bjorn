@@ -1,5 +1,6 @@
 """vfx_sidecar_common: the NDJSON JSON-RPC 2.0 server every sidecar shares (spec section 6)."""
 
+from .checkpoints import Checkpoint, CheckpointStack, utc_now
 from .config import (
     AUTH_TOKEN_ENV,
     DCC_CHOICES,
@@ -22,6 +23,8 @@ __all__ = [
     "CacheSnapshot",
     "CallContext",
     "CallMode",
+    "Checkpoint",
+    "CheckpointStack",
     "ErrorCode",
     "IdempotencyCache",
     "PathJail",
@@ -35,4 +38,5 @@ __all__ = [
     "parse_config",
     "run",
     "serve",
+    "utc_now",
 ]

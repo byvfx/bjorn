@@ -29,18 +29,18 @@ request.
 
 | Code | Name | Meaning | `data.detail` tokens in the code | Retry? |
 | :--- | :--- | :--- | :--- | :--- |
-| `-32001` | `DCC_SCENE_ERROR` | The scene refused the call: a bad node path, a path outside the jail, an overwrite of a published file, a cancelled call. | Server and jail: `PATH_OUTSIDE_SANDBOX`, `PUBLISH_IMMUTABLE`, `CANCELLED`. Mock worker: `NO_SCENE_OPEN`, `NODE_NOT_FOUND`, `NODE_EXISTS`, `SUBLAYER_EXISTS`, `READ_ONLY`, `CHECKPOINT_REQUIRED`, `EXPECTED_MISSING`. | Not as sent. The error goes back to the agent, which corrects the call. |
-| `-32002` | `VALIDATION_FAILED` | A `scene.validate` rule failed. `detail` is the first issue's code, and every issue is in `data.issues`. | Mock worker: `MISSING_AOV`, `INJECTED_FAULT` | After the scene is fixed. The design's action is a rollback to the checkpoint or a task for another agent. |
+| `-32001` | `DCC_SCENE_ERROR` | The scene refused the call: a bad node path, a path outside the jail, an overwrite of a published file, a cancelled call. | Server and jail: `PATH_OUTSIDE_SANDBOX`, `PUBLISH_IMMUTABLE`, `CANCELLED`. Mock worker: `NO_SCENE_OPEN`, `NODE_NOT_FOUND`, `NODE_EXISTS`, `SUBLAYER_EXISTS`, `READ_ONLY`, `CHECKPOINT_REQUIRED`, `EXPECTED_MISSING`. [USD worker](usd-worker.md): the mock's first six, and `WORKFILE_NOT_FOUND`, `WORKFILE_UNREADABLE`, `INVALID_PATH`, `PARAM_TYPE_MISMATCH`, `UNSUPPORTED_PARAM_TYPE`, `UNSUPPORTED_NODE_TYPE`, `LAYER_NOT_FOUND`, `LAYER_UNREADABLE`, `SUBLAYER_CYCLE`, `UNSUPPORTED_OP`, `UNSUPPORTED_EXPORT_FORMAT`, `EXPORT_OVER_WORKFILE`, `EXPORT_FAILED`, `UNKNOWN_RULE`, `USD_ERROR`. | Not as sent. The error goes back to the agent, which corrects the call. |
+| `-32002` | `VALIDATION_FAILED` | A `scene.validate` rule failed. `detail` is the first issue's code, and every issue is in `data.issues`. | Mock worker: `MISSING_AOV`, `INJECTED_FAULT`. USD worker: `COMPLIANCE_FAILED`, `UNRESOLVED_ASSET_PATH`, `BROKEN_ARC` | After the scene is fixed. The design's action is a rollback to the checkpoint or a task for another agent. |
 | `-32003` | `COOK_TIMEOUT` | The call outlived `meta.timeout_ms`. The server cancelled it. `data.timeout_ms` holds the limit. | None | Yes, with the same key: a failed call is not cached. The design's action is `worker.cancel`, then a respawn if the worker is hung. |
-| `-32004` | `ROLLBACK_FAILED` | A checkpoint is missing or corrupt on restore. `data.checkpoint_ref` names it. | Mock worker: `CHECKPOINT_NOT_FOUND` | No. The supervisor halts a sidecar whose restore fails after a respawn, for a person to look at. |
+| `-32004` | `ROLLBACK_FAILED` | A checkpoint is missing or corrupt on restore. `data.checkpoint_ref` names it. | Mock and USD workers: `CHECKPOINT_NOT_FOUND`. USD worker: `CHECKPOINT_CORRUPT` | No. The supervisor halts a sidecar whose restore fails after a respawn, for a person to look at. |
 | `-32005` | `BUSY_LOCKED` | Another call holds the single-mutation lock. | None | Yes. Back off and send it again. It does not count as a failure. The Pi host does this until the call's own timeout. |
 | `-32006` | `IDEMPOTENCY_HIT` | This `idempotency_key` was already applied. | None. `data` holds `idempotency_key` and `cached_result`. | Not needed. Treat it as success and read `cached_result`. |
 | `-32007` | `VRAM_OOM` | The GPU ran out of memory during a render or a generation. | Mock worker: `INJECTED_FAULT` | Yes, after freeing VRAM or with a smaller batch. |
 | `-32008` | `DEPENDENCY_MISSING` | Something the scene needs is not installed: a ComfyUI custom node or model, a Houdini HDA, a Nuke gizmo. | None yet: no worker on this checkout raises it | No. It is not transient. |
 
 !!! note "Planned"
-    The detail tokens above are the ones the common server and the mock worker produce today.
-    Each real DCC worker will add its own for `-32001`, `-32002` and `-32008`. A new token is
+    The detail tokens above are the ones the common server, the mock worker and the USD worker
+    produce today. Each further DCC worker will add its own for `-32001`, `-32002` and `-32008`. A new token is
     not a contract change. A new code is.
 
 ## The error object

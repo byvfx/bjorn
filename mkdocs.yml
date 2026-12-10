@@ -56,6 +56,7 @@ nav:
       - Schedules and the cron bridge: schedules.md
       - Configuration: configuration.md
       - The mock worker: mock-worker.md
+      - The USD worker: usd-worker.md
   - Reference:
       - Contracts: contracts.md
       - Error codes: error-codes.md

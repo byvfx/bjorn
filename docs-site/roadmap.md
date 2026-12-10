@@ -85,14 +85,21 @@ exported file, the host publishes the recipe a handoff names as the next agent's
 is how `blender.layout.published` reaches the USD agent. It is tested with the mock worker
 standing in for both DCCs.
 
+The [USD worker](usd-worker.md) is built too: it stages edits on an anonymous layer, validates
+with USD's validation framework, commits by exporting a new file and never by saving over the
+open one, and keeps its checkpoints on disk, so the supervisor restores one after a respawn. A
+rule or an op it does not have fails instead of passing. It is tested on real USD files and
+under the real supervisor; it is not yet in a chain with another agent.
+
 !!! note "Planned"
-    - A `usd-worker` that stages edits on an anonymous layer, validates with the USD compliance
-      checker, and commits by exporting a new file, never by saving over the open one.
     - A `blender-worker` running Blender 4.2 LTS in the background: scene inspection, camera
       and transform validation, incremental `.blend` checkpoints, USD export.
-    - For both workers: a rule or an operation the worker does not have fails instead of
-      passing, and a call the DCC cannot interrupt ends the worker when it is cancelled, so the
-      supervisor's respawn restores the last checkpoint.
+    - The same rule for the Blender worker: a rule or an operation the worker does not have
+      fails instead of passing.
+    - For both workers: a long call runs beside the server's loop, so the worker keeps
+      answering pings, and a call the DCC cannot interrupt ends the worker when it is
+      cancelled, so the supervisor's respawn restores the last checkpoint.
+    - The host reads each worker's own scene context into the session's state.
 
 **Accepted when:** a scheduled Blender sweep exports a layout layer, the bus routes
 `blender.layout.published` to the USD agent, and the USD agent stages it, validates it, and

@@ -32,7 +32,9 @@ came from a `scene.mutate`. The shape of an error response is shown in
 The jail is built once, in the worker base class of the common package, so every worker has
 it, with the rule that every file path a request names goes through it before the DCC sees it. The
 [mock worker](mock-worker.md) checks the workfile it opens, a node's `file` param, a sublayer's
-`layer_uri`, an export's `output_uri`, and a workflow's `workflow_uri` and input plates.
+`layer_uri`, an export's `output_uri`, and a workflow's `workflow_uri` and input plates. The
+[USD worker](usd-worker.md) checks the workfile, a sublayer's `layer_uri`, an export's
+`output_uri`, and the file an `asset` attribute is set to.
 
 ## Write-once publish
 

@@ -5,7 +5,8 @@ of queued workflows. The scene lives in memory and is gone when the process is. 
 are also written to ``mock-checkpoints.json`` in ``--scratch-dir`` after every call that changes
 them (OQ-009), with the idempotency keys each one holds: a respawned mock that opens the same
 workfile has them back, and a rollback to one restores its scene and its keys, as a real DCC's
-checkpoint file on disk would. Nothing else touches disk, and nothing reads a clock except a
+checkpoint file on disk would (``vfx_sidecar_common.CheckpointStack``, which the real workers
+use too). Nothing else touches disk, and nothing reads a clock except a
 checkpoint's ``created_at``.
 
 Every path a request names goes through the path jail (section 6.6): the workfile, a sublayer,
@@ -18,13 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
-import json
-import logging
-import math
-import os
 from collections.abc import Callable
-from dataclasses import dataclass
-from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
 from typing import Any
@@ -33,7 +28,6 @@ from pydantic import TypeAdapter
 from vfx_contracts._base import MAX_SAFE_INT, JsonObject
 from vfx_contracts.rpc_protocol import (
     AddSublayerOp,
-    CheckpointSummary,
     ConnectOp,
     CookOrRenderOp,
     CreateNodeOp,
@@ -55,22 +49,19 @@ from vfx_contracts.rpc_protocol import (
     ValidationIssue,
 )
 from vfx_sidecar_common import (
-    CacheSnapshot,
     CallContext,
+    CheckpointStack,
     ErrorCode,
     RpcError,
     SidecarConfig,
     SidecarWorker,
+    utc_now,
 )
 
 from .faults import Fault, FaultPlan
 
-log = logging.getLogger("vfx_mock_worker")
-
 CHECKPOINT_FILE = "mock-checkpoints.json"
 """In ``--scratch-dir``: the checkpoints of one workfile, with their idempotency keys."""
-MAX_CHECKPOINTS = 10
-"""The rollback stack's cap, as in PiDccAppState.checkpoints."""
 DEFAULT_INSPECT_LIMIT = 100
 WORK_STEPS = 4
 """worker.progress notifications per cook, export, render or generation."""
@@ -92,17 +83,6 @@ def _is_json_object(value: Any) -> bool:
     except ValueError:
         return False
     return True
-
-
-def _refuse_constant(name: str) -> Any:
-    raise ValueError(f"{name} is not JSON")
-
-
-def _finite_float(text: str) -> float:
-    value = float(text)
-    if not math.isfinite(value):  # 1e999
-        raise ValueError("a number too large for a float")
-    return value
 
 
 def _is_node(node: Any) -> bool:
@@ -145,42 +125,6 @@ def _scene_from_json(data: Any) -> Scene:
     return data
 
 
-# The results the idempotency cache keeps (only these two methods are cached for -32006).
-_CACHED_RESULTS = {"scene.mutate": SceneMutateResult, "scene.checkpoint": SceneCheckpointResult}
-
-
-def _results_from_json(data: Any) -> CacheSnapshot:
-    """A checkpoint's cache entries read back from the file, refused unless each is
-    ``[method, key, seq, result]`` with a result its method gives: a replay answers it as
-    ``cached_result``, so a wrong one would break the caller."""
-    if not isinstance(data, list):
-        raise TypeError("checkpoint results are not a list")
-    for entry in data:
-        if not (isinstance(entry, list) and len(entry) == 4):
-            raise TypeError("a checkpoint result is not [method, key, seq, result]")
-        method, key, seq, result = entry
-        model = _CACHED_RESULTS.get(method) if isinstance(method, str) else None
-        if model is None or not isinstance(key, str) or type(seq) is not int:
-            raise TypeError("a checkpoint result names no cached call")
-        model.model_validate(result)  # a pydantic ValidationError is a ValueError
-    return CacheSnapshot.from_json(data)
-
-
-def _utc_now() -> str:
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-@dataclass
-class _Checkpoint:
-    ref: str
-    snapshot: Scene
-    created_at: str
-    results: CacheSnapshot
-    """The idempotency results of the mutations the snapshot holds. An explicit ``create``
-    is among them; an automatic checkpoint is taken before its mutation and does not hold
-    that mutation's result."""
-
-
 PATH_PARAM = "file"
 """The param whose value the mock jails as a file path (section 6.6)."""
 
@@ -192,7 +136,7 @@ class MockWorker(SidecarWorker):
         *,
         faults: FaultPlan | None = None,
         step_delay_s: float = 0.0,
-        clock: Callable[[], str] = _utc_now,
+        clock: Callable[[], str] = utc_now,
     ) -> None:
         super().__init__(config)
         try:
@@ -201,17 +145,16 @@ class MockWorker(SidecarWorker):
             pass
         self._faults = faults or FaultPlan()
         self._step_delay_s = step_delay_s
-        self._clock = clock
         self._workfile: str | None = None
         self._read_only = False
         self._scene: Scene = _empty_scene()
         self._opened: Scene = _empty_scene()
-        self._checkpoints: list[_Checkpoint] = []
-        self._checkpoints_of: str | None = None
-        """The workfile the checkpoints belong to."""
-        self._checkpoint_count = 0
-        self._store = Path(config.scratch_dir) / CHECKPOINT_FILE
-        self._load_checkpoints()
+        self._checkpoints = CheckpointStack(
+            Path(config.scratch_dir) / CHECKPOINT_FILE,
+            prefix=f"chk_{config.dcc}_{config.shot}",
+            decode=_scene_from_json,
+            clock=clock,
+        )
         self._exported: set[Path] = set()
         """The paths exports have written, as the jail resolved them. A rollback or a reload
         does not take a written file back."""
@@ -227,9 +170,7 @@ class MockWorker(SidecarWorker):
     # --- scene.open ---
 
     def _open(self, workfile: str, *, read_only: bool, reset_checkpoints: bool) -> None:
-        if reset_checkpoints or workfile != self._checkpoints_of:
-            self._checkpoints.clear()  # another file's checkpoints restore nothing here
-            self._checkpoints_of = workfile
+        self._checkpoints.opened(workfile, reset=reset_checkpoints)
         self._workfile = workfile
         self._read_only = read_only
         self._scene = _empty_scene()  # a reload: what was not checkpointed is gone
@@ -246,87 +187,18 @@ class MockWorker(SidecarWorker):
             workfile=params.workfile,
             loaded=True,
             dcc=self.config.dcc,
-            active_checkpoint_ref=self._active_ref(),
+            active_checkpoint_ref=self._checkpoints.active_ref,
         )
 
     # --- the checkpoint file (OQ-009) ---
 
     def committed(self) -> None:
-        self._save_checkpoints()
-
-    def _save_checkpoints(self) -> None:
-        document = {
-            "workfile": self._checkpoints_of,
-            "count": self._checkpoint_count,
-            "checkpoints": [
-                {
-                    "ref": checkpoint.ref,
-                    "created_at": checkpoint.created_at,
-                    "snapshot": checkpoint.snapshot,
-                    "results": checkpoint.results.to_json(),
-                }
-                for checkpoint in self._checkpoints
-            ],
-        }
-        self._store.parent.mkdir(parents=True, exist_ok=True)
-        partial = self._store.with_name(self._store.name + ".tmp")
-        partial.write_text(json.dumps(document), encoding="utf-8")
-        os.replace(partial, self._store)  # a kill mid-write leaves the previous file whole
-
-    def _load_checkpoints(self) -> None:
-        try:
-            # Only JSON: NaN, Infinity and numbers past a float's range are refused here.
-            document = json.loads(
-                self._store.read_text(encoding="utf-8"),
-                parse_constant=_refuse_constant,
-                parse_float=_finite_float,
-            )
-            checkpoints = [
-                _Checkpoint(
-                    ref=item["ref"],
-                    snapshot=_scene_from_json(item["snapshot"]),
-                    created_at=item["created_at"],
-                    results=_results_from_json(item["results"]),
-                )
-                for item in document["checkpoints"]
-            ]
-            for checkpoint in checkpoints:
-                # What the list answer will say about it must be valid, or none of it is used.
-                CheckpointSummary(
-                    checkpoint_ref=checkpoint.ref, created_at=checkpoint.created_at, verified=True
-                )
-            workfile, count = document["workfile"], document["count"]
-            if type(count) is not int:  # 1e999 parses as inf, which int() cannot take
-                raise TypeError("count")
-            # Oldest first, each ref once: a rollback finds a ref by its first match.
-            refs = [c.ref for c in checkpoints]
-            if len(set(refs)) != len(refs) or refs != sorted(refs, key=lambda ref: (len(ref), ref)):
-                raise ValueError("checkpoint refs repeat or are out of order")
-            # The next ref is count + 1: below a stored one's number it would repeat that ref.
-            if any(int(c.ref.rsplit("_", 1)[-1]) > count for c in checkpoints if c.ref.rsplit("_", 1)[-1].isdigit()):
-                raise ValueError("count is below a stored checkpoint's number")
-            if workfile is not None and not isinstance(workfile, str):
-                raise TypeError("workfile")
-        except FileNotFoundError:
-            return
-        except (OSError, ValueError, KeyError, TypeError, RecursionError):
-            # RecursionError: JSON nested deeper than the parser recurses.
-            # A rollback to one of them now answers -32004, as a corrupt checkpoint should.
-            log.error("could not read %s; starting without checkpoints", self._store)
-            return
-        self._checkpoints, self._checkpoints_of, self._checkpoint_count = (
-            checkpoints,
-            workfile,
-            count,
-        )
+        self._checkpoints.save()
 
     def _require_scene(self) -> str:
         if self._workfile is None:
             raise RpcError(ErrorCode.DCC_SCENE_ERROR, "NO_SCENE_OPEN")
         return self._workfile
-
-    def _active_ref(self) -> str | None:
-        return self._checkpoints[-1].ref if self._checkpoints else None
 
     # --- scene.inspect ---
 
@@ -397,7 +269,7 @@ class MockWorker(SidecarWorker):
         if not dry_run:
             if self._read_only:
                 raise RpcError(ErrorCode.DCC_SCENE_ERROR, "READ_ONLY")
-            if not auto_checkpoint and not self._checkpoints:
+            if not auto_checkpoint and not self._checkpoints.items:
                 # Section 1: no mutation without a rollback checkpoint behind it.
                 raise RpcError(ErrorCode.DCC_SCENE_ERROR, "CHECKPOINT_REQUIRED")
 
@@ -417,19 +289,19 @@ class MockWorker(SidecarWorker):
         if dry_run:
             return SceneMutateResult(
                 applied_ops=0,
-                checkpoint_ref=self._active_ref(),
+                checkpoint_ref=self._checkpoints.active_ref,
                 diff_summary=f"dry run: {summary}",
                 outputs=[],
             )
         if auto_checkpoint:
             # The snapshot is the scene before this call, so this call's own result is among
             # those a rollback to it forgets.
-            self._push_checkpoint(self._scene, ctx, explicit=False)
+            self._checkpoints.push(copy.deepcopy(self._scene), ctx, explicit=False)
         self._scene = work
         self._exported |= writes
         return SceneMutateResult(
             applied_ops=len(params.ops),
-            checkpoint_ref=self._active_ref(),
+            checkpoint_ref=self._checkpoints.active_ref,
             diff_summary=summary,
             outputs=outputs,
         )
@@ -614,38 +486,19 @@ class MockWorker(SidecarWorker):
 
     # --- scene.checkpoint ---
 
-    def _push_checkpoint(self, scene: Scene, ctx: CallContext, *, explicit: bool) -> _Checkpoint:
-        self._checkpoint_count += 1
-        checkpoint = _Checkpoint(
-            ref=f"chk_{self.config.dcc}_{self.config.shot}_{self._checkpoint_count:06d}",
-            snapshot=copy.deepcopy(scene),
-            created_at=self._clock(),
-            results=ctx.results_snapshot(with_this_call=explicit),
-        )
-        self._checkpoints.append(checkpoint)
-        del self._checkpoints[:-MAX_CHECKPOINTS]
-        return checkpoint
-
     async def scene_checkpoint(
         self, params: SceneCheckpointParams, ctx: CallContext
     ) -> SceneCheckpointResult:
         workfile = self._require_scene()
         if params.action == "list":
             return SceneCheckpointResult(
-                checkpoint_ref=self._active_ref(),
+                checkpoint_ref=self._checkpoints.active_ref,
                 restored=False,
                 workfile=workfile,
-                checkpoints=[
-                    CheckpointSummary(
-                        checkpoint_ref=checkpoint.ref,
-                        created_at=checkpoint.created_at,
-                        verified=True,
-                    )
-                    for checkpoint in self._checkpoints
-                ],
+                checkpoints=self._checkpoints.summaries(),
             )
         if params.action == "create":
-            checkpoint = self._push_checkpoint(self._scene, ctx, explicit=True)
+            checkpoint = self._checkpoints.push(copy.deepcopy(self._scene), ctx, explicit=True)
             return SceneCheckpointResult(
                 checkpoint_ref=checkpoint.ref, restored=False, workfile=workfile
             )
@@ -653,13 +506,9 @@ class MockWorker(SidecarWorker):
         # rollback: to the named checkpoint, or to the newest one
         if self._read_only:
             raise RpcError(ErrorCode.DCC_SCENE_ERROR, "READ_ONLY")
-        ref = params.checkpoint_ref or self._active_ref()
-        position = next((i for i, c in enumerate(self._checkpoints) if c.ref == ref), None)
-        if position is None:
-            raise RpcError(ErrorCode.ROLLBACK_FAILED, "CHECKPOINT_NOT_FOUND", checkpoint_ref=ref)
-        checkpoint = self._checkpoints[position]
+        checkpoint = self._checkpoints.find(params.checkpoint_ref)
         self._scene = copy.deepcopy(checkpoint.snapshot)
-        del self._checkpoints[position + 1 :]  # what came after it is undone with the scene
+        self._checkpoints.drop_after(checkpoint)
         ctx.restore_results(checkpoint.results)
         return SceneCheckpointResult(
             checkpoint_ref=checkpoint.ref, restored=True, workfile=workfile

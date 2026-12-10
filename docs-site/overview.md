@@ -79,7 +79,8 @@ Around those two planes:
 | `harness` CLI, recipes, the approval gate | <span class="bj-badge bj-badge-built">Built</span> |
 | The orchestrator's entry point and `harness workers` | <span class="bj-badge bj-badge-built">Built</span> |
 | End-to-end acceptance tests for Phase 1 | <span class="bj-badge bj-badge-built">Built</span> |
-| OpenUSD and Blender workers | <span class="bj-badge bj-badge-planned">Planned</span> |
+| OpenUSD worker | <span class="bj-badge bj-badge-built">Built</span> |
+| Blender worker | <span class="bj-badge bj-badge-planned">Planned</span> |
 | ComfyUI worker | <span class="bj-badge bj-badge-planned">Planned</span> |
 | Houdini and Nuke workers | <span class="bj-badge bj-badge-planned">Planned</span> |
 | The full five-worker nightly chain | <span class="bj-badge bj-badge-planned">Planned</span> |

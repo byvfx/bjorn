@@ -34,20 +34,51 @@ requests from collaborators only, set 12-08). The spec,
   agent no way to publish the next agent's event, so the handoff is a PR of its own in the
   host, before the two workers. **PR 1 is merged** (12-09,
   https://github.com/byvfx/bjorn/pull/26): ADR-029 to ADR-032 are spec section 6.9, and
-  `agents_config.v1` has the optional `handoffs` key. **PR 2, the handoff in the host**
-  (branch `phase-2/handoff-in-the-host`): `packages/orchestrator/src/handoffs.ts` reads each
+  `agents_config.v1` has the optional `handoffs` key. **PR 2, the handoff in the host, is
+  merged** (12-09 on the user's word, https://github.com/byvfx/bjorn/pull/27, merge
+  `95ede61`): `packages/orchestrator/src/handoffs.ts` reads each
   handoff's recipe at start (`Handoffs.load`, called by `main.ts`) and builds its event
   (`handoffEnvelope`); `PiHost.#finish` publishes it after the event's checkpoint and before
   its key is recorded; `startOrchestrator` asks the bus that each topic is one `VFX_EVENTS`
   takes. Tested on the mock worker (`pi_host.test.ts`, "handoffs") and on a live bus
-  (`handoff.bus.test.ts`). **Next: PR 3, `usd-worker`** (with `usd-core`, declared in its own
-  package), then `blender-worker`, then the acceptance test.
-- **Two things PR 2 changed in ADR-029's text, for the user to see at its merge.** (1) The
+  (`handoff.bus.test.ts`). A handoff that cannot be published fails its own event's try only,
+  also when the next event of the session finishes a crashed event's turn
+  (`HandoffNotPublishedError`). **PR 3, the `usd-worker`, is built and up for review**
+  (https://github.com/byvfx/bjorn/pull/28, branch `phase-2/usd-worker`): `packages/sidecars/usd-worker` on `usd-core==26.11`, the
+  checkpoint stack moved from the mock into `vfx_sidecar_common.CheckpointStack`, tests on
+  real `.usda` files and one under the real supervisor, a docs page. Then `blender-worker`
+  (with ADR-032's blocking calls beside the loop, in common-py, for both workers), then the
+  acceptance test (with the host's read of `dcc_context`, which the worker answers and
+  nothing asks for yet).
+- **What PR 3 changed in ADR-030's text** (in the PR's description; the user accepted the
+  first, the validation API, on 12-09: "ComplianceChecker -> pxr.UsdValidation is good").
+  (1) `UsdUtils.ComplianceChecker` is not in `usd-core` 26.11; the `compliance` rule runs
+  `pxr.UsdValidation`'s validators instead. The rule's name and code are unchanged. (2) The
+  three rules share no ground: `composition_arcs` is USD's composition errors, `asset_paths`
+  the asset-typed attributes, `compliance` every other validator; a validator's warning is
+  listed but does not fail the call; at most 100 issues are listed (`issues_total`). (3) As
+  built, in 6.9: the `data.detail` tokens the worker adds (docs: error-codes), asset values
+  must be absolute paths in the jail, a new attribute is `bool`, `double`, `string` or an
+  array of one, `EXPORT_OVER_WORKFILE` also covers every layer the open stage uses, written
+  files name other files by relative path, `frame_range` sets the file's time codes, and
+  `usd-core` is pinned to one release.
+- **Two things PR 2 changed in ADR-029's text** (told to the user before the merge). (1) The
   handoff's key names the finished event (a hash of its session and key), not the artifact's
   file name: with the file name, `sh010` of two sequences shared a key and the bus dropped
   the second as a duplicate (a live-bus test's second run lost its handoff that way). So a
   later event that writes a file of the same name is handed on again. (2) For an export that
   ran on an approval, the handoff's initiator is the event's that asked, not the approver's.
+- **Open, for the user before the acceptance test:** a respawn restores the newest
+  checkpoint, which is the stage before the last mutation, and forgets that mutation's key.
+  If that mutation published a file, the file stays: the stage no longer has the edits, and
+  the same export sent again answers `PUBLISH_IMMUTABLE`. The agent must then publish a new
+  version. Write-once meets at-least-once here; the mock has it too. Whether a replayed
+  publish should be recognised is a design question (an ADR), not decided.
+- **Left from PR 3's reviews, for PR 4:** a test that a sublayer which does not load is
+  reported with `target: "/"` (true by a run, pinned by no test; Grok read the code the
+  other way twice). And a reopen of the open workfile rereads the root layer only: a
+  referenced file changed on disk since shows its old content until the worker restarts
+  (the worker's docs page says so). Reloading the stage's layers at open would fix it.
 - **For the acceptance test (PR 5):** a handoff's event names no workfile (a recipe has no
   field for one), so the USD agent's turn works in whatever its session has open; the recipe's
   instructions must say which stage to open or the session needs a workfile first.
@@ -87,9 +118,8 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Waiting on the user
 
-- **Phase 2's PR 2 to merge** (https://github.com/byvfx/bjorn/pull/27): both reviews are
-  handled. On the user's word, with CI green on the last push. It carries the two amendments
-  to ADR-029's text named above.
+- **Phase 2's PR 3 to merge** (https://github.com/byvfx/bjorn/pull/28): the user's word.
+  Both reviews are handled (five Grok rounds, the fifth with nothing new) and CI is green.
 - **An audit line for a published handoff?** The audit log has none: `AuditKind` has no kind
   for it and a new one is a contract change (an ADR row first). Today the next agent's
   `event_received` line, in the same trace, is the record. Not proposed yet.
@@ -174,7 +204,14 @@ requests from collaborators only, set 12-08). The spec,
   each side, and `effectiveRoutingPolicy` / `effective_routing_policy` (any content flag means
   `local_only`).
 - `packages/sidecars/common-py`: the server (lock, idempotency cache, timeout, ping, cancel,
-  progress, the standard CLI flags; Unix socket 0600 or loopback TCP).
+  progress, the standard CLI flags; Unix socket 0600 or loopback TCP). Since Phase 2's PR 3
+  also `CheckpointStack` (`checkpoints.py`): the checkpoints of one workfile, their
+  idempotency keys and their file in `--scratch-dir`, for the mock and the USD worker.
+- `packages/sidecars/usd-worker` (Phase 2's PR 3): the OpenUSD sidecar. `worker.py` (open,
+  inspect, the five ops a stage has, validate, checkpoints), `values.py` (JSON to typed USD
+  values, strictly), `rules.py` (the three rules), `export.py` (the commit merge, the
+  flattened subtree, relative asset paths, the batch's temporary files). The shipped
+  `agents.json` starts it: `pnpm orchestrator` now comes up with the `usd` sidecar alone.
 - `packages/sidecars/mock-worker`: all nine ops on an in-memory scene, checkpoints (last 10),
   rollback, faults `validation_failed`, `cook_timeout`, `vram_oom`.
 - The sidecar security layer (PR 2, on main): path jail, write-once `/publish/`, the TCP token
@@ -228,6 +265,16 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Gotchas
 
+- `pxr` (usd-core 26.11), each found by running it: `attribute.Get()` answers the schema's
+  fallback for an attribute that only has time samples (ask `GetNumTimeSamples()` first);
+  `attr.Set(True)` on a double stores `1.0` without a word; `UsdUtils.StitchLayers` unions
+  time samples and has no per-field callback in Python; `Sdf.NamespaceEdit.Reorder` raises
+  and applies anyway (not used); `stage.Flatten()` turns instances into references to
+  `over "Flattened_Prototype_N"` root prims; `Usd.Stage.Open(path)` answers from the layer
+  the process already holds, so a test that reads a file written twice drops its first stage
+  before the second read; `Sdf.Layer.FindOrOpen` of a missing file is `None`, of a file that
+  is not a layer a `Tf.ErrorException`. `pxr` prints composition warnings to stderr
+  (`Warning: in _ReportErrors`): noise in pytest's output, not failures.
 - Network share: pnpm can't link there, so `nodeLinker: hoisted` and no workspace link;
   `@vfx-harness/contracts` resolves through `tsconfig.json` paths and the vitest alias. A new
   TypeScript package that imports another needs the same two entries. An entry point run by
