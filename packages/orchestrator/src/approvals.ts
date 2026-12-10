@@ -12,6 +12,7 @@ import {
   type RoutingPolicy,
 } from "@vfx-harness/contracts";
 import { utcTimestamp } from "./audit_log.ts";
+import { flat } from "./provenance.ts";
 
 export const APPROVALS_STREAM = "VFX_APPROVALS";
 /** How long a request stays open by default: a night's dailies sign-off. */
@@ -34,22 +35,28 @@ export function gatedOps(params: { ops: readonly MutateOp[]; dry_run?: boolean |
 
 const frames = (range: readonly [number, number] | undefined) => (range === undefined ? "" : ` (${range[0]}-${range[1]})`);
 
-/** One line per held op, for `action_summary`: what a person approves. */
+/**
+ * What a person approves, for `action_summary`: the held ops, on one line. The targets and
+ * paths are the model's own arguments, so a line break in one is written as its escape: the
+ * summary is shown to a person (the CLI's list, a webhook's text) and repeated to the model.
+ */
 export function actionSummary(ops: readonly MutateOp[]): string {
-  return ops
-    .map((op) => {
-      switch (op.op) {
-        case "export":
-          return `export ${op.target} to ${op.output_uri}${frames(op.frame_range)}`;
-        case "cook_or_render":
-          return `render ${op.target}${frames(op.frame_range)}`;
-        case "queue_workflow":
-          return `queue ${op.workflow_uri}`;
-        default:
-          return op.op;
-      }
-    })
-    .join("; ");
+  return flat(
+    ops
+      .map((op) => {
+        switch (op.op) {
+          case "export":
+            return `export ${op.target} to ${op.output_uri}${frames(op.frame_range)}`;
+          case "cook_or_render":
+            return `render ${op.target}${frames(op.frame_range)}`;
+          case "queue_workflow":
+            return `queue ${op.workflow_uri}`;
+          default:
+            return op.op;
+        }
+      })
+      .join("; "),
+  );
 }
 
 const hex = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 26);

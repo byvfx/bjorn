@@ -103,8 +103,10 @@ session.
 
 In a request the host builds, `action_summary` has one part per held op
 (`export <target> to <output_uri>`, `render <target>` or `queue <workflow_uri>`, with the
-frame range where there is one), `preview_uri` is an artifact the event wrote before the hold, or `null` when it wrote
-none, and `content_flags` are the event's. The request's envelope keeps the event's trace, session,
+frame range where there is one) and is one line: the targets and paths are the model's own
+arguments, and a line break in one is written as its escape (`\n`), so the summary cannot
+show a person a second line that the host did not write. `preview_uri` is an artifact the
+event wrote before the hold, or `null` when it wrote none, and `content_flags` are the event's. The request's envelope keeps the event's trace, session,
 pipeline and governance, names the event as `parent_event_id`, and uses
 `<approval_id>:requested` as its idempotency key.
 

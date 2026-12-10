@@ -153,7 +153,8 @@ requests from collaborators only, set 12-08). The spec,
   path is untested: the probe needed a folder on `G:` and was not run).
 - **The provenance header (user, 12-09: "Yes, build it after 34 is settled"; 12-10: "yes
   start that now"): built on branch `provenance-header`, open as https://github.com/byvfx/bjorn/pull/36.
-  It waits for Copilot's review, green CI and the user's word.** Every message the host
+  It waits for green CI, Copilot's review of the second push and the user's word.**
+  (Copilot's first review: one comment, real, fixed: see below.) Every message the host
   writes into an agent's session opens with two lines marked `[harness]`
   (`packages/orchestrator/src/provenance.ts`): the host wrote it, not a person, and its
   cause (the schedule or the person of `governance.initiator` and the publisher, a handoff's
@@ -163,7 +164,10 @@ requests from collaborators only, set 12-08). The spec,
   and that everything else quoted, and what a scene tool reports of a scene or a file, is
   data. Names from an envelope are quoted, escaped and cut (`named`, 120 characters), the
   event's id in the prompt's first line too, and the JSON block has U+0085, U+2028 and
-  U+2029 escaped, so no string of an envelope begins a line of a message. Prompt text only:
+  U+2029 escaped, so no string of an envelope begins a line of a message. From Copilot's
+  review: a held call's `action_summary` is one line where it is built (`actionSummary`,
+  `flat`), which is also what a person approves in the CLI and a webhook, and the resume
+  quotes it and puts the call's result on one line. Prompt text only:
   no contract or wire change; spec section 7 has a paragraph on it. A hint to the model,
   not a control: scripted models do not read it, so the tests pin the text, not what a model
   does with it. A new message the host writes goes through `withProvenance` (AGENTS.md says

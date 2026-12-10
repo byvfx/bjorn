@@ -76,8 +76,10 @@ import {
   HOST_NOTICE,
   type Provenance,
   REASON_MAX,
+  SUMMARY_MAX,
   approvalProvenance,
   eventProvenance,
+  flat,
   named,
   oneLine,
   withProvenance,
@@ -939,12 +941,13 @@ export class PiHost implements SessionHost {
         if (entry !== undefined) entry.ran = result;
       }, context);
     }
-    // Who approved and why are a person's words: quoted, as the header's names are.
+    // Who approved and why are a person's words, and the summary is of the model's own
+    // arguments: quoted, as the header's names are. The call's result is the worker's: one line.
     const approver = payload.decision_by ?? "someone";
     const by = `${named(approver)}${payload.reason ? ` (reason: ${named(payload.reason, REASON_MAX)})` : ""}`;
     const content = [
-      `Approval ${id} was given by ${by}. The scene.mutate held for it (${held.action_summary}) has now run, with this result:`,
-      ran,
+      `Approval ${id} was given by ${by}. The scene.mutate held for it (${named(held.action_summary, SUMMARY_MAX)}) has now run, with this result:`,
+      flat(ran),
       `Carry on with event ${named(held.key)} from there: finish what it still needs, then answer with what you did.`,
     ].join("\n");
     await this.#runEvent(session, envelope, { content, provenance: approvalProvenance(id, approver) });

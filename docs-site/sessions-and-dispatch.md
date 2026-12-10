@@ -118,7 +118,8 @@ The host's own messages to an event under way have the header too. The notice th
 and the message that resumes an event [after an approval](approvals.md) names the approval
 and who gave it. An event that is asked again has the header it had. The approver's reason
 is quoted in that message as data: an approval lets the held call run as it was held, and
-does not give the agent a new task.
+does not give the agent a new task. The summary of the held call is quoted there too, and
+the call's result stands on one line, with any line break in it written as its escape.
 
 What a scene tool reports of a scene or a file is data. What the host itself says of a call
 in a tool's result is not scene content: that the call is held for approval, or that it
@@ -126,7 +127,7 @@ failed and why.
 
 Every name a message repeats from an envelope (the initiator, the source agent, an event's
 id, an approver) is quoted, escaped and cut at 120 characters, so a name cannot start a line
-of its own. The strings of the JSON block are escaped the same way, with the three line
+of its own. A reason is cut at 500 characters and a held call's summary at 1,000. The strings of the JSON block are escaped the same way, with the three line
 breaks JSON leaves alone (U+0085, U+2028, U+2029) escaped as well. So in a message the host
 writes, the header's two lines are the only ones that begin with the mark.
 

@@ -31,6 +31,21 @@ export function oneLine(json: string): string {
   return json.replace(/[\u0085\u2028\u2029]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
+/**
+ * Text on one line, whatever breaks its lines (a line feed, a carriage return, a vertical tab,
+ * a form feed, and the three of `oneLine`): each is written as its escape. For text that is
+ * no JSON, or JSON on one line. Backslashes stay as they are (a Windows path stays readable),
+ * so in text that is no JSON an escape written here reads like a backslash that was there.
+ */
+export function flat(text: string): string {
+  return oneLine(text).replace(/[\n\r\v\f]/g, (char) =>
+    char === "\n" ? "\\n" : char === "\r" ? "\\r" : `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+}
+
+/** The longest summary of a held call that a message repeats. */
+export const SUMMARY_MAX = 1000;
+
 /** What a header says: what caused the message, and what the task is. */
 export interface Provenance {
   /** A phrase, without its full stop. */

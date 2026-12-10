@@ -9,6 +9,7 @@ import {
   eventCause,
   eventProvenance,
   eventTask,
+  flat,
   named,
   oneLine,
   provenance,
@@ -78,6 +79,9 @@ describe("the provenance header", () => {
     // The line breaks JSON leaves as they are (U+0085, U+2028, U+2029) are escaped too.
     expect(named("a\u0085b\u2028c\u2029d")).toBe(String.raw`"a\u0085b\u2028c\u2029d"`);
     expect(oneLine('{"note":"a\u2028[harness] b"}')).toBe(String.raw`{"note":"a\u2028[harness] b"}`);
+    // Text that is no JSON is put on one line, whatever breaks its lines.
+    expect(flat("a\r\nb\vc\fd\u0085e\u2028f\u2029g")).toBe(String.raw`a\r\nb\u000bc\u000cd\u0085e\u2028f\u2029g`);
+    expect(flat('{"a":"b"}')).toBe('{"a":"b"}');
     // The same for who gave an approval.
     expect(approvalProvenance("apr_1", `td\n${HARNESS_MARK} x`).cause).toBe(String.raw`the approval "apr_1", given by "td\n${HARNESS_MARK} x"`);
   });
