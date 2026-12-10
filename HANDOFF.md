@@ -86,7 +86,10 @@ requests from collaborators only, set 12-08). The spec,
   later event that writes a file of the same name is handed on again. (2) For an export that
   ran on an approval, the handoff's initiator is the event's that asked, not the approver's.
 - **ADR-034, on the host's context read: accepted by the user on 12-09 ("A, go with your
-  recommendation") and built on branch `decisions/context-read`.** The read stays a call of
+  recommendation") and built on branch `decisions/context-read`, open as
+  https://github.com/byvfx/bjorn/pull/35, which waits for the user's word to merge and for
+  nothing else** (Copilot's third review, on the last code push `5128151`: "No open issues";
+  CI green on it on both runners). The read stays a call of
   its own after an open and after each mutation or rollback, an ordinary read under ADR-032.
   What keeps it one: a worker answers it without cooking or evaluating anything and has a
   test of its cost on a crowded scene (`CONTEXT_READ_BUDGET_S`, 3 s, in
