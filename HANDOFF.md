@@ -22,9 +22,9 @@ requests from collaborators only, set 12-08). The spec,
   reviews now take grok off"), asked for with `gh pr edit N --add-reviewer @copilot`. AGENTS.md
   (Checks) has the rule. Grok and DeepSeek are out of it; `tools/codereview/run.py` stays for
   a review the user asks for. PR #34 is the changeover: Grok's round on it was already
-  running and the user let it finish, so it gets both. Copilot's first review there came 7
-  minutes after it was asked. Not seen yet: a second review after asking again on a later
-  push (the replays had one pass each).
+  running and the user let it finish, so it gets both. Copilot's reviews there came 7
+  minutes after each was asked, and asking again after a later push does get a new review,
+  which does not repeat the comments still open.
 - **Phase 2 (the OpenUSD and Blender sidecars) started on the user's word, 12-09.** Four PRs,
   as the user agreed: (1) decisions and contracts (ADR rows first, `usd-core` as a
   dependency), (2) `usd-worker`, (3) `blender-worker`, (4) the acceptance test of section 9
@@ -202,6 +202,15 @@ requests from collaborators only, set 12-08). The spec,
   has to be green on the last one. It is built on the notes of PR #30, so it carries them until #30
   is merged. It also fixes the bug Copilot's replay review found: a dry run of an `export`
   in the Blender worker now refuses the `frame_range` the real call refuses.
+
+- **Superseding an older staged version (from Copilot's review of #34):** each sweep
+  publishes a new version of the layout and the USD agent stages it beside the older ones.
+  The recipe now stages it as the strongest sublayer, so the new version's opinions are the
+  ones validated (staged weakest, an older version hid a broken path in a newer one: pinned
+  in `test_usd_worker.py`). The older versions still pile up in the session's stage, and a
+  prim a newer version dropped is still there. Taking a sublayer out needs an op the wire
+  does not have (an ADR row first): the user's call. Nothing is exported from that stage
+  today, so the cost is a stage that grows and is not what a commit should hold.
 
 - **An audit line for a published handoff?** The audit log has none: `AuditKind` has no kind
   for it and a new one is a contract change (an ADR row first). Today the next agent's

@@ -266,7 +266,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !BLENDER)("Phase 2 accept
       call("scene_mutate", { ops: [{ op: "export", target: "collections/layout", output_uri: publish("v001") }] }),
       say("layout v001 published"),
       // The USD agent, for the event the host published: stage the layer, validate the stage.
-      call("scene_mutate", { ops: [{ op: "add_sublayer", layer_uri: publish("v001"), position: "weakest" }] }),
+      call("scene_mutate", { ops: [{ op: "add_sublayer", layer_uri: publish("v001"), position: "strongest" }] }),
       call("scene_validate", { rules: ["composition_arcs", "asset_paths"] }),
       say("layout v001 staged and valid"),
     ]);
@@ -326,7 +326,8 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !BLENDER)("Phase 2 accept
         );
       },
       say("layout v002 published"),
-      call("scene_mutate", { ops: [{ op: "add_sublayer", layer_uri: publish("v002"), position: "weakest" }] }),
+      // Strongest, as the recipe says: under v001 a newer version's opinions would be hidden.
+      call("scene_mutate", { ops: [{ op: "add_sublayer", layer_uri: publish("v002"), position: "strongest" }] }),
       call("scene_validate", { rules: ["composition_arcs", "asset_paths"] }),
       // Validation failed: back to the checkpoint the mutation made, as the recipe says.
       async (context) => {
