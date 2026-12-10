@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import secrets
+import shutil
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Callable
@@ -550,6 +551,10 @@ async def test_an_export_is_never_a_save_in_place_and_a_published_version_is_wri
     data = await refused(usd, export(show.publish("v001", "more.usda")))
     assert data["detail"] == "PUBLISH_IMMUTABLE"  # a second export into the version folder
     await mutate(usd, export(show.publish("v002")), key="v002")
+    # What this worker published stays published for it, whatever the disk shows since.
+    shutil.rmtree(Path(show.publish("v002")).parent)
+    data = await refused(usd, export(show.publish("v002")))
+    assert data["detail"] == "PUBLISH_IMMUTABLE"
 
 
 async def test_a_failed_or_dry_batch_leaves_no_file_and_no_folder(usd: RpcClient, show: Show) -> None:

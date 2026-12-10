@@ -68,6 +68,12 @@ requests from collaborators only, set 12-08). The spec,
   the second as a duplicate (a live-bus test's second run lost its handoff that way). So a
   later event that writes a file of the same name is handed on again. (2) For an export that
   ran on an approval, the handoff's initiator is the event's that asked, not the approver's.
+- **Open, for the user before the acceptance test:** a respawn restores the newest
+  checkpoint, which is the stage before the last mutation, and forgets that mutation's key.
+  If that mutation published a file, the file stays: the stage no longer has the edits, and
+  the same export sent again answers `PUBLISH_IMMUTABLE`. The agent must then publish a new
+  version. Write-once meets at-least-once here; the mock has it too. Whether a replayed
+  publish should be recognised is a design question (an ADR), not decided.
 - **For the acceptance test (PR 5):** a handoff's event names no workfile (a recipe has no
   field for one), so the USD agent's turn works in whatever its session has open; the recipe's
   instructions must say which stage to open or the session needs a workfile first.

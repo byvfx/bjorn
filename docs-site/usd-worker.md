@@ -135,7 +135,9 @@ too.
 - `output_uri` naming the open workfile, or any layer the open stage is made of, is refused
   with `EXPORT_OVER_WORKFILE`. A commit is a new version, never a save in place.
 - The jail and write-once publishing apply: a second file into a published version folder is
-  `PUBLISH_IMMUTABLE`. Outside the publish prefixes a file already at `output_uri` is replaced.
+  `PUBLISH_IMMUTABLE`, and a published path this worker wrote stays taken for as long as the
+  worker runs, even if the file is deleted since. Outside the publish prefixes a file already
+  at `output_uri` is replaced.
 - The file is written under a temporary name and moved to its place when the whole batch went
   through. A failed batch leaves no file and no folder it made, and puts back a file it had
   replaced. The temporary file is put in

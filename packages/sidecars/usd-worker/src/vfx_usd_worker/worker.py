@@ -149,6 +149,11 @@ class UsdWorker(SidecarWorker):
             encode=Snapshot.to_json,
             clock=clock,
         )
+        self._written: set[Path] = set()
+        """The paths exports have written, as the jail resolved them. Write-once publishing
+        (6.6) counts a path this sidecar wrote as taken, whatever the disk shows since: a
+        rollback, a reload or a deleted folder does not make it writable again."""
+
     async def startup(self) -> None:
         if self.config.workfile:
             try:
@@ -398,6 +403,7 @@ class UsdWorker(SidecarWorker):
             # The snapshot is the scene before this call, so this call's own result is among
             # those a rollback to it forgets.
             self._checkpoints.push(before, ctx, explicit=False)
+        self._written |= batch.written
         return SceneMutateResult(
             applied_ops=len(params.ops),
             checkpoint_ref=self._checkpoints.active_ref,
@@ -525,7 +531,9 @@ class UsdWorker(SidecarWorker):
         used = {os.path.normcase(os.path.realpath(layer.realPath)) for layer in scene.stage.GetUsedLayers() if layer.realPath}
         if resolved == scene.path or str(resolved) in used:
             raise RpcError(ErrorCode.DCC_SCENE_ERROR, "EXPORT_OVER_WORKFILE", **refused)
-        self.jail.check_write(op.output_uri, also_written=batch.written, op_index=index)
+        self.jail.check_write(
+            op.output_uri, also_written=self._written | batch.written, op_index=index
+        )
         batch.written.add(resolved)
         note = f"export {prim.GetPath()} -> {output.name}"
         if batch.dry_run:
