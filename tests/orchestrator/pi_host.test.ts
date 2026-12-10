@@ -2018,19 +2018,40 @@ describe("the worker's account of its scene (6.9, ADR-032)", { timeout: 120_000 
     /**
      * One event whose model makes a prim, on a worker whose context read after that fails once.
      * The model makes the prim again only when it is told that the scene was rolled back.
+     *
+     * Which of the host's two recoveries follows is a matter of when the respawned worker is up,
+     * so the test says. `next_try`: the worker is held back until the try is over, which fails
+     * on the worker that is gone, and the event is delivered again. `same_try`: the model's
+     * answer waits until the worker is back, and the host has the change made again at once.
      */
-    async function oneEdit(flags: string[], access?: (supervisor: SidecarSupervisor) => PiHostOptions["sidecars"]) {
+    async function oneEdit(
+      flags: string[],
+      recovery: "next_try" | "same_try" = "next_try",
+      access?: (supervisor: SidecarSupervisor) => PiHostOptions["sidecars"],
+    ) {
       const run = await setup();
+      const gate = join(run.root, "respawn-may-start");
+      if (recovery === "same_try") writeFileSync(gate, "");
+      const restored = () =>
+        run.supervisor.get(ALT)?.state().status === "warm" &&
+        run.lines().some((line) => line.session_id === ALT && line.kind === "checkpoint_rollback");
+      const untilRestored = async () => {
+        for (const end = Date.now() + 30_000; !restored() && Date.now() < end; ) await new Promise((done) => setTimeout(done, 100));
+      };
       const stage = join(run.root, "shows", "TEST_SHOW", "sq010", "sh010", "usd", "sh010.usda");
       mkdirSync(join(stage, ".."), { recursive: true });
       writeFileSync(stage, STAGE);
-      const slow = Agents.from({ agents: { ...ENTRIES, usd_agent: { ...ENTRIES.usd_agent, sidecar_cmd: [...SLOW, ...flags] } } });
+      const slow = Agents.from({ agents: { ...ENTRIES, usd_agent: { ...ENTRIES.usd_agent, sidecar_cmd: [...SLOW, ...flags, "--gate", gate] } } });
       const host = run.host({ sidecars: access?.(run.supervisor) ?? run.supervisor, agents: slow, rpcTimeoutMs: 3_000 });
       const dispatcher = run.dispatcher(host);
       const makeSet = () => toolUse("scene_mutate", { ops: [{ op: "create_node", parent: "/World", node_type: "Xform", name: "set" }] });
       run.ollama.setResponses([
         step(run, makeSet),
-        step(run, () => fauxAssistantMessage(fauxText("made the set"))),
+        async (context, _options, _state, model: Model<string>) => {
+          run.seen.push({ model: `${model.provider}/${model.id}`, messages: [...context.messages] });
+          if (recovery === "same_try") await untilRestored();
+          return fauxAssistantMessage(fauxText("made the set"));
+        },
         (context, _options, _state, model: Model<string>) => {
           run.seen.push({ model: `${model.provider}/${model.id}`, messages: [...context.messages] });
           return told(context.messages) ? makeSet() : fauxAssistantMessage(fauxText("the set is there"));
@@ -2039,19 +2060,16 @@ describe("the worker's account of its scene (6.9, ADR-032)", { timeout: 120_000 
       ]);
       const event = envelope({ session: ALT, key: KEY2, event_id: "evt_test_0002", workfile: stage });
       const first = await dispatcher.handle(new Message_(event));
+      if (recovery === "same_try") return { run, host, tries: [first] };
       // The supervisor brings the worker back by itself: the next try finds it with its checkpoint restored.
-      const restored = () =>
-        run.supervisor.get(ALT)?.state().status === "warm" &&
-        run.lines().some((line) => line.session_id === ALT && line.kind === "checkpoint_rollback");
-      for (const end = Date.now() + 30_000; !restored() && Date.now() < end; ) await new Promise((done) => setTimeout(done, 100));
-      const second = await dispatcher.handle(new Message_(event));
-      return { run, host, first, second };
+      writeFileSync(gate, "");
+      await untilRestored();
+      return { run, host, tries: [first, await dispatcher.handle(new Message_(event))] };
     }
 
-    /** The try fails, and on the next the model is told, makes the prim again, and the stage has it. */
-    async function redone({ run, host, first, second }: Awaited<ReturnType<typeof oneEdit>>): Promise<void> {
-      expect(first).toBe("retry");
-      expect(second).toBe("completed");
+    /** The model is told, makes the prim again, and the stage has it: after the tries the test names. */
+    async function redone({ run, host, tries }: Awaited<ReturnType<typeof oneEdit>>, expected: string[]): Promise<void> {
+      expect(tries).toEqual(expected);
       expect(told(run.seen.at(-1)!.messages)).toBe(true);
       expect(run.ollama.state.callCount).toBe(4);
       expect((await host.state(ALT))?.dcc_context).toMatchObject({ kind: "usd", dirty_prims: ["/World/set"] });
@@ -2061,11 +2079,15 @@ describe("the worker's account of its scene (6.9, ADR-032)", { timeout: 120_000 
     }
 
     test("a read that times out ends the worker (ADR-032): the try fails, and the next has the model make its change again", async () => {
-      await redone(await oneEdit([]));
+      await redone(await oneEdit([]), ["retry", "completed"]);
     });
 
     test("a worker that dies during the read costs the same", async () => {
-      await redone(await oneEdit(["--crash"]));
+      await redone(await oneEdit(["--crash"]), ["retry", "completed"]);
+    });
+
+    test("where the worker is back before the model has answered, the change is made again in the same try", async () => {
+      await redone(await oneEdit([], "same_try"), ["completed"]);
     });
 
     test("the worker a change was made in is the one that answered it, also where it is gone when the read after it fails", async () => {
@@ -2107,7 +2129,7 @@ describe("the worker's account of its scene (6.9, ADR-032)", { timeout: 120_000 
           },
         };
       };
-      await redone(await oneEdit(["--crash"], exitSeenFirst));
+      await redone(await oneEdit(["--crash"], "next_try", exitSeenFirst), ["retry", "completed"]);
     });
   });
 });

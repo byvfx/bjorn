@@ -93,7 +93,9 @@ requests from collaborators only, set 12-08). The spec,
   `tests/contract/conftest.py`; Blender's `crowded.blend` is 2,000 collections and 20,000
   objects, the USD test stages 10,000 prims); the recovery is pinned on the real USD worker
   (`tests/orchestrator/slow_context_worker.py`: a read that times out, and a worker that
-  dies during it, both end in a failed try and a redo on the next); and `PiHost.#afterCall`
+  dies during it, both end in a redo: on the next try where the worker is not back before
+  the try ends, in the same try where it is; the test worker's `--gate` flag holds the
+  respawn back so that a test chooses which); and `PiHost.#afterCall`
   takes the worker's identity before its reads, which a test showed losing the change
   silently where the worker's exit is seen before the failed read's answer. Rejected, with
   their reasons in the ADR row: carrying `dcc_context` in the results (the one to take when

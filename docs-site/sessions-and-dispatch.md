@@ -279,13 +279,16 @@ It can still fail where the DCC freezes or dies during it. A read that outlives 
 while the DCC works ends the worker, like [any such call](sidecar-protocol.md#a-call-the-dcc-cannot-interrupt).
 Then:
 
-1. The event's try fails, and the event is delivered again.
-2. The supervisor respawns the worker and restores the checkpoint before the mutation.
-3. On the next try the host tells the model that its changes were rolled back, and the model
-   makes them again.
+1. The supervisor respawns the worker and restores the checkpoint before the mutation.
+2. The host tells the model that its changes were rolled back, and the model makes them
+   again.
 
-So the change is not lost silently: it costs a failed try, one of the event's two redos and
-the model's work. A file the mutation had published stays, and the model publishes a new
+When that happens depends on the respawn. If the worker is back before the model has
+answered, it is in the same try. If not, the try fails on the worker that is gone, the event
+is delivered again, and it is in the next one.
+
+So the change is not lost silently: it costs one of the event's two redos and the model's
+work, and a failed try where the worker was not back in time. A file the mutation had published stays, and the model publishes a new
 version (a published version is written once). ADR-034 in the spec has why the read stays a
 call of its own.
 

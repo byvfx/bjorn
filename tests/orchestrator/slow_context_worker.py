@@ -6,7 +6,11 @@ first mutation) sleeps ``STALL_S`` seconds on the DCC thread, or with ``--crash`
 process there. Once per scratch dir: a marker file says it has been done, so the respawned
 worker answers at once.
 
-Run as a process: ``python slow_context_worker.py [--crash] <the 6.1 flags>``.
+With ``--gate <file>`` the respawned worker (the one that finds the marker) does not start
+listening until that file exists: a test holds the respawn back until the event's try is
+over, or lets it through, and so chooses which of the host's two recoveries it sees.
+
+Run as a process: ``python slow_context_worker.py [--crash] [--gate <file>] <the 6.1 flags>``.
 """
 
 from __future__ import annotations
@@ -14,12 +18,14 @@ from __future__ import annotations
 import os
 import sys
 import time
+from pathlib import Path
 
 from vfx_contracts.rpc_protocol import SceneInspectParams, SceneInspectResult
 from vfx_sidecar_common import CallContext, build_arg_parser, config_from_args, run
 from vfx_usd_worker.worker import UsdWorker
 
 STALL_S = 15.0
+GATE_S = 60.0
 MARKER = "stalled-once"
 CRASH = False
 
@@ -41,10 +47,20 @@ class SlowContextWorker(UsdWorker):
 
 def main(argv: list[str]) -> int:
     global CRASH
-    CRASH = "--crash" in argv
+    flags = list(argv)
+    CRASH = "--crash" in flags
+    gate: Path | None = None
+    if "--gate" in flags:
+        at = flags.index("--gate")
+        gate = Path(flags[at + 1])
+        del flags[at : at + 2]
     parser = build_arg_parser("slow-context-worker")
-    args = parser.parse_args([flag for flag in argv if flag != "--crash"])
+    args = parser.parse_args([flag for flag in flags if flag != "--crash"])
     config = config_from_args(parser, args)
+    if gate is not None and (config.scratch_dir / MARKER).exists():
+        end = time.monotonic() + GATE_S
+        while not gate.exists() and time.monotonic() < end:
+            time.sleep(0.05)
     return run(SlowContextWorker(config), config)
 
 
