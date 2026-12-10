@@ -13,6 +13,11 @@ Four rules live here and nowhere else:
   gets ``-32006`` (IDEMPOTENCY_HIT) with the first result in ``error.data.cached_result``, and
   no ``result`` (ADR-010).
 - A call that outlives ``meta.timeout_ms`` is cancelled and answered ``-32003`` (COOK_TIMEOUT).
+
+And one more since Phase 2 (6.9, ADR-032): a call cancelled while its DCC work ran and could
+not be stopped is answered, and then the process ends (exit code ``EXIT_ABANDONED``): the
+supervisor's respawn restores the checkpoint, which is the only way back to the scene as it
+was.
 """
 
 from __future__ import annotations
@@ -25,7 +30,7 @@ import json
 import logging
 import os
 import stat
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any
 
@@ -49,6 +54,9 @@ log = logging.getLogger("vfx_sidecar")
 
 MAX_LINE_BYTES = 16 * 1024 * 1024
 """One message may be this long: a USD prim listing or a workflow graph is one line."""
+
+EXIT_ABANDONED = 70
+"""The exit code of a process that ended itself after a cancelled call it could not stop."""
 
 _SCENE_HANDLERS = {
     "scene.open": "scene_open",
@@ -169,8 +177,19 @@ def _params_errors(error: ValidationError) -> list[dict[str, str]]:
 
 
 class SidecarServer:
-    def __init__(self, worker: SidecarWorker, *, cache: IdempotencyCache | None = None) -> None:
+    def __init__(
+        self,
+        worker: SidecarWorker,
+        *,
+        cache: IdempotencyCache | None = None,
+        end_process: Callable[[int], Any] = os._exit,
+    ) -> None:
         self.worker = worker
+        self._end_process = end_process
+        """How the process ends after an abandoned call. ``os._exit`` and not ``sys.exit``:
+        a thread is still inside the DCC and would keep the interpreter from leaving."""
+        self._doomed: set[asyncio.Task[Any]] = set()
+        """The request tasks whose answer is the last thing this process sends."""
         self.cache = cache if cache is not None else IdempotencyCache()
         self.endpoint: str | None = None
         self._active: _ActiveTask | None = None
@@ -243,6 +262,7 @@ class SidecarServer:
             with contextlib.suppress(OSError):
                 os.unlink(self._socket_path)
             self._socket_path = None
+        self.worker.closed()
 
     # --- one connection ---
 
@@ -303,6 +323,25 @@ class SidecarServer:
         except ValueError:  # a NaN or an infinity in a result: it can't go on the wire
             log.error("the response to request %r was not JSON", response["id"])
             await send(self._error_response(response["id"], RpcError(ErrorCode.INTERNAL_ERROR)))
+        if asyncio.current_task() in self._doomed:
+            await self._end()
+
+    async def _end(self) -> None:
+        """After the answer to an abandoned call: a thread is still inside a DCC call nothing
+        can stop, with the scene half changed. Ending the process is the 6.3 and 6.5 answer
+        (kill and reload the checkpoint), done from inside since only the worker knows."""
+        log.error(
+            "ending the process: a cancelled call left DCC work running that cannot be "
+            "stopped; the supervisor's respawn restores the checkpoint"
+        )
+        for writer in list(self._writers):
+            writer.close()  # what was written is sent before the socket closes
+            with contextlib.suppress(ConnectionError, OSError, TimeoutError):
+                await asyncio.wait_for(writer.wait_closed(), timeout=2.0)
+        for handler in logging.getLogger().handlers:
+            with contextlib.suppress(Exception):
+                handler.flush()
+        self._end_process(EXIT_ABANDONED)
 
     async def _respond(self, line: bytes, send: Send) -> dict[str, Any] | None:
         """The response to one line, or ``None`` for a notification."""
@@ -369,7 +408,12 @@ class SidecarServer:
         mode = call_mode(method, params)
         if mode is CallMode.READ:
             ctx = CallContext(meta=meta, cache=self.cache)
-            return self._wire(method, await self._run(handler(params, ctx), meta.timeout_ms, None))
+            try:
+                return self._wire(
+                    method, await self._run(handler(params, ctx), meta.timeout_ms, None)
+                )
+            finally:
+                self._note_abandoned(ctx)
 
         # The lock first, then the cache. The call in flight may be about to drop keys (a
         # scene.open, a rollback): a replay answered from the cache now could say "applied"
@@ -388,10 +432,10 @@ class SidecarServer:
         self._seq += 1
         active = _ActiveTask(task_id=f"tsk_{self._seq:06d}", seq=self._seq, method=method)
         self._active = active
+        ctx = CallContext(
+            meta=meta, cache=self.cache, task_id=active.task_id, seq=active.seq, send=send
+        )
         try:
-            ctx = CallContext(
-                meta=meta, cache=self.cache, task_id=active.task_id, seq=active.seq, send=send
-            )
             result = self._wire(
                 method, await self._run(handler(params, ctx), meta.timeout_ms, active)
             )
@@ -409,7 +453,14 @@ class SidecarServer:
                 log.exception("the committed() hook failed after %s", method)
         finally:
             self._active = None
+            self._note_abandoned(ctx)
         return result
+
+    def _note_abandoned(self, ctx: CallContext) -> None:
+        if ctx.abandoned:
+            task = asyncio.current_task()
+            if task is not None:
+                self._doomed.add(task)
 
     @staticmethod
     def _wire(method: str, result: Any) -> dict[str, Any]:

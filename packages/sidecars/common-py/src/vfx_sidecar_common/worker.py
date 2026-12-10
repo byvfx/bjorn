@@ -5,7 +5,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from vfx_contracts.rpc_protocol import (
     Meta,
@@ -26,6 +26,9 @@ from .config import SidecarConfig
 from .idempotency import CacheSnapshot, IdempotencyCache
 from .jail import PathJail
 
+if TYPE_CHECKING:
+    from .dcc_thread import DccThread
+
 Send = Callable[[dict[str, Any]], Awaitable[None]]
 
 
@@ -43,6 +46,9 @@ class CallContext:
     task_id: str | None = None
     seq: int | None = None
     send: Send | None = None
+    abandoned: bool = False
+    """Set by ``DccThread.call`` when this request was cancelled while its DCC call ran and
+    could not be stopped: the server answers the request and then ends the process (6.9)."""
 
     async def progress(self, percent: float, frame_or_step: int, message: str = "") -> None:
         """Emit a ``worker.progress`` notification to the host that made this call."""
@@ -78,6 +84,9 @@ class SidecarWorker(ABC):
     """
 
     version = "0.0.0"
+    dcc: DccThread | None = None
+    """Where a worker whose DCC calls block runs them (6.9, ADR-032). ``None`` for one
+    that has none (the mock)."""
 
     def __init__(self, config: SidecarConfig) -> None:
         self.config = config
@@ -88,6 +97,9 @@ class SidecarWorker(ABC):
 
     async def startup(self) -> None:  # noqa: B027 - an optional hook, not an abstract method
         """Runs once before the server listens, e.g. to open ``--workfile``."""
+
+    def closed(self) -> None:  # noqa: B027 - an optional hook, not an abstract method
+        """Runs once when the server has stopped, e.g. to end a thread ``startup`` began."""
 
     def committed(self) -> None:  # noqa: B027 - an optional hook, not an abstract method
         """Runs after a call that holds the mutation lock has succeeded and its result is
