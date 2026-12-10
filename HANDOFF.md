@@ -67,6 +67,29 @@ requests from collaborators only, set 12-08). The spec,
   the Blender agent's handoff). No real model has driven it: that run is next, no rush
   (user, 12-09: "no rush in having a live run I wanna make sure we do things correctly and
   pragmatically").
+- **The first live run is the user's own to do (12-10: "id like to do it myself so i can
+  understand the harness better").** They were given the steps and run them by hand; nothing
+  with a model has been run yet. What is set up, outside the repo in `C:\BjornLive`: `shows\`
+  (the `shows://` root), `scratch\`, and the synthetic shot `SYNTH/s000/sh000` (the user's
+  naming): `layout\sh000_layout.blend` (frames 1001 to 1024, the camera `shotcam` keyed on
+  every frame, the passes combined, depth, normal, diffuse colour, mist, object cryptomatte
+  and the shader AOVs `hero_mask` and `checker`), `render\lighting\v001\` (its 24 multilayer
+  EXRs), `usd\sh000.usda`, and empty `comp\nuke`, `comp\fusion`, `resolve`, `publish`.
+  `C:\BjornLive\tools\build_sh000_blender.py` rebuilds it (Blender 4.2, about 9 s with the
+  render). The real Blender worker was run on a copy of it: the sweep's rules pass, a dry
+  run writes nothing, `v001` publishes once. The user writes `agents.json` and
+  `path_map.json` there themselves (the shipped ones need `Z:\shows` and `blender` on the
+  PATH, neither here) and passes them with `--agents`, `--path-map`, `--sessions`, `--logs`.
+  **The model, decided 12-10: a strong one on OpenRouter first (`deepseek/deepseek-v4-pro`),
+  then smaller ones, each on a shot of its own, until one fails; the local run after.** The
+  user sets `OPENROUTER_API_KEY` in their own shell: never ask for it. For a local run:
+  Ollama 0.40.21 is installed with no model that calls tools, and on a GPU under 24 GB its
+  context defaults to 4k where the catalog assumes 32,768 (`OLLAMA_CONTEXT_LENGTH`). What
+  the steps showed of the harness, none fixed: the audit log has no line for a model
+  request, so a turn is silent until the first tool call; an event counts as completed when
+  the model answers, whether or not it did what the recipe asks; the sweep's export names
+  no frame range, so the published layout has the camera and not its move (with
+  `frame_range: [1001, 1024]` the file has its 24 samples).
 - **What PR 3 changed in ADR-030's text** (in the PR's description; the user accepted the
   first, the validation API, on 12-09: "ComplianceChecker -> pxr.UsdValidation is good").
   (1) `UsdUtils.ComplianceChecker` is not in `usd-core` 26.11; the `compliance` rule runs
@@ -152,8 +175,8 @@ requests from collaborators only, set 12-08). The spec,
   exists between the two on Windows; what a checkpoint's copy then holds for a `//` texture
   path is untested: the probe needed a folder on `G:` and was not run).
 - **The provenance header (user, 12-09: "Yes, build it after 34 is settled"; 12-10: "yes
-  start that now"): built on branch `provenance-header`, open as https://github.com/byvfx/bjorn/pull/36.
-  It waits for the user's word to merge and for nothing else.** (Copilot's first review:
+  start that now"): built, and merged by the user on 12-10
+  (https://github.com/byvfx/bjorn/pull/36, merge `4dbceac`).** (Copilot's first review:
   one comment, real, fixed: see below. Its second, on the last code push `3cbdf8b`: "No
   open issues". CI green on it on both runners.) Every message the host
   writes into an agent's session opens with two lines marked `[harness]`
@@ -220,6 +243,58 @@ requests from collaborators only, set 12-08). The spec,
   cross-process locking, which is what the spec's per-session lease is for.
 
 ## Waiting on the user
+
+- **ADR-035 is accepted (user, 12-10: "adr is good, resolve only"): DaVinci Resolve as a
+  worker kind, `resolve`, and no kind for Fusion Studio (OQ-012 resolved). Still the
+  user's: OQ-013 and its place in section 9 (below). Nothing is built.** The user
+  asked for Resolve in the stack (a Studio licence is on this machine) and for the probes
+  and a draft. Spec section 6.10 has the shape and every measurement (Resolve Studio
+  21.2.0.6): it runs with `-nogui` and an outside Python 3.12 attaches 27 s after the
+  launch; with its interface a software-update dialog made the API answer `None` with no
+  error; a second instance exits; the workfile would be an exported project (`.drp`), and
+  the same export the batch's copy and the checkpoint (0.17 s to write, 2.8 s to restore, on
+  a 42 KB project); Fusion sees the EXR's layers; a missing file imports without a word.
+  To decide: OQ-013 (a second Resolve session on a machine: refused, which is what the
+  ADR does until told otherwise, queued, or its own machine), and where the worker sits in
+  section 9 (a phase of its own, or with Phase 4's licensed DCCs); the ADR has it after the
+  first live run. The contract change (`resolve` in the four kind enums, `resolve.>` in
+  `VFX_EVENTS`, a `ResolveContext`) is made when the worker is built. The probe's project was
+  deleted from the user's local database and Resolve was quit.
+- **Nuke on this machine is Nuke Indie 17.0v3; the user reactivated its licence on 12-10
+  and it was probed in terminal mode (`Nuke17.0.exe --indie -t script.py`, Python 3.11.11,
+  about 3 s a start). To decide before Phase 4: is the Nuke worker built and tested on
+  Indie, given the limit below?** The build says it expires on 2026-12-21. Measured, with
+  the scripts in `C:\BjornLive\tools` (`nuke_probe.py` and `nuke_probe2` to `4`):
+  - **Indie hands Python 10 `Node` objects, then `None`** ("The Indie mode 10-node limit
+    for Node objects accessible in Python has been reached. Returning None." on stderr,
+    no exception). It counts every object handed out, the same node twice counts twice,
+    and dropping the references, `gc.collect()` and waiting give none back. The nodes are
+    still made: 25 asked for, 10 objects, 25 in the script. `nuke.allNodes()` answers 10
+    of 15 and then an empty list; `nuke.root()` is not counted. A `nuke.tcl()` call
+    starts the count again. That is a licence limit, so a worker that calls TCL to get
+    round it is the user's call and Foundry's terms', not a design choice of mine.
+  - Without `Node` objects everything a worker needs answered, by name: `nuke.tcl` creates,
+    connects, lists (`nodes`, `class`, `knobs`, `channels`, `input`) and deletes,
+    `nuke.knob("node.knob")` reads and sets, `nuke.execute("name", first, last)` renders.
+  - Reads: the shot's EXRs give 8 layers and 21 channels (`ViewLayer_Combined`, ...,
+    `ViewLayer_hero_mask`), and `rgba` is empty: a Blender multilayer EXR needs a Shuffle
+    of `ViewLayer_Combined` before a Write of `rgba`, or the Write fails with "No channels
+    selected". A Read of a file that is not there fails at render ("Read error: No such
+    file or directory").
+  - Renders: 24 EXR frames in 0.55 s, a 24-frame `.mov` in 0.58 s, all 21 channels to one
+    EXR and back. 4096 x 3112 renders, 4097 x 3112 is refused ("not allowed in Indie
+    mode. Maximum allowed pixel count is: 12746752").
+  - Scripts: a save asked for as `.nk` is written as `.nkind`, encrypted ("Nuke Indie mode
+    encrypted text"); `scriptSaveAs(overwrite=0)` refuses a file that exists; reopening
+    took 0.04 s. `scriptOpen` of a plain `.nk` is refused in Indie's terminal mode,
+    `scriptSource` of one works. So a checkpoint is a `.nkind` here and a `.nk` on a full
+    licence: a worker's tests cannot share workfiles between the two.
+  - Undo is off in terminal mode (`nuke.Undo.disabled()` is true, and `undo()` then does
+    nothing, silently). After `nuke.Undo.enable()`, `begin`, edits, `end`, `undo()` takes
+    back a batch made by TCL or by Python. One run ended in a segmentation fault at exit
+    after undoing a node whose Python object was still held.
+  - Not measured: a full Nuke licence (none here), a cancel during a render, a script of a
+    real size, the frame server.
 
 - **The review bake-off is decided (user, 12-09): Copilot, Grok off.** Its replays
   (https://github.com/byvfx/bjorn/pull/31, /32 and /33) are closed unmerged and their
