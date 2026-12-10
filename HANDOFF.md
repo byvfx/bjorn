@@ -244,6 +244,20 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Waiting on the user
 
+- **ADR-036 is proposed (12-10), and is not to be built now.** The user, as a user of the
+  harness: it should "not just only do shots" but help with "the ingestion and pipeline
+  creation, shot creation", and "I'm not asking now. Right now we're getting down the
+  foundations". They asked for an ADR and for my opinions. Spec section 6.11 has the
+  shape I suggested: shot creation first, as a command with no model in it; ingest second,
+  an agent that proposes a manifest a person approves and a step with no model applies;
+  show setup last, proposed by an agent and never applied by one; a shot record for a
+  shot's facts (today an event that names no frames gives its session `[1001, 1001]`); a
+  target above the shot for ingest. OQ-014 (the record: a file or a tracker) and OQ-015
+  (who makes a first workfile: the worker or a copied template) are open. The user has
+  not said yes or no to the shape: do not treat it as decided. What it asks of the work
+  in hand is in the section's last item (do not assume a target is a shot where a show
+  would do; a missing workfile stays a named reason).
+
 - **ADR-035 is accepted (user, 12-10: "adr is good, resolve only"): DaVinci Resolve as a
   worker kind, `resolve`, and no kind for Fusion Studio (OQ-012 resolved). Still the
   user's: OQ-013 and its place in section 9 (below). Nothing is built.** The user
