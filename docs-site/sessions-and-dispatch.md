@@ -284,8 +284,9 @@ Then:
    again.
 
 When that happens depends on the respawn. If the worker is back before the model has
-answered, it is in the same try. If not, the try fails on the worker that is gone, the event
-is delivered again, and it is in the next one.
+answered, it is in the same try. If not, the try fails, the event is delivered again, and it
+is in the next one: the host does not ask the model to redo anything while no worker is up to
+do it in.
 
 So the change is not lost silently: it costs one of the event's two redos and the model's
 work, and a failed try where the worker was not back in time. A file the mutation had published stays, and the model publishes a new

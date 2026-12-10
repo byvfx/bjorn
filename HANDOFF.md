@@ -97,7 +97,11 @@ requests from collaborators only, set 12-08). The spec,
   the try ends, in the same try where it is; the test worker's `--gate` flag holds the
   respawn back so that a test chooses which); and `PiHost.#afterCall`
   takes the worker's identity before its reads, which a test showed losing the change
-  silently where the worker's exit is seen before the failed read's answer. Rejected, with
+  silently where the worker's exit is seen before the failed read's answer. From Copilot's
+  second review of #35, a second fix: `#rolledBack` throws (the try fails) where the event
+  changed the scene and its sidecar is not up, because the supervisor shows the respawned
+  process's pid before its handshake, and the host took that for a worker it could ask the
+  redo of; the redo's call failed and the event completed without the change. Rejected, with
   their reasons in the ADR row: carrying `dcc_context` in the results (the one to take when
   a DCC cannot answer cheaply: think of it for Houdini and Nuke in Phase 4), and a copy the
   worker keeps.

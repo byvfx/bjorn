@@ -1035,11 +1035,23 @@ export class PiHost implements SessionHost {
    * The scene was rolled back under the event's changes: its sidecar is another process than the
    * one they were made in (a respawn reloads the latest verified checkpoint), or its workfile was
    * opened again.
+   *
+   * Throws where the event changed the scene and its sidecar is not up: the worker the changes
+   * were made in is gone, and the one started in its place has a pid and takes no call yet. A
+   * redo asked now would fail in it and be spent, so the try fails and the next finds the
+   * worker (ADR-034).
    */
   #rolledBack(session: OpenSession, pending: Readonly<PendingEvent>): boolean {
+    if (pending.mutated !== true) return false;
+    const status = this.#options.sidecars.get(session.sessionId)?.state().status;
+    if (pending.sidecar !== undefined && status !== undefined && status !== "warm" && status !== "busy") {
+      throw new TurnFailedError(
+        `the ${session.agent.dcc} sidecar of ${session.sessionId} is not up (${status}): the changes ${pending.event_id} made are redone once it is`,
+      );
+    }
     const now = this.#sidecarIdentity(session);
     const restarted = pending.sidecar !== undefined && now !== undefined && pending.sidecar !== now;
-    return pending.mutated === true && (restarted || pending.reopened === true);
+    return restarted || pending.reopened === true;
   }
 
   #tooManyRollbacks(session: OpenSession, key: string, times: number): TurnFailedError {

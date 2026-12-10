@@ -2023,11 +2023,13 @@ describe("the worker's account of its scene (6.9, ADR-032)", { timeout: 120_000 
      * so the test says. `next_try`: the worker is held back until the try is over, which fails
      * on the worker that is gone, and the event is delivered again. `same_try`: the model's
      * answer waits until the worker is back, and the host has the change made again at once.
+     * `answerAfterMs` holds the model's answer that long while the worker is held back.
      */
     async function oneEdit(
       flags: string[],
       recovery: "next_try" | "same_try" = "next_try",
       access?: (supervisor: SidecarSupervisor) => PiHostOptions["sidecars"],
+      answerAfterMs = 0,
     ) {
       const run = await setup();
       const gate = join(run.root, "respawn-may-start");
@@ -2045,11 +2047,15 @@ describe("the worker's account of its scene (6.9, ADR-032)", { timeout: 120_000 
       const host = run.host({ sidecars: access?.(run.supervisor) ?? run.supervisor, agents: slow, rpcTimeoutMs: 3_000 });
       const dispatcher = run.dispatcher(host);
       const makeSet = () => toolUse("scene_mutate", { ops: [{ op: "create_node", parent: "/World", node_type: "Xform", name: "set" }] });
+      /** The sidecar as the supervisor has it when the model answers after its change. */
+      let atAnswer: { pid: number | null; status: string } | undefined;
       run.ollama.setResponses([
         step(run, makeSet),
         async (context, _options, _state, model: Model<string>) => {
           run.seen.push({ model: `${model.provider}/${model.id}`, messages: [...context.messages] });
           if (recovery === "same_try") await untilRestored();
+          else if (answerAfterMs > 0) await new Promise((done) => setTimeout(done, answerAfterMs));
+          atAnswer = run.supervisor.get(ALT)?.state();
           return fauxAssistantMessage(fauxText("made the set"));
         },
         (context, _options, _state, model: Model<string>) => {
@@ -2060,11 +2066,11 @@ describe("the worker's account of its scene (6.9, ADR-032)", { timeout: 120_000 
       ]);
       const event = envelope({ session: ALT, key: KEY2, event_id: "evt_test_0002", workfile: stage });
       const first = await dispatcher.handle(new Message_(event));
-      if (recovery === "same_try") return { run, host, tries: [first] };
+      if (recovery === "same_try") return { run, host, atAnswer, tries: [first] };
       // The supervisor brings the worker back by itself: the next try finds it with its checkpoint restored.
       writeFileSync(gate, "");
       await untilRestored();
-      return { run, host, tries: [first, await dispatcher.handle(new Message_(event))] };
+      return { run, host, atAnswer, tries: [first, await dispatcher.handle(new Message_(event))] };
     }
 
     /** The model is told, makes the prim again, and the stage has it: after the tries the test names. */
@@ -2084,6 +2090,15 @@ describe("the worker's account of its scene (6.9, ADR-032)", { timeout: 120_000 
 
     test("a worker that dies during the read costs the same", async () => {
       await redone(await oneEdit(["--crash"]), ["retry", "completed"]);
+    });
+
+    test("a redo is not asked of a worker that is started and not yet up: the try fails, and the next asks it", async () => {
+      // The answer outlasts the respawn's backoff, so the supervisor has started the next worker,
+      // which the gate keeps from listening: it has a pid and takes no call.
+      const edit = await oneEdit([], "next_try", undefined, 4_000);
+      expect(edit.atAnswer?.pid).not.toBeNull();
+      expect(edit.atAnswer?.status).toBe("crashed");
+      await redone(edit, ["retry", "completed"]);
     });
 
     test("where the worker is back before the model has answered, the change is made again in the same try", async () => {
