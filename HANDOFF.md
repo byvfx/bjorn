@@ -55,9 +55,9 @@ requests from collaborators only, set 12-08). The spec,
   calls beside the loop for both workers (`DccThread`, `run_beside`, exit code 70), the
   export batch moved into the library (`FileBatch`), the two things left from PR 3's reviews
   (a USD reopen rereads every layer; a test pins `target: "/"` for a sublayer that does not
-  load), Blender 4.2.23 and 5.2.5 in Ubuntu CI, a docs page. **PR 5, the acceptance test, is
-  built and open as https://github.com/byvfx/bjorn/pull/34 (branch `phase-2/acceptance`),
-  waiting for the user's word** (12-09): `tests/e2e/phase2.bus.test.ts` runs section 9's criterion on the assembled system
+  load), Blender 4.2.23 and 5.2.5 in Ubuntu CI, a docs page. **PR 5, the acceptance test, was
+  merged by the user on 12-09 (https://github.com/byvfx/bjorn/pull/34, merge `e0c4a7d`;
+  the notes of #30 went in with it), so Phase 2 is on main**: `tests/e2e/phase2.bus.test.ts` runs section 9's criterion on the assembled system
   (the cron bridge's tick, a live bus, the orchestrator, Blender and OpenUSD, scripted
   models), and the Phase 2 items are checked off. It needed three things first: each agent's
   own workfile (ADR-033, spec 5.12: `agents.json`'s `workfile` template, `agentWorkfile`,
@@ -85,6 +85,22 @@ requests from collaborators only, set 12-08). The spec,
   the second as a duplicate (a live-bus test's second run lost its handoff that way). So a
   later event that writes a file of the same name is handed on again. (2) For an export that
   ran on an approval, the handoff's initiator is the event's that asked, not the approver's.
+- **ADR-034, on the host's context read: asked for by the user (12-09, "let's do an ADR
+  on the scene context reader"), options put to them, not yet chosen.** Measured first
+  (log entry "What a context read that fails costs"): the read takes 0.5 to 1 ms in Blender
+  (2,000 collections, 20,000 objects; 4.2 and 5.2) and 44 to 78 ms in the USD worker with
+  10,000 staged prims, against a 30 s timeout. Made to fail after a mutation on the real USD
+  worker (a stall past the timeout, and a crash), the edit is not lost silently: the try
+  fails, the worker respawns to the checkpoint before the mutation, and the redelivered
+  event tells the model, which makes the change again. The options: (A, recommended) keep
+  the read as it is, with a rule that a worker's context read never cooks and a test of its
+  cost per worker, the recovery pinned by tests, and the sidecar's identity taken when the
+  mutation answers; (B) carry `dcc_context` in the results of `scene.open`, `scene.mutate`
+  and a rollback, a change to the wire; (C) have the worker keep its context and answer the
+  read without the DCC. The probe's worker and test are in the session's scratchpad only
+  (`slow_context_worker.py`, `probe_pi_host.diff`): rewrite them from the log entry if it is
+  gone. Not looked at: whether the identity is still the old one on Linux when a worker
+  crashes during the read (it is taken after the read; on Windows it was).
 - **Open, for the user (wider since PR 4, and again with PR 5, whose `dcc_context` read
   after every mutation is one more read that could time out):** since ADR-032 a
   timeout or a cancel while the DCC works ends the worker, so this is no longer only a crash's
@@ -197,10 +213,10 @@ requests from collaborators only, set 12-08). The spec,
   folder (both pass the write-once check before either makes the folder; #32). The Claude
   cloud review was never run. The scores are in the 12-09 log entry "Copilot's reviews of the
   replays".
-- **PR 5 (https://github.com/byvfx/bjorn/pull/34) waits for the user's word to merge, and for nothing else**: Grok's
-  last round and Copilot's three reviews are handled (the third, on the last code push
-  `d9be3f1`: "No open issues"), and CI was green on that push. It is built on the notes of PR #30, so it carries them until #30
-  is merged. It also fixes the bug Copilot's replay review found: a dry run of an `export`
+- **PR 5 (https://github.com/byvfx/bjorn/pull/34) is merged (`e0c4a7d`, the user's word
+  12-09), and #30 with it.** Grok's last round and Copilot's three reviews were handled
+  first (the third, on the last code push `d9be3f1`: "No open issues"), on green CI. It
+  also fixes the bug Copilot's replay review found: a dry run of an `export`
   in the Blender worker now refuses the `frame_range` the real call refuses.
 
 - **Superseding an older staged version (from Copilot's review of #34):** each sweep
