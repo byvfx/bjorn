@@ -26,7 +26,15 @@ first, agreed with the user, then the schema, then the code.
   flags. A sidecar subclasses `SidecarWorker` and raises `RpcError`; it never writes to the
   socket itself except through `CallContext.progress`. `CheckpointStack` is the checkpoints of
   one workfile with the idempotency keys each holds, and their file in `--scratch-dir`: a
-  worker gives it a snapshot and how to write and read one.
+  worker gives it a snapshot and how to write and read one. `DccThread` (ADR-032) runs a
+  worker's blocking DCC calls one at a time beside the server's loop: its handlers are
+  `return await self.dcc.call(ctx, self._scene_x, ...)`, and everything that touches the DCC
+  runs inside such a call. A call cancelled while the DCC works on it sets
+  `ctx.abandoned`, and the server ends the process (exit code 70) once it has answered. A
+  worker calls `self.dcc.commit_point()` before the step it cannot take back (`batch.commit()`):
+  it raises in a cancelled call, and past it a cancel waits for the call's result.
+  `run_beside` is the runner for a DCC that owns the main thread. `FileBatch` is the files of
+  one batch of exports: written under temporary names, moved into place or discarded together.
 - `packages/sidecars/mock-worker` (`vfx_mock_worker`): the deterministic in-memory sidecar the
   contract tests and (from Phase 1) the orchestrator's tests run against. Faults are injected with
   `--fault NAME[:COUNT]` or `MOCK_WORKER_FAULTS`. Its checkpoints, with their idempotency keys,
@@ -37,6 +45,17 @@ first, agreed with the user, then the schema, then the code.
   validation rules on `pxr.UsdValidation`, `export.py` the commit. Edits go to an anonymous
   layer; the root layer's file is never written. Its tests are `tests/contract/test_usd_*.py`,
   on real `.usda` files, and one under the supervisor in `tests/orchestrator`.
+- `packages/sidecars/blender-worker` (Phase 2, spec 6.9): the sidecar that runs inside Blender
+  (`blender --background --python worker.py -- <flags>`), built against 4.2 LTS. It is not a
+  uv workspace member: Blender's own Python runs it. `worker.py` is the bootstrap that puts the
+  checkout's packages and `.deps/py<XY>` on the path, `install_deps.py` fills that folder
+  (`pydantic` and `jsonschema` at `uv.lock`'s versions), and `vfx_blender_worker/` has the
+  worker (`worker.py`), the strict JSON-to-property conversion (`params.py`) and the four rules
+  (`rules.py`). Every mutation saves a copy of the scene to `--scratch-dir` first: that copy
+  is what a failed batch reopens and what a checkpoint is. `bpy` is measured, not remembered:
+  check a behaviour with a script in Blender before writing code on it. Its tests
+  (`tests/contract/test_blender_worker.py`, one in `tests/orchestrator/supervisor.test.ts`)
+  build their `.blend` files with `tests/contract/blender_scene.py`.
 - `packages/orchestrator` (TypeScript, Phase 1): `SidecarSupervisor` (one sidecar per session, ADR-027: spawns each with the
   6.1 flags and a fresh token, pings, respawns with backoff and rolls back to the latest
   checkpoint, reaps the process tree), `SidecarClient`, `PathResolver` for
@@ -99,6 +118,12 @@ first, agreed with the user, then the schema, then the code.
   (`--socket <path>` on Linux/macOS, which needs no token), and send NDJSON lines with that
   string in `meta.auth_token`. Paths must lie under `--scratch-dir` or an `--allowed-root`.
   The USD worker the same way: `uv run usd-worker ... --dcc usd --allowed-root <show root>`.
+- The Blender worker: once per Blender version,
+  `uv run python packages/sidecars/blender-worker/install_deps.py --blender <path>`; then
+  `blender --background --python packages/sidecars/blender-worker/worker.py -- --tcp-port 9400
+  --dcc blender ...`. Its tests are skipped unless `VFX_BLENDER` names a Blender (pytest also
+  takes `blender` from the PATH); `VFX_BLENDER_SMOKE` names a newer one for the smoke test.
+  (On Windows Blender installs to `C:/Program Files/Blender Foundation/Blender <version>/blender.exe`.)
 - The orchestrator by hand: `pnpm orchestrator --target <show>/<sequence>/<shot>` starts what
   it can of `config/agents.json` (pass `--agents <path>` with a mock-worker `sidecar_cmd` where
   no DCC is installed); `pnpm harness workers status` then lists its sidecars. On Windows Ctrl+C
@@ -118,6 +143,9 @@ first, agreed with the user, then the schema, then the code.
   - `pnpm test` (needs `pnpm bus:up`; `SKIP_NATS_TESTS=1` skips the live-bus tests, and
     `VFX_PYTHON` names the Python that runs the mock worker when it isn't `.venv`)
   - `uv run pytest -q`
+  - with `VFX_BLENDER` and `VFX_BLENDER_SMOKE` set for the last two, or the Blender worker's
+    tests are skipped: Ubuntu CI downloads Blender 4.2 LTS and 5.2 for them, Windows CI skips
+    them, so on Windows they only ever run here
   - when a docs page, `mkdocs.yml` or `overrides/` changed (CI: `docs.yml`):
     `uv run --no-project --python 3.12 --with-requirements requirements-docs.txt mkdocs build --strict`
 - Code changes go through a pull request, never straight to main. Every push gets two reviews

@@ -5,8 +5,14 @@ JetStream. The repository is built one phase at a time. What exists so far: the 
 (`packages/contracts`: JSON Schemas with matching zod and pydantic models), the Python server
 every sidecar is built on (`packages/sidecars/common-py`), an in-memory mock sidecar
 (`packages/sidecars/mock-worker`), the OpenUSD sidecar (`packages/sidecars/usd-worker`, on `pxr`
-from the `usd-core` wheel), the local bus topology (`infra/`) and the contract tests
-(`tests/contract`). A pull request may add the next phase's packages.
+from the `usd-core` wheel), the Blender sidecar (`packages/sidecars/blender-worker`, which runs
+inside `blender --background` on `bpy`), the local bus topology (`infra/`) and the contract
+tests (`tests/contract`). A real sidecar runs its blocking DCC calls on one thread beside the
+server's asyncio loop (`DccThread` in common-py): a call that is cancelled or times out while
+the DCC works on it is answered and then the process ends itself, by design, so that the
+supervisor's respawn restores the last checkpoint. Such a call moves no exported file into
+place: a worker passes `commit_point()` first, which raises in a cancelled call. A pull request
+may add the next phase's packages.
 
 You get the PR's diff against main, then the changed files in full (some may be left out when
 the PR is large). `docs/ARCHITECTURE_SPEC.md` is the single source of truth for the wire; its

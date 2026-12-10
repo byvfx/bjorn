@@ -44,6 +44,7 @@ from vfx_contracts.rpc_protocol import (
 from vfx_sidecar_common import (
     CallContext,
     CheckpointStack,
+    DccThread,
     ErrorCode,
     RpcError,
     SidecarConfig,
@@ -141,6 +142,9 @@ class UsdWorker(SidecarWorker):
             self.version = metadata.version("vfx-usd-worker")
         except metadata.PackageNotFoundError:
             pass
+        self.dcc = DccThread()
+        """Every ``pxr`` call of this worker runs on its thread, one request at a time, so
+        the server answers ``worker.ping`` and ``worker.cancel`` beside it (6.9)."""
         self._scene: _Scene | None = None
         self._checkpoints = CheckpointStack(
             Path(config.scratch_dir) / CHECKPOINT_FILE,
@@ -155,11 +159,42 @@ class UsdWorker(SidecarWorker):
         rollback, a reload or a deleted folder does not make it writable again."""
 
     async def startup(self) -> None:
+        self.dcc.start()
         if self.config.workfile:
             try:
-                self._open(self.config.workfile, read_only=False, reset_checkpoints=False)
+                await self.dcc.call(
+                    None, self._open, self.config.workfile, read_only=False, reset_checkpoints=False
+                )
             except RpcError as error:
+                self.dcc.stop()
                 raise RuntimeError(f"--workfile cannot be opened: {error}") from None
+
+    def closed(self) -> None:
+        self.dcc.stop()
+
+    # The five methods: each runs whole on the DCC thread. A call cancelled before its
+    # turn never runs; one cancelled while it runs is answered and the process ends (6.9).
+
+    async def scene_open(self, params: SceneOpenParams, ctx: CallContext) -> SceneOpenResult:
+        return await self.dcc.call(ctx, self._scene_open, params, ctx)
+
+    async def scene_inspect(
+        self, params: SceneInspectParams, ctx: CallContext
+    ) -> SceneInspectResult:
+        return await self.dcc.call(ctx, self._scene_inspect, params, ctx)
+
+    async def scene_mutate(self, params: SceneMutateParams, ctx: CallContext) -> SceneMutateResult:
+        return await self.dcc.call(ctx, self._scene_mutate, params, ctx)
+
+    async def scene_validate(
+        self, params: SceneValidateParams, ctx: CallContext
+    ) -> SceneValidateResult:
+        return await self.dcc.call(ctx, self._scene_validate, params, ctx)
+
+    async def scene_checkpoint(
+        self, params: SceneCheckpointParams, ctx: CallContext
+    ) -> SceneCheckpointResult:
+        return await self.dcc.call(ctx, self._scene_checkpoint, params, ctx)
 
     def committed(self) -> None:
         self._checkpoints.save()
@@ -186,6 +221,11 @@ class UsdWorker(SidecarWorker):
                 else:
                     root.Reload(True)
             stage = Usd.Stage.Open(root, edit) if root is not None else None
+            if stage is not None:
+                # USD holds one layer per file for as long as anything uses it, so a layer
+                # this stage refers to may be the one an earlier stage read. Each is read
+                # again if its file has changed since (the edit layer is not: it has no file).
+                stage.Reload()
         except Tf.ErrorException as error:
             raise RpcError(
                 ErrorCode.DCC_SCENE_ERROR,
@@ -216,7 +256,7 @@ class UsdWorker(SidecarWorker):
             opened=Snapshot(edit.ExportToString(), tuple(root.subLayerPaths)),
         )
 
-    async def scene_open(self, params: SceneOpenParams, ctx: CallContext) -> SceneOpenResult:
+    def _scene_open(self, params: SceneOpenParams, ctx: CallContext) -> SceneOpenResult:
         self._open(
             params.workfile,
             read_only=bool(params.read_only),
@@ -252,7 +292,7 @@ class UsdWorker(SidecarWorker):
 
     # --- scene.inspect ---
 
-    async def scene_inspect(
+    def _scene_inspect(
         self, params: SceneInspectParams, ctx: CallContext
     ) -> SceneInspectResult:
         scene = self._require_scene()
@@ -349,7 +389,7 @@ class UsdWorker(SidecarWorker):
 
     # --- scene.mutate ---
 
-    async def scene_mutate(self, params: SceneMutateParams, ctx: CallContext) -> SceneMutateResult:
+    def _scene_mutate(self, params: SceneMutateParams, ctx: CallContext) -> SceneMutateResult:
         scene = self._require_scene()
         dry_run = bool(params.dry_run)
         auto_checkpoint = params.auto_checkpoint is not False
@@ -360,8 +400,7 @@ class UsdWorker(SidecarWorker):
                 # Section 1: no mutation without a rollback checkpoint behind it.
                 raise RpcError(ErrorCode.DCC_SCENE_ERROR, "CHECKPOINT_REQUIRED")
             if any(isinstance(op, ExportOp) for op in params.ops):
-                # The one await of a batch, before anything changes.
-                await ctx.progress(0, 0, "export")
+                self.dcc.report(0, 0, "export")
 
         # The batch is atomic: a failed, timed-out or cancelled one puts the two layers back
         # as they were and leaves no file.
@@ -376,6 +415,9 @@ class UsdWorker(SidecarWorker):
                 if output is not None:
                     outputs.append({"op_index": index, "op": op.op, **output})
             if not dry_run:
+                # A call that was cancelled puts nothing in place (ADR-032): it was answered
+                # "failed", and this process is about to end.
+                self.dcc.commit_point()
                 try:
                     batch.commit()
                 except OSError as error:
@@ -558,7 +600,7 @@ class UsdWorker(SidecarWorker):
 
     # --- scene.validate ---
 
-    async def scene_validate(
+    def _scene_validate(
         self, params: SceneValidateParams, ctx: CallContext
     ) -> SceneValidateResult:
         """An error of any rule fails the call with ``-32002`` and every issue in
@@ -582,7 +624,7 @@ class UsdWorker(SidecarWorker):
 
     # --- scene.checkpoint ---
 
-    async def scene_checkpoint(
+    def _scene_checkpoint(
         self, params: SceneCheckpointParams, ctx: CallContext
     ) -> SceneCheckpointResult:
         scene = self._require_scene()

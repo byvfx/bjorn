@@ -12,6 +12,7 @@ requests and reviews. The last section covers editing these docs.
 | `packages/sidecars/common-py` | `vfx_sidecar_common`, the NDJSON JSON-RPC server every sidecar is built on. |
 | `packages/sidecars/mock-worker` | `vfx_mock_worker`, the in-memory sidecar. See [The mock worker](mock-worker.md). |
 | `packages/sidecars/usd-worker` | `vfx_usd_worker`, the OpenUSD sidecar, on the `usd-core` wheel. See [The USD worker](usd-worker.md). |
+| `packages/sidecars/blender-worker` | `vfx_blender_worker`, the sidecar that runs inside Blender, and `install_deps.py` for what Blender's Python lacks. See [The Blender worker](blender-worker.md). |
 | `packages/orchestrator` | The control plane: supervisor, sidecar client, path map, audit log, redactor, dispatcher, Pi host, model routing, the `harness workers` responder, and the per-shot entry point `src/main.ts` that `pnpm orchestrator` runs. Its config is in `config/`. |
 | `packages/cron-bridge` | The cron bridge and `schedules.json`. See [Schedules and the cron bridge](schedules.md). |
 | `packages/cli` | The `harness` command. See [The harness CLI](harness-cli.md). |
@@ -59,8 +60,12 @@ uv run pytest -q
 - `pnpm test` needs `pnpm bus:up` for its live-bus tests. `SKIP_NATS_TESTS=1` skips them.
 - `VFX_PYTHON` names the Python that runs the mock worker in the vitest suites when it is not
   the one in `.venv`.
-- CI runs on Ubuntu with Python 3.11 and the live bus, and on Windows with Python 3.12 and the
-  live-bus tests skipped. Both must stay green.
+- The Blender worker's tests run inside a real Blender and are skipped where none is found.
+  `VFX_BLENDER` names one (pytest also takes `blender` from the `PATH`), and
+  `VFX_BLENDER_SMOKE` a newer one for the smoke test. See
+  [The Blender worker](blender-worker.md#testing-it).
+- CI runs on Ubuntu with Python 3.11, the live bus and Blender 4.2 LTS and 5.2, and on Windows
+  with Python 3.12 and the live-bus and Blender tests skipped. Both must stay green.
 - A change that touches only Markdown in the repository root or under `docs/` does not start
   the check workflow.
 
