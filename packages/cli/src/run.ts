@@ -1,5 +1,5 @@
-// `harness run --recipe <path> [--param key=value ...]` (spec 5.8, ADR-025): a recipe and its
-// parameters compiled into one EventEnvelope v1 for VFX_EVENTS.
+// `harness run --recipe <path> [--param key=value ...] [--workfile <uri>]` (spec 5.8, ADR-025):
+// a recipe and its parameters compiled into one EventEnvelope v1 for VFX_EVENTS.
 import { randomBytes } from "node:crypto";
 import { type DccKind, EventEnvelope } from "@vfx-harness/contracts";
 import {
@@ -26,7 +26,15 @@ export interface RunOptions {
   session?: string;
   /** 26 hex digits naming this run; random by default. */
   runId?: string;
+  /**
+   * `pipeline.workfile`: the file the session works in from this run on, in place of the
+   * agent's own (ADR-033). A logical URI or a host path.
+   */
+  workfile?: string;
 }
+
+/** What `PiDccAppState.pipeline_target.workfile` holds while no event has named one. */
+const NO_WORKFILE = "unset";
 
 /** `key=value` pairs from the command line; a name given twice is refused. */
 export function parseParams(pairs: readonly string[]): Record<string, string> {
@@ -62,6 +70,11 @@ export function recipeEnvelope(recipe: Recipe, values: ParameterValues, options:
     // cannot name its files: refused here, where it can still be said in one line.
     throw new RecipeError(`${recipe.name}: the session id "${session}" may hold only letters, digits, _ . - (give --session, or other show, sequence and shot names)`);
   }
+  if (options.workfile === NO_WORKFILE) {
+    // The session's state says "unset" for no workfile: the host would read this one as none
+    // and open the agent's own, without a word.
+    throw new RecipeError(`${recipe.name}: "${NO_WORKFILE}" is the harness's word for a session without a workfile, not a file it can open (give --workfile a path)`);
+  }
   const parsed = EventEnvelope.safeParse({
     spec_version: "1.0",
     event_id: `evt_${runId}`,
@@ -81,7 +94,7 @@ export function recipeEnvelope(recipe: Recipe, values: ParameterValues, options:
       backoff_ms: ENVELOPE_DEFAULTS.backoffMs,
       ttl_sec: ENVELOPE_DEFAULTS.ttlSec,
     },
-    pipeline: { show, sequence, shot },
+    pipeline: { show, sequence, shot, ...(options.workfile === undefined ? {} : { workfile: options.workfile }) },
     governance: { initiator: `cli:${options.user}`, ...recipe.governance },
     payload: recipePayload(recipe, values),
   });

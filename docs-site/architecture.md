@@ -108,10 +108,11 @@ process serves one shot. It holds the layers from the dispatcher down:
 [The harness CLI](harness-cli.md) has the syntax of `harness workers`.
 
 !!! note "Planned"
-    One process for a whole sequence is recorded as later work (ADR-026). Everything here
-    runs against the [mock worker](mock-worker.md), the end-to-end acceptance tests of Phase 1
-    included. The [USD worker](usd-worker.md) is the first real one, tested under the
-    supervisor; the other DCC workers come in Phases 2 to 4.
+    One process for a whole sequence is recorded as later work (ADR-026). Most tests of
+    what is here run against the [mock worker](mock-worker.md), the end-to-end acceptance
+    tests of Phase 1 included. The [USD worker](usd-worker.md) and the
+    [Blender worker](blender-worker.md) are the real ones so far, and Phase 2's acceptance
+    test runs both in one chain; the other DCC workers come in Phases 3 and 4.
 
 ## Core invariants
 

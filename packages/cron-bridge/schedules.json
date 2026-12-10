@@ -11,7 +11,8 @@
       "idempotency_template": "{{shot}}:layout_sweep:{{fire_iso_hour}}",
       "auth_scope": ["blender:read", "usd:export"],
       "requires_approval": false,
-      "targets": [{ "show": "TEST_SHOW", "sequence": "sq010", "shot": "sh010" }]
+      "targets": [{ "show": "TEST_SHOW", "sequence": "sq010", "shot": "sh010" }],
+      "recipe": { "path": "../../recipes/blender_layout_sweep.yaml" }
     },
     {
       "id": "nightly_houdini_fx_cache",

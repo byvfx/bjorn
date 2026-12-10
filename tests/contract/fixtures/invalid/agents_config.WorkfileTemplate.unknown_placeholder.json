@@ -1,0 +1,6 @@
+{
+  "schema": "agents_config.v1.json",
+  "definition": "WorkfileTemplate",
+  "why": "Only show, sequence and shot: an event may carry no department.",
+  "data": "shows://{{show}}/{{department}}/{{shot}}.blend"
+}

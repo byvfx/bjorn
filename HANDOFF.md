@@ -52,8 +52,18 @@ requests from collaborators only, set 12-08). The spec,
   calls beside the loop for both workers (`DccThread`, `run_beside`, exit code 70), the
   export batch moved into the library (`FileBatch`), the two things left from PR 3's reviews
   (a USD reopen rereads every layer; a test pins `target: "/"` for a sublayer that does not
-  load), Blender 4.2.23 and 5.2.5 in Ubuntu CI, a docs page. Then the acceptance test (PR 5),
-  with the host's read of `dcc_context`, which both workers answer and nothing asks for yet.
+  load), Blender 4.2.23 and 5.2.5 in Ubuntu CI, a docs page. **PR 5, the acceptance test, is
+  built on branch `phase-2/acceptance` and waits for its reviews and the user's word**
+  (12-09): `tests/e2e/phase2.bus.test.ts` runs section 9's criterion on the assembled system
+  (the cron bridge's tick, a live bus, the orchestrator, Blender and OpenUSD, scripted
+  models), and the Phase 2 items are checked off. It needed three things first: each agent's
+  own workfile (ADR-033, spec 5.12: `agents.json`'s `workfile` template, `agentWorkfile`,
+  `harness run --workfile`), the host's read of `dcc_context` (`PiHost.#readDccContext`,
+  after an open, a mutation and a rollback), and the shipped pieces of the chain
+  (`recipes/blender_layout_sweep.yaml` on its schedule, `recipes/usd_stage_layout.yaml` as
+  the Blender agent's handoff). No real model has driven it: that run is next, no rush
+  (user, 12-09: "no rush in having a live run I wanna make sure we do things correctly and
+  pragmatically").
 - **What PR 3 changed in ADR-030's text** (in the PR's description; the user accepted the
   first, the validation API, on 12-09: "ComplianceChecker -> pxr.UsdValidation is good").
   (1) `UsdUtils.ComplianceChecker` is not in `usd-core` 26.11; the `compliance` rule runs
@@ -72,7 +82,8 @@ requests from collaborators only, set 12-08). The spec,
   the second as a duplicate (a live-bus test's second run lost its handoff that way). So a
   later event that writes a file of the same name is handed on again. (2) For an export that
   ran on an approval, the handoff's initiator is the event's that asked, not the approver's.
-- **Open, for the user before the acceptance test (wider since PR 4):** since ADR-032 a
+- **Open, for the user (wider since PR 4, and again with PR 5, whose `dcc_context` read
+  after every mutation is one more read that could time out):** since ADR-032 a
   timeout or a cancel while the DCC works ends the worker, so this is no longer only a crash's
   cost: a slow read that times out undoes the last mutation that succeeded, which may be an
   earlier event's. A fix is a design change (an ADR): keep a copy of the scene after each
@@ -116,9 +127,15 @@ requests from collaborators only, set 12-08). The spec,
   Not measured: a `--scratch-dir` on another drive than the workfile (no relative path
   exists between the two on Windows; what a checkpoint's copy then holds for a `//` texture
   path is untested: the probe needed a folder on `G:` and was not run).
-- **For the acceptance test (PR 5):** a handoff's event names no workfile (a recipe has no
-  field for one), so the USD agent's turn works in whatever its session has open; the recipe's
-  instructions must say which stage to open or the session needs a workfile first.
+- **Where a session's workfile comes from (ADR-033, user 12-09: "Per agent"):** no producer
+  of events named one, so a real agent's session had no scene. Now: the event's own
+  `pipeline.workfile`, else the session's latest, else the agent's `workfile` template filled
+  with the event's show, sequence and shot, else none. As built, for the user to know: the
+  template fills in once, where the session has no workfile, and is then the session's like
+  any other, so a template changed in `agents.json` reaches only sessions without one
+  (telling the two apart would need a field in the state, a contract change);
+  `harness run --workfile` moves a session; the word `unset` is refused there (it is the
+  state's word for none); a template has no version in it (one file per shot).
 
 - **Phase 1 is on main (12-09).** It was built
   (user, 12-07) as seven PRs in this order, each with both reviews and the user's word to
@@ -167,10 +184,10 @@ requests from collaborators only, set 12-08). The spec,
   cloud review the user starts (`/code-review ultra 33`), then decide and change AGENTS.md's
   Checks. The scores are in the 12-09 log entry "Copilot's reviews of the replays". Until it
   is decided the rule in AGENTS.md stands (own review and Grok on every push).
-- **A bug Copilot's replay review found, open on main:** a dry run of an `export` op in the
-  Blender worker passes a `frame_range` the real call refuses (`[10, 5]`, `[-5, 5]`,
-  `[1, 2**40]`: `EXPORT_FAILED` for real, passed dry; run 12-09). The dry run returns before
-  the range is looked at. For the next code PR.
+- **PR 5 (`phase-2/acceptance`) waits for the user's word to merge**, once Grok's round is
+  handled and CI is green. It is built on the notes of PR #30, so it carries them until #30
+  is merged. It also fixes the bug Copilot's replay review found: a dry run of an `export`
+  in the Blender worker now refuses the `frame_range` the real call refuses.
 
 - **An audit line for a published handoff?** The audit log has none: `AuditKind` has no kind
   for it and a new one is a contract change (an ADR row first). Today the next agent's

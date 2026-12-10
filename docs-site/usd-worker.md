@@ -81,10 +81,8 @@ empty for a prim with none) and whether it is active. A deactivated prim is list
 - With `target` `/` and `fields` `["dcc_context"]`, the answer is one item,
   `{ "dcc_context": ... }`: the stage's `UsdContext` (see [Contracts](contracts.md)), with the
   root layer, the edit layer's identifier, the sublayers and the prims the edit layer says
-  something about (the first hundred).
-
-!!! note "Planned"
-    The host does not ask for `dcc_context` yet, so a session's state does not carry it.
+  something about (the first hundred). The host asks for it after it opens the workfile and
+  after each mutation or rollback, and keeps the answer in the session's state.
 
 ### Mutate ops
 

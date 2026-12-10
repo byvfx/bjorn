@@ -16,6 +16,7 @@ import logging
 import os
 import re
 import uuid
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -84,6 +85,20 @@ _KIND_OF = {
     bpy.types.Camera: "cameras",
     bpy.types.Scene: "scenes",
 }
+
+
+def _takes_frame_range(scene: Any, frame_range: Sequence[int]) -> bool:
+    """Whether the scene holds this range as given. Blender clamps a frame below 0 or an end
+    before the start without a word, and would export another range than the answer names:
+    only setting it tells. The scene's own range is put back."""
+    span = (scene.frame_start, scene.frame_end)
+    try:
+        scene.frame_start, scene.frame_end = frame_range
+        return [scene.frame_start, scene.frame_end] == list(frame_range)
+    except (TypeError, ValueError, OverflowError):  # OverflowError: no C int holds it
+        return False
+    finally:
+        scene.frame_start, scene.frame_end = span
 
 
 def _wrote_an_object(path: Path) -> bool:
@@ -654,6 +669,14 @@ class BlenderWorker(SidecarWorker):
         )
         batch.written.add(resolved)
         note = f"export {op.target} -> {output.name}"
+        scene = bpy.context.scene
+        span = (scene.frame_start, scene.frame_end)
+        # In a dry run too, which must refuse what the real call refuses.
+        if op.frame_range is not None and not _takes_frame_range(scene, op.frame_range):
+            raise RpcError(
+                ErrorCode.DCC_SCENE_ERROR, "EXPORT_FAILED",
+                reason="Blender cannot export this frame range", **refused,
+            )
         if batch.dry_run:
             return note, None
 
@@ -672,21 +695,12 @@ class BlenderWorker(SidecarWorker):
         ):
             if name in known:
                 options[name] = value
-        scene = bpy.context.scene
-        span = (scene.frame_start, scene.frame_end)
         try:
             partial = batch.partial(output, index)
             if op.frame_range is not None:
-                scene.frame_start, scene.frame_end = op.frame_range
-                if [scene.frame_start, scene.frame_end] != list(op.frame_range):
-                    # Blender clamps a frame below 0 or an end before the start without a word.
-                    raise RpcError(
-                        ErrorCode.DCC_SCENE_ERROR, "EXPORT_FAILED",
-                        reason="Blender cannot export this frame range", **refused,
-                    )
+                scene.frame_start, scene.frame_end = op.frame_range  # a range Blender takes
             result = bpy.ops.wm.usd_export(filepath=str(partial), **options)
-        except (OSError, RuntimeError, TypeError, ValueError, OverflowError) as error:
-            # OverflowError: a frame number no C int holds.
+        except (OSError, RuntimeError, TypeError, ValueError) as error:
             raise RpcError(
                 ErrorCode.DCC_SCENE_ERROR, "EXPORT_FAILED", reason=_reason(error), **refused
             ) from None

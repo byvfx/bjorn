@@ -1,4 +1,4 @@
-"""agents.json v1 (spec sections 5.6 and 5.9). Mirrors agents_config.v1.json definition for
+"""agents.json v1 (spec sections 5.6, 5.9 and 5.12). Mirrors agents_config.v1.json definition for
 definition."""
 
 from __future__ import annotations
@@ -24,7 +24,12 @@ __all__ = [
     "HandoffRecipe",
     "LlmRef",
     "Token",
+    "WorkfileTemplate",
 ]
+
+WorkfileTemplate = Annotated[str, StringConstraints(pattern=pattern_of(_FILE, "WorkfileTemplate"))]
+"""Where an agent's workfile of a shot is (ADR-033): a logical URI or a host path in which
+``{{show}}``, ``{{sequence}}`` and ``{{shot}}`` stand for the event's."""
 
 
 class LlmRef(ContractModel):
@@ -71,6 +76,8 @@ class AgentEntry(ContractModel):
     max_turns_per_event: PositiveInt
     sidecar_cmd: Annotated[list[NonEmptyString], Field(min_length=1)]
     """The program and its arguments; the supervisor appends the section 6.1 flags."""
+    workfile: WorkfileTemplate | None = None
+    """ADR-033. The workfile a session of this agent opens when no event of it has named one."""
     handoffs: list[Handoff] | None = None
     """ADR-029. Each is published once per completed event that exported an artifact."""
 

@@ -1,0 +1,6 @@
+{
+  "schema": "agents_config.v1.json",
+  "definition": "WorkfileTemplate",
+  "why": "A placeholder may be used more than once, and the template may be a logical URI.",
+  "data": "shows://{{show}}/{{sequence}}/{{shot}}/layout/{{shot}}_layout.blend"
+}

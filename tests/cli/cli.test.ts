@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { EventEnvelope, type Recipe } from "@vfx-harness/contracts";
 import { afterEach, describe, expect, test } from "vitest";
 import { ApprovalError, chooseRequest, describeRequest, openRequests } from "../../packages/cli/src/approve.ts";
-import { type Io, harness } from "../../packages/cli/src/cli.ts";
+import { type Io, USAGE, harness } from "../../packages/cli/src/cli.ts";
 import { parseParams, recipeEnvelope } from "../../packages/cli/src/run.ts";
 import { replyLines, workersRequest } from "../../packages/cli/src/workers.ts";
 import { addSchedule, entryFor, fireNow, nextFire, scheduleLine } from "../../packages/cli/src/schedule.ts";
@@ -156,6 +156,18 @@ describe("harness run", () => {
     });
   });
 
+  test("--workfile names the file the session works in from this run on (ADR-033)", () => {
+    const options = { dcc: "nuke" as const, user: "u", now: NOW };
+    expect(recipeEnvelope(recipe(), values(), options).pipeline).not.toHaveProperty("workfile");
+    const comp = "shows://TEST_SHOW/sq010/sh010/comp/sh010_comp_v004.nk";
+    expect(recipeEnvelope(recipe(), values(), { ...options, workfile: comp }).pipeline.workfile).toBe(comp);
+    // An empty one names no file: the envelope refuses it, and the run says where.
+    expect(recipeError(() => recipeEnvelope(recipe(), values(), { ...options, workfile: "" }))).toContain("pipeline.workfile");
+    // Nor is the state's own word for "none" a file: the host would open the agent's own instead.
+    expect(recipeError(() => recipeEnvelope(recipe(), values(), { ...options, workfile: "unset" }))).toContain("without a workfile");
+    expect(USAGE).toContain("[--workfile <uri>]");
+  });
+
   test("two runs are two events; --session names another session", () => {
     const a = recipeEnvelope(recipe(), values(), { dcc: "nuke", user: "u", now: NOW });
     const b = recipeEnvelope(recipe(), values(), { dcc: "nuke", user: "u", now: NOW, session: "pi_sess_nuke_sh010_lookdev" });
@@ -271,10 +283,11 @@ describe("scheduled recipes (schedules.json `recipe`)", () => {
   test("schedule add writes an entry the bridge loads, and refuses one it would not", () => {
     const dir = scratch();
     const schedulesPath = join(dir, "schedules.json");
-    // The shipped file in its own layout, its recipe path made absolute so it still resolves from the copy.
+    // The shipped file in its own layout, its recipe paths made absolute so they still resolve from the copy.
     const shipped = readFileSync(join(REPO, "packages", "cron-bridge", "schedules.json"), "utf8");
-    const recipePath = join(REPO, "recipes", "nightly_slapcomp.yaml").replaceAll("\\", "/");
-    writeFileSync(schedulesPath, shipped.replace('"../../recipes/nightly_slapcomp.yaml"', JSON.stringify(recipePath)));
+    const recipes = join(REPO, "recipes").replaceAll("\\", "/");
+    expect(shipped).toContain('"../../recipes/nightly_slapcomp.yaml"');
+    writeFileSync(schedulesPath, shipped.replaceAll('"../../recipes/', `"${recipes}/`));
     const before = readFileSync(schedulesPath, "utf8");
     const options = {
       recipe: loadRecipe(SLAPCOMP),

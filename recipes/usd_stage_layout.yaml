@@ -1,0 +1,20 @@
+schema_version: "1.0"
+name: "usd_stage_layout"
+description: "Stage a published layout layer in the shot's USD stage, validate the result, and take the layer out again if it fails."
+target_agent: "usd_agent"
+topic: "blender.layout.published"
+parameters:
+  show: { type: "string", required: true }
+  sequence: { type: "string", required: true }
+  shot: { type: "string", required: true }
+  artifact_uri: { type: "string", required: true }
+instructions: |
+  The layout of {{show}}/{{sequence}}/{{shot}} was published as {{artifact_uri}}. Add it to the shot stage as its weakest sublayer, then validate the stage. If validation fails, roll the stage back to the checkpoint the mutation returned and report the issues: a layer that fails validation is not left staged. Export nothing.
+validation_rules:
+  - "composition_arcs"
+  - "asset_paths"
+governance:
+  auth_scope: ["usd:stage_read", "usd:stage_write", "usd:validate"]
+  requires_approval: false
+  routing_policy: "allow_cloud_escalation"
+  content_flags: []

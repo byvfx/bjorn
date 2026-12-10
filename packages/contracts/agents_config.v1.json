@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://vfx-agent-harness.invalid/contracts/agents_config.v1.json",
   "title": "agents.json v1",
-  "description": "Per-agent LLM routing, turn ceilings, sidecar launch command and handoffs (spec sections 5.6, 5.9 and 6.9, ADR-014, ADR-023, ADR-029). Read by the orchestrator from packages/orchestrator/config/agents.json.",
+  "description": "Per-agent LLM routing, turn ceilings, sidecar launch command, workfile and handoffs (spec sections 5.6, 5.9, 5.12 and 6.9, ADR-014, ADR-023, ADR-029, ADR-033). Read by the orchestrator from packages/orchestrator/config/agents.json.",
   "$ref": "#/$defs/AgentsConfig",
   "$defs": {
     "NonEmptyString": {
@@ -26,6 +26,11 @@
       ],
       "items": false,
       "minItems": 2
+    },
+    "WorkfileTemplate": {
+      "description": "Where an agent's workfile of a shot is (ADR-033): a logical URI or a host path in which {{show}}, {{sequence}} and {{shot}} stand for the event's. No other placeholder and no other brace.",
+      "type": "string",
+      "pattern": "^([^{}]|\\{\\{(show|sequence|shot)\\}\\})+$"
     },
     "LlmRef": {
       "description": "A model at a provider. Both are open strings: the routing is provider-agnostic.",
@@ -81,6 +86,10 @@
           "type": "array",
           "items": { "$ref": "#/$defs/NonEmptyString" },
           "minItems": 1
+        },
+        "workfile": {
+          "description": "ADR-033. The workfile a session of this agent opens when no event of it has named one.",
+          "$ref": "#/$defs/WorkfileTemplate"
         },
         "handoffs": {
           "description": "ADR-029. Each is published once per completed event that exported an artifact.",

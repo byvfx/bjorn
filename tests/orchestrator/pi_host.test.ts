@@ -2,7 +2,7 @@
 // and OpenRouter: a turn's mutation reaches the sidecar once, a replayed key is a no-op, escalation
 // follows sidecar errors and is hard-blocked for a flagged shot, and a host that dies mid-turn is
 // picked up by another without the mutation applied twice.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -1856,5 +1856,119 @@ describe("webhook messages (3.2, guardrail 5)", () => {
     expect(webhookMessage("workflow.rejected", { ...payload, decision_by: "cli:tester", reason: "soft" }, "allow_cloud_escalation").text).toBe(
       "Rejected by cli:tester (apr_1): render /out/comp (1001-1120). Reason: soft",
     );
+  });
+});
+
+describe("an agent's workfile (ADR-033)", { timeout: 120_000 }, () => {
+  const ALT = "pi_sess_usd_alt";
+  const slash = (path: string) => path.replaceAll("\\", "/");
+  const looked = (run: Run) => step(run, () => fauxAssistantMessage(fauxText("looked")));
+  /** The usd agent with a workfile of its own, by the show's path convention. */
+  const withWorkfile = (template: string) => Agents.from({ agents: { ...ENTRIES, usd_agent: { ...ENTRIES.usd_agent, workfile: template } } });
+  /** An event that names no workfile, as a recipe's, a schedule's and a handoff's do. */
+  const bare = (key: string, id: string) => {
+    const event = envelope({ session: ALT, key, event_id: id });
+    delete event.pipeline.workfile;
+    return event;
+  };
+
+  test("a session whose events name no workfile opens its agent's own of the shot; an event's own wins and stays", async () => {
+    const run = await setup();
+    const shows = slash(join(run.root, "shows"));
+    const host = run.host({ sidecars: run.supervisor, agents: withWorkfile(`${shows}/{{show}}/{{sequence}}/{{shot}}/usd/{{shot}}.usda`) });
+    const dispatcher = run.dispatcher(host);
+    run.ollama.setResponses([looked(run), looked(run), looked(run)]);
+    const own = `${shows}/TEST_SHOW/sq010/sh010/usd/sh010.usda`;
+
+    expect(await dispatcher.handle(new Message_(bare(KEY2, "evt_test_0002")))).toBe("completed");
+    expect((await host.state(ALT))?.pipeline_target.workfile).toBe(own);
+    expect(run.supervisor.get(ALT)?.workfile).toBe(own);
+    const opens = () => run.lines().filter((line) => line.method === "scene.open" && line.session_id === ALT).length;
+    expect(opens()).toBe(1);
+
+    // An event that names a workfile moves the session there, as before.
+    const v002 = `${shows}/TEST_SHOW/sq010/sh010/usd/sh010_v002.usda`;
+    const named = envelope({ session: ALT, key: "sh010:layout:usd:v001:named", event_id: "evt_test_0003", workfile: v002 });
+    expect(await dispatcher.handle(new Message_(named))).toBe("completed");
+    expect(run.supervisor.get(ALT)?.workfile).toBe(v002);
+    // And the session stays in it: the agent's own is for a session no event has told where to work.
+    expect(await dispatcher.handle(new Message_(bare("sh010:layout:usd:v001:after", "evt_test_0004")))).toBe("completed");
+    expect((await host.state(ALT))?.pipeline_target.workfile).toBe(v002);
+    expect(run.supervisor.get(ALT)?.workfile).toBe(v002);
+    expect(opens()).toBe(2);
+  });
+
+  test("an agent with no workfile of its own leaves such a session without a scene, as before", async () => {
+    const run = await setup();
+    const host = run.host({ sidecars: run.supervisor });
+    run.ollama.setResponses([looked(run)]);
+    expect(await run.dispatcher(host).handle(new Message_(bare(KEY2, "evt_test_0002")))).toBe("completed");
+    expect((await host.state(ALT))?.pipeline_target.workfile).toBe("unset");
+    expect(run.lines().filter((line) => line.method === "scene.open" && line.session_id === ALT)).toEqual([]);
+  });
+
+  test("an agent's workfile the sidecar refuses fails the event's try, and is not kept as the session's", async () => {
+    const run = await setup();
+    // Outside the jail: the template is the TD's, the names in it the event's, and the sidecar judges the path.
+    const outside = `${slash(join(tmpdir(), "not-a-root"))}/{{show}}/{{shot}}.usda`;
+    const host = run.host({ sidecars: run.supervisor, agents: withWorkfile(outside) });
+    const message = new Message_(bare(KEY2, "evt_test_0002"));
+    expect(await run.dispatcher(host).handle(message)).toBe("retry");
+    expect(run.ollama.state.callCount).toBe(0);
+    expect((await host.state(ALT))?.pipeline_target.workfile).toBe("unset");
+    const refused = run.lines().filter((line) => line.method === "scene.open" && line.session_id === ALT);
+    expect(refused.map((line) => line.outcome)).toEqual(["error"]);
+  });
+});
+
+describe("the worker's account of its scene (6.9, ADR-032)", { timeout: 120_000 }, () => {
+  const ALT = "pi_sess_usd_real";
+  const USD = [python, "-m", "vfx_usd_worker"];
+  const STAGE = '#usda 1.0\n(\n    defaultPrim = "World"\n)\ndef Xform "World"\n{\n}\n';
+
+  test("the host stores dcc_context after an open, a mutation and a rollback; a worker that answers none leaves it", async () => {
+    const run = await setup();
+    const stage = join(run.root, "shows", "TEST_SHOW", "sq010", "sh010", "usd", "sh010.usda");
+    mkdirSync(join(stage, ".."), { recursive: true });
+    writeFileSync(stage, STAGE);
+    const real = Agents.from({ agents: { ...ENTRIES, usd_agent: { ...ENTRIES.usd_agent, sidecar_cmd: USD } } });
+    const host = run.host({ sidecars: run.supervisor, agents: real });
+    const dispatcher = run.dispatcher(host);
+    const context = async () => (await host.state(ALT))?.dcc_context;
+
+    // After the open: the stage as the worker has it, nothing edited.
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("looked")))]);
+    expect(await dispatcher.handle(new Message_(envelope({ session: ALT, key: KEY2, event_id: "evt_test_0002", workfile: stage })))).toBe("completed");
+    const opened = await context();
+    expect(opened).toMatchObject({ kind: "usd", root_layer_uri: stage, sublayer_stack: [], dirty_prims: [] });
+    expect(opened).toHaveProperty("anon_edit_layer_id");
+
+    // After a mutation, and after the rollback that takes it back.
+    let afterMutation: unknown;
+    run.ollama.setResponses([
+      step(run, () => toolUse("scene_mutate", { ops: [{ op: "create_node", parent: "/World", node_type: "Xform", name: "set" }] })),
+      async (model_context, _options, _state, model) => {
+        run.seen.push({ model: `${model.provider}/${model.id}`, messages: [...model_context.messages] });
+        afterMutation = await context();
+        const before = (await host.state(ALT))!.checkpoints.at(-1)!.checkpoint_id;
+        return toolUse("scene_checkpoint", { action: "rollback", checkpoint_ref: before });
+      },
+      step(run, () => fauxAssistantMessage(fauxText("rolled back"))),
+    ]);
+    const second = envelope({ session: ALT, key: "sh010:layout:usd:v001:edit", event_id: "evt_test_0003", workfile: stage });
+    expect(await dispatcher.handle(new Message_(second))).toBe("completed");
+    expect(afterMutation).toMatchObject({ kind: "usd", dirty_prims: ["/World/set"] });
+    expect(await context()).toMatchObject({ kind: "usd", root_layer_uri: stage, dirty_prims: [] });
+    // What is stored is the contract's: the state still reads as PiDccAppState v1.
+    expect(PiDccAppState.safeParse(await host.state(ALT)).success).toBe(true);
+    // Read with scene.inspect, each one in the audit log like any call.
+    const reads = run.lines().filter((line) => line.method === "scene.inspect" && line.session_id === ALT);
+    expect(reads.length).toBeGreaterThanOrEqual(3);
+    expect(reads.every((line) => line.outcome === "ok")).toBe(true);
+
+    // The mock answers no such item: its session's context stays the empty one of its kind.
+    run.ollama.setResponses([step(run, createFx), step(run, () => fauxAssistantMessage(fauxText("staged fx1")))]);
+    expect(await dispatcher.handle(new Message_(envelope({ workfile: join(run.root, "shows", "sh010_layout_v001.usda") })))).toBe("completed");
+    expect((await host.state(SESSION))?.dcc_context).toEqual({ kind: "usd", root_layer_uri: "", sublayer_stack: [], dirty_prims: [] });
   });
 });

@@ -1,0 +1,6 @@
+{
+  "schema": "agents_config.v1.json",
+  "definition": "WorkfileTemplate",
+  "why": "A brace outside a {{placeholder}} is a mistyped one, not part of a path.",
+  "data": "shows://{show}/{shot}.blend"
+}

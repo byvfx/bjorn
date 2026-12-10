@@ -15,7 +15,7 @@ before that. There are no dates: a phase is done when its criteria pass.
 | :--- | :--- | :--- |
 | 0 | Contracts, mock sidecar, local bus | <span class="bj-badge bj-badge-built">Built</span> |
 | 1 | Host, dispatcher, cron bridge, CLI, security | <span class="bj-badge bj-badge-built">Built</span> |
-| 2 | OpenUSD and Blender workers | <span class="bj-badge bj-badge-progress">In progress</span> |
+| 2 | OpenUSD and Blender workers | <span class="bj-badge bj-badge-built">Built</span> |
 | 3 | ComfyUI worker | <span class="bj-badge bj-badge-planned">Planned</span> |
 | 4 | Houdini and Nuke workers | <span class="bj-badge bj-badge-planned">Planned</span> |
 | 5 | The five-worker nightly chain, end to end | <span class="bj-badge bj-badge-planned">Planned</span> |
@@ -75,10 +75,10 @@ previews.
 
 ## Phase 2: OpenUSD and Blender workers
 
-<span class="bj-badge bj-badge-progress">In progress</span>
+<span class="bj-badge bj-badge-built">Built</span>
 
-Built so far: the decisions (ADR-029 to ADR-032, spec section 6.9), the one contract change
-they need (an optional `handoffs` key on an agent's entry in
+Built: the decisions (ADR-029 to ADR-033, spec sections 5.12 and 6.9), the two contract
+changes they need (the optional keys `handoffs` and `workfile` on an agent's entry in
 [`agents.json`](configuration.md#agentsjson)), and the
 [handoff](sessions-and-dispatch.md#handoffs) itself: when an agent's event completes with an
 exported file, the host publishes the recipe a handoff names as the next agent's event, which
@@ -89,7 +89,7 @@ The [USD worker](usd-worker.md) is built too: it stages edits on an anonymous la
 with USD's validation framework, commits by exporting a new file and never by saving over the
 open one, and keeps its checkpoints on disk, so the supervisor restores one after a respawn. A
 rule or an op it does not have fails instead of passing. It is tested on real USD files and
-under the real supervisor; it is not yet in a chain with another agent.
+under the real supervisor.
 
 The [Blender worker](blender-worker.md) is built as well. It runs inside Blender 4.2 LTS in the
 background (with a smoke test on 5.2): it lists a file's scenes, collections, objects and
@@ -101,9 +101,20 @@ For both workers a long call now runs beside the server's loop, so the worker ke
 pings while the DCC works. A call the DCC cannot interrupt ends the worker once it is cancelled
 or times out, and the supervisor's respawn restores the last checkpoint.
 
+Each agent has [a workfile of its own](sessions-and-dispatch.md#a-sessions-workfile) for a
+shot, a template in `agents.json` (ADR-033): a schedule, a `harness run` and a handoff name no
+file, and until this a real agent's session had no scene to work in. The host reads each
+worker's own scene context (`dcc_context`) into the session's state.
+
+The acceptance test (`tests/e2e/phase2.bus.test.ts`) runs the criterion below on the assembled
+system: the cron bridge's tick, a live bus, the orchestrator, Blender and OpenUSD, and the
+shipped recipes, with scripted models. The broken asset path is a texture that is not on disk,
+which Blender writes into the exported layer all the same. The Phase 2 items in section 9 of
+the spec are checked off.
+
 !!! note "Planned"
-    - The host reads each worker's own scene context into the session's state.
-    - The acceptance test below: the two workers in one chain, over the bus.
+    A run with a real model in place of the scripted ones. It needs no new code, only a model
+    the agents can reach and a show on disk.
 
 **Accepted when:** a scheduled Blender sweep exports a layout layer, the bus routes
 `blender.layout.published` to the USD agent, and the USD agent stages it, validates it, and

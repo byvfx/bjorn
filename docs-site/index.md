@@ -17,9 +17,10 @@ for final waits for a person to approve it.
     sidecar server, the supervisor, sessions, the bus, schedules, recipes, the `harness` CLI
     and the approval gate. The orchestrator runs as one process per shot
     (`pnpm orchestrator`), and `harness workers` reports on the sidecars it supervises. The
-    end-to-end acceptance tests of Phase 1 pass against the mock. The first real worker, for
-    OpenUSD, is built and tested under the supervisor; no agent has driven it in a chain yet,
-    and the other DCCs have no worker. The
+    end-to-end acceptance tests of Phase 1 pass against the mock. Two real workers are built,
+    for OpenUSD and for Blender, and Phase 2's acceptance test runs them in one chain over
+    the bus with a scripted model. No real model has driven them yet, and Houdini, Nuke and
+    ComfyUI have no worker. The
     [roadmap](roadmap.md) says what is built, what is in progress and what is planned.
 
 ```mermaid

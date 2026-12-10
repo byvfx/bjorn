@@ -18,6 +18,8 @@ export {
   Handoff,
   HandoffRecipe,
   LlmRef,
+  WORKFILE_PLACEHOLDERS,
+  WorkfileTemplate,
 } from "./agents_config.ts";
 export * from "./app_state.ts";
 export * from "./audit_entry.ts";
@@ -165,6 +167,7 @@ export const MODEL_REGISTRY: Record<SchemaFile, Record<string, z.ZodType>> = {
     Token: agentsConfig.Token,
     DccKind: appState.DccKind,
     FrameRange,
+    WorkfileTemplate: agentsConfig.WorkfileTemplate,
     LlmRef: agentsConfig.LlmRef,
     HandoffRecipe: agentsConfig.HandoffRecipe,
     Handoff: agentsConfig.Handoff,

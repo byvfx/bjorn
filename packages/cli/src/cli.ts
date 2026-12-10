@@ -33,7 +33,7 @@ import { askWorkers, replyLines, workersRequest } from "./workers.ts";
 const repo = (path: string) => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
 
 export const USAGE = `usage:
-  harness run --recipe <path> [--param name=value ...] [--session <id>]
+  harness run --recipe <path> [--param name=value ...] [--session <id>] [--workfile <uri>]
   harness schedule list
   harness schedule add <recipe> --cron "<expr>" --target show/sequence/shot [--target ...]
                        [--timezone <IANA>] [--overlap skip|queue] [--param name=value ...] [--id <id>]
@@ -90,6 +90,7 @@ const OPTIONS = {
   recipe: { type: "string" },
   param: { type: "string", multiple: true },
   session: { type: "string" },
+  workfile: { type: "string" },
   cron: { type: "string" },
   target: { type: "string", multiple: true },
   timezone: { type: "string" },
@@ -114,7 +115,7 @@ function parse(argv: readonly string[]) {
 
 async function dispatch(argv: readonly string[], io: Io): Promise<number> {
   const { values, positionals } = parse(argv);
-  const option = (name: "recipe" | "session" | "cron" | "timezone" | "overlap" | "id" | "approval" | "reason" | "agents" | "schedules" | "sessions") =>
+  const option = (name: "recipe" | "session" | "workfile" | "cron" | "timezone" | "overlap" | "id" | "approval" | "reason" | "agents" | "schedules" | "sessions") =>
     values[name];
   const list = (name: "param" | "target") => values[name] ?? [];
   const [command, verb, argument] = positionals;
@@ -147,11 +148,13 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
       const recipe = loadRecipe(here(path));
       const parameters = resolveParameters(recipe, parseParams(list("param")));
       const session = option("session");
+      const workfile = option("workfile");
       const envelope = recipeEnvelope(recipe, parameters, {
         dcc: dccOf(recipe.target_agent),
         user,
         now: io.now(),
         ...(session === undefined ? {} : { session }),
+        ...(workfile === undefined ? {} : { workfile }),
       });
       return withBus(io, async ({ js }) => {
         await jetStreamPublisher(js).publish(envelope.topic, bytes(envelope), envelope.durability.idempotency_key);

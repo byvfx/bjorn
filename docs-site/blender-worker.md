@@ -117,9 +117,11 @@ An item is `{ "path", "type" }`.
   more, inspect `scenes/<name>` with `query` `COLLECTION` and a `limit`: that listing says
   when it is cut short (`truncated`, `total_matched`).
 
+  The host asks for it after it opens the workfile and after each mutation or rollback, and
+  keeps the answer in the session's state.
+
 !!! note "Planned"
-    The host does not ask for `dcc_context` yet, so a session's state does not carry it. And
-    there is no reading a property by its path: only the ones in the table are answered.
+    There is no reading a property by its path: only the ones in the table are answered.
 
 ### Mutate ops
 
@@ -178,7 +180,7 @@ collection, or `/` for the whole active scene.
   `UNSUPPORTED_EXPORT_FORMAT`.
 - `frame_range` makes it an animated export of those frames. The scene's own frame range is
   left as it was. A range Blender would clamp (a negative frame, an end before the start) is
-  refused with `EXPORT_FAILED`.
+  refused with `EXPORT_FAILED`, in a dry run as in the real call.
 - The jail and write-once publishing apply, as for the
   [USD worker](usd-worker.md#export): a second file into a published version folder is
   `PUBLISH_IMMUTABLE`, and a published path this worker wrote stays taken for as long as the

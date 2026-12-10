@@ -15,9 +15,13 @@ The format is fixed by a contract,
 [`packages/contracts/recipe.v1.json`](https://github.com/byvfx/bjorn/blob/main/packages/contracts/recipe.v1.json),
 with matching zod and pydantic models (see [Contracts](contracts.md)).
 
-## The shipped recipe
+## The shipped recipes
 
-One recipe ships today, `recipes/nightly_slapcomp.yaml`:
+Three recipes ship today. `recipes/blender_layout_sweep.yaml` has the Blender agent check a
+shot's layout scene and publish its layout collection as a USD layer, and
+`recipes/usd_stage_layout.yaml` is the [handoff](#running-one-as-a-handoff) that has the USD
+agent stage that layer, validate the stage and roll back when it fails. The third is
+`recipes/nightly_slapcomp.yaml`:
 
 ```yaml
 schema_version: "1.0"
@@ -177,10 +181,13 @@ governance, routing and payload in the prompt of the `target_agent`'s turn.
 [Getting started](getting-started.md#start-the-orchestrator-for-one-shot) walks through it and
 says what a run needs.
 
+A recipe has no field for a workfile. Its turn works in the session's workfile: the one an
+earlier event named, or else the agent's own from `agents.json` (see
+[a session's workfile](sessions-and-dispatch.md#a-sessions-workfile)).
+`harness run --workfile <uri>` names another for a run, and for the session from then on. A
+session with neither has no scene open, and its scene calls are answered `NO_SCENE_OPEN`.
+
 !!! note "Planned"
-    No real DCC worker exists for an agent to drive yet: the orchestrator runs against the
-    mock worker. A recipe has no field for a workfile, so its turn works in the workfile an
-    earlier event of its session named (see
-    [a session's workfile](sessions-and-dispatch.md#a-sessions-workfile)). A session whose
-    first event is a recipe has no scene open, and its scene calls are answered
-    `NO_SCENE_OPEN`.
+    The two layout recipes are run by Phase 2's acceptance test, in Blender and OpenUSD, with
+    a scripted model following them. No real model has run a recipe in a real DCC yet, and
+    `nightly_slapcomp` waits for the Nuke worker.

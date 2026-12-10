@@ -62,13 +62,19 @@ first, agreed with the user, then the schema, then the code.
   `config/path_map.json`, the `AuditLog` (`logs/audit.jsonl`, rotated daily) and the `Redactor`
   every line goes through. `Handoffs` (`src/handoffs.ts`, 6.9) reads the recipes `agents.json`
   names under `handoffs`, and the host publishes one when an event completes with an export.
+  A session no event has given a workfile opens its agent's own, the `workfile` template of
+  its `agents.json` entry (`agentWorkfile` in `src/agents.ts`, spec 5.12, ADR-033), and the
+  host keeps the worker's `dcc_context` in the session's state (6.9).
   `startOrchestrator` (`src/orchestrator.ts`) puts one shot's pieces
   together and `src/main.ts` runs it: `pnpm orchestrator --target show/sequence/shot`, one process
   per shot (ADR-026), which also answers `harness workers` (`src/control.ts`) over core NATS.
   Its tests are in `tests/orchestrator`; `*.bus.test.ts` there need the bus.
 - `tests/e2e`: Phase 1's acceptance on the assembled system (`phase1.bus.test.ts`, needs the
   bus): orchestrators in process, and in a process of their own (`orchestrator_child.ts`) where
-  a test kills or signals one, with the mock worker and pi-ai's faux models.
+  a test kills or signals one, with the mock worker and pi-ai's faux models. Phase 2's
+  (`phase2.bus.test.ts`, needs the bus and `VFX_BLENDER`) runs the cron bridge's tick, the
+  orchestrator, the Blender worker and the USD worker with the shipped layout recipes
+  (`recipes/blender_layout_sweep.yaml`, `recipes/usd_stage_layout.yaml`) and faux models.
 - `infra/`: `docker-compose.yml` (NATS JetStream on 127.0.0.1 and a one-shot `nats-init`), and
   `infra/nats/` with the stream and consumer settings as JSON files in the JetStream API's own
   format (durations in nanoseconds). The tests read the same files.

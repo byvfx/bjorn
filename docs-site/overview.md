@@ -45,8 +45,8 @@ publishes an event (`blender.layout.published`) and another subscribes to it. Ev
 the [bus](event-bus.md) is one envelope shape, carrying its trace, its retry budget, the shot it
 is about and its governance rules. An agent's finished export becomes the next agent's event
 through a [handoff](sessions-and-dispatch.md#handoffs) set in `agents.json`, which the host
-publishes. It is tested with the mock worker standing in for both DCCs: the real workers are
-not built yet.
+publishes. It is tested with the mock worker standing in for both DCCs, and in Phase 2's
+acceptance test with Blender handing a layout to the USD worker.
 
 Around those two planes:
 
@@ -81,18 +81,22 @@ Around those two planes:
 | End-to-end acceptance tests for Phase 1 | <span class="bj-badge bj-badge-built">Built</span> |
 | OpenUSD worker | <span class="bj-badge bj-badge-built">Built</span> |
 | Blender worker | <span class="bj-badge bj-badge-built">Built</span> |
+| End-to-end acceptance test for Phase 2, in Blender and OpenUSD | <span class="bj-badge bj-badge-built">Built</span> |
 | ComfyUI worker | <span class="bj-badge bj-badge-planned">Planned</span> |
 | Houdini and Nuke workers | <span class="bj-badge bj-badge-planned">Planned</span> |
 | The full five-worker nightly chain | <span class="bj-badge bj-badge-planned">Planned</span> |
 
-Everything marked built is exercised by tests, and where a test needs a sidecar it is the mock
-worker, a deterministic in-memory sidecar with injectable faults. Nothing has driven a real DCC
-yet. The orchestrator is a program that can be started, one process per shot:
+Everything marked built is exercised by tests. Where a test needs a sidecar it is mostly the
+mock worker, a deterministic in-memory sidecar with injectable faults; the two real workers
+have tests of their own on real files, and Phase 2's acceptance test runs both under the
+orchestrator. In every test the model is a scripted stand-in: no real model has driven a real
+DCC yet. The orchestrator is a program that can be started, one process per shot:
 `pnpm orchestrator --target <show>/<sequence>/<shot>` (see
 [the orchestrator process](sessions-and-dispatch.md#the-orchestrator-process)). The shipped
-`agents.json` names the launch commands of the real workers, which are not built, so a run
-today needs an agents file whose `sidecar_cmd` starts the mock worker. Phase 1's end-to-end
-acceptance tests (`tests/e2e`) run the assembled system that way. The
+`agents.json` names the launch commands of five workers, of which the USD and the Blender
+worker are built, so a run of another agent needs an agents file whose `sidecar_cmd` starts
+the mock worker. Phase 1's end-to-end acceptance tests (`tests/e2e`) run the assembled system
+that way. The
 [roadmap](roadmap.md) has the phases and their acceptance criteria.
 
 ## How it is built

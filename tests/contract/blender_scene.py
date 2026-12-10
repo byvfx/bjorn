@@ -1,6 +1,6 @@
 """Run inside Blender to write the files the blender-worker's tests open:
 
-    blender --background --factory-startup --python blender_scene.py -- <folder> [sh010] [heavy] [library]
+    blender --background --factory-startup --python blender_scene.py -- <folder> [sh010] [heavy] [library] [layout]
 
 (every file where none is named).
 
@@ -22,6 +22,13 @@ needs it to.
 ``other`` with the collection ``elsewhere`` (the mesh ``far``, whose material reads
 ``//tex/faraway.png``, a file that is not there). The active scene itself has nothing wrong
 with its textures.
+
+``<folder>/sh010_layout.blend`` is the layout scene of Phase 2's acceptance test
+(``tests/e2e/phase2.bus.test.ts``), with two collections to publish: ``layout`` (the mesh
+``crate``, whose material's base colour reads ``//tex/planks.png``, which is on disk) and
+``dressing`` (the mesh ``banner``, whose base colour reads ``//tex/banner.png``, which is
+not). Blender writes a texture's path into the USD file whether the image is there or not
+(measured in 4.2 and 5.2), so the second collection exports a layer with a broken asset path.
 """
 
 import sys
@@ -31,7 +38,7 @@ import bmesh
 import bpy
 
 folder = Path(sys.argv[sys.argv.index("--") + 1])
-wanted = sys.argv[sys.argv.index("--") + 2 :] or ["sh010", "heavy", "library"]
+wanted = sys.argv[sys.argv.index("--") + 2 :] or ["sh010", "heavy", "library", "layout"]
 (folder / "tex").mkdir(parents=True, exist_ok=True)
 
 
@@ -118,6 +125,39 @@ def library() -> None:
     bpy.ops.wm.save_mainfile()
 
 
+def layout() -> None:
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    made = []
+    for collection_name, name, texture, on_disk in (
+        ("layout", "crate", "planks", True),
+        ("dressing", "banner", "banner", False),
+    ):
+        collection = bpy.data.collections.new(collection_name)
+        scene.collection.children.link(collection)
+        obj = bpy.data.objects.new(name, sphere(name))
+        collection.objects.link(obj)
+        material = bpy.data.materials.new(name)
+        material.use_nodes = True
+        obj.data.materials.append(material)
+        image = bpy.data.images.new(texture, 4, 4)
+        if on_disk:
+            image.filepath_raw = str(folder / "tex" / f"{texture}.png")
+            image.file_format = "PNG"
+            image.save()
+        made.append((material, image, texture))
+    bpy.ops.wm.save_as_mainfile(filepath=str(folder / "sh010_layout.blend"))
+    for material, image, texture in made:
+        image.source = "FILE"
+        image.filepath = f"//tex/{texture}.png"
+        node = material.node_tree.nodes.new("ShaderNodeTexImage")
+        node.image = image
+        # Linked to the surface: that is the texture an export names.
+        surface = next(n for n in material.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+        material.node_tree.links.new(node.outputs["Color"], surface.inputs["Base Color"])
+    bpy.ops.wm.save_mainfile()
+
+
 for name in wanted:
-    {"sh010": sh010, "heavy": heavy, "library": library}[name]()
+    {"sh010": sh010, "heavy": heavy, "library": library, "layout": layout}[name]()
 print("BLENDER_SCENE_WRITTEN", flush=True)

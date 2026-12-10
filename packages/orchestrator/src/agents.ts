@@ -1,7 +1,7 @@
 // agents.json (spec sections 5.6 and 5.9): one agent per DCC, with its models, ceilings and
 // sidecar command. The schema checks each entry; this loader checks what a schema cannot.
 import { readFileSync } from "node:fs";
-import { type AgentEntry, AgentsConfig, type DccKind } from "@vfx-harness/contracts";
+import { type AgentEntry, AgentsConfig, type DccKind, WORKFILE_PLACEHOLDERS } from "@vfx-harness/contracts";
 
 export class AgentsConfigError extends Error {
   override name = "AgentsConfigError";
@@ -10,6 +10,22 @@ export class AgentsConfigError extends Error {
 /** One agent of agents.json, with its name. */
 export interface NamedAgent extends AgentEntry {
   name: string;
+}
+
+type WorkfilePlaceholder = (typeof WORKFILE_PLACEHOLDERS)[number];
+const PLACEHOLDER = new RegExp(`\\{\\{(${WORKFILE_PLACEHOLDERS.join("|")})\\}\\}`, "g");
+
+/**
+ * The agent's workfile of a shot (ADR-033): its `workfile` template with the shot's names in
+ * place, or undefined for an agent with none. The names are the event's own, so the answer is
+ * a path to check like any other: the path map and the sidecar's jail still judge it.
+ */
+export function agentWorkfile(
+  agent: Pick<AgentEntry, "workfile">,
+  target: Record<WorkfilePlaceholder, string>,
+): string | undefined {
+  // The contract leaves no placeholder but its own in a template.
+  return agent.workfile?.replace(PLACEHOLDER, (_, name: WorkfilePlaceholder) => target[name]);
 }
 
 export class Agents {
