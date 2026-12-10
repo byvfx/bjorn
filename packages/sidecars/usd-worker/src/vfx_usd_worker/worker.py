@@ -221,6 +221,11 @@ class UsdWorker(SidecarWorker):
                 else:
                     root.Reload(True)
             stage = Usd.Stage.Open(root, edit) if root is not None else None
+            if stage is not None:
+                # USD holds one layer per file for as long as anything uses it, so a layer
+                # this stage refers to may be the one an earlier stage read. Each is read
+                # again if its file has changed since (the edit layer is not: it has no file).
+                stage.Reload()
         except Tf.ErrorException as error:
             raise RpcError(
                 ErrorCode.DCC_SCENE_ERROR,

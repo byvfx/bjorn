@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import secrets
 import shutil
 import subprocess
@@ -209,6 +210,20 @@ async def test_opening_again_reloads_the_file_and_drops_what_was_staged(
     assert opened["active_checkpoint_ref"] is not None  # the checkpoints are the workfile's
     now = set(await prims(usd))
     assert "/World/renamed" in now and not {"/World/staged", "/World/Layout", "/World/old"} & now
+
+
+async def test_opening_again_reads_a_referenced_file_again_too(usd: RpcClient, show: Show) -> None:
+    """USD keeps a layer it has read: the reference's file, changed on disk, would otherwise
+    stay as the first open read it."""
+    assert "/World/Set/seat" in await prims(usd)
+    chair = show.root / "TEST_SHOW" / "assets" / "chair.usda"
+    changed = chair.stat().st_mtime + 10  # a rewrite within the clock's tick is still a change
+    chair.write_text(CHAIR.replace('"seat"', '"stool"'), encoding="utf-8")
+    os.utime(chair, (changed, changed))
+    assert "/World/Set/seat" in await prims(usd)  # not under a stage that is open
+    await usd.result("scene.open", {"workfile": show.workfile.as_posix()}, key="again")
+    now = set(await prims(usd))
+    assert "/World/Set/stool" in now and "/World/Set/seat" not in now
 
 
 # --- scene.inspect ---
@@ -727,6 +742,23 @@ async def test_each_rule_reports_its_own_ground_once(usd: RpcClient, show: Show)
     assert by_rule["composition_arcs"]["code"] == "BROKEN_ARC" and by_rule["composition_arcs"]["target"] == "/World/Set"
     assert "nochair.usda" in by_rule["composition_arcs"]["detail"]
     assert error["data"]["detail"] == "COMPLIANCE_FAILED"  # the first issue's code, in the order asked
+
+
+async def test_a_sublayer_that_does_not_load_is_reported_at_the_stage(usd: RpcClient, show: Show) -> None:
+    """No prim holds a sublayer, so the issue's target is ``/``."""
+    gone = show.workfile.with_name("gone.usda")
+    holed = show.workfile.with_name("holed.usda")
+    holed.write_text(
+        ROOT_LAYER.replace('upAxis = "Y"', 'subLayers = [@./gone.usda@]\n    upAxis = "Y"'),
+        encoding="utf-8",
+    )
+    await usd.result("scene.open", {"workfile": holed.as_posix()}, key="open-holed")
+    error = await usd.error(VALIDATION_FAILED, "scene.validate", {"rules": ALL_RULES}, key="v")
+    issues = error["data"]["issues"]
+    assert [(issue["rule"], issue["code"], issue["target"]) for issue in issues] == [
+        ("composition_arcs", "BROKEN_ARC", "/")
+    ]
+    assert gone.name in issues[0]["detail"]
 
 
 async def test_every_sample_of_an_animated_asset_path_is_checked(animated: RpcClient, show: Show) -> None:
