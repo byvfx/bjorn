@@ -183,14 +183,16 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Waiting on the user
 
-- **The review bake-off is decided (user, 12-09): Copilot, Grok off.** Left of it: the
-  replays https://github.com/byvfx/bjorn/pull/31, /32 and /33 (#22, #28 and #29 at their
-  first pushes; branches `eval/pr<N>-base` and `eval/pr<N>-head`) are still open, never to be
-  merged and with no fix pushed to them; closing them and deleting the branches waits for
-  the user's word. Two of Copilot's findings on them are not run yet and may be real bugs on
-  main: the ack wait running out during a long preparation (#31), and two workers racing
-  into one publish version folder (#32). The Claude cloud review was never run. The scores
-  are in the 12-09 log entry "Copilot's reviews of the replays".
+- **The review bake-off is decided (user, 12-09): Copilot, Grok off.** Its replays
+  (https://github.com/byvfx/bjorn/pull/31, /32 and /33) are closed unmerged and their
+  `eval/*` branches deleted, on the user's word (12-09); the closed pull requests keep the
+  commits and Copilot's comments. **Left of it, for a code PR:** two of Copilot's findings
+  there that nobody has run and that may be real bugs on main: the ack wait running out
+  during a long preparation (one `working()` call does not cover a long sidecar start
+  followed by a long `scene.open`; #31), and two workers racing into one publish version
+  folder (both pass the write-once check before either makes the folder; #32). The Claude
+  cloud review was never run. The scores are in the 12-09 log entry "Copilot's reviews of the
+  replays".
 - **PR 5 (https://github.com/byvfx/bjorn/pull/34) waits for the user's word to merge**, once Grok's last round
   and Copilot's review are handled (CI was green at its first push). It is built on the notes of PR #30, so it carries them until #30
   is merged. It also fixes the bug Copilot's replay review found: a dry run of an `export`
