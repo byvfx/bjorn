@@ -262,11 +262,32 @@ pipeline facts from the conversation.
 | `checkpoints` | The rollback stack as the sidecar reports it, newest last, capped at 10. |
 | `in_flight` | Long work under way: a cook, an export, a generation, or a call `awaiting_approval`. |
 | `processed_keys` | The replay ledger: each key's status (`completed`, `failed`, `skipped`) and time, capped at 200, oldest out first. |
-| `dcc_context` | A per-DCC block: the worker's own account of its scene. It starts empty. The host asks a real worker for it after it opens the workfile and after each mutation or rollback (the [USD worker's](usd-worker.md#inspect) and the [Blender worker's](blender-worker.md#inspect) pages say what theirs holds); the mock worker gives none, so its sessions keep the empty one. |
+| `dcc_context` | A per-DCC block: the worker's own account of its scene. It starts empty. The host asks a real worker for it after it opens the workfile and after each mutation or rollback (the [USD worker's](usd-worker.md#inspect) and the [Blender worker's](blender-worker.md#inspect) pages say what theirs holds); the mock worker gives none, so its sessions keep the empty one. A read that fails leaves the block as it was; see [A context read that fails](#a-context-read-that-fails). |
 
 The full shape is in [Contracts](contracts.md). `harness sessions inspect` reads the store
 read-only and prints a summary of it, without disturbing a running host; see
 [The harness CLI](harness-cli.md).
+
+### A context read that fails
+
+The read of `dcc_context` is one more call to the worker after every change to the scene, so
+it is kept cheap: about 1 ms in Blender on a scene of 2,000 collections and 20,000 objects,
+and 44 to 78 ms in the USD worker with 10,000 staged prims, against a timeout of 30 seconds.
+Each real worker has a test that holds its read under 3 seconds on such a scene.
+
+It can still fail where the DCC freezes or dies during it. A read that outlives its timeout
+while the DCC works ends the worker, like [any such call](sidecar-protocol.md#a-call-the-dcc-cannot-interrupt).
+Then:
+
+1. The event's try fails, and the event is delivered again.
+2. The supervisor respawns the worker and restores the checkpoint before the mutation.
+3. On the next try the host tells the model that its changes were rolled back, and the model
+   makes them again.
+
+So the change is not lost silently: it costs a failed try, one of the event's two redos and
+the model's work. A file the mutation had published stays, and the model publishes a new
+version (a published version is written once). ADR-034 in the spec has why the read stays a
+call of its own.
 
 ## The lease
 

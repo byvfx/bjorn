@@ -2008,4 +2008,106 @@ describe("the worker's account of its scene (6.9, ADR-032)", { timeout: 120_000 
     expect(await dispatcher.handle(new Message_(envelope({ workfile: join(run.root, "shows", "sh010_layout_v001.usda") })))).toBe("completed");
     expect((await host.state(SESSION))?.dcc_context).toEqual({ kind: "usd", root_layer_uri: "", sublayer_stack: [], dirty_prims: [] });
   });
+
+  describe("a context read that fails after a mutation (ADR-034)", () => {
+    const SLOW = [python, resolve(import.meta.dirname, "slow_context_worker.py")];
+    const ROLLED_BACK = "rolled back to its latest verified checkpoint";
+    const told = (messages: readonly Message[]) =>
+      messages.some((message) => message.role === "user" && JSON.stringify(message.content).includes(ROLLED_BACK));
+
+    /**
+     * One event whose model makes a prim, on a worker whose context read after that fails once.
+     * The model makes the prim again only when it is told that the scene was rolled back.
+     */
+    async function oneEdit(flags: string[], access?: (supervisor: SidecarSupervisor) => PiHostOptions["sidecars"]) {
+      const run = await setup();
+      const stage = join(run.root, "shows", "TEST_SHOW", "sq010", "sh010", "usd", "sh010.usda");
+      mkdirSync(join(stage, ".."), { recursive: true });
+      writeFileSync(stage, STAGE);
+      const slow = Agents.from({ agents: { ...ENTRIES, usd_agent: { ...ENTRIES.usd_agent, sidecar_cmd: [...SLOW, ...flags] } } });
+      const host = run.host({ sidecars: access?.(run.supervisor) ?? run.supervisor, agents: slow, rpcTimeoutMs: 3_000 });
+      const dispatcher = run.dispatcher(host);
+      const makeSet = () => toolUse("scene_mutate", { ops: [{ op: "create_node", parent: "/World", node_type: "Xform", name: "set" }] });
+      run.ollama.setResponses([
+        step(run, makeSet),
+        step(run, () => fauxAssistantMessage(fauxText("made the set"))),
+        (context, _options, _state, model: Model<string>) => {
+          run.seen.push({ model: `${model.provider}/${model.id}`, messages: [...context.messages] });
+          return told(context.messages) ? makeSet() : fauxAssistantMessage(fauxText("the set is there"));
+        },
+        step(run, () => fauxAssistantMessage(fauxText("made the set again"))),
+      ]);
+      const event = envelope({ session: ALT, key: KEY2, event_id: "evt_test_0002", workfile: stage });
+      const first = await dispatcher.handle(new Message_(event));
+      // The supervisor brings the worker back by itself: the next try finds it with its checkpoint restored.
+      const restored = () =>
+        run.supervisor.get(ALT)?.state().status === "warm" &&
+        run.lines().some((line) => line.session_id === ALT && line.kind === "checkpoint_rollback");
+      for (const end = Date.now() + 30_000; !restored() && Date.now() < end; ) await new Promise((done) => setTimeout(done, 100));
+      const second = await dispatcher.handle(new Message_(event));
+      return { run, host, first, second };
+    }
+
+    /** The try fails, and on the next the model is told, makes the prim again, and the stage has it. */
+    async function redone({ run, host, first, second }: Awaited<ReturnType<typeof oneEdit>>): Promise<void> {
+      expect(first).toBe("retry");
+      expect(second).toBe("completed");
+      expect(told(run.seen.at(-1)!.messages)).toBe(true);
+      expect(run.ollama.state.callCount).toBe(4);
+      expect((await host.state(ALT))?.dcc_context).toMatchObject({ kind: "usd", dirty_prims: ["/World/set"] });
+      const lines = run.lines().filter((line) => line.session_id === ALT);
+      expect(lines.filter((line) => line.method === "scene.inspect" && line.outcome === "error")).toHaveLength(1);
+      expect(lines.some((line) => line.kind === "sidecar_respawn")).toBe(true);
+    }
+
+    test("a read that times out ends the worker (ADR-032): the try fails, and the next has the model make its change again", async () => {
+      await redone(await oneEdit([]));
+    });
+
+    test("a worker that dies during the read costs the same", async () => {
+      await redone(await oneEdit(["--crash"]));
+    });
+
+    test("the worker a change was made in is the one that answered it, also where it is gone when the read after it fails", async () => {
+      // As where the worker's exit is seen before the failed read's answer is: the supervisor
+      // has no pid to name it by until the next one is up.
+      const exitSeenFirst = (supervisor: SidecarSupervisor): PiHostOptions["sidecars"] => {
+        let gone: number | null | undefined;
+        return {
+          ensure: (spec) => supervisor.ensure(spec),
+          attach: (id, workfile) => supervisor.attach(id, workfile),
+          get: (id) => {
+            const sidecar = supervisor.get(id);
+            if (sidecar === undefined) return undefined;
+            return {
+              state: () => {
+                const state = sidecar.state();
+                return state.pid !== null && state.pid === gone ? { ...state, pid: null } : state;
+              },
+            };
+          },
+          client: (id) => {
+            const client = supervisor.client(id);
+            return new Proxy(client, {
+              get: (target, name) => {
+                const member = Reflect.get(target, name, target) as unknown;
+                if (typeof member !== "function") return member;
+                if (name !== "call") return member.bind(target);
+                return async (method: string, params: { fields?: string[] } | undefined, ...rest: unknown[]) => {
+                  const pid = supervisor.get(id)?.state().pid;
+                  try {
+                    return await (member as (...args: unknown[]) => Promise<unknown>).call(target, method, params, ...rest);
+                  } catch (error) {
+                    if (method === "scene.inspect" && params?.fields?.includes("dcc_context")) gone = pid;
+                    throw error;
+                  }
+                };
+              },
+            });
+          },
+        };
+      };
+      await redone(await oneEdit(["--crash"], exitSeenFirst));
+    });
+  });
 });

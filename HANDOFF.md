@@ -85,24 +85,22 @@ requests from collaborators only, set 12-08). The spec,
   the second as a duplicate (a live-bus test's second run lost its handoff that way). So a
   later event that writes a file of the same name is handed on again. (2) For an export that
   ran on an approval, the handoff's initiator is the event's that asked, not the approver's.
-- **ADR-034, on the host's context read: asked for by the user (12-09, "let's do an ADR
-  on the scene context reader"), options put to them, not yet chosen.** Measured first
-  (log entry "What a context read that fails costs"): the read takes 0.5 to 1 ms in Blender
-  (2,000 collections, 20,000 objects; 4.2 and 5.2) and 44 to 78 ms in the USD worker with
-  10,000 staged prims, against a 30 s timeout. Made to fail after a mutation on the real USD
-  worker (a stall past the timeout, and a crash), the edit is not lost silently: the try
-  fails, the worker respawns to the checkpoint before the mutation, and the redelivered
-  event tells the model, which makes the change again. The options: (A, recommended) keep
-  the read as it is, with a rule that a worker's context read never cooks and a test of its
-  cost per worker, the recovery pinned by tests, and the sidecar's identity taken when the
-  mutation answers; (B) carry `dcc_context` in the results of `scene.open`, `scene.mutate`
-  and a rollback, a change to the wire; (C) have the worker keep its context and answer the
-  read without the DCC. The probe's worker and test are in the session's scratchpad only
-  (`slow_context_worker.py`, `probe_pi_host.diff`): rewrite them from the log entry if it is
-  gone. Not looked at: whether the identity is still the old one on Linux when a worker
-  crashes during the read (it is taken after the read; on Windows it was).
-- **Open, for the user (wider since PR 4, and again with PR 5, whose `dcc_context` read
-  after every mutation is one more read that could time out):** since ADR-032 a
+- **ADR-034, on the host's context read: accepted by the user on 12-09 ("A, go with your
+  recommendation") and built on branch `decisions/context-read`.** The read stays a call of
+  its own after an open and after each mutation or rollback, an ordinary read under ADR-032.
+  What keeps it one: a worker answers it without cooking or evaluating anything and has a
+  test of its cost on a crowded scene (`CONTEXT_READ_BUDGET_S`, 3 s, in
+  `tests/contract/conftest.py`; Blender's `crowded.blend` is 2,000 collections and 20,000
+  objects, the USD test stages 10,000 prims); the recovery is pinned on the real USD worker
+  (`tests/orchestrator/slow_context_worker.py`: a read that times out, and a worker that
+  dies during it, both end in a failed try and a redo on the next); and `PiHost.#afterCall`
+  takes the worker's identity before its reads, which a test showed losing the change
+  silently where the worker's exit is seen before the failed read's answer. Rejected, with
+  their reasons in the ADR row: carrying `dcc_context` in the results (the one to take when
+  a DCC cannot answer cheaply: think of it for Houdini and Nuke in Phase 4), and a copy the
+  worker keeps.
+- **Open, for the user (wider since PR 4; ADR-034 settles the part of it that is the
+  host's own `dcc_context` read, not the rest):** since ADR-032 a
   timeout or a cancel while the DCC works ends the worker, so this is no longer only a crash's
   cost: a slow read that times out undoes the last mutation that succeeded, which may be an
   earlier event's. A fix is a design change (an ADR): keep a copy of the scene after each

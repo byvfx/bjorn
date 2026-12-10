@@ -1650,11 +1650,13 @@ export class PiHost implements SessionHost {
       (method === "scene.checkpoint" && (params as { action?: string }).action !== "list");
     const artifact = mutated ? artifactOf(result) : undefined;
     if (!mutated && !stackChanged) return;
+    // The worker that answered: taken before the reads below, which a worker may not live
+    // through (ADR-034). The one that is there after them may be its respawn, or none.
+    const sidecar = mutated ? this.#sidecarIdentity(session) : undefined;
     const checkpoints = stackChanged ? await this.#listCheckpoints(session, event.trace_id) : undefined;
     // After each mutation and each rollback (6.9); a checkpoint made changes nothing in the scene.
     const sceneChanged = mutated || (method === "scene.checkpoint" && (params as { action?: string }).action === "rollback");
     const dccContext = sceneChanged ? await this.#readDccContext(session, event.trace_id) : undefined;
-    const sidecar = mutated ? this.#sidecarIdentity(session) : undefined;
     await session.root.commit(async (tx) => {
       const doc = await tx.doc(AppStateDoc);
       if (doc.state !== null && checkpoints !== undefined) doc.state.checkpoints = checkpoints;

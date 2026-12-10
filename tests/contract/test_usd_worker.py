@@ -11,13 +11,14 @@ import secrets
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import RpcClient
+from conftest import CONTEXT_READ_BUDGET_S, RpcClient
 from pxr import Sdf, Usd, UsdGeom
 from test_mock_worker_cli import listening_endpoint, token_env
 from vfx_contracts.app_state import UsdContext
@@ -838,6 +839,23 @@ async def test_a_version_staged_under_an_older_one_is_hidden_from_validation(
     error = await usd.error(VALIDATION_FAILED, "scene.validate", rules, key="v-seen")
     assert error["data"]["detail"] == "UNRESOLVED_ASSET_PATH"
     assert "gone.png" in error["data"]["issues"][0]["detail"]
+
+
+async def test_the_context_read_of_a_stage_with_many_edits_is_far_inside_its_timeout(
+    usd: RpcClient,
+) -> None:
+    """ADR-034: the read follows every mutation, so it must stay small beside its timeout. It
+    grows with the staged edits (every inspect compares them with the opened stage): measured
+    at 44 to 78 ms with these 10,000 prims."""
+    for batch in range(10):
+        await mutate(usd, *[create(f"p{batch}_{n}") for n in range(1000)], key=f"crowd{batch}")
+    started = time.perf_counter()
+    result = await usd.result(
+        "scene.inspect", {"target": "/", "fields": ["dcc_context"], "limit": 1}, key="ctx"
+    )
+    took = time.perf_counter() - started
+    assert len(result["items"][0]["dcc_context"]["dirty_prims"]) > 0
+    assert took < CONTEXT_READ_BUDGET_S, took
 
 
 # --- scene.checkpoint ---

@@ -15,13 +15,14 @@ import secrets
 import shutil
 import subprocess
 import threading
+import time
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import RpcClient
+from conftest import CONTEXT_READ_BUDGET_S, RpcClient
 from pxr import Usd
 from test_mock_worker_cli import listening_endpoint, token_env
 from vfx_contracts.app_state import MAX_CHECKPOINTS, BlenderContext
@@ -68,8 +69,8 @@ def ready(blender: str) -> str:
 
 @pytest.fixture(scope="session")
 def scenes(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The folder with ``sh010.blend``, ``heavy.blend`` and ``library.blend``, written once by
-    Blender."""
+    """The folder with ``sh010.blend``, ``heavy.blend``, ``crowded.blend`` and
+    ``library.blend``, written once by Blender."""
     assert BLENDER is not None
     folder = tmp_path_factory.mktemp("blender-scenes")
     script = Path(__file__).with_name("blender_scene.py")
@@ -329,6 +330,31 @@ async def test_dcc_context_is_section_4s_blender_context(blender: tuple[RpcClien
     await mutate(client, set_param("scenes/Scene", "camera", "objects/shotcam"), key="cam")
     context = (await items(client, fields=["dcc_context"]))[0]["dcc_context"]
     assert context["blend_dirty"] is True and context["camera_obj"] == "shotcam"
+
+
+async def test_the_context_read_of_a_crowded_scene_is_far_inside_its_timeout(
+    shared: tuple[Process, Path], scenes: Path
+) -> None:
+    """ADR-034: the read follows every mutation, so it names the scene and lists the first
+    hundred collections, and evaluates nothing. Measured at about 1 ms on this scene."""
+    process, root = shared
+    shot = Shot(root / secrets.token_hex(4), scenes, "crowded.blend")
+    client = await RpcClient.connect(process.endpoint, process.token)
+    try:
+        await client.result(
+            "scene.open", {"workfile": shot.workfile.as_posix(), "reset_checkpoints": True}, key="open"
+        )
+        started = time.perf_counter()
+        result = await client.result(
+            "scene.inspect", {"target": "/", "fields": ["dcc_context"]}, key="ctx"
+        )
+        took = time.perf_counter() - started
+    finally:
+        await client.close()
+    assert not client.contract_violations, client.contract_violations
+    listed = result["items"][0]["dcc_context"]["export_collections"]
+    assert listed == [f"set_{number:04d}" for number in range(100)]  # of the 2,000
+    assert took < CONTEXT_READ_BUDGET_S, took
 
 
 # --- scene.mutate ---
