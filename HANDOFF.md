@@ -47,8 +47,8 @@ requests from collaborators only, set 12-08). The spec,
   (12-09 on the user's word, https://github.com/byvfx/bjorn/pull/28, merge `9fd78e0`): `packages/sidecars/usd-worker` on `usd-core==26.11`, the
   checkpoint stack moved from the mock into `vfx_sidecar_common.CheckpointStack`, tests on
   real `.usda` files and one under the real supervisor, a docs page. **PR 4, the
-  `blender-worker`, is built on branch `phase-2/blender-worker`** (12-09, https://github.com/byvfx/bjorn/pull/29; waiting on its
-  reviews, CI and the user's word): `packages/sidecars/blender-worker`, ADR-032's blocking
+  `blender-worker`, is merged** (12-09 on the user's word,
+  https://github.com/byvfx/bjorn/pull/29, merge `f92bd88`): `packages/sidecars/blender-worker`, ADR-032's blocking
   calls beside the loop for both workers (`DccThread`, `run_beside`, exit code 70), the
   export batch moved into the library (`FileBatch`), the two things left from PR 3's reviews
   (a USD reopen rereads every layer; a test pins `target: "/"` for a sublayer that does not
@@ -83,8 +83,9 @@ requests from collaborators only, set 12-08). The spec,
   the same export sent again answers `PUBLISH_IMMUTABLE`. The agent must then publish a new
   version. Write-once meets at-least-once here; the mock has it too. Whether a replayed
   publish should be recognised is a design question (an ADR), not decided.
-- **What PR 4 changed in ADR-031's and ADR-032's text (for the user's word; the ADR-031 row
-  says "not yet accepted").** (1) ADR-031 had a rollback keep "the session's workfile as the
+- **What PR 4 changed in ADR-031's and ADR-032's text (the user merged #29 with these in
+  its description, but has not said the amendment is accepted: the ADR-031 row still says
+  "not yet accepted" and changes only on their word).** (1) ADR-031 had a rollback keep "the session's workfile as the
   file's name". Blender cannot: after opening a checkpoint's copy it names the copy, and
   nothing in `bpy` renames an open file. The worker keeps the workfile's name and answers it.
   (2) A batch is made atomic by a copy: every `scene.mutate` saves the scene to the scratch
@@ -247,7 +248,7 @@ requests from collaborators only, set 12-08). The spec,
   flattened subtree, relative asset paths, the batch's temporary files). The shipped
   `agents.json` starts it: `pnpm orchestrator` comes up with the `usd` sidecar, and with the
   `blender` one where `blender` is on the PATH and its dependencies are installed.
-- `packages/sidecars/blender-worker` (Phase 2's PR 4, not merged yet): the sidecar inside
+- `packages/sidecars/blender-worker` (Phase 2's PR 4): the sidecar inside
   Blender. `worker.py` is the bootstrap Blender runs, `install_deps.py` fills
   `.deps/py<XY>` (gitignored) with pydantic and jsonschema at `uv.lock`'s versions,
   `vfx_blender_worker/` has the worker, `params.py` (JSON to an RNA property, strictly) and
