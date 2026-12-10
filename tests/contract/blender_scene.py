@@ -40,7 +40,7 @@ import bmesh
 import bpy
 
 folder = Path(sys.argv[sys.argv.index("--") + 1])
-wanted = sys.argv[sys.argv.index("--") + 2 :] or ["sh010", "heavy", "library", "layout"]
+wanted = sys.argv[sys.argv.index("--") + 2 :] or ["sh010", "heavy", "crowded", "library", "layout"]
 (folder / "tex").mkdir(parents=True, exist_ok=True)
 
 
@@ -97,6 +97,20 @@ def heavy() -> None:
     for number in range(300):
         bpy.context.scene.collection.objects.link(bpy.data.objects.new(f"heavy{number}", mesh.copy()))
     bpy.ops.wm.save_as_mainfile(filepath=str(folder / "heavy.blend"))
+
+
+def crowded() -> None:
+    """2,000 collections of ten objects each, on one mesh: what the context read's cost is
+    measured on (ADR-034)."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    mesh = sphere("crowd")
+    for number in range(2000):
+        collection = bpy.data.collections.new(f"set_{number:04d}")
+        scene.collection.children.link(collection)
+        for item in range(10):
+            collection.objects.link(bpy.data.objects.new(f"prop_{number:04d}_{item}", mesh))
+    bpy.ops.wm.save_as_mainfile(filepath=str(folder / "crowded.blend"))
 
 
 def library() -> None:
@@ -160,5 +174,5 @@ def layout() -> None:
 
 
 for name in wanted:
-    {"sh010": sh010, "heavy": heavy, "library": library, "layout": layout}[name]()
+    {"sh010": sh010, "heavy": heavy, "crowded": crowded, "library": library, "layout": layout}[name]()
 print("BLENDER_SCENE_WRITTEN", flush=True)

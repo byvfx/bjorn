@@ -55,9 +55,9 @@ requests from collaborators only, set 12-08). The spec,
   calls beside the loop for both workers (`DccThread`, `run_beside`, exit code 70), the
   export batch moved into the library (`FileBatch`), the two things left from PR 3's reviews
   (a USD reopen rereads every layer; a test pins `target: "/"` for a sublayer that does not
-  load), Blender 4.2.23 and 5.2.5 in Ubuntu CI, a docs page. **PR 5, the acceptance test, is
-  built and open as https://github.com/byvfx/bjorn/pull/34 (branch `phase-2/acceptance`),
-  waiting for the user's word** (12-09): `tests/e2e/phase2.bus.test.ts` runs section 9's criterion on the assembled system
+  load), Blender 4.2.23 and 5.2.5 in Ubuntu CI, a docs page. **PR 5, the acceptance test, was
+  merged by the user on 12-09 (https://github.com/byvfx/bjorn/pull/34, merge `e0c4a7d`;
+  the notes of #30 went in with it), so Phase 2 is on main**: `tests/e2e/phase2.bus.test.ts` runs section 9's criterion on the assembled system
   (the cron bridge's tick, a live bus, the orchestrator, Blender and OpenUSD, scripted
   models), and the Phase 2 items are checked off. It needed three things first: each agent's
   own workfile (ADR-033, spec 5.12: `agents.json`'s `workfile` template, `agentWorkfile`,
@@ -85,8 +85,31 @@ requests from collaborators only, set 12-08). The spec,
   the second as a duplicate (a live-bus test's second run lost its handoff that way). So a
   later event that writes a file of the same name is handed on again. (2) For an export that
   ran on an approval, the handoff's initiator is the event's that asked, not the approver's.
-- **Open, for the user (wider since PR 4, and again with PR 5, whose `dcc_context` read
-  after every mutation is one more read that could time out):** since ADR-032 a
+- **ADR-034, on the host's context read: accepted by the user on 12-09 ("A, go with your
+  recommendation") and built on branch `decisions/context-read`, open as
+  https://github.com/byvfx/bjorn/pull/35, which waits for the user's word to merge and for
+  nothing else** (Copilot's third review, on the last code push `5128151`: "No open issues";
+  CI green on it on both runners). The read stays a call of
+  its own after an open and after each mutation or rollback, an ordinary read under ADR-032.
+  What keeps it one: a worker answers it without cooking or evaluating anything and has a
+  test of its cost on a crowded scene (`CONTEXT_READ_BUDGET_S`, 3 s, in
+  `tests/contract/conftest.py`; Blender's `crowded.blend` is 2,000 collections and 20,000
+  objects, the USD test stages 10,000 prims); the recovery is pinned on the real USD worker
+  (`tests/orchestrator/slow_context_worker.py`: a read that times out, and a worker that
+  dies during it, both end in a redo: on the next try where the worker is not back before
+  the try ends, in the same try where it is; the test worker's `--gate` flag holds the
+  respawn back so that a test chooses which); and `PiHost.#afterCall`
+  takes the worker's identity before its reads, which a test showed losing the change
+  silently where the worker's exit is seen before the failed read's answer. From Copilot's
+  second review of #35, a second fix: `#rolledBack` throws (the try fails) where the event
+  changed the scene and its sidecar is not up, because the supervisor shows the respawned
+  process's pid before its handshake, and the host took that for a worker it could ask the
+  redo of; the redo's call failed and the event completed without the change. Rejected, with
+  their reasons in the ADR row: carrying `dcc_context` in the results (the one to take when
+  a DCC cannot answer cheaply: think of it for Houdini and Nuke in Phase 4), and a copy the
+  worker keeps.
+- **Open, for the user (wider since PR 4; ADR-034 settles the part of it that is the
+  host's own `dcc_context` read, not the rest):** since ADR-032 a
   timeout or a cancel while the DCC works ends the worker, so this is no longer only a crash's
   cost: a slow read that times out undoes the last mutation that succeeded, which may be an
   earlier event's. A fix is a design change (an ADR): keep a copy of the scene after each
@@ -197,10 +220,10 @@ requests from collaborators only, set 12-08). The spec,
   folder (both pass the write-once check before either makes the folder; #32). The Claude
   cloud review was never run. The scores are in the 12-09 log entry "Copilot's reviews of the
   replays".
-- **PR 5 (https://github.com/byvfx/bjorn/pull/34) waits for the user's word to merge, and for nothing else**: Grok's
-  last round and Copilot's three reviews are handled (the third, on the last code push
-  `d9be3f1`: "No open issues"), and CI was green on that push. It is built on the notes of PR #30, so it carries them until #30
-  is merged. It also fixes the bug Copilot's replay review found: a dry run of an `export`
+- **PR 5 (https://github.com/byvfx/bjorn/pull/34) is merged (`e0c4a7d`, the user's word
+  12-09), and #30 with it.** Grok's last round and Copilot's three reviews were handled
+  first (the third, on the last code push `d9be3f1`: "No open issues"), on green CI. It
+  also fixes the bug Copilot's replay review found: a dry run of an `export`
   in the Blender worker now refuses the `frame_range` the real call refuses.
 
 - **Superseding an older staged version (from Copilot's review of #34):** each sweep

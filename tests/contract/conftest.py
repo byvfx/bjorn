@@ -22,6 +22,10 @@ from vfx_sidecar_common.server import MAX_LINE_BYTES
 
 FIXTURES = Path(__file__).parent / "fixtures"
 RPC = "rpc_protocol.v1.json"
+CONTEXT_READ_BUDGET_S = 3.0
+"""ADR-034: what the host's read of ``dcc_context`` may take on a crowded scene in a real
+worker's test, a tenth of the 30 s the host gives the read. One that outlives that timeout
+ends the worker (ADR-032)."""
 
 
 @dataclass(frozen=True)

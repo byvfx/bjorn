@@ -33,8 +33,11 @@ first, agreed with the user, then the schema, then the code.
   `ctx.abandoned`, and the server ends the process (exit code 70) once it has answered. A
   worker calls `self.dcc.commit_point()` before the step it cannot take back (`batch.commit()`):
   it raises in a cancelled call, and past it a cancel waits for the call's result.
-  `run_beside` is the runner for a DCC that owns the main thread. `FileBatch` is the files of
-  one batch of exports: written under temporary names, moved into place or discarded together.
+  `run_beside` is the runner for a DCC that owns the main thread. The host reads a worker's
+  `dcc_context` after every mutation (ADR-034): a worker answers that read without cooking
+  or evaluating anything, and has a test of its cost (`CONTEXT_READ_BUDGET_S`). `FileBatch`
+  is the files of one batch of exports: written under temporary names, moved into place or
+  discarded together.
 - `packages/sidecars/mock-worker` (`vfx_mock_worker`): the deterministic in-memory sidecar the
   contract tests and (from Phase 1) the orchestrator's tests run against. Faults are injected with
   `--fault NAME[:COUNT]` or `MOCK_WORKER_FAULTS`. Its checkpoints, with their idempotency keys,

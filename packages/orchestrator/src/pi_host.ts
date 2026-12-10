@@ -1035,11 +1035,23 @@ export class PiHost implements SessionHost {
    * The scene was rolled back under the event's changes: its sidecar is another process than the
    * one they were made in (a respawn reloads the latest verified checkpoint), or its workfile was
    * opened again.
+   *
+   * Throws where the event changed the scene and its sidecar is not up: the worker the changes
+   * were made in is gone, and the one started in its place has a pid and takes no call yet. A
+   * redo asked now would fail in it and be spent, so the try fails and the next finds the
+   * worker (ADR-034).
    */
   #rolledBack(session: OpenSession, pending: Readonly<PendingEvent>): boolean {
+    if (pending.mutated !== true) return false;
+    const status = this.#options.sidecars.get(session.sessionId)?.state().status;
+    if (pending.sidecar !== undefined && status !== undefined && status !== "warm" && status !== "busy") {
+      throw new TurnFailedError(
+        `the ${session.agent.dcc} sidecar of ${session.sessionId} is not up (${status}): the changes ${pending.event_id} made are redone once it is`,
+      );
+    }
     const now = this.#sidecarIdentity(session);
     const restarted = pending.sidecar !== undefined && now !== undefined && pending.sidecar !== now;
-    return pending.mutated === true && (restarted || pending.reopened === true);
+    return restarted || pending.reopened === true;
   }
 
   #tooManyRollbacks(session: OpenSession, key: string, times: number): TurnFailedError {
@@ -1650,11 +1662,13 @@ export class PiHost implements SessionHost {
       (method === "scene.checkpoint" && (params as { action?: string }).action !== "list");
     const artifact = mutated ? artifactOf(result) : undefined;
     if (!mutated && !stackChanged) return;
+    // The worker that answered: taken before the reads below, which a worker may not live
+    // through (ADR-034). The one that is there after them may be its respawn, or none.
+    const sidecar = mutated ? this.#sidecarIdentity(session) : undefined;
     const checkpoints = stackChanged ? await this.#listCheckpoints(session, event.trace_id) : undefined;
     // After each mutation and each rollback (6.9); a checkpoint made changes nothing in the scene.
     const sceneChanged = mutated || (method === "scene.checkpoint" && (params as { action?: string }).action === "rollback");
     const dccContext = sceneChanged ? await this.#readDccContext(session, event.trace_id) : undefined;
-    const sidecar = mutated ? this.#sidecarIdentity(session) : undefined;
     await session.root.commit(async (tx) => {
       const doc = await tx.doc(AppStateDoc);
       if (doc.state !== null && checkpoints !== undefined) doc.state.checkpoints = checkpoints;

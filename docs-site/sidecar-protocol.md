@@ -213,6 +213,10 @@ a time:
   stays. The newest checkpoint is the scene before the last mutation that succeeded, so that
   mutation is undone with it and its idempotency key forgotten. It counts as a crash toward
   the supervisor's limit.
+- That holds for a read too, and the host reads the worker's `dcc_context` after every
+  mutation. So a worker answers that read without cooking, rendering or evaluating anything,
+  from lists it bounds, and has a test of its cost on a crowded scene
+  ([what it costs when it fails](sessions-and-dispatch.md#a-context-read-that-fails)).
 - Such a call publishes nothing. A worker passes a commit point before it moves its exported
   files into place, and a call that was cancelled stops there. A cancel or a timeout that
   arrives after the commit point waits for the call instead, and the answer is the call's
