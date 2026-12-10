@@ -1,8 +1,8 @@
 """Run inside Blender to write the files the blender-worker's tests open:
 
-    blender --background --factory-startup --python blender_scene.py -- <folder> [sh010] [heavy]
+    blender --background --factory-startup --python blender_scene.py -- <folder> [sh010] [heavy] [library]
 
-(both files where none is named).
+(every file where none is named).
 
 ``<folder>/sh010.blend`` is a small shot with one thing wrong for each validation rule:
 
@@ -16,6 +16,10 @@
 ``<folder>/heavy.blend`` has three hundred dense meshes: an animated export of it takes Blender
 about half a millisecond a frame, so a long frame range is a call that runs as long as a test
 needs it to.
+
+``<folder>/library.blend`` has what the active scene does not hold: the collection ``lib``
+(the mesh ``part``) that only the empty ``inst`` uses, as its instance, and a second scene
+``other`` with the collection ``elsewhere`` (the mesh ``far``).
 """
 
 import sys
@@ -25,7 +29,7 @@ import bmesh
 import bpy
 
 folder = Path(sys.argv[sys.argv.index("--") + 1])
-wanted = sys.argv[sys.argv.index("--") + 2 :] or ["sh010", "heavy"]
+wanted = sys.argv[sys.argv.index("--") + 2 :] or ["sh010", "heavy", "library"]
 (folder / "tex").mkdir(parents=True, exist_ok=True)
 
 
@@ -84,6 +88,25 @@ def heavy() -> None:
     bpy.ops.wm.save_as_mainfile(filepath=str(folder / "heavy.blend"))
 
 
+def library() -> None:
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    held = bpy.data.collections.new("set")
+    scene.collection.children.link(held)
+    held.objects.link(bpy.data.objects.new("floor", sphere("floor")))
+    lib = bpy.data.collections.new("lib")
+    lib.objects.link(bpy.data.objects.new("part", sphere("part")))
+    inst = bpy.data.objects.new("inst", None)
+    inst.instance_type = "COLLECTION"
+    inst.instance_collection = lib
+    scene.collection.objects.link(inst)
+    other = bpy.data.scenes.new("other")
+    elsewhere = bpy.data.collections.new("elsewhere")
+    other.collection.children.link(elsewhere)
+    elsewhere.objects.link(bpy.data.objects.new("far", sphere("far")))
+    bpy.ops.wm.save_as_mainfile(filepath=str(folder / "library.blend"))
+
+
 for name in wanted:
-    {"sh010": sh010, "heavy": heavy}[name]()
+    {"sh010": sh010, "heavy": heavy, "library": library}[name]()
 print("BLENDER_SCENE_WRITTEN", flush=True)

@@ -124,7 +124,7 @@ An item is `{ "path", "type" }`.
 | :--- | :--- | :--- |
 | `set_param` | Sets the property `param` of the datablock `target` | `NODE_NOT_FOUND`, `PARAM_NOT_FOUND`, `PARAM_READ_ONLY`, `PARAM_TYPE_MISMATCH`, `UNSUPPORTED_PARAM_TYPE`, `NODE_EXISTS` (a name that is taken) |
 | `create_node` | Adds an object named `name` to the collection `parent`, or to a scene's own collection, and sets `params` as its properties. `node_type` is `EMPTY` or `CAMERA` | `NODE_NOT_FOUND` (the parent), `UNSUPPORTED_TARGET` (a parent that is no collection or scene), `UNSUPPORTED_NODE_TYPE`, `NODE_EXISTS`, `INVALID_PATH` (the name) |
-| `delete_node` | Removes an object or a collection | `NODE_NOT_FOUND`, `UNSUPPORTED_TARGET` (a scene, or a camera's data) |
+| `delete_node` | Removes an object or a collection | `NODE_NOT_FOUND`, `UNSUPPORTED_TARGET` (a scene, a camera's data, or a collection in no scene's collections) |
 | `export` | Writes a USD file (see below) | `NODE_NOT_FOUND`, `UNSUPPORTED_TARGET`, `UNSUPPORTED_EXPORT_FORMAT`, `PUBLISH_IMMUTABLE`, `EXPORT_FAILED` |
 | `connect`, `add_sublayer`, `cook_or_render`, `queue_workflow`, `free_vram` | Nothing: a Blender file has no meaning for them in this phase | Always, with `UNSUPPORTED_OP` |
 
@@ -163,7 +163,8 @@ than answer a path that does not exist.
 **Deleting.** A deleted collection hands its objects and collections to the collections above
 it, as deleting one in Blender's outliner does. The objects stay in the scene. A deleted
 camera object takes its camera data with it when no other object uses that data, so the name
-is free again.
+is free again. A collection that is in no scene's collections (one that only an instance uses,
+say) is not deleted: its objects would have no collection to move to.
 
 ### Export
 
@@ -182,6 +183,10 @@ collection, or `/` for the whole active scene.
 - The file is written under a temporary name and moved to its place when the whole batch went
   through. A failed batch leaves no file and no folder it made.
 - The file names its textures by absolute path and copies none of them.
+- Blender exports what a render of the active scene shows. An object in another scene, in a
+  collection the view layer excludes, or hidden from renders is left out. An export that
+  wrote none of the target's objects is refused with `EXPORT_FAILED`, so an empty file is
+  never published.
 
 The result's `outputs` has one entry per export, with `artifact_uri` (the `output_uri` as
 sent) and `frame_range` when one was given. That entry is what a

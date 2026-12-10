@@ -68,7 +68,8 @@ def ready(blender: str) -> str:
 
 @pytest.fixture(scope="session")
 def scenes(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The folder with ``sh010.blend`` and ``heavy.blend``, written once by Blender."""
+    """The folder with ``sh010.blend``, ``heavy.blend`` and ``library.blend``, written once by
+    Blender."""
     assert BLENDER is not None
     folder = tmp_path_factory.mktemp("blender-scenes")
     script = Path(__file__).with_name("blender_scene.py")
@@ -591,6 +592,61 @@ async def test_export_refuses_a_wrong_target_format_or_place_and_publishes_once(
     # Outside the publish prefixes a file is replaced.
     await mutate(client, export(work), key="work1", timeout_ms=60_000)
     await mutate(client, export(work), key="work2", timeout_ms=60_000)
+
+
+async def test_an_export_that_wrote_none_of_its_objects_is_refused(
+    blender: tuple[RpcClient, Shot], scenes: Path
+) -> None:
+    """Blender exports what a render of the active scene shows, and answers FINISHED over an
+    empty file: a published one would be the version for good."""
+    client, shot = blender
+    work = (shot.folder / "work.usda").as_posix()
+    hidden = await refused(
+        client,
+        set_param("objects/barrel", "hide_render", True),
+        export(work, "collections/props"),
+    )
+    assert hidden["detail"] == "EXPORT_FAILED" and hidden["op_index"] == 1
+    assert (await properties(client, "objects/barrel"))["hide_render"] is False
+    assert not Path(work).exists() and list(shot.folder.glob(".*")) == []
+    # The same temporary name, written again: each file is read for itself, not remembered.
+    shown = set_param("objects/barrel", "hide_render", False)
+    await mutate(client, shown, export(work, "collections/props"), key="shown", timeout_ms=60_000)
+    assert "/root/barrel" in prims(work)
+    again = await refused(
+        client,
+        set_param("objects/barrel", "hide_render", True),
+        export(work, "collections/props"),
+    )
+    assert again["detail"] == "EXPORT_FAILED" and "/root/barrel" in prims(work)
+
+    library = Shot(shot.root.parent / secrets.token_hex(4), scenes, "library.blend")
+    await client.result(
+        "scene.open", {"workfile": library.workfile.as_posix(), "reset_checkpoints": True}, key="lib"
+    )
+    out = (library.folder / "out.usda").as_posix()
+    # A collection of another scene than the active one.
+    far = await refused(client, export(out, "collections/elsewhere"))
+    assert far["detail"] == "EXPORT_FAILED"
+    await mutate(client, export(out, "collections/set"), key="set", timeout_ms=60_000)
+    assert "/root/floor" in prims(out)
+
+
+async def test_a_collection_in_no_scenes_tree_is_not_deleted(
+    blender: tuple[RpcClient, Shot], scenes: Path
+) -> None:
+    """Only an instance uses it: its objects would have no collection to move to, and would
+    be listed until the next reload and gone after it."""
+    client, shot = blender
+    library = Shot(shot.root.parent / secrets.token_hex(4), scenes, "library.blend")
+    await client.result(
+        "scene.open", {"workfile": library.workfile.as_posix(), "reset_checkpoints": True}, key="lib"
+    )
+    data = await refused(client, {"op": "delete_node", "target": "collections/lib"})
+    assert data["detail"] == "UNSUPPORTED_TARGET"
+    assert {"collections/lib", "objects/part"} <= set(await paths(client))
+    await mutate(client, {"op": "delete_node", "target": "collections/set"}, key="set")
+    assert "objects/floor" in await paths(client)
 
 
 # --- scene.validate ---

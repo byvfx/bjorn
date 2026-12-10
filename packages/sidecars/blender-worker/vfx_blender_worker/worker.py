@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import bpy
+from pxr import Usd  # Blender's own USD library
 from vfx_contracts.rpc_protocol import (
     CreateNodeOp,
     DeleteNodeOp,
@@ -64,6 +65,8 @@ MAX_LISTED = 100
 MAX_SUMMARY_OPS = 20
 MAX_ISSUES = 100
 MAX_NAME_BYTES = 63
+ROOT_PRIM = "/root"
+"""The prim an export puts everything under (Blender's default, set so that it stays it)."""
 """Blender cuts a longer datablock name short without a word."""
 
 _COPY_NAME = re.compile(r"snap_[0-9a-f]{12}\.blend")
@@ -81,6 +84,16 @@ _KIND_OF = {
     bpy.types.Camera: "cameras",
     bpy.types.Scene: "scenes",
 }
+
+
+def _wrote_an_object(path: Path) -> bool:
+    """Whether the USD file Blender wrote holds an object. Each one is an ``Xform`` below the
+    root prim; a world's light or a material is there without any."""
+    stage = Usd.Stage.Open(str(path))
+    return any(
+        prim.GetTypeName() == "Xform" and str(prim.GetPath()) != ROOT_PRIM
+        for prim in stage.Traverse()
+    )
 
 
 def _target(block: Any) -> str:
@@ -594,9 +607,17 @@ class BlenderWorker(SidecarWorker):
             # As Blender's own delete: what the collection held moves to the collections above
             # it. Left in no collection, an object would be in the scene until the next reload
             # and gone after it, since Blender does not save a datablock nothing uses.
-            self._changed = True
             roots = [scene.collection for scene in bpy.data.scenes]
             above = [held for held in (*bpy.data.collections, *roots) if block in tuple(held.children)]
+            if not above:
+                # A collection only an instance uses, say. Its objects would have nowhere to
+                # go: listed until the next reload and gone after it.
+                raise RpcError(
+                    ErrorCode.DCC_SCENE_ERROR, "UNSUPPORTED_TARGET",
+                    reason="the collection is in no scene's collections",
+                    target=op.target, op_index=index,
+                )
+            self._changed = True
             for parent in above:
                 for moved in block.objects:
                     if moved.name not in parent.objects:
@@ -640,6 +661,7 @@ class BlenderWorker(SidecarWorker):
         # The file is written under a temporary name and moved: a path relative to it would
         # be wrong after the move, and copied textures would land beside the wrong name.
         for name, value in (
+            ("root_prim_path", ROOT_PRIM),
             ("relative_paths", False),
             ("export_textures", False),
             ("export_textures_mode", "KEEP"),
@@ -669,6 +691,22 @@ class BlenderWorker(SidecarWorker):
             scene.frame_start, scene.frame_end = span
         if "FINISHED" not in result or not partial.is_file():
             raise RpcError(ErrorCode.DCC_SCENE_ERROR, "EXPORT_FAILED", **refused)
+        asked = scene.objects if collection is None else collection.all_objects
+        try:
+            empty = len(asked) > 0 and not _wrote_an_object(partial)
+        except RuntimeError as error:  # pxr's errors are RuntimeErrors: not a file USD reads
+            raise RpcError(
+                ErrorCode.DCC_SCENE_ERROR, "EXPORT_FAILED", reason=_reason(error), **refused
+            ) from None
+        if empty:
+            # Blender exports what a render of the active scene shows and says FINISHED over
+            # an empty file: published, that file would be the version for good.
+            raise RpcError(
+                ErrorCode.DCC_SCENE_ERROR, "EXPORT_FAILED",
+                reason="Blender wrote none of the objects: they are in another scene, "
+                "excluded from the view layer or hidden from renders",
+                **refused,
+            )
         answer: dict[str, Any] = {"artifact_uri": op.output_uri}
         if op.frame_range is not None:
             answer["frame_range"] = list(op.frame_range)
