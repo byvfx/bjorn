@@ -1898,6 +1898,33 @@ describe("an agent's workfile (ADR-033)", { timeout: 120_000 }, () => {
     expect(opens()).toBe(2);
   });
 
+  test('an event that names "unset" names no workfile: the session keeps its own', async () => {
+    // "unset" is what the state says while a session has no workfile, so it cannot also be a
+    // file an event moves the session to: the sidecar would keep the old one open under it.
+    const run = await setup();
+    const shows = slash(join(run.root, "shows"));
+    const host = run.host({ sidecars: run.supervisor, agents: withWorkfile(`${shows}/{{show}}/{{sequence}}/{{shot}}/usd/{{shot}}.usda`) });
+    const dispatcher = run.dispatcher(host);
+    run.ollama.setResponses([looked(run), looked(run), looked(run)]);
+    const opens = () => run.lines().filter((line) => line.method === "scene.open" && line.session_id === ALT).length;
+
+    // A session's first event: as one that names none, it opens the agent's own.
+    const first = envelope({ session: ALT, key: KEY2, event_id: "evt_test_0002", workfile: "unset" });
+    expect(await dispatcher.handle(new Message_(first))).toBe("completed");
+    const own = `${shows}/TEST_SHOW/sq010/sh010/usd/sh010.usda`;
+    expect((await host.state(ALT))?.pipeline_target.workfile).toBe(own);
+
+    // And in a session an event has moved, it moves nothing.
+    const v002 = `${shows}/TEST_SHOW/sq010/sh010/usd/sh010_v002.usda`;
+    const named = envelope({ session: ALT, key: "sh010:layout:usd:v001:named", event_id: "evt_test_0003", workfile: v002 });
+    expect(await dispatcher.handle(new Message_(named))).toBe("completed");
+    const again = envelope({ session: ALT, key: "sh010:layout:usd:v001:unset", event_id: "evt_test_0004", workfile: "unset" });
+    expect(await dispatcher.handle(new Message_(again))).toBe("completed");
+    expect((await host.state(ALT))?.pipeline_target.workfile).toBe(v002);
+    expect(run.supervisor.get(ALT)?.workfile).toBe(v002);
+    expect(opens()).toBe(2);
+  });
+
   test("an agent with no workfile of its own leaves such a session without a scene, as before", async () => {
     const run = await setup();
     const host = run.host({ sidecars: run.supervisor });

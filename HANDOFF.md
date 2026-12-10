@@ -146,7 +146,10 @@ requests from collaborators only, set 12-08). The spec,
   any other, so a template changed in `agents.json` reaches only sessions without one
   (telling the two apart would need a field in the state, a contract change);
   `harness run --workfile` moves a session; the word `unset` is refused there (it is the
-  state's word for none); a template has no version in it (one file per shot).
+  state's word for none), and an event that names it names none, so the session keeps its
+  own (from Grok's round); a template has no version in it (one file per shot). Left as it
+  is: a template that itself fills in to the word `unset` (a bare `{{shot}}` for a shot of
+  that name) gives the session no scene instead of a refused workfile.
 
 - **Phase 1 is on main (12-09).** It was built
   (user, 12-07) as seven PRs in this order, each with both reviews and the user's word to
@@ -193,8 +196,8 @@ requests from collaborators only, set 12-08). The spec,
   folder (both pass the write-once check before either makes the folder; #32). The Claude
   cloud review was never run. The scores are in the 12-09 log entry "Copilot's reviews of the
   replays".
-- **PR 5 (https://github.com/byvfx/bjorn/pull/34) waits for the user's word to merge**, once Grok's last round
-  and Copilot's review are handled (CI was green at its first push). It is built on the notes of PR #30, so it carries them until #30
+- **PR 5 (https://github.com/byvfx/bjorn/pull/34) waits for the user's word to merge**, once Copilot's review is
+  handled (asked 12-10 05:59Z; Grok's last round is handled, CI was green at the first push). It is built on the notes of PR #30, so it carries them until #30
   is merged. It also fixes the bug Copilot's replay review found: a dry run of an `export`
   in the Blender worker now refuses the `frame_range` the real call refuses.
 

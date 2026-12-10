@@ -93,14 +93,20 @@ function payloadFrames(envelope: EventEnvelope): [number, number] | undefined {
  * The shot an event works on, over what the session knew: the envelope's fields win, a field it
  * leaves out keeps the session's value, and a new session starts from placeholders.
  */
+/** What `pipeline_target.workfile` holds while no event has named a workfile. */
+export const NO_WORKFILE = "unset";
+
 export function pipelineTargetFor(envelope: EventEnvelope, previous?: PipelineTarget): PipelineTarget {
   const { pipeline } = envelope;
+  // The state's own word for "none" is no file an event can move a session to (5.12): the
+  // sidecar would keep the old one open under a state that says there is none.
+  const named = pipeline.workfile === NO_WORKFILE ? undefined : pipeline.workfile;
   return {
     show: pipeline.show,
     sequence: pipeline.sequence,
     shot: pipeline.shot,
     department: pipeline.department ?? previous?.department ?? "unassigned",
-    workfile: pipeline.workfile ?? previous?.workfile ?? "unset",
+    workfile: named ?? previous?.workfile ?? NO_WORKFILE,
     frame_range: payloadFrames(envelope) ?? previous?.frame_range ?? [1001, 1001],
   };
 }

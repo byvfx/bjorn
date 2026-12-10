@@ -240,6 +240,8 @@ verified checkpoint when there is one. Opening the workfile that is already open
   one an event named, and a template changed in `agents.json` reaches the sessions that have
   none yet. [`harness run --workfile`](harness-cli.md#harness-run) names another file for a
   run, and so moves the session to it.
+- The word `unset` is what the state holds while a session has no workfile. An event whose
+  `pipeline.workfile` is that word names none, and the session keeps the one it has.
 - A schedule's ticks and a handoff's events name no workfile. So a session of an agent
   without a `workfile` that has only seen those has no scene, and its scene calls are
   answered `NO_SCENE_OPEN`.
