@@ -155,6 +155,19 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Waiting on the user
 
+- **The review bake-off (user, 12-09: "Proceed with bake off"), blocked on Copilot.** The
+  user wants the best code review for this repo and thinks Copilot was the best; Copilot has
+  never reviewed here. #22, #28 and #29 are replayed at their first pushes as
+  https://github.com/byvfx/bjorn/pull/31, /32 and /33 (branches `eval/pr<N>-base` and
+  `eval/pr<N>-head`; never merged, closed and the branches deleted when the comparison is
+  done). A Copilot review request made with `gh` or the API returns success and leaves no
+  request, as on 12-07. To do, by the user: say which Copilot plan the `byvfx` account has
+  (code review is not in Free), and click Request next to Copilot under Reviewers on #33
+  (the docs name a case where only the button works). Also theirs to start: one Claude cloud
+  review (`/code-review ultra 33`). The answer key and Grok's scores are in the 12-09 log
+  entry "the review bake-off". Until it is decided the rule in AGENTS.md stands (own review
+  and Grok on every push).
+
 - **An audit line for a published handoff?** The audit log has none: `AuditKind` has no kind
   for it and a new one is a contract change (an ADR row first). Today the next agent's
   `event_received` line, in the same trace, is the record. Not proposed yet.
