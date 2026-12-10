@@ -153,8 +153,9 @@ requests from collaborators only, set 12-08). The spec,
   path is untested: the probe needed a folder on `G:` and was not run).
 - **The provenance header (user, 12-09: "Yes, build it after 34 is settled"; 12-10: "yes
   start that now"): built on branch `provenance-header`, open as https://github.com/byvfx/bjorn/pull/36.
-  It waits for green CI, Copilot's review of the second push and the user's word.**
-  (Copilot's first review: one comment, real, fixed: see below.) Every message the host
+  It waits for the user's word to merge and for nothing else.** (Copilot's first review:
+  one comment, real, fixed: see below. Its second, on the last code push `3cbdf8b`: "No
+  open issues". CI green on it on both runners.) Every message the host
   writes into an agent's session opens with two lines marked `[harness]`
   (`packages/orchestrator/src/provenance.ts`): the host wrote it, not a person, and its
   cause (the schedule or the person of `governance.initiator` and the publisher, a handoff's
