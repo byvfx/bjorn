@@ -20,8 +20,8 @@ requests from collaborators only, set 12-08). The spec,
 - **Reviews (user, 12-07; the outside one changed 12-08):** the local `code-review` and Grok
   (`x-ai/grok-4.7`) on every push, Grok's posted on the PR. DeepSeek is out: its answers came
   back cut short too often. AGENTS.md (Checks) has the rule and `tools/codereview/run.py` runs
-  it. Copilot is out: a review request was dropped silently (12-07; the repo is public, so the
-  cause is not what was assumed then).
+  it. Copilot was out until 12-09 (a request was dropped silently on 12-07); it reviews now
+  and is being compared with Grok, see "Waiting on the user".
 - **Phase 2 (the OpenUSD and Blender sidecars) started on the user's word, 12-09.** Four PRs,
   as the user agreed: (1) decisions and contracts (ADR rows first, `usd-core` as a
   dependency), (2) `usd-worker`, (3) `blender-worker`, (4) the acceptance test of section 9
@@ -156,7 +156,7 @@ requests from collaborators only, set 12-08). The spec,
 ## Waiting on the user
 
 - **The review bake-off is pinned (user, 12-09: "put a pin in the copilot testing lets get
-  Bjorn working").** Copilot reviews here now (the account has a plan since 12-09; a request
+  Bjorn working").** Copilot reviews here now (user, 12-09: "we have creds now"; a request
   with `gh pr edit N --add-reviewer @copilot` sticks). #22, #28 and #29 are replayed at their
   first pushes as https://github.com/byvfx/bjorn/pull/31, /32 and /33 (branches
   `eval/pr<N>-base` and `eval/pr<N>-head`; never merged, no fix is pushed to them, closed and
