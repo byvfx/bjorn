@@ -41,7 +41,9 @@ worker does afterwards writes that file.
 
 So the open file is always what it was on disk, a rollback is a matter of putting two things
 back (the edit layer and the sublayer list), and a published version is a new file each time.
-Opening the same workfile again reads the file again and drops what was staged.
+Opening the same workfile again reads the file again and drops what was staged. Only that
+file is read again: a file it references that changed on disk since may still be as the
+worker first read it. A restarted worker reads everything afresh.
 
 A workfile that is not there is answered `-32001` with detail `WORKFILE_NOT_FOUND`, and one
 that is not a USD layer with `WORKFILE_UNREADABLE`. Either leaves the stage that was open as it

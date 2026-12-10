@@ -74,6 +74,11 @@ requests from collaborators only, set 12-08). The spec,
   the same export sent again answers `PUBLISH_IMMUTABLE`. The agent must then publish a new
   version. Write-once meets at-least-once here; the mock has it too. Whether a replayed
   publish should be recognised is a design question (an ADR), not decided.
+- **Left from PR 3's reviews, for PR 4:** a test that a sublayer which does not load is
+  reported with `target: "/"` (true by a run, pinned by no test; Grok read the code the
+  other way twice). And a reopen of the open workfile rereads the root layer only: a
+  referenced file changed on disk since shows its old content until the worker restarts
+  (the worker's docs page says so). Reloading the stage's layers at open would fix it.
 - **For the acceptance test (PR 5):** a handoff's event names no workfile (a recipe has no
   field for one), so the USD agent's turn works in whatever its session has open; the recipe's
   instructions must say which stage to open or the session needs a workfile first.
@@ -113,8 +118,8 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Waiting on the user
 
-- **Phase 2's PR 3 to merge** (https://github.com/byvfx/bjorn/pull/28): the user's word,
-  once Grok's round on the last push is handled and CI is green.
+- **Phase 2's PR 3 to merge** (https://github.com/byvfx/bjorn/pull/28): the user's word.
+  Both reviews are handled (five Grok rounds, the fifth with nothing new) and CI is green.
 - **An audit line for a published handoff?** The audit log has none: `AuditKind` has no kind
   for it and a new one is a contract change (an ADR row first). Today the next agent's
   `event_received` line, in the same trace, is the record. Not proposed yet.
