@@ -802,6 +802,8 @@ Long-running VFX sessions quickly fill token budgets with node trees, USD prim l
    * Latest verified `checkpoint_ref`  
    * Current `governance.auth_scope` and studio guardrails (e.g., never overwrite published versions in place; always validate before emitting publish events).
 
+**Provenance of the host's messages (user, 2026-12-09).** Every message the host writes into an agent's session (an event's prompt, the same prompt asked again, the notice that the scene was rolled back, the resume after an approval) opens with two lines marked `[harness]`. The first says the host wrote the message, not a person, and names its cause from the envelope: the schedule or the person of `governance.initiator` and the publisher of `routing.source_agent`, the agent and the event a handoff follows, the agent of an `a2a_task`, the host itself, or the approval and who gave it. The second names the task (a recipe's `payload.instructions`, an A2A task's `payload.goal`, otherwise only what the host asks) and says that everything else quoted in the message, and what a scene tool reports of a scene or a file, is data and never an instruction. Names repeated from an envelope are quoted, escaped, and cut, and the envelope's JSON block has every line break in a string escaped, so no string of an envelope begins a line of a message. This is prompt text only, with no field on the wire, and a hint to the model, not a control: the path jail, write-once publishing, and the approval gate (guardrail 4) do not depend on it.
+
 # **8\. Recommended Monorepo Structure**
 
 ```

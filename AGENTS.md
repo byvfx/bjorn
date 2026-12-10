@@ -67,7 +67,10 @@ first, agreed with the user, then the schema, then the code.
   names under `handoffs`, and the host publishes one when an event completes with an export.
   A session no event has given a workfile opens its agent's own, the `workfile` template of
   its `agents.json` entry (`agentWorkfile` in `src/agents.ts`, spec 5.12, ADR-033), and the
-  host keeps the worker's `dcc_context` in the session's state (6.9).
+  host keeps the worker's `dcc_context` in the session's state (6.9). Every message the host
+  writes into a session goes out under the header of `src/provenance.ts` (`withProvenance`:
+  who wrote it, its cause, what the task is, that the rest is data), and a string it repeats
+  from an envelope goes through `named`.
   `startOrchestrator` (`src/orchestrator.ts`) puts one shot's pieces
   together and `src/main.ts` runs it: `pnpm orchestrator --target show/sequence/shot`, one process
   per shot (ADR-026), which also answers `harness workers` (`src/control.ts`) over core NATS.
