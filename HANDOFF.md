@@ -67,6 +67,29 @@ requests from collaborators only, set 12-08). The spec,
   the Blender agent's handoff). No real model has driven it: that run is next, no rush
   (user, 12-09: "no rush in having a live run I wanna make sure we do things correctly and
   pragmatically").
+- **The first live run is the user's own to do (12-10: "id like to do it myself so i can
+  understand the harness better").** They were given the steps and run them by hand; nothing
+  with a model has been run yet. What is set up, outside the repo in `C:\BjornLive`: `shows\`
+  (the `shows://` root), `scratch\`, and the synthetic shot `SYNTH/s000/sh000` (the user's
+  naming): `layout\sh000_layout.blend` (frames 1001 to 1024, the camera `shotcam` keyed on
+  every frame, the passes combined, depth, normal, diffuse colour, mist, object cryptomatte
+  and the shader AOVs `hero_mask` and `checker`), `render\lighting\v001\` (its 24 multilayer
+  EXRs), `usd\sh000.usda`, and empty `comp\nuke`, `comp\fusion`, `resolve`, `publish`.
+  `C:\BjornLive\tools\build_sh000_blender.py` rebuilds it (Blender 4.2, about 9 s with the
+  render). The real Blender worker was run on a copy of it: the sweep's rules pass, a dry
+  run writes nothing, `v001` publishes once. The user writes `agents.json` and
+  `path_map.json` there themselves (the shipped ones need `Z:\shows` and `blender` on the
+  PATH, neither here) and passes them with `--agents`, `--path-map`, `--sessions`, `--logs`.
+  **The model, decided 12-10: a strong one on OpenRouter first (`deepseek/deepseek-v4-pro`),
+  then smaller ones, each on a shot of its own, until one fails; the local run after.** The
+  user sets `OPENROUTER_API_KEY` in their own shell: never ask for it. For a local run:
+  Ollama 0.40.21 is installed with no model that calls tools, and on a GPU under 24 GB its
+  context defaults to 4k where the catalog assumes 32,768 (`OLLAMA_CONTEXT_LENGTH`). What
+  the steps showed of the harness, none fixed: the audit log has no line for a model
+  request, so a turn is silent until the first tool call; an event counts as completed when
+  the model answers, whether or not it did what the recipe asks; the sweep's export names
+  no frame range, so the published layout has the camera and not its move (with
+  `frame_range: [1001, 1024]` the file has its 24 samples).
 - **What PR 3 changed in ADR-030's text** (in the PR's description; the user accepted the
   first, the validation API, on 12-09: "ComplianceChecker -> pxr.UsdValidation is good").
   (1) `UsdUtils.ComplianceChecker` is not in `usd-core` 26.11; the `compliance` rule runs
@@ -152,8 +175,8 @@ requests from collaborators only, set 12-08). The spec,
   exists between the two on Windows; what a checkpoint's copy then holds for a `//` texture
   path is untested: the probe needed a folder on `G:` and was not run).
 - **The provenance header (user, 12-09: "Yes, build it after 34 is settled"; 12-10: "yes
-  start that now"): built on branch `provenance-header`, open as https://github.com/byvfx/bjorn/pull/36.
-  It waits for the user's word to merge and for nothing else.** (Copilot's first review:
+  start that now"): built, and merged by the user on 12-10
+  (https://github.com/byvfx/bjorn/pull/36, merge `4dbceac`).** (Copilot's first review:
   one comment, real, fixed: see below. Its second, on the last code push `3cbdf8b`: "No
   open issues". CI green on it on both runners.) Every message the host
   writes into an agent's session opens with two lines marked `[harness]`
@@ -220,6 +243,27 @@ requests from collaborators only, set 12-08). The spec,
   cross-process locking, which is what the spec's per-session lease is for.
 
 ## Waiting on the user
+
+- **ADR-035 is proposed (12-10): DaVinci Resolve as a worker kind, `resolve`.** The user
+  asked for Resolve in the stack (a Studio licence is on this machine) and for the probes
+  and a draft. Spec section 6.10 has the shape and every measurement (Resolve Studio
+  21.2.0.6): it runs with `-nogui` and an outside Python 3.12 attaches 27 s after the
+  launch; with its interface a software-update dialog made the API answer `None` with no
+  error; a second instance exits; the workfile would be an exported project (`.drp`), and
+  the same export the batch's copy and the checkpoint (0.17 s to write, 2.8 s to restore, on
+  a 42 KB project); Fusion sees the EXR's layers; a missing file imports without a word.
+  To decide: accept the ADR, OQ-012 (one kind, or `fusion` for Fusion Studio too), OQ-013
+  (a second Resolve session on a machine: refused, queued, or its own machine), and where
+  it sits in section 9. Nothing is built and no contract changed. The probe's project was
+  deleted from the user's local database and Resolve was quit.
+- **Nuke on this machine is Nuke Indie 17.0v3, and it did not start (12-10):** "A license
+  for nukeindie was not found" (no RLM licence, and the login tokens of 07-21 hold none for
+  it), and the build says it expires on 2026-12-21. The user signs in themselves; then
+  `C:\BjornLive\tools\nuke_probe.py` is to be run again (`Nuke17.0.exe --indie -t`: it
+  reads the shot's EXRs, makes 30 nodes, undoes, writes EXR at 640 and 4096 wide and a
+  `.mov`, saves as `.nk` and `.nkind`, reopens). What Indie allows from a script
+  in terminal mode is not known here and decides whether Phase 4's Nuke worker can be
+  built on it.
 
 - **The review bake-off is decided (user, 12-09): Copilot, Grok off.** Its replays
   (https://github.com/byvfx/bjorn/pull/31, /32 and /33) are closed unmerged and their
