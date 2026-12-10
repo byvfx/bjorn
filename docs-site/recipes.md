@@ -177,7 +177,9 @@ exported file, beside `show`, `sequence` and `shot`, which are the finished even
 
 A published run is consumed by the orchestrator that serves its shot, started with
 `pnpm orchestrator --target show/sequence/shot`. The host puts the event's topic, pipeline,
-governance, routing and payload in the prompt of the `target_agent`'s turn.
+governance, routing and payload in the prompt of the `target_agent`'s turn, under
+[a header](sessions-and-dispatch.md#what-an-agent-is-sent) that names the recipe's
+`instructions` as the task and the rest as data.
 [Getting started](getting-started.md#start-the-orchestrator-for-one-shot) walks through it and
 says what a run needs.
 

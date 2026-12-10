@@ -1,4 +1,4 @@
-# Bjorn handoff (current state, 2026-12-09)
+# Bjorn handoff (current state, 2026-12-10)
 
 This file is the **current state** between sessions: what is built, what the user decided, what
 is waiting on them, open work, gotchas. Keep it short: update the sections in place, don't append
@@ -86,10 +86,8 @@ requests from collaborators only, set 12-08). The spec,
   later event that writes a file of the same name is handed on again. (2) For an export that
   ran on an approval, the handoff's initiator is the event's that asked, not the approver's.
 - **ADR-034, on the host's context read: accepted by the user on 12-09 ("A, go with your
-  recommendation") and built on branch `decisions/context-read`, open as
-  https://github.com/byvfx/bjorn/pull/35, which waits for the user's word to merge and for
-  nothing else** (Copilot's third review, on the last code push `5128151`: "No open issues";
-  CI green on it on both runners). The read stays a call of
+  recommendation"), built, and merged by the user on 12-10**
+  (https://github.com/byvfx/bjorn/pull/35, merge `29d9e39`). The read stays a call of
   its own after an open and after each mutation or rollback, an ordinary read under ADR-032.
   What keeps it one: a worker answers it without cooking or evaluating anything and has a
   test of its cost on a crowded scene (`CONTEXT_READ_BUDGET_S`, 3 s, in
@@ -153,15 +151,28 @@ requests from collaborators only, set 12-08). The spec,
   Not measured: a `--scratch-dir` on another drive than the workfile (no relative path
   exists between the two on Windows; what a checkpoint's copy then holds for a `//` texture
   path is untested: the probe needed a folder on `G:` and was not run).
-- **Next after PR 5, approved by the user (12-09: "Yes, build it after 34 is settled"):** a
-  provenance header on each message the host writes into an agent's session, as a small PR
-  of its own before the first live run. It says who wrote the message (the host, a schedule,
-  `cli:<user>`, a handoff from a named agent), that the recipe's instructions are the task,
-  and that payload values and whatever a scene tool returns are data, never instructions.
-  Prompt text in `pi_host.ts` (`prompt()` and the redo and recovery notes) only: no contract
-  or wire change. A hint to the model, not a control; the jail, write-once publishing and
-  the approval gate stay the hard stops. The idea came from a Hermes gateway log line the
-  user saw.
+- **The provenance header (user, 12-09: "Yes, build it after 34 is settled"; 12-10: "yes
+  start that now"): built on branch `provenance-header`, open as https://github.com/byvfx/bjorn/pull/36.
+  It waits for the user's word to merge and for nothing else.** (Copilot's first review:
+  one comment, real, fixed: see below. Its second, on the last code push `3cbdf8b`: "No
+  open issues". CI green on it on both runners.) Every message the host
+  writes into an agent's session opens with two lines marked `[harness]`
+  (`packages/orchestrator/src/provenance.ts`): the host wrote it, not a person, and its
+  cause (the schedule or the person of `governance.initiator` and the publisher, a handoff's
+  agent and the event it follows, an A2A task's agent, the host itself for the rollback
+  notice, the approval and who gave it for a resume); then the task (a recipe's
+  `payload.instructions`, an A2A task's `payload.goal`, otherwise only what the host asks)
+  and that everything else quoted, and what a scene tool reports of a scene or a file, is
+  data. Names from an envelope are quoted, escaped and cut (`named`, 120 characters), the
+  event's id in the prompt's first line too, and the JSON block has U+0085, U+2028 and
+  U+2029 escaped, so no string of an envelope begins a line of a message. From Copilot's
+  review: a held call's `action_summary` is one line where it is built (`actionSummary`,
+  `flat`), which is also what a person approves in the CLI and a webhook, and the resume
+  quotes it and puts the call's result on one line. Prompt text only:
+  no contract or wire change; spec section 7 has a paragraph on it. A hint to the model,
+  not a control: scripted models do not read it, so the tests pin the text, not what a model
+  does with it. A new message the host writes goes through `withProvenance` (AGENTS.md says
+  so). The idea came from a Hermes gateway log line the user saw.
 - **Where a session's workfile comes from (ADR-033, user 12-09: "Per agent"):** no producer
   of events named one, so a real agent's session had no scene. Now: the event's own
   `pipeline.workfile`, else the session's latest, else the agent's `workfile` template filled
@@ -225,6 +236,15 @@ requests from collaborators only, set 12-08). The spec,
   first (the third, on the last code push `d9be3f1`: "No open issues"), on green CI. It
   also fixes the bug Copilot's replay review found: a dry run of an `export`
   in the Blender worker now refuses the `frame_range` the real call refuses.
+
+- **Two things the header's review turned up and left, for the user to weigh.** (1) The
+  pinned system block (`pinnedInvariants`, `compaction.ts`) repeats the current event's id
+  and each `auth_scope` entry unquoted, and the contract lets both be any non-empty string.
+  Whoever can publish an event can already set its instructions, so it adds little today;
+  putting them through `named` is a small change of its own. (2) A handoff writes the
+  finished event's artifact path into the next recipe's instructions (the `{artifact_uri}`
+  placeholder), so one agent's choice of file name is text in the next agent's task. The
+  path jail bounds where the file is, not how it is named.
 
 - **Superseding an older staged version (from Copilot's review of #34):** each sweep
   publishes a new version of the layout and the USD agent stages it beside the older ones.

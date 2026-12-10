@@ -13,6 +13,7 @@ export * from "./llm_routing.ts";
 export * from "./orchestrator.ts";
 export * from "./path_map.ts";
 export * from "./pi_host.ts";
+export * from "./provenance.ts";
 export * from "./redact.ts";
 export * from "./sidecar_client.ts";
 export * from "./supervisor.ts";

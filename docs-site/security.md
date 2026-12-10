@@ -138,6 +138,17 @@ a root the map does not name is sent as written, and the sidecar's jail refuses 
 waiting for approval keeps its logical URI, so the approval reads
 `export /obj/slapcomp to shows://...`.
 
+## Instructions in data
+
+A scene, a file or an event's payload can hold text that reads as an order to the model. The
+host opens every message it writes to an agent with
+[a header](sessions-and-dispatch.md#what-an-agent-is-sent) that says who wrote the message,
+what the task is, and that everything else is data. That is a hint: a model may still follow
+text it should not. What limits the harm is on this page and in
+[Approvals](approvals.md), and none of it depends on what the model reads: a call can only
+write inside the path jail, cannot overwrite a published version, and waits for a person
+where the event requires approval.
+
 ## Secret redaction
 
 The project rule is that keys and tokens come from environment variables and never appear in

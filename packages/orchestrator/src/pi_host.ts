@@ -72,6 +72,18 @@ import { LeaseHeldError, type SessionHost, SidecarBusyError } from "./dispatcher
 import { type EventPublisher, type Handoffs, handoffEnvelope } from "./handoffs.ts";
 import { LlmRouter, type Route, type RouteContext, RoutingError, TriggerCounter, llmName } from "./llm_routing.ts";
 import { PathMapError, type PathResolver } from "./path_map.ts";
+import {
+  HOST_NOTICE,
+  type Provenance,
+  REASON_MAX,
+  SUMMARY_MAX,
+  approvalProvenance,
+  eventProvenance,
+  flat,
+  named,
+  oneLine,
+  withProvenance,
+} from "./provenance.ts";
 import { type ParamsOf, RpcCallError, type SidecarClient } from "./sidecar_client.ts";
 import { attachReplacedScene } from "./supervisor.ts";
 
@@ -779,9 +791,9 @@ export class PiHost implements SessionHost {
 
   /**
    * Run the event's turn to its end. `content` replaces the event's own prompt (a resumed
-   * session is told what was approved).
+   * session is told what was approved), under the header `provenance` gives it.
    */
-  async #runEvent(session: OpenSession, envelope: EventEnvelope, resume?: { content: string }): Promise<void> {
+  async #runEvent(session: OpenSession, envelope: EventEnvelope, resume?: { content: string; provenance: Provenance }): Promise<void> {
     const key = envelope.durability.idempotency_key;
     let pending = await this.#admit(session, envelope);
     session.triggers = new TriggerCounter();
@@ -793,11 +805,14 @@ export class PiHost implements SessionHost {
     );
     // A prompt that never reached the transcript (withdrawn before it was placed) is sent again.
     const ask = async (entry: PendingEvent) => {
-      const content = resume?.content ?? prompt(envelope);
+      // Every message opens with who wrote it, what caused it and what the task is; asked
+      // again, an event has the header it had.
+      const of = resume?.provenance ?? eventProvenance(envelope);
+      const body = resume?.content ?? prompt(envelope);
       const submission = await session.root.submit(
         {
           type: "input",
-          content: entry.again === undefined ? content : `${AGAIN_NOTICE[entry.again]}\n\n${content}`,
+          content: entry.again === undefined ? withProvenance(of, body) : withProvenance(of, AGAIN_NOTICE[entry.again], body),
           requestId: `${key}#${entry.tries}`,
         },
         context,
@@ -926,13 +941,16 @@ export class PiHost implements SessionHost {
         if (entry !== undefined) entry.ran = result;
       }, context);
     }
-    const by = `${payload.decision_by ?? "someone"}${payload.reason ? ` (${payload.reason})` : ""}`;
+    // Who approved and why are a person's words, and the summary is of the model's own
+    // arguments: quoted, as the header's names are. The call's result is the worker's: one line.
+    const approver = payload.decision_by ?? "someone";
+    const by = `${named(approver)}${payload.reason ? ` (reason: ${named(payload.reason, REASON_MAX)})` : ""}`;
     const content = [
-      `Approval ${id} was given by ${by}. The scene.mutate held for it (${held.action_summary}) has now run, with this result:`,
-      ran,
-      `Carry on with event ${held.key} from there: finish what it still needs, then answer with what you did.`,
+      `Approval ${id} was given by ${by}. The scene.mutate held for it (${named(held.action_summary, SUMMARY_MAX)}) has now run, with this result:`,
+      flat(ran),
+      `Carry on with event ${named(held.key)} from there: finish what it still needs, then answer with what you did.`,
     ].join("\n");
-    await this.#runEvent(session, envelope, { content });
+    await this.#runEvent(session, envelope, { content, provenance: approvalProvenance(id, approver) });
   }
 
   /** A decision that runs nothing: drop the held call and its in_flight entry, record the key. */
@@ -1019,7 +1037,7 @@ export class PiHost implements SessionHost {
         }, context);
       }
       const submission = await session.root.submit(
-        { type: "input", content: RESTART_NOTICE, requestId: `${key}#redo${redo}` },
+        { type: "input", content: withProvenance(HOST_NOTICE, RESTART_NOTICE), requestId: `${key}#redo${redo}` },
         context,
       );
       settled = (await submission.wait(context)) as unknown as T;
@@ -1836,22 +1854,27 @@ const modelRef = (route: Route) => ({ provider: route.llm.provider, modelId: rou
 
 const errorResult = (text: string) => ({ output: [{ type: "text" as const, text }], isError: true });
 
-/** The user message that starts an event's turn: the envelope, minus nothing the model may not see. */
+/**
+ * The user message that starts an event's turn, under its header: the envelope, minus nothing
+ * the model may not see. No string of the envelope begins a line of it.
+ */
 function prompt(envelope: EventEnvelope): string {
   return [
-    `Bus event ${envelope.event_id} on ${envelope.topic}.`,
+    `Bus event ${named(envelope.event_id)} on ${envelope.topic}.`,
     "Handle it with the scene tools, then answer with what you did.",
     "```json",
-    JSON.stringify(
-      {
-        topic: envelope.topic,
-        pipeline: envelope.pipeline,
-        governance: envelope.governance,
-        routing: envelope.routing,
-        payload: envelope.payload,
-      },
-      null,
-      2,
+    oneLine(
+      JSON.stringify(
+        {
+          topic: envelope.topic,
+          pipeline: envelope.pipeline,
+          governance: envelope.governance,
+          routing: envelope.routing,
+          payload: envelope.payload,
+        },
+        null,
+        2,
+      ),
     ),
     "```",
   ].join("\n");
