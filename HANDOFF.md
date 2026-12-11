@@ -353,6 +353,18 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Waiting on the user
 
+- **A live run still to make, for `replace_sublayer` (the user, 12-11: "document that bit
+  about the two layout versions for later"):** live run eight showed the model replacing
+  layout v001 with v002, but the two versions were alike (the same four objects at the same
+  places), so it did not show the point of ADR-038: that what only the older version had
+  is gone from the shot stage. The tests show it; no live run has. To see it:
+  1. `C:\BjornLive\tools\live_run.ps1` with no `-KeepLast` (a reset and a fresh run:
+     `layout/v001` and `usd/v001`).
+  2. In Blender, open the shot's layout scene, delete one object from the `layout`
+     collection (the crate, say), save.
+  3. `live_run.ps1 -KeepLast`.
+  What to look for: `usd/v002/sh000.usda` names `layout/v002` alone and, opened, has no
+  crate; `usd/v001` still has it. Before ADR-038 the crate stayed, held by v001 under v002.
 - **ADR-036 is accepted as a direction (user, 12-10: "accept the shape and the file
   first", with a note that it may change with testing and hardening), and is not to be
   built now.** The user, as a user of the harness: it should "not just only do shots" but
