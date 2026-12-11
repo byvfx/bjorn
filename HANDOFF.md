@@ -15,8 +15,10 @@ requests from collaborators only, set 12-08). The spec,
 
 - **The first live run happened (the user's, 12-10, `deepseek/deepseek-v4-pro` on
   `SYNTH/s000/sh000`) and found a bug of the harness, fixed in
-  https://github.com/byvfx/bjorn/pull/42 (open, waiting on its reviews and the user's
-  word). The run after the fix is the next thing, and the user's to do.** The agent
+  https://github.com/byvfx/bjorn/pull/42 (open: my review and Copilot's are done with no
+  open issue, CI is green, and it waits on the user's word). The run after the fix is the
+  next thing, and the user's to do: no real provider has been sent the new tool schemas,
+  and that run is the check (it can be done from the branch, before the merge).** The agent
   opened the scene, inspected it and validated it (passed), then called `scene_mutate`
   about thirty times with `{"op": "export"}` and no other field, while its own reasoning
   spelled out the right call. Three attempts at the turn limit of 10, then the dead-letter
