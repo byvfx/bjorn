@@ -239,6 +239,34 @@ export function workfileChanged(had: WorkfileStamp | undefined, now: WorkfileSta
   return had.mtime_ms !== now.mtime_ms || had.size !== now.size;
 }
 
+/**
+ * What the host does with a workfile before an event (ADR-037), from the stamp it kept and the
+ * file's now. The stamp kept is what vouches that the sidecar's scene is the file's.
+ *
+ * - `fresh`: open it as it is on disk, whether or not it is open, and restore no checkpoint.
+ *   For a file written again, and for one no stamp of this file vouches for (a first open, an
+ *   open whose stamp was never committed, a stamp of another file): its checkpoints may be an
+ *   older file's, and the scene a sidecar holds may be too.
+ * - `changed`: the session had this file open and it was written again. The agent is told.
+ */
+export function workfilePlan(had: WorkfileStamp | undefined, now: WorkfileStamp | undefined): { fresh: boolean; changed: boolean } {
+  if (now === undefined) return { fresh: false, changed: false };
+  const changed = workfileChanged(had, now);
+  const vouched = had !== undefined && sameHostPath(had.path, now.path) && !changed;
+  return { fresh: !vouched, changed };
+}
+
+/**
+ * The stamp to keep once `path` was opened: the file's as it was read before the open. For a
+ * file that could not be read then, the stamp of the same file stays: the open may have
+ * restored a checkpoint of the file that stamp is of, and a save made meanwhile is met at the
+ * next read. One of another file vouches for nothing here.
+ */
+export function stampAfterOpen(had: WorkfileStamp | undefined, now: WorkfileStamp | undefined, path: string): WorkfileStamp | undefined {
+  if (now !== undefined) return now;
+  return had !== undefined && sameHostPath(had.path, path) ? had : undefined;
+}
+
 /** The event the session's run goes on for now. */
 export function currentEvent(turns: Readonly<TurnState> | undefined): Readonly<PendingEvent> | undefined {
   return turns?.current == null ? undefined : turns.pending[turns.current];
@@ -656,9 +684,9 @@ export class PiHost implements SessionHost {
       // where one read after it would take the older scene for the newer file.
       const stamp = await workfileStamp(sent);
       const had = (await session.harness.snapshot(TurnDoc, context))?.workfile_stamp;
-      const changed = workfileChanged(had, stamp);
+      const { fresh, changed } = workfilePlan(had, stamp);
       try {
-        opened = await this.#attach(session, sent, changed);
+        opened = await this.#attach(session, sent, fresh);
       } catch (error) {
         // Opened (or perhaps opened: no answer), then its checkpoint not restored: the scene was
         // replaced all the same. A refused or busy open left it as it was.
@@ -669,15 +697,15 @@ export class PiHost implements SessionHost {
         throw error;
       }
       if (opened) session.reopenOwed = true;
-      // The stamp of what is open now. Not committed (a crash, a storage error), the file still
-      // differs from the stamp at the next event, which opens it again and says so then. One
-      // kept for another path (that commit lost) is replaced too, or this file is never compared.
-      const kept = had !== undefined && sameHostPath(had.path, sent);
-      if (opened ? stamp !== undefined || had !== undefined : !kept && stamp !== undefined) {
+      // A stamp is kept only with an open, never taken for a scene that was open already
+      // (Copilot on #45): that scene may be older than the file. Not committed (a crash, a
+      // storage error), no stamp vouches for this file at the next event, which opens it again.
+      const keep = stampAfterOpen(had, stamp, sent);
+      if (opened && (keep !== had || changed)) {
         await session.root.commit(async (tx) => {
           const turns = await tx.doc(TurnDoc);
-          if (stamp === undefined) delete turns.workfile_stamp;
-          else turns.workfile_stamp = stamp;
+          if (keep === undefined) delete turns.workfile_stamp;
+          else turns.workfile_stamp = keep;
           if (!changed) return;
           // Told to the event this open is for (the next one admitted) and to every event
           // still unfinished, whose turn goes on in the scene that was opened.

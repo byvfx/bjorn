@@ -295,7 +295,10 @@ either differs it has the workfile opened again as it is on disk (ADR-037).
 - The record is the session's. A save made while no orchestrator ran is found at the next
   start, where a restarted sidecar would otherwise restore a checkpoint of the older file.
 - A file that cannot be read at that moment says nothing: a DCC that saves takes its file
-  away for an instant.
+  away for an instant. What the host kept of it stays.
+- The host keeps a file's time and size only when it has the file opened. A workfile it has
+  nothing kept for (a session's first open, or a record that was lost) is opened as it is on
+  disk too, with no checkpoint restored: nothing says an older checkpoint is this file's.
 - Only the workfile itself is watched, not the files it refers to (a stage's other layers, a
   linked library).
 - An agent never writes the workfile, so a window open on it loses nothing. It shows nothing

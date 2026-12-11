@@ -64,7 +64,9 @@ requests from collaborators only, set 12-08). The spec,
       `C:\BjornLive\agents.json`.
       **To see it live:** `live_run.ps1`, then save a change to the `.blend` in Blender,
       then `live_run.ps1 -KeepLast` (the same sessions): layout v002 and stage v002 should
-      hold the change. **Not shown: a real model following the recipe's new export step.**
+      hold the change. The first half is done: the user's fourth live run (12-11, on this
+      branch) ran to the end and published `usd/v001/sh000.usda`, the USD agent in 7
+      requests. **Not yet tried live: the save and the second run.**
       Left: no audit line says why a workfile was opened again (a kind for it is a contract
       change); only the workfile is watched, not what it links; an mtime that is not stable
       on a share would reopen with no save.
