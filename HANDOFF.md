@@ -41,7 +41,24 @@ requests from collaborators only, set 12-08). The spec,
       scene, camera and collections), which the host already held. And the layout recipe
       says what "the checkpoint the mutation returned" holds. **Not shown: that a real model
       then stops asking.** The next live run shows it.
-    - **Then, with the user: the open-DCC workflow** ("then we can discuss then open dcc").
+    - **The open-DCC workflow, decided by the user (12-10): "Viewer, then cockpit."** Of
+      three pictures put to them (the DCC as a viewer of what agents publish; a harness
+      panel in the DCC that sends events and shows progress, the agents still in their own
+      hidden DCCs; an agent inside the artist's open session), they took the first two in
+      that order. The third is not chosen: it comes up again with Resolve, which only
+      scripts a running app. **Nothing of it is built or specified yet.**
+    - **What the viewer picture lacks today, both measured, both the user's call before any
+      code:** (1) *An agent works on the scene as it was when its session first opened it.*
+      The host's open is "a no-op while it is open" (run 2: one `scene.open` for two
+      events), and a worker does not see a later save (a probe in Blender: the same items
+      after the file was replaced, the new ones only after `scene.open` again). So "edit,
+      save, run the sweep" publishes the old layout until the orchestrator is restarted
+      with fresh sessions, which is what `live_run.ps1` does each time. A fix is the
+      host's: see that the file changed and open it again, dropping what the agent had
+      staged. That changes what 6.2 says. (2) *The assembled stage is not on disk.* The
+      USD agent stages in memory and the layout recipe says "Export nothing", so an artist
+      can open the published layout layer but no shot stage that holds it. That is a
+      recipe's choice (a published stage version), not the architecture's.
   - The first run, for the record: thirty `scene_mutate` calls with `{"op": "export"}`
     alone, three attempts at the turn limit, the dead-letter queue. The host had told the
     model an op has the one field `op`; the tools' parameters are now built from
@@ -291,16 +308,6 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Waiting on the user
 
-- **The user's picture of working with the harness (12-10, before their first live run):
-  "ideally the work flow would be id have my dccs opn and the harness on the side in the
-  show/seq/shot".** Not what is built, and not designed: every worker today is a DCC the
-  harness starts for itself with no window (`blender --background`), and an open Blender
-  is another process that sees none of its work until the file is opened again. The
-  Blender worker never saves the workfile itself (copies in the scratch folder, and
-  exports), so a window open on the same `.blend` loses nothing and shows nothing. A
-  worker inside the artist's open DCC is a design question of its own (who may change the
-  scene and when, undo, what a crash takes with it), to raise with the user after the
-  live run; nothing of it is to be built or put in the spec before they say so.
 - **ADR-036 is accepted as a direction (user, 12-10: "accept the shape and the file
   first", with a note that it may change with testing and hardening), and is not to be
   built now.** The user, as a user of the harness: it should "not just only do shots" but
