@@ -30,7 +30,19 @@ export interface PinnedEvent {
   event_id: string;
   trace_id: string;
   auth_scope: readonly string[];
+  /** The workfile was written again by someone else and opened again for this event (ADR-037). */
+  workfile_changed?: boolean;
 }
+
+/**
+ * Told to the model for an event whose workfile was opened again because its file had changed
+ * (6.2, ADR-037): what it remembers doing in the scene in earlier events is not in it.
+ */
+export const WORKFILE_CHANGED_NOTICE = [
+  "The workfile was saved by someone else since this session last opened it, so it was opened again as it is on disk now.",
+  "What earlier events changed in the scene without publishing it is gone, and so are the checkpoints taken before.",
+  "Inspect the scene instead of relying on what you did in it before.",
+].join(" ");
 
 export const STUDIO_GUARDRAILS: readonly string[] = [
   "Never overwrite a published version in place: publish a new version.",
@@ -158,6 +170,7 @@ export function pinnedInvariants(state: PiDccAppState | null, event: PinnedEvent
   }
   if (event !== undefined) {
     lines.push(`Current event ${event.event_id}, trace ${event.trace_id}.`);
+    if (event.workfile_changed === true) lines.push(WORKFILE_CHANGED_NOTICE);
     lines.push(`auth_scope: ${event.auth_scope.length > 0 ? event.auth_scope.join(", ") : "(none)"}. Act only within it.`);
   }
   lines.push("Studio guardrails:", ...STUDIO_GUARDRAILS.map((rule) => `- ${rule}`));

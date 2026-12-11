@@ -20,7 +20,9 @@ with matching zod and pydantic models (see [Contracts](contracts.md)).
 Three recipes ship today. `recipes/blender_layout_sweep.yaml` has the Blender agent check a
 shot's layout scene and publish its layout collection as a USD layer, and
 `recipes/usd_stage_layout.yaml` is the [handoff](#running-one-as-a-handoff) that has the USD
-agent stage that layer, validate the stage and roll back when it fails. The third is
+agent stage that layer, validate the stage, publish the stage when it passes
+(`publish/usd/<version>/<shot>.usda`, the one file to open the shot from, with the layout
+layers as its sublayers) and roll back when it fails. The third is
 `recipes/nightly_slapcomp.yaml`:
 
 ```yaml

@@ -14,7 +14,7 @@
 // (packages/sidecars/blender-worker/install_deps.py); skipped without either.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { Message } from "@earendil-works/pi-ai";
@@ -58,6 +58,8 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !BLENDER)("Phase 2 accept
   const usd = shotSessionId("usd", target);
   const shotUri = `shows://${target.show}/sq010/sh010`;
   const publish = (version: string) => `${shotUri}/publish/layout/${version}/sh010_layout.usda`;
+  /** Where the USD agent publishes the shot's stage once a layout is staged in it and valid. */
+  const publishedStage = (version: string) => `${shotUri}/publish/usd/${version}/sh010.usda`;
   /** A logical URI as the sidecars are sent it and report it. */
   const hostPath = (uri: string) => slash(resolver.toHost(uri));
   const STAGE = '#usda 1.0\n(\n    defaultPrim = "World"\n    metersPerUnit = 1\n    upAxis = "Z"\n)\n\ndef Xform "World"\n{\n}\n';
@@ -269,7 +271,9 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !BLENDER)("Phase 2 accept
       // The USD agent, for the event the host published: stage the layer, validate the stage.
       call("scene_mutate", { ops: [{ op: "add_sublayer", layer_uri: publish("v001"), position: "strongest" }] }),
       call("scene_validate", { rules: ["composition_arcs", "asset_paths"] }),
-      say("layout v001 staged and valid"),
+      // Valid: the stage is published, so there is one file to open the shot from.
+      call("scene_mutate", { ops: [{ op: "export", target: "/", output_uri: publishedStage("v001") }] }),
+      say("layout v001 staged and valid, stage v001 published"),
     ]);
     const fire = await sweep();
     expect(fire).toMatchObject({ topic: sweepTopic, governance: { initiator: `schedule:layout_sweep_${run}` } });
@@ -320,6 +324,13 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !BLENDER)("Phase 2 accept
     expect(received[1]?.data).toMatchObject({ topic: publishedTopic, attempt: 1, delivery: 1 });
     // The stage's own file is never written: staging lives in the worker's edit layer.
     expect(readFileSync(stage, "utf8")).toBe(STAGE);
+    // What an artist opens: the published stage, which names the layout layer as its sublayer
+    // by a path relative to itself, and composes to the layout's prims.
+    const published = resolver.toHost(publishedStage("v001"));
+    expect((await handoffs())[0]![1]).toMatchObject({ status: "completed", artifact_uri: hostPath(publishedStage("v001")) });
+    const sublayer = /subLayers = \[\s*@([^@]+)@/.exec(readFileSync(published, "utf8"))?.[1];
+    expect(sublayer).toBe("../../layout/v001/sh010_layout.usda");
+    expect(resolve(dirname(published), sublayer!)).toBe(resolve(resolver.toHost(publish("v001"))));
   });
 
   test("a layer with a broken asset path fails the USD agent's validation, and the stage is rolled back cleanly", async () => {
@@ -384,12 +395,73 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !BLENDER)("Phase 2 accept
     expect(readFileSync(stage, "utf8")).toBe(STAGE);
     // The published layer stays: a publish is never taken back, only not staged.
     expect(existsSync(resolver.toHost(publish("v002")))).toBe(true);
+    // And no stage is published with a layer that failed in it.
+    expect(existsSync(resolver.toHost(publishedStage("v002")))).toBe(false);
 
     // Nothing is left for the consumer to deliver, and nothing was dead-lettered.
     await vi.waitFor(async () => expect((await jsm.consumers.info("VFX_EVENTS", durableNames(target).events)).num_ack_pending).toBe(0), {
       timeout: 10_000,
       interval: 100,
     });
+    expect(readFileSync(audit.path, "utf8")).not.toContain("dlq_routed");
+  });
+
+  test("an artist saves the layout scene while the harness runs: the next sweep publishes what they saved (ADR-037)", async () => {
+    // The artist, in a Blender of their own: the missing texture is put back, a tower is added
+    // to the layout, and the scene is saved over the file the Blender agent's worker has open.
+    const tex = dirname(banner);
+    copyFileSync(join(tex, "planks.png"), banner);
+    const saved = execFileSync(
+      BLENDER!,
+      ["--background", "--factory-startup", "--python", resolve("tests/contract/blender_scene.py"), "--", dirname(tex), "layout_saved"],
+      { encoding: "utf8", timeout: 120_000, windowsHide: true },
+    );
+    expect(saved).toContain("BLENDER_SCENE_WRITTEN");
+    const opens = (session: string) => lines().filter((line) => line.session_id === session && line.method === "scene.open").length;
+    const [blenderOpens, usdOpens] = [opens(blender), opens(usd)];
+    const before = seen.length;
+
+    clock += HOUR_MS;
+    ollama.setResponses([
+      call("scene_validate", { rules: SWEEP_RULES }),
+      call("scene_mutate", { ops: [{ op: "export", target: "collections/layout", output_uri: publish("v003") }] }),
+      say("layout v003 published"),
+      call("scene_mutate", { ops: [{ op: "add_sublayer", layer_uri: publish("v003"), position: "strongest" }] }),
+      call("scene_validate", { rules: ["composition_arcs", "asset_paths"] }),
+      call("scene_mutate", { ops: [{ op: "export", target: "/", output_uri: publishedStage("v002") }] }),
+      say("layout v003 staged and valid, stage v002 published"),
+    ]);
+    const fire = await sweep();
+    await vi.waitFor(async () => expect((await handoffs()).map(([, entry]) => entry.status)).toEqual(["completed", "completed", "completed"]), {
+      timeout: 120_000,
+      interval: 250,
+    });
+
+    // The Blender agent's worker had the scene open since the first sweep. It was opened again
+    // for this one, and the agent was told why, in its prompt and in the pinned block.
+    expect(opens(blender)).toBe(blenderOpens + 1);
+    expect(blenderValidations(fire)).toEqual(["ok"]);
+    const first = JSON.stringify(seen[before]);
+    expect(first.split("saved by someone else since this session last opened it").length - 1).toBe(2);
+    // What was published is what the artist saved: v001 has no tower, v003 has.
+    expect(readFileSync(resolver.toHost(publish("v001")), "utf8")).not.toContain("tower");
+    const layer = readFileSync(resolver.toHost(publish("v003")), "utf8");
+    expect(layer).toContain('def Xform "tower"');
+    expect(layer).toContain('def Xform "crate"');
+
+    // The shot's stage was not saved by anyone: the USD agent's worker goes on in the stage it
+    // has, with v001 still staged under the new layer, and is told nothing.
+    expect(opens(usd)).toBe(usdOpens);
+    expect(JSON.stringify(seen.at(-1))).not.toContain("saved by someone else since this session last opened it");
+    expect((await orchestrator.host.state(usd))!.dcc_context).toMatchObject({
+      kind: "usd",
+      sublayer_stack: [hostPath(publish("v003")), hostPath(publish("v001"))],
+    });
+    expect(await prims()).toContain("/root/tower");
+    // The stage an artist opens is the next free version: v002's layout failed, so none was published as v002 then.
+    const stageFile = readFileSync(resolver.toHost(publishedStage("v002")), "utf8");
+    expect(stageFile).toContain("../../layout/v003/sh010_layout.usda");
+    expect(stageFile).toContain("../../layout/v001/sh010_layout.usda");
     expect(readFileSync(audit.path, "utf8")).not.toContain("dlq_routed");
   });
 });

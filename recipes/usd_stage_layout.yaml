@@ -1,6 +1,6 @@
 schema_version: "1.0"
 name: "usd_stage_layout"
-description: "Stage a published layout layer in the shot's USD stage, validate the result, and take the layer out again if it fails."
+description: "Stage a published layout layer in the shot's USD stage, validate the result, publish the stage when it passes, and take the layer out again if it fails."
 target_agent: "usd_agent"
 topic: "blender.layout.published"
 parameters:
@@ -9,12 +9,12 @@ parameters:
   shot: { type: "string", required: true }
   artifact_uri: { type: "string", required: true }
 instructions: |
-  The layout of {{show}}/{{sequence}}/{{shot}} was published as {{artifact_uri}}. Add it to the shot stage as its strongest sublayer, so that what it says is what gets validated (under an older version of the layout its opinions would be hidden), then validate the stage. If validation fails, roll the stage back to the checkpoint the mutation returned (it holds the stage as it was before the mutation) and report the issues: a layer that fails validation is not left staged. Export nothing.
+  The layout of {{show}}/{{sequence}}/{{shot}} was published as {{artifact_uri}}. Add it to the shot stage as its strongest sublayer, so that what it says is what gets validated (under an older version of the layout its opinions would be hidden), then validate the stage. If it passes, publish the stage, so that there is one file to open the shot from: export the target / to shows://{{show}}/{{sequence}}/{{shot}}/publish/usd/<version>/{{shot}}.usda, where <version> is the first of v001, v002, ... that is not published yet: a published version is never written again, and a dry run of the export tells you whether one is taken. If validation fails, roll the stage back to the checkpoint the mutation returned (it holds the stage as it was before the mutation), report the issues and export nothing: a layer that fails validation is not left staged.
 validation_rules:
   - "composition_arcs"
   - "asset_paths"
 governance:
-  auth_scope: ["usd:stage_read", "usd:stage_write", "usd:validate"]
+  auth_scope: ["usd:stage_read", "usd:stage_write", "usd:validate", "usd:export"]
   requires_approval: false
   routing_policy: "allow_cloud_escalation"
   content_flags: []

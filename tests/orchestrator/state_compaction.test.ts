@@ -11,6 +11,7 @@ import {
   newAppState,
   newLease,
   SCENE_MAX,
+  WORKFILE_CHANGED_NOTICE,
   pinnedInvariants,
   pipelineTargetFor,
   pruneToolResults,
@@ -174,6 +175,14 @@ describe("compaction", () => {
     expect(text).toContain("auth_scope: usd:validate.");
     expect(text).toContain("Never overwrite a published version in place");
     expect(pinnedInvariants(null, undefined)).toContain("has not started");
+  });
+
+  test("Tier 3 says for the event it was opened for that the workfile was saved by someone else (ADR-037)", () => {
+    const event = { event_id: "evt_1", trace_id: "trc_1", auth_scope: [] };
+    expect(pinnedInvariants(state(), event)).not.toContain(WORKFILE_CHANGED_NOTICE);
+    const block = pinnedInvariants(state(), { ...event, workfile_changed: true });
+    expect(block).toContain(WORKFILE_CHANGED_NOTICE);
+    expect(block.split("\n").indexOf(WORKFILE_CHANGED_NOTICE)).toBe(block.split("\n").findIndex((line) => line.startsWith("Current event")) + 1);
   });
 
   test("Tier 3 shows the worker's own account of the scene, once a worker has given one", () => {
