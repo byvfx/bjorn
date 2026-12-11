@@ -21,7 +21,8 @@ requests from collaborators only, set 12-08). The spec,
   `v002` for an event sent twice), the handoff reached the USD agent, which staged the
   layer, failed validation on a broken texture path, rolled back and said so.**
   - **The texture path the second run broke on: fixed in
-    https://github.com/byvfx/bjorn/pull/43 (open).** Blender wrote the world's colour as a
+    https://github.com/byvfx/bjorn/pull/43 (open: both reviews done with no open issue, CI
+    green, it waits on the user's word).** Blender wrote the world's colour as a
     dome light's texture beside the worker's temporary file and named it by a relative
     path; the worker now leaves the world out (`convert_world_material: False`, measured on
     4.2 and 5.2). The test scenes have a world now, and the chain's test fails without the
@@ -41,9 +42,13 @@ requests from collaborators only, set 12-08). The spec,
     stage does not show its sublayers, and the USD agent spent half its turn limit (8)
     looking; the recipe's "the checkpoint the mutation returned" reads as ambiguous to a
     model; the export has no frame range, so the camera's move is not in the layer.
-  - **The live-run folder:** `C:\BjornLive\runs` keeps each run's conversations, and
-    `pwsh -File C:\BjornLive\tools\reset_run.ps1` puts a run's sessions, logs, scratch and
-    `publish` aside for a clean start (it refuses while an orchestrator runs).
+  - **The live run is one command now:** `pwsh -File C:\BjornLive\tools\live_run.ps1`, in a
+    window where the user has set the key. It puts the last run aside (`reset_run.ps1`,
+    nothing deleted), starts the orchestrator, sends one event, shows the audit log as it
+    comes, stops the orchestrator with Ctrl+C when every event is done or given up, and
+    writes a report and the conversations to `C:\BjornLive\runs\<date>_<time>_live-run`.
+    Run by me only to a failed end (a local model without tools) and on run 2's kept logs:
+    a run that ends well is still to be seen.
 - **Phase 0 (contracts, mock sidecar, local bus): merged to main by the user on 12-07**
   (PR https://github.com/byvfx/bjorn/pull/1, merge `f13a14b`). Its five items are checked off
   in spec section 9. The reviews it went through and what each found are in the 12-07 log
