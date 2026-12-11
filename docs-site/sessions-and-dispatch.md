@@ -396,10 +396,13 @@ Scene listings fill a context window quickly. The host applies three tiers:
    session's list of finished event cycles, one JSON record each (event id, action, status,
    checkpoint, artifact). The newest 50 are kept.
 3. **Pinned invariants.** A block rendered from `PiDccAppState` goes into every request and is
-   never compacted away: the pipeline target, the latest verified checkpoint, the tasks in
-   flight, the current event and trace, the `auth_scope`, and three studio guardrails (never
-   overwrite a published version, validate before publishing, change the scene only through
-   `scene_mutate`).
+   never compacted away: the pipeline target, the worker's own account of its scene
+   (`dcc_context`, once a worker has answered one), the latest verified checkpoint, the tasks
+   in flight, the current event and trace, the `auth_scope`, and three studio guardrails
+   (never overwrite a published version, validate before publishing, change the scene only
+   through `scene_mutate`). The scene's account is what the host read after the last change:
+   a USD stage's sublayers and edited prims, a Blender file's scene, camera and collections.
+   It is there so that an agent does not spend its turns asking for it.
 
 ## The supervisor
 
