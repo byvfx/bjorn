@@ -346,8 +346,10 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !BLENDER)("Phase 2 accept
         rmSync(banner, { force: true }); // a step may be asked again
         return fauxAssistantMessage(fauxText("layout v002 published"));
       },
-      // Strongest, as the recipe says: under v001 a newer version's opinions would be hidden.
-      call("scene_mutate", { ops: [{ op: "add_sublayer", layer_uri: publish("v002"), position: "strongest" }] }),
+      // In v001's place, as the recipe says of a newer version of a layout that is staged
+      // (ADR-038): beside v001 what v002 dropped would still show, and under it v002's
+      // opinions would be hidden from the validation.
+      call("scene_mutate", { ops: [{ op: "replace_sublayer", layer_uri: publish("v001"), with_layer_uri: publish("v002") }] }),
       call("scene_validate", { rules: ["composition_arcs", "asset_paths"] }),
       // Validation failed: back to the checkpoint the mutation made, as the recipe says.
       async (context) => {
@@ -386,7 +388,8 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !BLENDER)("Phase 2 accept
     const after = calls.slice(calls.indexOf(validate!) + 1).filter((line) => line.method === "scene.checkpoint");
     expect(after[0]).toMatchObject({ outcome: "ok" });
 
-    // Cleanly: the stage is what it was before v002, in the worker and in the session's state.
+    // Cleanly: the stage is what it was before v002, v001 back in its place, in the worker
+    // and in the session's state.
     expect(await prims()).toEqual(staged);
     expect(staged).toContain("/root/crate");
     expect(staged).not.toContain("/root/banner");
@@ -426,7 +429,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !BLENDER)("Phase 2 accept
       call("scene_validate", { rules: SWEEP_RULES }),
       call("scene_mutate", { ops: [{ op: "export", target: "collections/layout", output_uri: publish("v003") }] }),
       say("layout v003 published"),
-      call("scene_mutate", { ops: [{ op: "add_sublayer", layer_uri: publish("v003"), position: "strongest" }] }),
+      call("scene_mutate", { ops: [{ op: "replace_sublayer", layer_uri: publish("v001"), with_layer_uri: publish("v003") }] }),
       call("scene_validate", { rules: ["composition_arcs", "asset_paths"] }),
       call("scene_mutate", { ops: [{ op: "export", target: "/", output_uri: publishedStage("v002") }] }),
       say("layout v003 staged and valid, stage v002 published"),
@@ -450,18 +453,18 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !BLENDER)("Phase 2 accept
     expect(layer).toContain('def Xform "crate"');
 
     // The shot's stage was not saved by anyone: the USD agent's worker goes on in the stage it
-    // has, with v001 still staged under the new layer, and is told nothing.
+    // has, and is told nothing. The new layer took v001's place in it (ADR-038).
     expect(opens(usd)).toBe(usdOpens);
     expect(JSON.stringify(seen.at(-1))).not.toContain("saved by someone else since this session last opened it");
     expect((await orchestrator.host.state(usd))!.dcc_context).toMatchObject({
       kind: "usd",
-      sublayer_stack: [hostPath(publish("v003")), hostPath(publish("v001"))],
+      sublayer_stack: [hostPath(publish("v003"))],
     });
     expect(await prims()).toContain("/root/tower");
     // The stage an artist opens is the next free version: v002's layout failed, so none was published as v002 then.
     const stageFile = readFileSync(resolver.toHost(publishedStage("v002")), "utf8");
     expect(stageFile).toContain("../../layout/v003/sh010_layout.usda");
-    expect(stageFile).toContain("../../layout/v001/sh010_layout.usda");
+    expect(stageFile).not.toContain("layout/v001"); // one version of the layout, the newest
     expect(readFileSync(audit.path, "utf8")).not.toContain("dlq_routed");
   });
 });

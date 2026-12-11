@@ -117,6 +117,9 @@ Since then the same test also shows the workflow with an artist's own DCC beside
 (ADR-037): the USD agent publishes the shot's stage once a layout is staged in it and valid,
 and a layout scene that is saved in another Blender while the harness runs is what the next
 sweep publishes.
+A newer version of a layout takes the older one's place in the stage
+(`replace_sublayer`, a tenth mutate op, ADR-038), so the published stage holds one version of
+the layout and what the newer one dropped does not show from the older.
 
 A real model in place of the scripted ones has run the two recipes by hand, on a show on
 disk: the layout layer and the shot's stage were published, and a scene saved with an

@@ -86,7 +86,7 @@ applying it twice.
 
 What the model is told each tool takes is built from the contract, `rpc_protocol.v1.json`: the
 method's own params without `meta`, which the host fills in. For `scene_mutate` that is each of
-the nine ops with its own fields, so an `export` is told to need `target` and `output_uri`. A
+the ten ops with its own fields, so an `export` is told to need `target` and `output_uri`. A
 call that does not fit is not sent to the sidecar: the model gets one line that says what is
 wrong in the call it made, such as `invalid arguments for scene.mutate: ops.0.target: Invalid
 input: expected string, received undefined`, and may call again.

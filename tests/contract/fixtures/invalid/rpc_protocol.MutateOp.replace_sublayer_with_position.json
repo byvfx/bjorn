@@ -1,0 +1,11 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "MutateOp",
+  "why": "replace_sublayer keeps the place of the layer it replaces: it takes no position.",
+  "data": {
+    "op": "replace_sublayer",
+    "layer_uri": "/shows/TEST_SHOW/sq010/sh010/publish/layout/v004/sh010_layout.usd",
+    "with_layer_uri": "/shows/TEST_SHOW/sq010/sh010/publish/layout/v005/sh010_layout.usd",
+    "position": "strongest"
+  }
+}

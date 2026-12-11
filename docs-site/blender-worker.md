@@ -132,7 +132,7 @@ An item is `{ "path", "type" }`.
 | `create_node` | Adds an object named `name` to the collection `parent`, or to a scene's own collection, and sets `params` as its properties. `node_type` is `EMPTY` or `CAMERA` | `NODE_NOT_FOUND` (the parent), `UNSUPPORTED_TARGET` (a parent that is no collection or scene), `UNSUPPORTED_NODE_TYPE`, `NODE_EXISTS`, `INVALID_PATH` (the name) |
 | `delete_node` | Removes an object or a collection | `NODE_NOT_FOUND`, `UNSUPPORTED_TARGET` (a scene, a camera's data, or a collection in no scene's collections) |
 | `export` | Writes a USD file (see below) | `NODE_NOT_FOUND`, `UNSUPPORTED_TARGET`, `UNSUPPORTED_EXPORT_FORMAT`, `PUBLISH_IMMUTABLE`, `EXPORT_FAILED` |
-| `connect`, `add_sublayer`, `cook_or_render`, `queue_workflow`, `free_vram` | Nothing: a Blender file has no meaning for them in this phase | Always, with `UNSUPPORTED_OP` |
+| `connect`, `add_sublayer`, `replace_sublayer`, `cook_or_render`, `queue_workflow`, `free_vram` | Nothing: a Blender file has no meaning for them in this phase | Always, with `UNSUPPORTED_OP` |
 
 Any op that names a path outside the jail is refused with `PATH_OUTSIDE_SANDBOX`. A mutation on
 a file opened `read_only` is refused with `READ_ONLY`, and one that cannot save its copy first

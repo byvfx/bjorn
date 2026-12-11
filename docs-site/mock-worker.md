@@ -115,6 +115,7 @@ detail `NODE_NOT_FOUND`.
 | `delete_node` | Removes a node, everything under it, and connections from them | `NODE_NOT_FOUND` |
 | `connect` | Records an input on the `to` node | `NODE_NOT_FOUND` |
 | `add_sublayer` | Inserts a layer at the `strongest` or `weakest` end | `SUBLAYER_EXISTS` |
+| `replace_sublayer` | Puts `with_layer_uri` where `layer_uri` is in the stack. A layer is known by the string it was staged under | `SUBLAYER_NOT_FOUND`, `SUBLAYER_EXISTS` |
 | `export` | Emits progress and records the output path as written | `NODE_NOT_FOUND`, `PUBLISH_IMMUTABLE` |
 | `cook_or_render` | Emits progress | `NODE_NOT_FOUND` |
 | `queue_workflow` | Emits progress and appends a workflow with a `mock_prompt_NNNNNN` id | |

@@ -81,11 +81,17 @@ requests from collaborators only, set 12-08). The spec,
       Nothing was published, which is right.** The report calls that event DONE.
       **The seventh (12-11): the scale applied and saved, and the save was published:
       `layout/v002` (hero at its new place, scale 1) and `usd/v002/sh000.usda`. The viewer
-      picture has now been seen live, end to end, with a real model.** For the user to
-      decide: the stage v002 keeps layout v001 as a sublayer under v002 (the recipe only
-      adds the new one as strongest), so an object deleted from a later layout would
-      still show from the older layer; taking a sublayer off is no op of the contract
-      (an ADR first). A follow-up worth making: the refusal's reason
+      picture has now been seen live, end to end, with a real model.** That run's stage
+      v002 kept layout v001 as a sublayer under v002 (the recipe could only add), so an
+      object deleted from a later layout would still show. **Built on the user's word
+      ("Yes, build it", 12-11): ADR-038, a tenth mutate op `replace_sublayer`
+      `{layer_uri, with_layer_uri}` that puts a layer where another is, at the same
+      place in the order; the USD worker and the mock have it, Blender answers
+      `UNSUPPORTED_OP`, and the layout recipe replaces an older staged version and adds
+      only when none is staged. In a pull request (see the log for its number and
+      state); not yet tried live: needs a third layout version published in the live
+      shot, whose stage still holds v001 and v002.** Next after it, the user's order
+      (12-11): the unreadable-file message, then the cockpit. A follow-up worth making: the refusal's reason
       says Blender's "not a blend file"; it should name the versions, and the audit line
       carries no reason at all.
       Left: no audit line says why a workfile was opened again (a kind for it is a contract
@@ -555,7 +561,7 @@ requests from collaborators only, set 12-08). The spec,
   `vfx_blender_worker/` has the worker, `params.py` (JSON to an RNA property, strictly) and
   `rules.py` (the four rules). In common-py with it: `dcc_thread.py` (`DccThread`),
   `runner.run_beside`, `batch.py` (`FileBatch`), `EXIT_ABANDONED`.
-- `packages/sidecars/mock-worker`: all nine ops on an in-memory scene, checkpoints (last 10),
+- `packages/sidecars/mock-worker`: all ten ops on an in-memory scene, checkpoints (last 10),
   rollback, faults `validation_failed`, `cook_timeout`, `vram_oom`.
 - The sidecar security layer (PR 2, on main): path jail, write-once `/publish/`, the TCP token
   checked (ADR-021), `--allowed-root` and `--publish-prefix`.

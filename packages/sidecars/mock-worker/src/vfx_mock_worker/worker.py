@@ -35,6 +35,7 @@ from vfx_contracts.rpc_protocol import (
     ExportOp,
     FreeVramOp,
     QueueWorkflowOp,
+    ReplaceSublayerOp,
     SceneCheckpointParams,
     SceneCheckpointResult,
     SceneInspectParams,
@@ -306,7 +307,7 @@ class MockWorker(SidecarWorker):
             outputs=outputs,
         )
 
-    async def _apply(  # noqa: C901 - one branch per op, nine ops
+    async def _apply(  # noqa: C901 - one branch per op, ten ops
         self,
         work: Scene,
         writes: set[Path],
@@ -377,6 +378,26 @@ class MockWorker(SidecarWorker):
                 work["sublayers"].insert(0, op.layer_uri)
             else:
                 work["sublayers"].append(op.layer_uri)
+        elif isinstance(op, ReplaceSublayerOp):
+            # The place in the stack is kept (ADR-038). A layer is known by the string it
+            # was staged under: the mock has no files to tell two spellings of one apart.
+            self.jail.check_read(op.layer_uri, op_index=index)
+            self.jail.check_read(op.with_layer_uri, op_index=index)
+            if op.layer_uri not in work["sublayers"]:
+                raise RpcError(
+                    ErrorCode.DCC_SCENE_ERROR,
+                    "SUBLAYER_NOT_FOUND",
+                    target=op.layer_uri,
+                    op_index=index,
+                )
+            if op.with_layer_uri in work["sublayers"]:
+                raise RpcError(
+                    ErrorCode.DCC_SCENE_ERROR,
+                    "SUBLAYER_EXISTS",
+                    target=op.with_layer_uri,
+                    op_index=index,
+                )
+            work["sublayers"][work["sublayers"].index(op.layer_uri)] = op.with_layer_uri
         elif isinstance(op, ExportOp):
             node(op.target)
             output = self.jail.check_write(

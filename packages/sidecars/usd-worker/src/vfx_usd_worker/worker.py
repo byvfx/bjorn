@@ -29,6 +29,7 @@ from vfx_contracts.rpc_protocol import (
     CreateNodeOp,
     DeleteNodeOp,
     ExportOp,
+    ReplaceSublayerOp,
     SceneCheckpointParams,
     SceneCheckpointResult,
     SceneInspectParams,
@@ -133,6 +134,21 @@ def _reason(error: Exception) -> str:
     """One line of a ``pxr`` error: its text is several lines of source locations."""
     lines = [line.strip() for line in str(error).splitlines() if line.strip()]
     return lines[-1] if lines else type(error).__name__
+
+
+def _sublayer_place(scene: _Scene, resolved: Path) -> int | None:
+    """Where the file ``resolved`` (as the jail resolves a path) is among the root layer's
+    sublayers, however the root layer spells it: relative to itself, or in another case."""
+    for place, present in enumerate(scene.root.subLayerPaths):
+        anchored = Sdf.ComputeAssetPathRelativeToLayer(scene.root, present)
+        if os.path.normcase(os.path.realpath(anchored)) == str(resolved):
+            return place
+    return None
+
+
+def _version_and_name(path: str) -> str:
+    """A layer's file with the folder it is in: two versions of a layer share the name."""
+    return "/".join(Path(path).parts[-2:])
 
 
 class UsdWorker(SidecarWorker):
@@ -468,6 +484,8 @@ class UsdWorker(SidecarWorker):
                 return self._delete(scene, op, index), None
             if isinstance(op, AddSublayerOp):
                 return self._add_sublayer(scene, op, index), None
+            if isinstance(op, ReplaceSublayerOp):
+                return self._replace_sublayer(scene, op, index), None
             if isinstance(op, ExportOp):
                 return self._export(scene, batch, op, index)
         except Tf.ErrorException as error:
@@ -536,9 +554,35 @@ class UsdWorker(SidecarWorker):
         return f"remove {path}"
 
     def _add_sublayer(self, scene: _Scene, op: AddSublayerOp, index: int) -> str:
-        resolved = self.jail.check_read(op.layer_uri, op_index=index)
-        identifier = as_sent(op.layer_uri).as_posix()
-        refused = {"target": op.layer_uri, "op_index": index}
+        identifier = self._layer_to_stage(scene, op.layer_uri, index)
+        if op.position == "strongest":
+            scene.root.subLayerPaths.insert(0, identifier)
+        else:
+            scene.root.subLayerPaths.append(identifier)
+        return f"add sublayer {Path(identifier).name} ({op.position})"
+
+    def _replace_sublayer(self, scene: _Scene, op: ReplaceSublayerOp, index: int) -> str:
+        """Put one layer where another is among the root layer's sublayers (ADR-038): the
+        place in the order is kept, so a newer version of a layer is as strong as the older
+        one was, and what the older one alone said is gone from the stage."""
+        going = self.jail.check_read(op.layer_uri, op_index=index)
+        place = _sublayer_place(scene, going)
+        if place is None:
+            raise RpcError(
+                ErrorCode.DCC_SCENE_ERROR, "SUBLAYER_NOT_FOUND",
+                target=op.layer_uri, op_index=index,
+            )
+        gone = scene.root.subLayerPaths[place]
+        identifier = self._layer_to_stage(scene, op.with_layer_uri, index)
+        scene.root.subLayerPaths[place] = identifier
+        return f"replace sublayer {_version_and_name(gone)} with {_version_and_name(identifier)}"
+
+    def _layer_to_stage(self, scene: _Scene, layer_uri: str, index: int) -> str:
+        """The name a layer goes among the root layer's sublayers by, once it may: it is in
+        the jail, is not the open workfile, can be read, and is not a sublayer already."""
+        resolved = self.jail.check_read(layer_uri, op_index=index)
+        identifier = as_sent(layer_uri).as_posix()
+        refused = {"target": layer_uri, "op_index": index}
         if resolved == scene.path:  # the stage would sublayer itself
             raise RpcError(ErrorCode.DCC_SCENE_ERROR, "SUBLAYER_CYCLE", **refused)
         try:
@@ -549,15 +593,9 @@ class UsdWorker(SidecarWorker):
             ) from None
         if layer is None:
             raise RpcError(ErrorCode.DCC_SCENE_ERROR, "LAYER_NOT_FOUND", **refused)
-        for present in scene.root.subLayerPaths:
-            anchored = Sdf.ComputeAssetPathRelativeToLayer(scene.root, present)
-            if os.path.normcase(os.path.realpath(anchored)) == str(resolved):
-                raise RpcError(ErrorCode.DCC_SCENE_ERROR, "SUBLAYER_EXISTS", **refused)
-        if op.position == "strongest":
-            scene.root.subLayerPaths.insert(0, identifier)
-        else:
-            scene.root.subLayerPaths.append(identifier)
-        return f"add sublayer {Path(identifier).name} ({op.position})"
+        if _sublayer_place(scene, resolved) is not None:
+            raise RpcError(ErrorCode.DCC_SCENE_ERROR, "SUBLAYER_EXISTS", **refused)
+        return identifier
 
     def _export(
         self, scene: _Scene, batch: Batch, op: ExportOp, index: int

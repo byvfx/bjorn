@@ -453,6 +453,101 @@ async def test_add_sublayer_reads_a_file_as_it_is_now_and_never_one_the_stage_al
     assert "/World/Set/seat" in await prims(usd)
 
 
+async def test_replace_sublayer_puts_a_newer_layer_where_the_older_one_was(usd: RpcClient, show: Show) -> None:
+    """ADR-038. The stage of the seventh live run kept layout v001 under v002: what the newer
+    layout had deleted still showed, and the layout had gone above everything else staged."""
+    before = show.workfile.read_bytes()
+    lights = show.shot / "lighting" / "publish" / "v001" / "sh010_lighting.usda"
+    lights.parent.mkdir(parents=True)
+    lights.write_text(HEADER + 'over "World"\n{\n    def Xform "Lights"\n    {\n    }\n}\n', encoding="utf-8")
+    newer = show.shot / "layout" / "publish" / "v002" / "sh010_layout_v001.usda"  # the name v001 has
+    newer.parent.mkdir(parents=True)
+    newer.write_text(LAYOUT.replace('"box"', '"tower"'), encoding="utf-8")  # the box was deleted
+
+    async def stack() -> list[str]:
+        context = await usd.result("scene.inspect", {"target": "/", "fields": ["dcc_context"]}, key="ctx")
+        return context["items"][0]["dcc_context"]["sublayer_stack"]
+
+    await mutate(
+        usd,
+        {"op": "add_sublayer", "layer_uri": show.layout.as_posix(), "position": "weakest"},
+        {"op": "add_sublayer", "layer_uri": lights.as_posix(), "position": "strongest"},
+        key="stage",
+    )
+    replace = {"op": "replace_sublayer", "layer_uri": show.layout.as_posix(), "with_layer_uri": newer.as_posix()}
+    replaced = await mutate(usd, replace, key="replace")
+    assert replaced["diff_summary"] == "replace sublayer v001/sh010_layout_v001.usda with v002/sh010_layout_v001.usda"
+    assert await stack() == [lights.as_posix(), newer.as_posix()]  # the place in the order is kept
+    seen = set(await prims(usd))
+    assert "/World/Layout/tower" in seen and "/World/Lights" in seen
+    assert "/World/Layout/box" not in seen  # what only the older layer said is gone
+    assert show.workfile.read_bytes() == before
+
+    # The commit holds the newer layer and not the older one.
+    output = show.publish("v001")
+    await mutate(usd, export(output), key="commit")
+    assert list(Sdf.Layer.FindOrOpen(output).subLayerPaths) == [
+        "../../../lighting/publish/v001/sh010_lighting.usda",
+        "../../../layout/publish/v002/sh010_layout_v001.usda",
+    ]
+    stage = Usd.Stage.Open(output)
+    assert not stage.GetCompositionErrors() and not stage.GetPrimAtPath("/World/Layout/box")
+
+    # The checkpoint a replacement returns is the stage before it.
+    await usd.result(
+        "scene.checkpoint", {"action": "rollback", "checkpoint_ref": replaced["checkpoint_ref"]}, key="rb"
+    )
+    assert await stack() == [lights.as_posix(), show.layout.as_posix()]
+    assert "/World/Layout/box" in await prims(usd)
+
+    # Refused, and the batch with it: nothing is replaced.
+    for layer_uri, with_layer_uri, detail in (
+        (newer.as_posix(), lights.as_posix(), "SUBLAYER_NOT_FOUND"),  # not a sublayer (any more)
+        (show.layout.as_posix(), lights.as_posix(), "SUBLAYER_EXISTS"),
+        (show.layout.as_posix(), show.layout.as_posix(), "SUBLAYER_EXISTS"),  # by itself
+        (show.layout.as_posix(), newer.with_name("nope.usda").as_posix(), "LAYER_NOT_FOUND"),
+        (show.layout.as_posix(), show.workfile.as_posix(), "SUBLAYER_CYCLE"),
+        (show.layout.as_posix(), (show.root.parent / "x.usda").as_posix(), "PATH_OUTSIDE_SANDBOX"),
+        ((show.root.parent / "x.usda").as_posix(), newer.as_posix(), "PATH_OUTSIDE_SANDBOX"),
+    ):
+        data = await refused(usd, {"op": "replace_sublayer", "layer_uri": layer_uri, "with_layer_uri": with_layer_uri})
+        assert data["detail"] == detail, (layer_uri, with_layer_uri)
+    assert await stack() == [lights.as_posix(), show.layout.as_posix()]
+    dry = await mutate(usd, replace, key="dry", dry_run=True)  # says what it would do, does nothing
+    assert dry["diff_summary"].startswith("dry run: replace sublayer v001/")
+    assert await stack() == [lights.as_posix(), show.layout.as_posix()]
+
+    # The sublayer that goes is found by its file, however the request spells the path, and
+    # though the file is gone: a sublayer that cannot be read any more can be replaced.
+    show.layout.unlink()
+    await mutate(usd, {**replace, "layer_uri": str(show.layout)}, key="gone")
+    assert await stack() == [lights.as_posix(), newer.as_posix()]
+
+
+async def test_replace_sublayer_takes_the_place_of_a_sublayer_the_root_layers_file_names(
+    start_usd: Callable[..., Any], show: Show
+) -> None:
+    """A root layer names its own sublayers relative to itself."""
+    show.workfile.write_text(
+        ROOT_LAYER.replace(
+            '    upAxis = "Y"\n', '    subLayers = [\n        @../layout/publish/v001/sh010_layout_v001.usda@\n    ]\n    upAxis = "Y"\n'
+        ),
+        encoding="utf-8",
+    )
+    before = show.workfile.read_bytes()
+    newer = show.layout.with_name("sh010_layout_v002.usda")
+    newer.write_text(LAYOUT.replace('"box"', '"tower"'), encoding="utf-8")
+    usd = await start_usd()
+    await usd.result("scene.open", {"workfile": show.workfile.as_posix()}, key="open")
+    assert "/World/Layout/box" in await prims(usd)
+    await mutate(
+        usd, {"op": "replace_sublayer", "layer_uri": show.layout.as_posix(), "with_layer_uri": newer.as_posix()}, key="r"
+    )
+    seen = set(await prims(usd))
+    assert "/World/Layout/tower" in seen and "/World/Layout/box" not in seen
+    assert show.workfile.read_bytes() == before  # the root layer's file is never written
+
+
 async def test_an_op_a_stage_has_no_meaning_for_is_refused_and_the_batch_with_it(usd: RpcClient) -> None:
     for op in (
         {"op": "connect", "from": "/World/Set", "from_output": 0, "to": "/World/old", "to_input": 0},
@@ -834,7 +929,8 @@ async def test_a_failed_validation_is_undone_by_a_rollback(usd: RpcClient, show:
 async def test_a_version_staged_under_an_older_one_is_hidden_from_validation(
     usd: RpcClient, show: Show
 ) -> None:
-    """Why the layout recipe stages a published version as the strongest sublayer. Two
+    """Why the layout recipe never leaves a newer version of a layout under an older one
+    (it replaces the older one, ADR-038, or stages the first as the strongest sublayer). Two
     versions of one layout say something of the same prim, and validation reads the stage as
     composed: under the older version the newer one's broken path is never seen."""
     texture = show.shot / "layout" / "textures" / "planks.png"

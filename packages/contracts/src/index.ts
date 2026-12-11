@@ -120,6 +120,7 @@ export const MODEL_REGISTRY: Record<SchemaFile, Record<string, z.ZodType>> = {
     ConnectOp: rpcProtocol.ConnectOp,
     SublayerPosition: rpcProtocol.SublayerPosition,
     AddSublayerOp: rpcProtocol.AddSublayerOp,
+    ReplaceSublayerOp: rpcProtocol.ReplaceSublayerOp,
     ExportOp: rpcProtocol.ExportOp,
     CookOrRenderOp: rpcProtocol.CookOrRenderOp,
     WorkflowPatch: rpcProtocol.WorkflowPatch,

@@ -117,6 +117,17 @@
       "required": ["op", "layer_uri", "position"],
       "additionalProperties": false
     },
+    "ReplaceSublayerOp": {
+      "description": "Put one layer where another is among the stage's sublayers, at the same place in the order (ADR-038).",
+      "type": "object",
+      "properties": {
+        "op": { "const": "replace_sublayer" },
+        "layer_uri": { "$ref": "#/$defs/NonEmptyString", "description": "The sublayer that goes: one of the stage's sublayers now." },
+        "with_layer_uri": { "$ref": "#/$defs/NonEmptyString", "description": "The layer that takes its place." }
+      },
+      "required": ["op", "layer_uri", "with_layer_uri"],
+      "additionalProperties": false
+    },
     "ExportOp": {
       "type": "object",
       "properties": {
@@ -177,13 +188,14 @@
       "additionalProperties": false
     },
     "MutateOp": {
-      "description": "The nine uniform scene.mutate primitives (section 6.2.1), discriminated by `op`.",
+      "description": "The ten uniform scene.mutate primitives (section 6.2.1; the tenth, replace_sublayer, is ADR-038's), discriminated by `op`.",
       "oneOf": [
         { "$ref": "#/$defs/SetParamOp" },
         { "$ref": "#/$defs/CreateNodeOp" },
         { "$ref": "#/$defs/DeleteNodeOp" },
         { "$ref": "#/$defs/ConnectOp" },
         { "$ref": "#/$defs/AddSublayerOp" },
+        { "$ref": "#/$defs/ReplaceSublayerOp" },
         { "$ref": "#/$defs/ExportOp" },
         { "$ref": "#/$defs/CookOrRenderOp" },
         { "$ref": "#/$defs/QueueWorkflowOp" },
