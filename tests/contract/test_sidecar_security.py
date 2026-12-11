@@ -474,6 +474,29 @@ def test_a_version_folder_another_sidecar_made_since_the_check_takes_no_file(
     assert (publish / "v001" / theirs).read_text(encoding="utf-8") == "the first sidecar's"
 
 
+def test_a_symlinked_folder_does_not_lead_a_second_batch_into_a_published_version(tmp_path: Path) -> None:
+    """Copilot on #40: the version folder is above the file as the jail resolves it, and not on
+    the path as sent. Both sidecars pass the check while the link still dangles."""
+    publish = tmp_path / "TEST_SHOW" / "publish"
+    publish.mkdir(parents=True)
+    alias = tmp_path / "TEST_SHOW" / "cache_alias"
+    symlink_or_skip(alias, publish / "v001" / "cache")
+    first = staged(tmp_path, publish / "v001" / "cache" / "first.usd", "the first sidecar's", index=0)
+    through = alias / "sub" / "second.usd"
+    second = staged(tmp_path, through, "the second sidecar's", index=1)
+    first.commit()
+    with pytest.raises(RpcError, match="PUBLISH_IMMUTABLE") as refusal:
+        second.commit()
+    assert refusal.value.data == {"detail": "PUBLISH_IMMUTABLE", "path": through.as_posix(), "op_index": 1}
+    second.discard()
+    # Nothing of the second's in the published version, not even a folder on its way.
+    assert [path.name for path in (publish / "v001" / "cache").iterdir()] == ["first.usd"]
+    assert sorted(path.name for path in alias.parent.iterdir()) == ["cache_alias", "publish"]
+    # The link's own version is the first's too: a third batch through it is refused at the check.
+    with pytest.raises(RpcError, match="PUBLISH_IMMUTABLE"):
+        PathJail([tmp_path]).check_write(str(alias / "third.usd"))
+
+
 def test_a_published_file_outside_a_version_folder_is_created_never_replaced(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

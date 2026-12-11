@@ -10,7 +10,10 @@ files in, it leaves that folder, empty or part filled, and the version is taken.
 A batch given the worker's jail also holds the write-once rule at the commit. The jail
 checked each path when the request named it, and another sidecar may have published the
 same version since. A version folder is taken by making it, which only one of two
-sidecars can do, and a file moved into a folder this batch made replaces nobody's. A
+sidecars can do, and a file moved into a folder this batch made replaces nobody's. That
+goes for every version folder above the file as the jail resolves it, not only those on
+the path as sent: a symlinked folder on that path can lead into a version another
+sidecar made. A
 published file with no version folder above it is put in place whole and never over
 another (``_place_new``). Whoever finds the folder or the file there already is answered
 ``PUBLISH_IMMUTABLE``.
@@ -67,6 +70,9 @@ class FileBatch:
     export: the write-once rule counts them as there before the disk shows them, in a dry run
     too."""
     _folders: list[Path] = field(default_factory=list)
+    _made: set[Path] = field(default_factory=set)
+    """Each folder this batch made, in both of the jail's forms: a version folder among
+    them is this batch's."""
     _moved: list[Path] = field(default_factory=list)
     _replaced: list[tuple[Path, Path]] = field(default_factory=list)
     """A file a move replaced and the copy kept of it until the batch is through."""
@@ -98,28 +104,35 @@ class FileBatch:
         last = len(self.pending) - 1
         for position, (output, partial) in enumerate(self.pending.items()):
             guards = set(self.jail.guards(output)) if self.jail is not None else set()
+            # The version folders above the file, as sent and as resolved. A symlinked
+            # folder on the path as sent hides the resolved ones from `output.parents`.
+            forms = PathJail.forms(output) if guards else (output, output)
+            versions = guards - set(forms)
             index, sent = self._ops.get(output, (position, str(output)))
             taken = RpcError(
                 ErrorCode.DCC_SCENE_ERROR, "PUBLISH_IMMUTABLE", path=sent, op_index=index
             )
-            versioned = False  # a version folder this batch made is above the file
+            # A version folder of a publish is this batch's only if this batch makes it:
+            # one that is there and is not, is somebody else's. Before any folder is made
+            # (none goes into another's version), and again once the way is there.
+            if self._taken(versions):
+                raise taken
             for folder in reversed(output.parents):
-                # A version folder of a publish is this batch's only if this batch makes it.
-                version = bool(guards) and any(form in guards for form in PathJail.forms(folder))
-                if folder in self._folders:  # made for an earlier file of this batch
-                    versioned = versioned or version
-                elif not folder.exists():
-                    try:
-                        folder.mkdir()  # atomic: of two sidecars, one makes it
-                    except FileExistsError:
-                        if version:
-                            raise taken from None
-                        continue  # an ordinary folder, made by someone else this instant
-                    self._folders.append(folder)
-                    versioned = versioned or version
-                elif version:
-                    raise taken
+                if folder in self._folders or folder.exists():
+                    continue  # made for an earlier file of this batch, or there before
+                try:
+                    folder.mkdir()  # atomic: of two sidecars, one makes it
+                except FileExistsError:
+                    if any(form in versions for form in PathJail.forms(folder)):
+                        raise taken from None
+                    continue  # an ordinary folder, made by someone else this instant
+                self._folders.append(folder)
+                self._made.update(PathJail.forms(folder))
             if guards:
+                if self._taken(versions):
+                    raise taken
+                # Above the file as resolved, which is where another sidecar would look.
+                versioned = any(folder in self._made for folder in versions & set(forms[1].parents))
                 if versioned:
                     # No other sidecar publishes into a version folder it did not make.
                     os.replace(partial, output)
@@ -150,9 +163,14 @@ class FileBatch:
                 kept.unlink(missing_ok=True)
         self.pending.clear()
         self._folders.clear()
+        self._made.clear()
         self._moved.clear()
         self._replaced.clear()
         self._ops.clear()
+
+    def _taken(self, versions: set[Path]) -> bool:
+        """Whether a version folder above a publish is there and is not one this batch made."""
+        return any(folder not in self._made and PathJail.exists(folder) for folder in versions)
 
     def discard(self) -> None:
         """A failed batch: no temporary file stays, nor a new file that reached its name, nor
@@ -168,6 +186,7 @@ class FileBatch:
                 folder.rmdir()
         self.pending.clear()
         self._folders.clear()
+        self._made.clear()
         self._moved.clear()
         self._replaced.clear()
         self._ops.clear()

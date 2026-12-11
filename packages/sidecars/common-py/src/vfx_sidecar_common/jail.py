@@ -138,6 +138,12 @@ class PathJail:
         symlink followed) and resolved, both in the case the file system compares in."""
         return Path(os.path.normcase(os.path.abspath(path))), Path(_canonical(path))
 
+    @staticmethod
+    def exists(path: Path) -> bool:
+        """Whether anything is at ``path``, as the write-once rule counts it: a dangling
+        symlink is, and so is a path that cannot be looked at."""
+        return _exists(path)
+
     def guards(self, path: str | os.PathLike[str]) -> tuple[Path, ...]:
         """What must not be there before ``path`` is written, when it is a publish: the
         path itself and every version folder above it, each in both of its ``forms``.
