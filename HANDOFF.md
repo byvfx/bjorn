@@ -254,8 +254,10 @@ requests from collaborators only, set 12-08). The spec,
   by an agent and never applied by one; a shot record for a shot's facts (today an event
   that names no frames gives its session `[1001, 1001]`), which is a file in the show's
   tree first and a tracker adapter later (OQ-014, answered, open to change); a target
-  above the shot for ingest. Still open: OQ-015 (who makes a first workfile: the worker
-  or a copied template), and when any of it is built (no phase is in section 9 for it).
+  above the shot for ingest. A shot's first workfile is a file copied from the show's
+  template, then set to the shot's facts by the ops the workers have, so no wire change
+  (OQ-015, answered 2026-12-10, open to change; Resolve's template is settled when it is
+  built). Still open: when any of it is built (no phase is in section 9 for it).
   Because the user expects it to change, each part is put to them again when it is built
   and is not built from the section alone. What it asks of the work in hand is in the
   section's last item (do not assume a target is a shot where a show would do; a missing
