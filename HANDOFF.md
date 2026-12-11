@@ -365,6 +365,11 @@ requests from collaborators only, set 12-08). The spec,
   3. `live_run.ps1 -KeepLast`.
   What to look for: `usd/v002/sh000.usda` names `layout/v002` alone and, opened, has no
   crate; `usd/v001` still has it. Before ADR-038 the crate stayed, held by v001 under v002.
+  Tried once (run nine, 12-11, `2026-12-11_143804` and `_143939`): the crate was deleted
+  and saved before the first run opened the scene (saved 14:38:07, opened 14:38:11), so
+  both layout versions lack it and the run shows what run eight did, no more. From the
+  shot as it stands no reset is needed: delete one more object (the ball), save,
+  `live_run.ps1 -KeepLast`; `usd/v003` should name `layout/v003` alone and have no ball.
 - **ADR-036 is accepted as a direction (user, 12-10: "accept the shape and the file
   first", with a note that it may change with testing and hardening), and is not to be
   built now.** The user, as a user of the harness: it should "not just only do shots" but
