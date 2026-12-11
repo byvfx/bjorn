@@ -685,12 +685,16 @@ class BlenderWorker(SidecarWorker):
         if collection is not None:
             options["collection"] = collection.name
         # The file is written under a temporary name and moved: a path relative to it would
-        # be wrong after the move, and copied textures would land beside the wrong name.
+        # be wrong after the move, and copied textures would land beside the wrong name. The
+        # world is left out for that: Blender writes its colour or image as a dome light's
+        # texture into `textures/` beside the file, whatever the texture options say, and
+        # names it by a relative path (measured on 4.2 and 5.2).
         for name, value in (
             ("root_prim_path", ROOT_PRIM),
             ("relative_paths", False),
             ("export_textures", False),
             ("export_textures_mode", "KEEP"),
+            ("convert_world_material", False),
             ("export_animation", op.frame_range is not None),
         ):
             if name in known:
