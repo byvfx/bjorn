@@ -88,8 +88,8 @@ requests from collaborators only, set 12-08). The spec,
       `{layer_uri, with_layer_uri}` that puts a layer where another is, at the same
       place in the order; the USD worker and the mock have it, Blender answers
       `UNSUPPORTED_OP`, and the layout recipe replaces an older staged version and adds
-      only when none is staged. In a pull request (see the log for its number and
-      state); not yet tried live: needs a third layout version published in the live
+      only when none is staged. In https://github.com/byvfx/bjorn/pull/49 (open, branch
+      `feat/replace-sublayer`); not yet tried live: needs a third layout version published in the live
       shot, whose stage still holds v001 and v002.** Next after it, the user's order
       (12-11): the unreadable-file message, then the cockpit. A follow-up worth making: the refusal's reason
       says Blender's "not a blend file"; it should name the versions, and the audit line
