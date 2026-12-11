@@ -540,12 +540,31 @@ async def test_replace_sublayer_takes_the_place_of_a_sublayer_the_root_layers_fi
     usd = await start_usd()
     await usd.result("scene.open", {"workfile": show.workfile.as_posix()}, key="open")
     assert "/World/Layout/box" in await prims(usd)
-    await mutate(
-        usd, {"op": "replace_sublayer", "layer_uri": show.layout.as_posix(), "with_layer_uri": newer.as_posix()}, key="r"
-    )
+
+    async def stack() -> list[str]:
+        context = await usd.result("scene.inspect", {"target": "/", "fields": ["dcc_context"]}, key="ctx")
+        return context["items"][0]["dcc_context"]["sublayer_stack"]
+
+    # By the entry itself, as the stage's sublayers list it (Copilot on #49): that is what an
+    # agent is shown, and a relative path is no path the jail could judge.
+    listed = "../layout/publish/v001/sh010_layout_v001.usda"
+    assert await stack() == [listed]
+    replace = {"op": "replace_sublayer", "layer_uri": listed, "with_layer_uri": newer.as_posix()}
+    replaced = await mutate(usd, replace, key="r")
+    assert await stack() == [newer.as_posix()]
     seen = set(await prims(usd))
     assert "/World/Layout/tower" in seen and "/World/Layout/box" not in seen
     assert show.workfile.read_bytes() == before  # the root layer's file is never written
+
+    # And by the file it names, as an absolute path.
+    await usd.result(
+        "scene.checkpoint", {"action": "rollback", "checkpoint_ref": replaced["checkpoint_ref"]}, key="rb"
+    )
+    await mutate(usd, {**replace, "layer_uri": show.layout.as_posix()}, key="by-file")
+    assert await stack() == [newer.as_posix()]
+    # A relative path that is no entry of the list is a path like any other: outside the jail.
+    data = await refused(usd, {**replace, "layer_uri": "../layout/publish/v009/x.usda", "with_layer_uri": show.layout.as_posix()})
+    assert data["detail"] == "PATH_OUTSIDE_SANDBOX"
 
 
 async def test_an_op_a_stage_has_no_meaning_for_is_refused_and_the_batch_with_it(usd: RpcClient) -> None:

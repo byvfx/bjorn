@@ -565,8 +565,15 @@ class UsdWorker(SidecarWorker):
         """Put one layer where another is among the root layer's sublayers (ADR-038): the
         place in the order is kept, so a newer version of a layer is as strong as the older
         one was, and what the older one alone said is gone from the stage."""
-        going = self.jail.check_read(op.layer_uri, op_index=index)
-        place = _sublayer_place(scene, going)
+        # The sublayer that goes is named as the stage's sublayers list it, which is how an
+        # agent is shown it (a root layer names its own relative to itself, and that is no
+        # path the jail could judge), or by its file, as any path a request names.
+        listed = list(scene.root.subLayerPaths)
+        if op.layer_uri in listed:
+            place: int | None = listed.index(op.layer_uri)
+        else:
+            going = self.jail.check_read(op.layer_uri, op_index=index)
+            place = _sublayer_place(scene, going)
         if place is None:
             raise RpcError(
                 ErrorCode.DCC_SCENE_ERROR, "SUBLAYER_NOT_FOUND",
