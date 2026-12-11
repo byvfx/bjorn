@@ -8,6 +8,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai/models";
+import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import {
   type Conversation,
   CompactionTask,
@@ -86,6 +87,7 @@ import {
 } from "./provenance.ts";
 import { type ParamsOf, RpcCallError, type SidecarClient } from "./sidecar_client.ts";
 import { attachReplacedScene } from "./supervisor.ts";
+import { type ToolSchema, toolParameters } from "./tool_schema.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -1337,32 +1339,47 @@ export class PiHost implements SessionHost {
   // --- the extension: tools, the pinned block, compaction, the ceilings ---
 
   #extension(session: OpenSession) {
-    const tool = <M extends RequestMethod>(
+    const tool = <M extends ToolMethod>(
       name: string,
       method: M,
       description: string,
       model: z.ZodObject,
-    ) =>
-      defineTool({
+    ) => {
+      const params = model.omit({ meta: true });
+      const parameters: object = TOOL_PARAMETERS[method];
+      return defineTool({
         name,
         description,
-        parameters: jsonSchemaOf(method),
+        parameters,
         replay: "safe",
-        execute: async (args, api, invocation) => {
-          const parsed = model.omit({ meta: true }).safeParse(args);
-          if (!parsed.success) {
-            const issues = parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`);
-            return errorResult(`invalid arguments for ${method}: ${issues.join("; ")}`);
+        // The harness checks a call against `parameters` before `execute`, and what it says of
+        // a call that fits none of the ops names the fields of whichever op it tried last. So
+        // the contract's model judges first, and its issues are what the model is told. A call
+        // it refuses may still be one the harness repairs (`"3"` for 3, one rule for a list of
+        // one): that is tried before the call is refused.
+        prepareArguments: (args) => {
+          const parsed = params.safeParse(args);
+          if (parsed.success) return args as object;
+          const call = { type: "toolCall", id: "", name, arguments: args } as Parameters<typeof validateToolArguments>[1];
+          try {
+            return validateToolArguments({ name, description, parameters }, call) as object;
+          } catch {
+            throw new Error(argumentIssues(method, parsed.error));
           }
+        },
+        execute: async (args, api, invocation) => {
+          const parsed = params.safeParse(args);
+          if (!parsed.success) return errorResult(argumentIssues(method, parsed.error));
           return this.#call(session, method, parsed.data as ParamsOf<M>, String(api.taskId), invocation.abortSignal);
         },
       });
+    };
     return defineExtension({
       name: "vfx",
       tools: [
         tool("scene_inspect", "scene.inspect", "Read part of the open scene: `target` is a node or prim path.", SceneInspectParams),
         tool("scene_validate", "scene.validate", "Run validation rules on the scene. Fails with the issues found.", SceneValidateParams),
-        tool("scene_mutate", "scene.mutate", "Apply a batch of ops to the scene atomically (set_param, create_node, delete_node, connect, add_sublayer, export, cook_or_render, queue_workflow, free_vram).", SceneMutateParams),
+        tool("scene_mutate", "scene.mutate", "Apply a batch of ops to the scene atomically (set_param, create_node, delete_node, connect, add_sublayer, export, cook_or_render, queue_workflow, free_vram). Each op is an object with `op` and that op's own fields, all in one object. `dry_run: true` reports what the batch would do and changes nothing.", SceneMutateParams),
         tool("scene_checkpoint", "scene.checkpoint", "Create, list or roll back to a scene checkpoint.", SceneCheckpointParams),
       ],
       sections: [
@@ -1916,39 +1933,19 @@ export function capTokens(
   return body;
 }
 
-/** A tool's parameters: the method's params schema without `meta`, loose enough for zod to judge. */
-function jsonSchemaOf(method: RequestMethod): object {
-  const shapes: Record<string, object> = {
-    "scene.inspect": {
-      type: "object",
-      properties: {
-        target: { type: "string", description: "Node or prim path, e.g. /obj/geo1 or /World/FX" },
-        query: { type: "string" },
-        depth: { type: "integer", minimum: 0 },
-        limit: { type: "integer", minimum: 1 },
-        fields: { type: "array", items: { type: "string" } },
-      },
-      required: ["target"],
-    },
-    "scene.validate": {
-      type: "object",
-      properties: { rules: { type: "array", items: { type: "string" }, minItems: 1 }, expected: { type: "object" } },
-      required: ["rules"],
-    },
-    "scene.mutate": {
-      type: "object",
-      properties: {
-        ops: { type: "array", minItems: 1, items: { type: "object", properties: { op: { type: "string" } }, required: ["op"] } },
-        auto_checkpoint: { type: "boolean" },
-        dry_run: { type: "boolean" },
-      },
-      required: ["ops"],
-    },
-    "scene.checkpoint": {
-      type: "object",
-      properties: { action: { type: "string", enum: ["create", "rollback", "list"] }, checkpoint_ref: { type: "string" } },
-      required: ["action"],
-    },
-  };
-  return shapes[method] ?? { type: "object" };
+/** What the model is told each scene tool takes: the contract's definition of the method's
+ *  params, built once (`tool_schema.ts`). A method with no tool has no entry. */
+const TOOL_PARAMETERS = {
+  "scene.inspect": toolParameters("SceneInspectParams"),
+  "scene.validate": toolParameters("SceneValidateParams"),
+  "scene.mutate": toolParameters("SceneMutateParams"),
+  "scene.checkpoint": toolParameters("SceneCheckpointParams"),
+} satisfies Partial<Record<RequestMethod, ToolSchema>>;
+type ToolMethod = keyof typeof TOOL_PARAMETERS;
+
+/** What is wrong with a tool call's arguments, as the contract's model has it: one line the
+ *  model can act on (`ops.0.target: Invalid input: expected string, received undefined`). */
+function argumentIssues(method: string, error: z.ZodError): string {
+  const issues = error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`);
+  return `invalid arguments for ${method}: ${issues.join("; ")}`;
 }

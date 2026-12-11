@@ -140,6 +140,14 @@ describe("compaction", () => {
       "scene.validate(a,b) -> error: scene.validate failed: -32002 VALIDATION_FAILED",
     );
     expect(digest("scene.inspect", { target: "/x" }, "not json", false)).toBe("scene.inspect(/x) -> [pruned]");
+    // A call the harness refused for its arguments is told inside a <harness> block: the digest is
+    // the line that says what was wrong, not the tag.
+    const refused = "<harness>\n[error] invalid arguments for scene.inspect: target: Invalid input: expected string, received undefined\n</harness>";
+    expect(digest("scene.inspect", {}, refused, true)).toBe(
+      "scene.inspect() -> error: invalid arguments for scene.inspect: target: Invalid input: expected string, received undefined",
+    );
+    expect(digest("scene.inspect", { target: "/x" }, "<harness>", true)).toBe("scene.inspect(/x) -> error: ");
+    expect(digest("scene.inspect", { target: "/x" }, "[error] the scene said so", true)).toBe("scene.inspect(/x) -> error: [error] the scene said so");
   });
 
   test("Tier 2 summarizes event cycles as structured records", () => {

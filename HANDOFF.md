@@ -13,6 +13,23 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Where the build is
 
+- **The first live run happened (the user's, 12-10, `deepseek/deepseek-v4-pro` on
+  `SYNTH/s000/sh000`) and found a bug of the harness, fixed in
+  https://github.com/byvfx/bjorn/pull/PR_REF (open, waiting on its reviews and the user's
+  word). The run after the fix is the next thing, and the user's to do.** The agent
+  opened the scene, inspected it and validated it (passed), then called `scene_mutate`
+  about thirty times with `{"op": "export"}` and no other field, while its own reasoning
+  spelled out the right call. Three attempts at the turn limit of 10, then the dead-letter
+  queue; nothing published; about 4 cents. Cause: the host told the model that an op has
+  the one field `op` (a hand-written schema in `pi_host.ts`). Now the tools' parameters are
+  built from `rpc_protocol.v1.json` (`src/tool_schema.ts`), and a call that does not fit is
+  answered with the contract's own issues before the library's check, whose message for an
+  op that fits none names the wrong op's fields. Not confirmed: that the provider held the
+  model to the schema it was given (the run fits it; no request of mine checked it, the
+  key is the user's). **Seen in that run and left as they are:** a tool call the host
+  refuses writes no audit line, so thirty refused calls read as silence; a retry goes on
+  in the same conversation, so attempts 2 and 3 repeated the loop; `harness sessions
+  inspect` shows no conversation (I read the session's SQLite file read-only to see it).
 - **Phase 0 (contracts, mock sidecar, local bus): merged to main by the user on 12-07**
   (PR https://github.com/byvfx/bjorn/pull/1, merge `f13a14b`). Its five items are checked off
   in spec section 9. The reviews it went through and what each found are in the 12-07 log

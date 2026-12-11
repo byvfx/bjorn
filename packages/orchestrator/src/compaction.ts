@@ -45,12 +45,21 @@ function textOf(message: Extract<Message, { role: "toolResult" }>): string {
 const shown = (value: unknown): string =>
   typeof value === "string" ? value : value === undefined ? "" : (JSON.stringify(value) ?? "");
 
+/** The first line of an error's text that says something. A result the harness wrote itself
+ *  (a call whose arguments were refused) is `<harness>`, a line `[error] ...` for each thing
+ *  wrong, `</harness>`: its first line is the tag. */
+function errorLine(text: string): string {
+  const lines = text.split("\n");
+  const line = (lines[0] === "<harness>" ? lines[1] : lines[0]) ?? "";
+  return lines[0] === "<harness>" ? line.replace(/^\[error\] /, "") : line;
+}
+
 /** The one-line digest of a pruned result, e.g. `scene.inspect(/World/FX) -> 12 items, dirty=false`. */
 export function digest(method: string, args: Record<string, unknown>, text: string, isError: boolean): string {
   // The model's own arguments, which a failed call may hold in any shape.
   const value = method === "scene.inspect" ? args.target : args.rules;
   const subject = Array.isArray(value) ? value.map(shown).join(",") : shown(value);
-  if (isError) return `${method}(${subject}) -> error: ${text.split("\n")[0]?.slice(0, 160) ?? ""}`;
+  if (isError) return `${method}(${subject}) -> error: ${errorLine(text).slice(0, 160)}`;
   let result: Record<string, unknown> | undefined;
   try {
     result = JSON.parse(text) as Record<string, unknown>;
