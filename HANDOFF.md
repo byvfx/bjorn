@@ -78,9 +78,14 @@ requests from collaborators only, set 12-08). The spec,
       **The sixth live run (12-11, `-KeepLast`, Blender 5.2, a real model): the save was
       opened again, the agent was told and inspected the scene, and validation refused it:
       the user had scaled `hero` to 2.34 without applying it (`UNAPPLIED_TRANSFORM`).
-      Nothing was published, which is right.** The report calls that event DONE. **Still
-      not seen live: a save that is published** (the scale applied, the file saved, the
-      run again). A follow-up worth making: the refusal's reason
+      Nothing was published, which is right.** The report calls that event DONE.
+      **The seventh (12-11): the scale applied and saved, and the save was published:
+      `layout/v002` (hero at its new place, scale 1) and `usd/v002/sh000.usda`. The viewer
+      picture has now been seen live, end to end, with a real model.** For the user to
+      decide: the stage v002 keeps layout v001 as a sublayer under v002 (the recipe only
+      adds the new one as strongest), so an object deleted from a later layout would
+      still show from the older layer; taking a sublayer off is no op of the contract
+      (an ADR first). A follow-up worth making: the refusal's reason
       says Blender's "not a blend file"; it should name the versions, and the audit line
       carries no reason at all.
       Left: no audit line says why a workfile was opened again (a kind for it is a contract
