@@ -567,6 +567,75 @@ async def test_replace_sublayer_takes_the_place_of_a_sublayer_the_root_layers_fi
     assert data["detail"] == "PATH_OUTSIDE_SANDBOX"
 
 
+async def test_a_replaced_sublayer_keeps_its_time_offset_and_a_rollback_brings_both_back(
+    start_usd: Callable[..., Any], show: Show
+) -> None:
+    """Copilot on #49. USD keeps a sublayer's time offset beside its path and drops it when
+    the path is replaced: the newer layer would play at other frames than the older one did,
+    and a stage put back by its paths alone would have lost the offset for good."""
+    show.workfile.write_text(
+        ROOT_LAYER.replace(
+            '    upAxis = "Y"\n',
+            '    subLayers = [\n        @../layout/publish/v001/sh010_layout_v001.usda@ (offset = 10; scale = 2)\n    ]\n    upAxis = "Y"\n',
+        ),
+        encoding="utf-8",
+    )
+    older = "../layout/publish/v001/sh010_layout_v001.usda"
+    newer = show.layout.with_name("sh010_layout_v002.usda")
+    newer.write_text(LAYOUT.replace('"box"', '"tower"'), encoding="utf-8")
+    replace = {"op": "replace_sublayer", "layer_uri": older, "with_layer_uri": newer.as_posix()}
+    usd = await start_usd()
+    await usd.result("scene.open", {"workfile": show.workfile.as_posix()}, key="open")
+
+    async def committed(client: RpcClient, version: str) -> list[tuple[str, float, float]]:
+        """The stage's sublayers with their offsets, as a commit of it writes them."""
+        output = show.publish(version)
+        await mutate(client, export(output), key=f"commit-{version}")
+        layer = Sdf.Layer.FindOrOpen(output)
+        return [
+            (Path(path).name, offset.offset, offset.scale)
+            for path, offset in zip(layer.subLayerPaths, layer.subLayerOffsets, strict=True)
+        ]
+
+    # Nothing is replaced by a dry run or by a batch that fails, and the offset is as it was.
+    await mutate(usd, replace, key="dry", dry_run=True)
+    assert (await refused(usd, replace, {"op": "free_vram"}))["detail"] == "UNSUPPORTED_OP"
+    assert await committed(usd, "v001") == [("sh010_layout_v001.usda", 10.0, 2.0)]
+
+    # The newer layer has the place and the offset of the older one.
+    replaced = await mutate(usd, replace, key="replace")
+    assert await committed(usd, "v002") == [("sh010_layout_v002.usda", 10.0, 2.0)]
+
+    # A sidecar started again restores a checkpoint from its file: the path and the offset.
+    held = await usd.result("scene.checkpoint", {"action": "create"}, key="held")
+    await usd.result(
+        "scene.checkpoint", {"action": "rollback", "checkpoint_ref": replaced["checkpoint_ref"]}, key="rb"
+    )
+    assert await committed(usd, "v003") == [("sh010_layout_v001.usda", 10.0, 2.0)]
+    snapshots = json.loads((show.scratch / CHECKPOINT_FILE).read_text(encoding="utf-8"))["checkpoints"]
+    assert snapshots[0]["snapshot"]["sublayer_offsets"] == [[10.0, 2.0]]
+    del held  # rolled back over: the checkpoints after the restored one are dropped
+
+
+async def test_a_checkpoint_written_before_offsets_were_kept_is_still_restored(
+    start_usd: Callable[..., Any], show: Show
+) -> None:
+    usd = await start_usd()
+    await usd.result("scene.open", {"workfile": show.workfile.as_posix()}, key="open")
+    await mutate(usd, {"op": "add_sublayer", "layer_uri": show.layout.as_posix(), "position": "weakest"}, key="add")
+    made = await usd.result("scene.checkpoint", {"action": "create"}, key="made")
+    file = show.scratch / CHECKPOINT_FILE
+    document = json.loads(file.read_text(encoding="utf-8"))
+    for checkpoint in document["checkpoints"]:
+        del checkpoint["snapshot"]["sublayer_offsets"]  # as the worker wrote them before
+    file.write_text(json.dumps(document), encoding="utf-8")
+
+    second = await start_usd()
+    opened = await second.result("scene.open", {"workfile": show.workfile.as_posix()}, key="open")
+    assert opened["active_checkpoint_ref"] == made["checkpoint_ref"]
+    await second.result("scene.checkpoint", {"action": "rollback"}, key="rb")
+    assert "/World/Layout/box" in await prims(second)
+
 async def test_an_op_a_stage_has_no_meaning_for_is_refused_and_the_batch_with_it(usd: RpcClient) -> None:
     for op in (
         {"op": "connect", "from": "/World/Set", "from_output": 0, "to": "/World/old", "to_input": 0},
@@ -1076,6 +1145,9 @@ async def test_a_respawned_worker_restores_the_checkpoint_it_is_named(
         {"edit_layer": "not a layer", "sublayers": []},
         {"edit_layer": "#usda 1.0\n", "sublayers": [5]},
         {"edit_layer": "#usda 1.0\n"},
+        {"edit_layer": "#usda 1.0\n", "sublayers": ["/a.usda"], "sublayer_offsets": []},
+        {"edit_layer": "#usda 1.0\n", "sublayers": ["/a.usda"], "sublayer_offsets": [[0, "1"]]},
+        {"edit_layer": "#usda 1.0\n", "sublayers": [], "more": 1},
         [],
     ],
 )

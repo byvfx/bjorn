@@ -16,6 +16,7 @@ last, so a read never sees half a batch.
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -69,15 +70,40 @@ MAX_ISSUES = 100
 """A failed validation lists this many issues and counts the rest: the agent reads them."""
 
 
+Offset = tuple[float, float]
+"""A sublayer's time offset and scale, as the root layer holds them beside its path."""
+
+
 @dataclass(frozen=True)
 class Snapshot:
-    """What an edit changes: the edit layer and the root layer's sublayers."""
+    """What an edit changes: the edit layer, and the root layer's sublayers with the time
+    offset each has. USD keeps the offsets in a list beside the paths and sets one back to
+    none when the path at its place is replaced, so the paths alone do not restore a stage
+    (measured: ``subLayerPaths[i] = other``, then the old list assigned again, leaves the
+    offset at ``i`` gone). ``offsets`` is ``None`` for a checkpoint written before they were
+    kept: restoring it leaves the offsets as they are."""
 
     edit_layer: str
     sublayers: tuple[str, ...]
+    offsets: tuple[Offset, ...] | None = None
+
+    @classmethod
+    def of(cls, edit: Sdf.Layer, root: Sdf.Layer) -> Snapshot:
+        return cls(edit.ExportToString(), tuple(root.subLayerPaths), _offsets(root))
 
     def to_json(self) -> dict[str, Any]:
-        return {"edit_layer": self.edit_layer, "sublayers": list(self.sublayers)}
+        data: dict[str, Any] = {"edit_layer": self.edit_layer, "sublayers": list(self.sublayers)}
+        if self.offsets is not None:
+            data["sublayer_offsets"] = [list(offset) for offset in self.offsets]
+        return data
+
+    def put_sublayers(self, root: Sdf.Layer) -> None:
+        """The root layer's sublayers and their offsets as this snapshot has them."""
+        if tuple(root.subLayerPaths) != self.sublayers:
+            root.subLayerPaths[:] = list(self.sublayers)
+        if self.offsets is not None and _offsets(root) != self.offsets:
+            for place, (offset, scale) in enumerate(self.offsets):
+                root.subLayerOffsets[place] = Sdf.LayerOffset(offset, scale)
 
     @classmethod
     def from_json(cls, data: Any) -> Snapshot:
@@ -85,19 +111,35 @@ class Snapshot:
         restore it."""
         if not (
             isinstance(data, dict)
-            and set(data) == {"edit_layer", "sublayers"}
+            and {"edit_layer", "sublayers"} <= set(data) <= {"edit_layer", "sublayers", "sublayer_offsets"}
             and isinstance(data["edit_layer"], str)
             and isinstance(data["sublayers"], list)
             and all(isinstance(layer, str) and layer for layer in data["sublayers"])
         ):
             raise TypeError("a checkpoint snapshot is not an edit layer and its sublayers")
+        offsets = data.get("sublayer_offsets")
+        if offsets is not None and not (
+            isinstance(offsets, list)
+            and len(offsets) == len(data["sublayers"])
+            and all(
+                isinstance(pair, list)
+                and len(pair) == 2
+                and all(isinstance(n, int | float) and not isinstance(n, bool) and math.isfinite(n) for n in pair)
+                for pair in offsets
+            )
+        ):
+            raise TypeError("a checkpoint snapshot's sublayer offsets are not one pair of numbers a sublayer")
         try:
             parsed = Sdf.Layer.CreateAnonymous("check.usda").ImportFromString(data["edit_layer"])
         except Tf.ErrorException:
             parsed = False
         if not parsed:
             raise ValueError("a checkpoint's edit layer is not a USD layer")
-        return cls(data["edit_layer"], tuple(data["sublayers"]))
+        return cls(
+            data["edit_layer"],
+            tuple(data["sublayers"]),
+            None if offsets is None else tuple((float(offset), float(scale)) for offset, scale in offsets),
+        )
 
 
 @dataclass
@@ -115,11 +157,10 @@ class _Scene:
     opened: Snapshot
 
     def snapshot(self) -> Snapshot:
-        return Snapshot(self.edit.ExportToString(), tuple(self.root.subLayerPaths))
+        return Snapshot.of(self.edit, self.root)
 
     def restore(self, snapshot: Snapshot) -> None:
-        if tuple(self.root.subLayerPaths) != snapshot.sublayers:
-            self.root.subLayerPaths[:] = list(snapshot.sublayers)
+        snapshot.put_sublayers(self.root)
         if self.edit.ExportToString() != snapshot.edit_layer:
             if not self.edit.ImportFromString(snapshot.edit_layer):
                 raise ValueError("the edit layer's text is not a USD layer")
@@ -134,6 +175,10 @@ def _reason(error: Exception) -> str:
     """One line of a ``pxr`` error: its text is several lines of source locations."""
     lines = [line.strip() for line in str(error).splitlines() if line.strip()]
     return lines[-1] if lines else type(error).__name__
+
+
+def _offsets(root: Sdf.Layer) -> tuple[Offset, ...]:
+    return tuple((offset.offset, offset.scale) for offset in root.subLayerOffsets)
 
 
 def _sublayer_place(scene: _Scene, resolved: Path) -> int | None:
@@ -257,7 +302,7 @@ class UsdWorker(SidecarWorker):
             # The stage being left staged its sublayers on its root layer, in memory, and
             # USD holds one layer per file: a stage that refers to that file would get
             # them. The layer goes back to the list its file has.
-            left.root.subLayerPaths[:] = list(left.opened.sublayers)
+            left.opened.put_sublayers(left.root)
         stage.SetEditTarget(Usd.EditTarget(edit))
         # By the file, not by how the request spelt it: the same file under another
         # spelling keeps its checkpoints.
@@ -269,7 +314,7 @@ class UsdWorker(SidecarWorker):
             edit=edit,
             stage=stage,
             read_only=read_only,
-            opened=Snapshot(edit.ExportToString(), tuple(root.subLayerPaths)),
+            opened=Snapshot.of(edit, root),
         )
 
     def _scene_open(self, params: SceneOpenParams, ctx: CallContext) -> SceneOpenResult:
@@ -581,7 +626,11 @@ class UsdWorker(SidecarWorker):
             )
         gone = scene.root.subLayerPaths[place]
         identifier = self._layer_to_stage(scene, op.with_layer_uri, index)
+        # The time offset belongs to the place: it is how this stage uses the layer, and USD
+        # drops it when the path is replaced.
+        offset = scene.root.subLayerOffsets[place]
         scene.root.subLayerPaths[place] = identifier
+        scene.root.subLayerOffsets[place] = offset
         return f"replace sublayer {_version_and_name(gone)} with {_version_and_name(identifier)}"
 
     def _layer_to_stage(self, scene: _Scene, layer_uri: str, index: int) -> str:

@@ -15,6 +15,7 @@ relative paths are anchored to the root layer first: the new file is in another 
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from pathlib import Path, PurePath
 
 from pxr import Sdf, Usd, UsdUtils
@@ -44,13 +45,26 @@ def _names_a_file(path: str) -> bool:
     return "://" not in path and PurePath(path).is_absolute()
 
 
+def _respell_asset_paths(layer: Sdf.Layer, respell: Callable[[str], str]) -> None:
+    """Every asset path of ``layer`` as ``respell`` gives it, a sublayer's time offset kept.
+    USD holds the offsets in a list beside the sublayer paths and sets one back to none when
+    the path at its place is written again (measured), which respelling every path does."""
+    offsets = list(layer.subLayerOffsets)
+    UsdUtils.ModifyAssetPaths(layer, respell)
+    if len(layer.subLayerOffsets) != len(offsets):  # a respelling took a sublayer out: none does
+        return
+    for place, offset in enumerate(offsets):
+        if layer.subLayerOffsets[place] != offset:
+            layer.subLayerOffsets[place] = offset
+
+
 def commit_layer(root: Sdf.Layer, edit: Sdf.Layer) -> Sdf.Layer:
     """The root layer with the edit layer's opinions over it, as one layer: what the stage
     showed, in the root layer's order with what the edits added after it."""
     merged = Sdf.Layer.CreateAnonymous("commit.usda")
     merged.TransferContent(root)
     # A path relative to the root layer's folder means another file from the new one's.
-    UsdUtils.ModifyAssetPaths(
+    _respell_asset_paths(
         merged, lambda path: Sdf.ComputeAssetPathRelativeToLayer(root, path) if path else path
     )
     # Stitching brings in every spec the root layer does not have and keeps the root layer's
@@ -144,7 +158,7 @@ def relative_assets(layer: Sdf.Layer, folder: Path) -> None:
         found = found.replace(os.sep, "/")
         return found if found.startswith("../") else f"./{found}"
 
-    UsdUtils.ModifyAssetPaths(layer, relative)
+    _respell_asset_paths(layer, relative)
 
 
 class Batch(FileBatch):
