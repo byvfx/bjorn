@@ -730,6 +730,7 @@ async def test_an_export_that_would_name_a_file_that_is_not_there_is_refused(
     for tile in (packed.folder / "tex").glob("wall.*.png"):
         tile.unlink()
     (packed.folder / "tex" / "wall.1001.png").mkdir()  # a folder named like a tile is not one
+    (packed.folder / "tex" / "wall.0000.png").write_bytes(b"")  # nor is a number below 1001
     answer = await refused(client, export(packed.publish("v002"), "collections/tiled"))
     assert answer["detail"] == "EXPORT_FAILED" and "wall.<UDIM>.png" in answer["reason"], answer
 
