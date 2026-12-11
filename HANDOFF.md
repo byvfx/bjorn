@@ -370,6 +370,9 @@ requests from collaborators only, set 12-08). The spec,
   both layout versions lack it and the run shows what run eight did, no more. From the
   shot as it stands no reset is needed: delete one more object (the ball), save,
   `live_run.ps1 -KeepLast`; `usd/v003` should name `layout/v003` alone and have no ball.
+  Tried twice more the same day (runs ten and eleven), neither with a scene saved between
+  two runs: see the log. As the shot stands (v001 and v002 published, both with ground and
+  shotcam): delete `ground`, save, `-KeepLast`, and look at v003.
 - **ADR-036 is accepted as a direction (user, 12-10: "accept the shape and the file
   first", with a note that it may change with testing and hardening), and is not to be
   built now.** The user, as a user of the harness: it should "not just only do shots" but
