@@ -373,6 +373,44 @@ describe("Dispatcher", () => {
     expect(message.calls).toEqual(["working", "ack"]);
   });
 
+  test("a long prepare keeps the ack wait extended on a timer, which stops with it (Copilot on #31)", async () => {
+    const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+    const { host, dispatcher } = setup({ workingIntervalMs: 50 });
+    // A start and an open, neither of which says anything while it runs.
+    host.prepare = async () => {
+      await pause(330);
+      return null;
+    };
+    const message = new Message(envelope());
+    let duringTurn = -1;
+    host.turn = async () => {
+      const before = message.calls.length;
+      await pause(200);
+      duringTurn = message.calls.length - before;
+    };
+    expect(await dispatcher.handle(message)).toBe("completed");
+    expect(message.calls.filter((call) => call === "working").length).toBeGreaterThanOrEqual(3);
+    // The turn has its own signal (worker.progress, 5.4): the timer is prepare's alone.
+    expect(duringTurn).toBe(0);
+    expect(message.calls.at(-1)).toBe("ack");
+
+    // A prepare that fails stops the timer too, and a signal the bus refuses fails nothing.
+    const failing = new Message(envelope({ key: "sh010:layout:usd:v001:other" }));
+    failing.working = () => {
+      failing.calls.push("working");
+      throw new Error("the connection is closed");
+    };
+    host.prepare = async () => {
+      await pause(130);
+      throw new Error("the sidecar did not start");
+    };
+    expect(await dispatcher.handle(failing)).toBe("retry");
+    const settled = failing.calls.length;
+    expect(failing.calls.filter((call) => call === "working").length).toBeGreaterThanOrEqual(1);
+    await pause(150);
+    expect(failing.calls).toHaveLength(settled);
+  });
+
   test("when the dead-letter queue cannot be reached the message is naked, not lost", async () => {
     const { dispatcher } = setup({
       deadLetters: {

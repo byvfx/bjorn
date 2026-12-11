@@ -453,7 +453,7 @@ class BlenderWorker(SidecarWorker):
         # batch that succeeds keeps it as its automatic checkpoint.
         before = {"file": self._copy(), "dirty": self._dirty}
         kept = False
-        batch = FileBatch(dry_run=dry_run)
+        batch = FileBatch(dry_run=dry_run, jail=self.jail)
         notes: list[str] = []
         outputs: list[dict[str, Any]] = []
         self._changed = False
@@ -696,7 +696,7 @@ class BlenderWorker(SidecarWorker):
             if name in known:
                 options[name] = value
         try:
-            partial = batch.partial(output, index)
+            partial = batch.partial(output, index, op.output_uri)
             if op.frame_range is not None:
                 scene.frame_start, scene.frame_end = op.frame_range  # a range Blender takes
             result = bpy.ops.wm.usd_export(filepath=str(partial), **options)

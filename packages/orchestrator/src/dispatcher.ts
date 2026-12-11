@@ -69,6 +69,12 @@ export interface DispatcherOptions {
    * without a word. Left out: no delivery is taken for the last.
    */
   maxDeliver?: number;
+  /**
+   * How often a message's ack wait is extended while its session is prepared: well inside the
+   * consumer's `ack_wait` (5.4), a quarter of it as the orchestrator sets it. Default 30 s,
+   * which is also what a value that is no positive number gets; never under 50 ms.
+   */
+  workingIntervalMs?: number;
 }
 
 /** A busy or lease-held hand-back waits `backoff_ms` times the delivery count, within these. */
@@ -76,6 +82,10 @@ const HAND_BACK_MIN_MS = 1_000;
 const HAND_BACK_MAX_MS = 60_000;
 /** Failure counts kept at most: a message naked for a retry and never delivered again leaves one. */
 const MAX_COUNTED = 10_000;
+/** A quarter of the shipped `ack_wait` (120 s): three signals may be lost before the bus delivers again. */
+const WORKING_INTERVAL_MS = 30_000;
+/** No oftener than this, whatever is asked: a timer of 0 ms would flood the bus. */
+const WORKING_INTERVAL_MIN_MS = 50;
 
 export type Outcome =
   | "dead_lettered"
@@ -160,7 +170,9 @@ export class Dispatcher {
     });
     try {
       // 3. A key already processed is a no-op.
-      const state = await this.#options.host.prepare(envelope, { working: () => message.working() });
+      const state = await this.#whilePreparing(message, () =>
+        this.#options.host.prepare(envelope, { working: () => message.working() }),
+      );
       if (state !== null && Object.hasOwn(state.processed_keys, durability.idempotency_key)) {
         message.ack();
         return settled("duplicate");
@@ -206,6 +218,30 @@ export class Dispatcher {
       });
       message.nak(durability.backoff_ms * attempt);
       return "retry";
+    }
+  }
+
+  /**
+   * `prepare`, with the message's ack wait extended on a timer for as long as it takes (5.11).
+   * The host's own signals mark single waits (a start, a lock); a sidecar's start, its
+   * `scene.open` and a recovery each end within the ack wait and together need not, and the
+   * bus would deliver the event again under its own preparation.
+   */
+  async #whilePreparing<T>(message: BusMessage, prepare: () => Promise<T>): Promise<T> {
+    const asked = this.#options.workingIntervalMs;
+    const every =
+      asked !== undefined && Number.isFinite(asked) && asked > 0 ? Math.max(asked, WORKING_INTERVAL_MIN_MS) : WORKING_INTERVAL_MS;
+    const beat = setInterval(() => {
+      try {
+        message.working();
+      } catch {
+        // The connection is gone: the bus delivers the message again, which is what it is for.
+      }
+    }, every);
+    try {
+      return await prepare();
+    } finally {
+      clearInterval(beat);
     }
   }
 

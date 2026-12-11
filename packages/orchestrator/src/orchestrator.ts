@@ -177,6 +177,10 @@ export async function startOrchestrator(options: OrchestratorOptions): Promise<R
       ...(options.overlapPolicy === undefined ? {} : { overlapPolicy: options.overlapPolicy }),
       // The last delivery the bus makes is dead-lettered, not handed back to be dropped (5.11).
       ...(typeof options.consumerConfig.max_deliver === "number" ? { maxDeliver: options.consumerConfig.max_deliver } : {}),
+      // A session being prepared keeps its message's ack wait extended, four times within it.
+      ...(typeof options.consumerConfig.ack_wait === "number" && options.consumerConfig.ack_wait > 0
+        ? { workingIntervalMs: options.consumerConfig.ack_wait / 1_000_000 / 4 }
+        : {}),
     }),
     target,
   );

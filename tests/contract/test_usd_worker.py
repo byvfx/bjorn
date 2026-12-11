@@ -573,6 +573,34 @@ async def test_an_export_is_never_a_save_in_place_and_a_published_version_is_wri
     assert data["detail"] == "PUBLISH_IMMUTABLE"
 
 
+async def test_a_version_another_sidecar_published_since_the_check_is_refused_at_the_commit(
+    usd: RpcClient, show: Show, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Copilot on #32: two sessions' sidecars pass the write-once check before either has made
+    the version folder. The one that commits second is answered as it would have been a moment
+    later, and its batch is undone."""
+    theirs = Path(show.publish("v001", "theirs.usda"))
+    commit = Batch.commit
+
+    def after_another_sidecar(batch: Batch) -> None:
+        # Between this worker's check and its commit, another one publishes v001.
+        theirs.parent.mkdir(parents=True)
+        theirs.write_text("#usda 1.0\n", encoding="utf-8")
+        commit(batch)
+
+    monkeypatch.setattr(Batch, "commit", after_another_sidecar)
+    output = show.publish("v001")
+    data = await refused(usd, create("late"), export(output))
+    assert data == {"detail": "PUBLISH_IMMUTABLE", "path": output, "op_index": 1}
+    monkeypatch.undo()
+    assert [path.name for path in theirs.parent.iterdir()] == ["theirs.usda"]
+    assert not [path for path in theirs.parent.parent.parent.iterdir() if ".tmp" in path.name]
+    assert "/World/late" not in await prims(usd)
+    # The next version is this worker's to publish.
+    await mutate(usd, create("late"), export(show.publish("v002")), key="v002")
+    assert Usd.Stage.Open(show.publish("v002")).GetPrimAtPath("/World/late")
+
+
 async def test_a_failed_or_dry_batch_leaves_no_file_and_no_folder(usd: RpcClient, show: Show) -> None:
     output = show.publish("v001")
     publish = Path(output).parent.parent

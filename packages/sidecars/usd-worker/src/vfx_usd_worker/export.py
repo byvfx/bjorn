@@ -151,9 +151,9 @@ class Batch(FileBatch):
     """The files one ``scene.mutate`` writes (``vfx_sidecar_common.FileBatch``), written from
     layers."""
 
-    def write(self, layer: Sdf.Layer, output: Path, index: int) -> None:
+    def write(self, layer: Sdf.Layer, output: Path, index: int, sent: str | None = None) -> None:
         """Write ``layer`` to a temporary file on ``output``'s way. Raises ``OSError`` when it
-        cannot be written."""
-        partial = self.partial(output, index)
+        cannot be written. ``sent`` is the path as the request named it."""
+        partial = self.partial(output, index, sent)
         if not layer.Export(str(partial)):
             raise OSError(f"could not write {partial.name}")

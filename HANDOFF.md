@@ -318,13 +318,20 @@ requests from collaborators only, set 12-08). The spec,
 - **The review bake-off is decided (user, 12-09): Copilot, Grok off.** Its replays
   (https://github.com/byvfx/bjorn/pull/31, /32 and /33) are closed unmerged and their
   `eval/*` branches deleted, on the user's word (12-09); the closed pull requests keep the
-  commits and Copilot's comments. **Left of it, for a code PR:** two of Copilot's findings
-  there that nobody has run and that may be real bugs on main: the ack wait running out
-  during a long preparation (one `working()` call does not cover a long sidecar start
-  followed by a long `scene.open`; #31), and two workers racing into one publish version
-  folder (both pass the write-once check before either makes the folder; #32). The Claude
-  cloud review was never run. The scores are in the 12-09 log entry "Copilot's reviews of the
-  replays".
+  commits and Copilot's comments. **The two findings left of it were run on 12-10, both are
+  real, and both are fixed in https://github.com/byvfx/bjorn/pull/40 (open, waiting on its reviews and the user's word).**
+  (1) The ack wait running out during a long preparation (#31): on a live bus, a start and
+  an open that each end within the wait and together outlast it got the event delivered a
+  second time. Harmless as it was (handed back as busy, the first delivery's ack settled
+  it), but 5.11 says `prepare` extends the wait: the dispatcher now signals on a timer
+  while `prepare` runs, a quarter of the consumer's `ack_wait` (`workingIntervalMs`). A
+  model request longer than the wait still gets the same harmless second delivery: the
+  timer is `prepare`'s alone, and widening it to the turn is the user's call. (2) Two
+  sidecars into one publish version (#32): the second one's file landed in the first's
+  version folder, or over its file. `FileBatch.commit`, given the worker's jail, now takes
+  a version folder by making it and places an unversioned published file whole and never
+  over another; the loser answers `PUBLISH_IMMUTABLE`. The Claude cloud review was never
+  run. The scores are in the 12-09 log entry "Copilot's reviews of the replays".
 - **PR 5 (https://github.com/byvfx/bjorn/pull/34) is merged (`e0c4a7d`, the user's word
   12-09), and #30 with it.** Grok's last round and Copilot's three reviews were handled
   first (the third, on the last code push `d9be3f1`: "No open issues"), on green CI. It
