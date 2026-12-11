@@ -98,6 +98,14 @@ class AddSublayerOp(ContractModel):
     position: SublayerPosition
 
 
+class ReplaceSublayerOp(ContractModel):
+    """One layer put where another is among the stage's sublayers (ADR-038)."""
+
+    op: Literal["replace_sublayer"]
+    layer_uri: NonEmptyString
+    with_layer_uri: NonEmptyString
+
+
 class ExportOp(ContractModel):
     op: Literal["export"]
     target: NonEmptyString
@@ -139,6 +147,7 @@ MutateOp = Annotated[
     | DeleteNodeOp
     | ConnectOp
     | AddSublayerOp
+    | ReplaceSublayerOp
     | ExportOp
     | CookOrRenderOp
     | QueueWorkflowOp

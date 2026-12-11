@@ -603,7 +603,7 @@ class BlenderWorker(SidecarWorker):
             return self._delete(op, index), None
         if isinstance(op, ExportOp):
             return self._export(batch, op, index)
-        # connect, add_sublayer, cook_or_render, queue_workflow, free_vram: no meaning in a
+        # connect, add_sublayer, replace_sublayer, cook_or_render, queue_workflow, free_vram: no meaning in a
         # Blender file in Phase 2 (ADR-032: refused, not passed over).
         raise RpcError(ErrorCode.DCC_SCENE_ERROR, "UNSUPPORTED_OP", op=op.op, op_index=index)
 

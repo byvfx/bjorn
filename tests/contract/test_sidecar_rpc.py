@@ -101,7 +101,7 @@ async def test_read_only_scene_refuses_mutation(start_sidecar: Callable[..., Any
 # --- scene.mutate and scene.inspect ---
 
 
-async def test_all_nine_ops_apply_in_one_batch(client: RpcClient) -> None:
+async def test_all_ten_ops_apply_in_one_batch(client: RpcClient) -> None:
     ops = [
         {"op": "create_node", "parent": "/", "node_type": "Read", "name": "Read_FX_Smoke"},
         {"op": "create_node", "parent": "/", "node_type": "Merge2", "name": "Merge1"},
@@ -116,6 +116,7 @@ async def test_all_nine_ops_apply_in_one_batch(client: RpcClient) -> None:
         {"op": "connect", "from": "Read_FX_Smoke", "from_output": 0, "to": "Merge1", "to_input": 1},
         {"op": "delete_node", "target": "/obj/geo1/temp_null"},
         {"op": "add_sublayer", "layer_uri": "/usd/layout_v004.usd", "position": "strongest"},
+        {"op": "replace_sublayer", "layer_uri": "/usd/layout_v004.usd", "with_layer_uri": "/usd/layout_v005.usd"},
         {"op": "export", "target": "/out/karma_fx", "output_uri": "/usd/fx_v001.usd"},
         COOK,
         {
@@ -125,24 +126,24 @@ async def test_all_nine_ops_apply_in_one_batch(client: RpcClient) -> None:
         },
         {"op": "free_vram", "unload_models": True, "free_memory": True},
     ]
-    result = await client.result("scene.mutate", {"ops": ops}, key="nine")
+    result = await client.result("scene.mutate", {"ops": ops}, key="ten")
     assert result["applied_ops"] == len(ops)
     assert result["checkpoint_ref"] == "chk_mock_sh010_000001"
     assert result["diff_summary"] == (
         "create_node x4, set_param x1, connect x1, delete_node x1, add_sublayer x1, "
-        "export x1, cook_or_render x1, queue_workflow x1, free_vram x1"
+        "replace_sublayer x1, export x1, cook_or_render x1, queue_workflow x1, free_vram x1"
     )
     assert result["outputs"] == [
-        {"op_index": 8, "op": "export", "artifact_uri": "/usd/fx_v001.usd"},
+        {"op_index": 9, "op": "export", "artifact_uri": "/usd/fx_v001.usd"},
         {
-            "op_index": 9,
+            "op_index": 10,
             "op": "cook_or_render",
             "target": "/out/karma_fx",
             "frame_range": [1001, 1120],
             "preview": False,
         },
         {
-            "op_index": 10,
+            "op_index": 11,
             "op": "queue_workflow",
             "prompt_id": "mock_prompt_000001",
             "workflow_uri": QUEUE["workflow_uri"],
@@ -152,10 +153,45 @@ async def test_all_nine_ops_apply_in_one_batch(client: RpcClient) -> None:
     assert sorted(items) == ["/", "/out/karma_fx", "Merge1", "Read_FX_Smoke"]
     assert items["Read_FX_Smoke"]["params"] == {"file": "/plates/fx_v014.exr"}
     assert items["Merge1"]["inputs"] == {"1": {"from": "Read_FX_Smoke", "from_output": 0}}
-    assert items["/"]["sublayers"] == ["/usd/layout_v004.usd"]
+    assert items["/"]["sublayers"] == ["/usd/layout_v005.usd"]
     assert items["/"]["workflows"][0]["patches"] == [
         {"node_id": "3", "input": "seed", "value": 847291}
     ]
+
+
+async def test_replace_sublayer_keeps_the_place_in_the_stack(client: RpcClient) -> None:
+    """ADR-038: one layer where another was, as strong as that one was."""
+    def add(uri: str, position: str) -> dict[str, Any]:
+        return {"op": "add_sublayer", "layer_uri": uri, "position": position}
+
+    def replace(uri: str, with_uri: str) -> dict[str, Any]:
+        return {"op": "replace_sublayer", "layer_uri": uri, "with_layer_uri": with_uri}
+
+    await client.result(
+        "scene.mutate",
+        {"ops": [add("/usd/layout_v001.usd", "weakest"), add("/usd/light_v001.usd", "strongest"), add("/usd/set.usd", "weakest")]},
+        key="stage",
+    )
+    replaced = await client.result(
+        "scene.mutate", {"ops": [replace("/usd/layout_v001.usd", "/usd/layout_v002.usd")]}, key="replace"
+    )
+    assert replaced["diff_summary"] == "replace_sublayer x1"
+    stack = ["/usd/light_v001.usd", "/usd/layout_v002.usd", "/usd/set.usd"]
+    assert (await scene(client))["/"]["sublayers"] == stack
+
+    for op, data in (
+        (replace("/usd/layout_v001.usd", "/usd/layout_v003.usd"), {"detail": "SUBLAYER_NOT_FOUND", "target": "/usd/layout_v001.usd"}),
+        (replace("/usd/layout_v002.usd", "/usd/set.usd"), {"detail": "SUBLAYER_EXISTS", "target": "/usd/set.usd"}),
+        (replace("/usd/layout_v002.usd", "/usd/layout_v002.usd"), {"detail": "SUBLAYER_EXISTS", "target": "/usd/layout_v002.usd"}),
+    ):
+        error = await client.error(DCC_SCENE_ERROR, "scene.mutate", {"ops": [op]}, key="refused")
+        assert error["data"] == {**data, "op_index": 0}
+    assert (await scene(client))["/"]["sublayers"] == stack
+
+    await client.result(
+        "scene.checkpoint", {"action": "rollback", "checkpoint_ref": replaced["checkpoint_ref"]}, key="rb"
+    )
+    assert (await scene(client))["/"]["sublayers"] == ["/usd/light_v001.usd", "/usd/layout_v001.usd", "/usd/set.usd"]
 
 
 async def test_a_failed_batch_applies_nothing(client: RpcClient) -> None:

@@ -1,7 +1,7 @@
 # Sidecar protocol
 
 The JSON-RPC 2.0 contract between an agent and its own sidecar: transport and framing, the
-startup flags, the methods, the nine `scene.mutate` ops, locking, replay safety, timeouts,
+startup flags, the methods, the ten `scene.mutate` ops, locking, replay safety, timeouts,
 progress and the shape of an error. The source is
 [`rpc_protocol.v1.json`](https://github.com/byvfx/bjorn/blob/main/packages/contracts/rpc_protocol.v1.json)
 and the server in
@@ -117,7 +117,7 @@ A `scene.mutate` request, trimmed from a contract fixture:
 }
 ```
 
-## The nine mutate ops
+## The ten mutate ops
 
 `scene.mutate` applies its `ops` as one batch. Each op is an object discriminated by `op`, and
 no op takes a field that is not listed here.
@@ -129,15 +129,21 @@ no op takes a field that is not listed here.
 | `delete_node` | `target` | |
 | `connect` | `from`, `from_output`, `to`, `to_input` | |
 | `add_sublayer` | `layer_uri`, `position` (`strongest` or `weakest`) | |
+| `replace_sublayer` | `layer_uri` (the sublayer that goes), `with_layer_uri` (the layer that takes its place) | |
 | `export` | `target`, `output_uri` | `frame_range` |
 | `cook_or_render` | `target` | `frame_range`, `preview` |
 | `queue_workflow` | `workflow_uri` | `patches` (each `node_id`, `input`, `value`), `input_plates` |
 | `free_vram` | | `unload_models`, `free_memory` |
 
-The ops are uniform across DCCs: an agent uses the same nine primitives whether the scene is a
+The ops are uniform across DCCs: an agent uses the same ten primitives whether the scene is a
 Nuke script or a ComfyUI workflow, and each sidecar is to map them to its own API. An `export`,
 a `queue_workflow` and a `cook_or_render` without `preview: true` are the ops the
 [approval gate](approvals.md) holds on an event marked `requires_approval`.
+
+`replace_sublayer` is the tenth, added when a published shot stage turned out to hold two
+versions of one layout: it puts a layer where another is, at the same place in the order,
+so a newer version is as strong as the older one was and what the older one alone said is
+gone. `add_sublayer` can only put a layer at one end.
 
 ## The single-mutation lock
 

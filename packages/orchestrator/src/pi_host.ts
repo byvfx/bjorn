@@ -1471,7 +1471,7 @@ export class PiHost implements SessionHost {
       tools: [
         tool("scene_inspect", "scene.inspect", "Read part of the open scene: `target` is a node or prim path.", SceneInspectParams),
         tool("scene_validate", "scene.validate", "Run validation rules on the scene. Fails with the issues found.", SceneValidateParams),
-        tool("scene_mutate", "scene.mutate", "Apply a batch of ops to the scene atomically (set_param, create_node, delete_node, connect, add_sublayer, export, cook_or_render, queue_workflow, free_vram). Each op is an object with `op` and that op's own fields, all in one object. `dry_run: true` reports what the batch would do and changes nothing.", SceneMutateParams),
+        tool("scene_mutate", "scene.mutate", "Apply a batch of ops to the scene atomically (set_param, create_node, delete_node, connect, add_sublayer, replace_sublayer, export, cook_or_render, queue_workflow, free_vram). Each op is an object with `op` and that op's own fields, all in one object. `dry_run: true` reports what the batch would do and changes nothing.", SceneMutateParams),
         tool("scene_checkpoint", "scene.checkpoint", "Create, list or roll back to a scene checkpoint.", SceneCheckpointParams),
       ],
       sections: [

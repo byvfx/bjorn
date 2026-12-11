@@ -60,6 +60,14 @@ describe("the scene tools' parameters, as the model is told them", () => {
     expect(JSON.stringify(schema)).not.toContain(String(Number.MAX_SAFE_INTEGER));
   });
 
+  test("replace_sublayer is told with which layer goes and which takes its place (ADR-038)", () => {
+    const op = opNamed(toolParameters("SceneMutateParams"), "replace_sublayer");
+    expect(op.required).toEqual(["op", "layer_uri", "with_layer_uri"]);
+    const fields = op.properties as Record<string, ToolSchema>;
+    expect(fields.layer_uri).toEqual({ type: "string", minLength: 1, description: "The sublayer that goes: one of the stage's sublayers now." });
+    expect(fields.with_layer_uri).toEqual({ type: "string", minLength: 1, description: "The layer that takes its place." });
+  });
+
   test("an op of scene.mutate has its own fields: export names target and output_uri (the first live run)", () => {
     const schema = toolParameters("SceneMutateParams");
     expect(ops(schema).map((op) => ((op.properties as Record<string, ToolSchema>).op?.enum as string[])[0])).toEqual(
@@ -84,8 +92,8 @@ describe("the scene tools' parameters, as the model is told them", () => {
   test("every op the contract's fixtures hold as valid passes the tool's schema as it is, and the model", () => {
     const schema = toolParameters("SceneMutateParams");
     const valid = [...fixtures("valid", "MutateOp"), ...fixtures("valid", "QueueWorkflowOp")];
-    expect(valid.length).toBeGreaterThan(9);
-    expect(new Set(valid.map((fixture) => (fixture.data as { op: string }).op)).size).toBe(9);
+    expect(valid.length).toBeGreaterThan(10);
+    expect(new Set(valid.map((fixture) => (fixture.data as { op: string }).op)).size).toBe(10);
     for (const fixture of valid) {
       const args = { ops: [fixture.data], dry_run: true };
       expect(checked(schema, args), fixture.file).toEqual(args);

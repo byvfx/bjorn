@@ -495,6 +495,7 @@ async def test_create_node_adds_an_empty_or_a_camera_and_delete_node_removes(
     [
         {"op": "connect", "from": "objects/crate", "from_output": 0, "to": "objects/barrel", "to_input": 0},
         {"op": "add_sublayer", "layer_uri": "/shows/x.usda", "position": "weakest"},
+        {"op": "replace_sublayer", "layer_uri": "/shows/x.usda", "with_layer_uri": "/shows/y.usda"},
         {"op": "cook_or_render", "target": "scenes/Scene"},
         {"op": "queue_workflow", "workflow_uri": "/shows/w.json"},
         {"op": "free_vram"},

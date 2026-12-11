@@ -44,7 +44,7 @@ describe("the fixtures cover the contracts", () => {
     }
   });
 
-  test("all nine scene.mutate ops have a valid fixture", () => {
+  test("all ten scene.mutate ops have a valid fixture", () => {
     const ops = new Set(validFor("MutateOp").map((fixture) => (fixture.data as { op: string }).op));
     expect([...ops].sort()).toEqual(
       [
@@ -56,6 +56,7 @@ describe("the fixtures cover the contracts", () => {
         "export",
         "free_vram",
         "queue_workflow",
+        "replace_sublayer",
         "set_param",
       ].sort(),
     );

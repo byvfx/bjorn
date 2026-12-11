@@ -98,6 +98,14 @@ export const AddSublayerOp = z.strictObject({
 });
 export type AddSublayerOp = z.infer<typeof AddSublayerOp>;
 
+/** One layer put where another is among the stage's sublayers (ADR-038). */
+export const ReplaceSublayerOp = z.strictObject({
+  op: z.literal("replace_sublayer"),
+  layer_uri: NonEmptyString,
+  with_layer_uri: NonEmptyString,
+});
+export type ReplaceSublayerOp = z.infer<typeof ReplaceSublayerOp>;
+
 export const ExportOp = z.strictObject({
   op: z.literal("export"),
   target: NonEmptyString,
@@ -142,6 +150,7 @@ export const MutateOp = z.discriminatedUnion("op", [
   DeleteNodeOp,
   ConnectOp,
   AddSublayerOp,
+  ReplaceSublayerOp,
   ExportOp,
   CookOrRenderOp,
   QueueWorkflowOp,

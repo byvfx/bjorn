@@ -16,6 +16,7 @@ last, so a read never sees half a batch.
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -29,6 +30,7 @@ from vfx_contracts.rpc_protocol import (
     CreateNodeOp,
     DeleteNodeOp,
     ExportOp,
+    ReplaceSublayerOp,
     SceneCheckpointParams,
     SceneCheckpointResult,
     SceneInspectParams,
@@ -68,15 +70,40 @@ MAX_ISSUES = 100
 """A failed validation lists this many issues and counts the rest: the agent reads them."""
 
 
+Offset = tuple[float, float]
+"""A sublayer's time offset and scale, as the root layer holds them beside its path."""
+
+
 @dataclass(frozen=True)
 class Snapshot:
-    """What an edit changes: the edit layer and the root layer's sublayers."""
+    """What an edit changes: the edit layer, and the root layer's sublayers with the time
+    offset each has. USD keeps the offsets in a list beside the paths and sets one back to
+    none when the path at its place is replaced, so the paths alone do not restore a stage
+    (measured: ``subLayerPaths[i] = other``, then the old list assigned again, leaves the
+    offset at ``i`` gone). ``offsets`` is ``None`` for a checkpoint written before they were
+    kept: restoring it leaves the offsets as they are."""
 
     edit_layer: str
     sublayers: tuple[str, ...]
+    offsets: tuple[Offset, ...] | None = None
+
+    @classmethod
+    def of(cls, edit: Sdf.Layer, root: Sdf.Layer) -> Snapshot:
+        return cls(edit.ExportToString(), tuple(root.subLayerPaths), _offsets(root))
 
     def to_json(self) -> dict[str, Any]:
-        return {"edit_layer": self.edit_layer, "sublayers": list(self.sublayers)}
+        data: dict[str, Any] = {"edit_layer": self.edit_layer, "sublayers": list(self.sublayers)}
+        if self.offsets is not None:
+            data["sublayer_offsets"] = [list(offset) for offset in self.offsets]
+        return data
+
+    def put_sublayers(self, root: Sdf.Layer) -> None:
+        """The root layer's sublayers and their offsets as this snapshot has them."""
+        if tuple(root.subLayerPaths) != self.sublayers:
+            root.subLayerPaths[:] = list(self.sublayers)
+        if self.offsets is not None and _offsets(root) != self.offsets:
+            for place, (offset, scale) in enumerate(self.offsets):
+                root.subLayerOffsets[place] = Sdf.LayerOffset(offset, scale)
 
     @classmethod
     def from_json(cls, data: Any) -> Snapshot:
@@ -84,19 +111,35 @@ class Snapshot:
         restore it."""
         if not (
             isinstance(data, dict)
-            and set(data) == {"edit_layer", "sublayers"}
+            and {"edit_layer", "sublayers"} <= set(data) <= {"edit_layer", "sublayers", "sublayer_offsets"}
             and isinstance(data["edit_layer"], str)
             and isinstance(data["sublayers"], list)
             and all(isinstance(layer, str) and layer for layer in data["sublayers"])
         ):
             raise TypeError("a checkpoint snapshot is not an edit layer and its sublayers")
+        offsets = data.get("sublayer_offsets")
+        if offsets is not None and not (
+            isinstance(offsets, list)
+            and len(offsets) == len(data["sublayers"])
+            and all(
+                isinstance(pair, list)
+                and len(pair) == 2
+                and all(_finite(n) for n in pair)
+                for pair in offsets
+            )
+        ):
+            raise TypeError("a checkpoint snapshot's sublayer offsets are not one pair of numbers a sublayer")
         try:
             parsed = Sdf.Layer.CreateAnonymous("check.usda").ImportFromString(data["edit_layer"])
         except Tf.ErrorException:
             parsed = False
         if not parsed:
             raise ValueError("a checkpoint's edit layer is not a USD layer")
-        return cls(data["edit_layer"], tuple(data["sublayers"]))
+        return cls(
+            data["edit_layer"],
+            tuple(data["sublayers"]),
+            None if offsets is None else tuple((float(offset), float(scale)) for offset, scale in offsets),
+        )
 
 
 @dataclass
@@ -114,11 +157,10 @@ class _Scene:
     opened: Snapshot
 
     def snapshot(self) -> Snapshot:
-        return Snapshot(self.edit.ExportToString(), tuple(self.root.subLayerPaths))
+        return Snapshot.of(self.edit, self.root)
 
     def restore(self, snapshot: Snapshot) -> None:
-        if tuple(self.root.subLayerPaths) != snapshot.sublayers:
-            self.root.subLayerPaths[:] = list(snapshot.sublayers)
+        snapshot.put_sublayers(self.root)
         if self.edit.ExportToString() != snapshot.edit_layer:
             if not self.edit.ImportFromString(snapshot.edit_layer):
                 raise ValueError("the edit layer's text is not a USD layer")
@@ -133,6 +175,36 @@ def _reason(error: Exception) -> str:
     """One line of a ``pxr`` error: its text is several lines of source locations."""
     lines = [line.strip() for line in str(error).splitlines() if line.strip()]
     return lines[-1] if lines else type(error).__name__
+
+
+def _finite(number: Any) -> bool:
+    """A number a float holds. A JSON integer can be one no float does (``10**400``), and
+    asking whether that is finite raises instead of answering."""
+    if isinstance(number, bool) or not isinstance(number, int | float):
+        return False
+    try:
+        return math.isfinite(number)
+    except OverflowError:
+        return False
+
+
+def _offsets(root: Sdf.Layer) -> tuple[Offset, ...]:
+    return tuple((offset.offset, offset.scale) for offset in root.subLayerOffsets)
+
+
+def _sublayer_place(scene: _Scene, resolved: Path) -> int | None:
+    """Where the file ``resolved`` (as the jail resolves a path) is among the root layer's
+    sublayers, however the root layer spells it: relative to itself, or in another case."""
+    for place, present in enumerate(scene.root.subLayerPaths):
+        anchored = Sdf.ComputeAssetPathRelativeToLayer(scene.root, present)
+        if os.path.normcase(os.path.realpath(anchored)) == str(resolved):
+            return place
+    return None
+
+
+def _version_and_name(path: str) -> str:
+    """A layer's file with the folder it is in: two versions of a layer share the name."""
+    return "/".join(Path(path).parts[-2:])
 
 
 class UsdWorker(SidecarWorker):
@@ -241,7 +313,7 @@ class UsdWorker(SidecarWorker):
             # The stage being left staged its sublayers on its root layer, in memory, and
             # USD holds one layer per file: a stage that refers to that file would get
             # them. The layer goes back to the list its file has.
-            left.root.subLayerPaths[:] = list(left.opened.sublayers)
+            left.opened.put_sublayers(left.root)
         stage.SetEditTarget(Usd.EditTarget(edit))
         # By the file, not by how the request spelt it: the same file under another
         # spelling keeps its checkpoints.
@@ -253,7 +325,7 @@ class UsdWorker(SidecarWorker):
             edit=edit,
             stage=stage,
             read_only=read_only,
-            opened=Snapshot(edit.ExportToString(), tuple(root.subLayerPaths)),
+            opened=Snapshot.of(edit, root),
         )
 
     def _scene_open(self, params: SceneOpenParams, ctx: CallContext) -> SceneOpenResult:
@@ -468,6 +540,8 @@ class UsdWorker(SidecarWorker):
                 return self._delete(scene, op, index), None
             if isinstance(op, AddSublayerOp):
                 return self._add_sublayer(scene, op, index), None
+            if isinstance(op, ReplaceSublayerOp):
+                return self._replace_sublayer(scene, op, index), None
             if isinstance(op, ExportOp):
                 return self._export(scene, batch, op, index)
         except Tf.ErrorException as error:
@@ -536,9 +610,46 @@ class UsdWorker(SidecarWorker):
         return f"remove {path}"
 
     def _add_sublayer(self, scene: _Scene, op: AddSublayerOp, index: int) -> str:
-        resolved = self.jail.check_read(op.layer_uri, op_index=index)
-        identifier = as_sent(op.layer_uri).as_posix()
-        refused = {"target": op.layer_uri, "op_index": index}
+        identifier = self._layer_to_stage(scene, op.layer_uri, index)
+        if op.position == "strongest":
+            scene.root.subLayerPaths.insert(0, identifier)
+        else:
+            scene.root.subLayerPaths.append(identifier)
+        return f"add sublayer {Path(identifier).name} ({op.position})"
+
+    def _replace_sublayer(self, scene: _Scene, op: ReplaceSublayerOp, index: int) -> str:
+        """Put one layer where another is among the root layer's sublayers (ADR-038): the
+        place in the order is kept, so a newer version of a layer is as strong as the older
+        one was, and what the older one alone said is gone from the stage."""
+        # The sublayer that goes is named as the stage's sublayers list it, which is how an
+        # agent is shown it (a root layer names its own relative to itself, and that is no
+        # path the jail could judge), or by its file, as any path a request names.
+        listed = list(scene.root.subLayerPaths)
+        if op.layer_uri in listed:
+            place: int | None = listed.index(op.layer_uri)
+        else:
+            going = self.jail.check_read(op.layer_uri, op_index=index)
+            place = _sublayer_place(scene, going)
+        if place is None:
+            raise RpcError(
+                ErrorCode.DCC_SCENE_ERROR, "SUBLAYER_NOT_FOUND",
+                target=op.layer_uri, op_index=index,
+            )
+        gone = scene.root.subLayerPaths[place]
+        identifier = self._layer_to_stage(scene, op.with_layer_uri, index)
+        # The time offset belongs to the place: it is how this stage uses the layer, and USD
+        # drops it when the path is replaced.
+        offset = scene.root.subLayerOffsets[place]
+        scene.root.subLayerPaths[place] = identifier
+        scene.root.subLayerOffsets[place] = offset
+        return f"replace sublayer {_version_and_name(gone)} with {_version_and_name(identifier)}"
+
+    def _layer_to_stage(self, scene: _Scene, layer_uri: str, index: int) -> str:
+        """The name a layer goes among the root layer's sublayers by, once it may: it is in
+        the jail, is not the open workfile, can be read, and is not a sublayer already."""
+        resolved = self.jail.check_read(layer_uri, op_index=index)
+        identifier = as_sent(layer_uri).as_posix()
+        refused = {"target": layer_uri, "op_index": index}
         if resolved == scene.path:  # the stage would sublayer itself
             raise RpcError(ErrorCode.DCC_SCENE_ERROR, "SUBLAYER_CYCLE", **refused)
         try:
@@ -549,15 +660,9 @@ class UsdWorker(SidecarWorker):
             ) from None
         if layer is None:
             raise RpcError(ErrorCode.DCC_SCENE_ERROR, "LAYER_NOT_FOUND", **refused)
-        for present in scene.root.subLayerPaths:
-            anchored = Sdf.ComputeAssetPathRelativeToLayer(scene.root, present)
-            if os.path.normcase(os.path.realpath(anchored)) == str(resolved):
-                raise RpcError(ErrorCode.DCC_SCENE_ERROR, "SUBLAYER_EXISTS", **refused)
-        if op.position == "strongest":
-            scene.root.subLayerPaths.insert(0, identifier)
-        else:
-            scene.root.subLayerPaths.append(identifier)
-        return f"add sublayer {Path(identifier).name} ({op.position})"
+        if _sublayer_place(scene, resolved) is not None:
+            raise RpcError(ErrorCode.DCC_SCENE_ERROR, "SUBLAYER_EXISTS", **refused)
+        return identifier
 
     def _export(
         self, scene: _Scene, batch: Batch, op: ExportOp, index: int

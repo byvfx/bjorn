@@ -1,0 +1,9 @@
+{
+  "schema": "rpc_protocol.v1.json",
+  "definition": "MutateOp",
+  "why": "replace_sublayer names the layer that takes the place: with_layer_uri is required.",
+  "data": {
+    "op": "replace_sublayer",
+    "layer_uri": "/shows/TEST_SHOW/sq010/sh010/publish/layout/v004/sh010_layout.usd"
+  }
+}

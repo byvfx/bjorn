@@ -36,7 +36,8 @@ worker does afterwards writes that file.
 
 - **Edits** go to an anonymous layer that is stronger than the root layer (the stage's session
   layer). It exists only in memory.
-- **A sublayer** added by `add_sublayer` is added to the root layer's sublayer list in memory.
+- **A sublayer** added by `add_sublayer` is added to the root layer's sublayer list in memory,
+  and `replace_sublayer` changes that list in memory too.
 - **A commit** is an `export` of `/` to a new file: the root layer with the edits merged in.
 
 So the open file is always what it was on disk, a rollback is a matter of putting two things
@@ -93,6 +94,7 @@ empty for a prim with none) and whether it is active. A deactivated prim is list
 | `create_node` | Defines a prim named `name` under `parent`, of schema type `node_type`, and sets `params` as its attributes | `NODE_NOT_FOUND` (the parent), `NODE_EXISTS`, `INVALID_PATH` (the name), `UNSUPPORTED_NODE_TYPE` |
 | `delete_node` | Removes a prim the edit layer defined. Deactivates one a weaker layer defined | `NODE_NOT_FOUND` (also for a prim already deactivated) |
 | `add_sublayer` | Adds `layer_uri` to the root layer's sublayers: first for `strongest`, last for `weakest` | `LAYER_NOT_FOUND`, `LAYER_UNREADABLE`, `SUBLAYER_EXISTS`, `SUBLAYER_CYCLE` (the open workfile itself) |
+| `replace_sublayer` | Puts `with_layer_uri` where `layer_uri` is among the root layer's sublayers, at the same place in the order and with the time offset the root layer gives that place. `layer_uri` is the sublayer as `sublayer_stack` lists it (a root layer names its own relative to itself), or a path, found by the file it names however it is spelt. Its file may be gone | `SUBLAYER_NOT_FOUND` (`layer_uri` is not a sublayer), and for `with_layer_uri` what `add_sublayer` refuses: `LAYER_NOT_FOUND`, `LAYER_UNREADABLE`, `SUBLAYER_EXISTS` (also a layer replaced by itself), `SUBLAYER_CYCLE` |
 | `export` | Writes a new USD file (see below) | `NODE_NOT_FOUND`, `UNSUPPORTED_EXPORT_FORMAT`, `EXPORT_OVER_WORKFILE`, `PUBLISH_IMMUTABLE`, `EXPORT_FAILED` |
 | `connect`, `cook_or_render`, `queue_workflow`, `free_vram` | Nothing: a stage has no meaning for them | Always, with `UNSUPPORTED_OP` |
 
@@ -176,8 +178,8 @@ rule found an error. A rule name the worker does not have is refused with `-3200
 
 ## Checkpoints
 
-A checkpoint is the edit layer's text and the root layer's sublayer list (kind
-`usd_anon_layer`). The rest is as for the [mock worker](mock-worker.md#checkpoints), by the
+A checkpoint is the edit layer's text and the root layer's sublayer list with each sublayer's
+time offset (kind `usd_anon_layer`). The rest is as for the [mock worker](mock-worker.md#checkpoints), by the
 same code:
 
 - A `scene.mutate` takes a checkpoint of the stage as it was before the batch, unless

@@ -1,7 +1,7 @@
 {
   "schema": "rpc_protocol.v1.json",
   "definition": "JsonRpcMessage",
-  "why": "rename_node is not one of the nine ops.",
+  "why": "rename_node is not one of the ten ops.",
   "data": {
     "jsonrpc": "2.0",
     "id": "req_02",

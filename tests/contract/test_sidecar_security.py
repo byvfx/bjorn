@@ -175,6 +175,8 @@ async def test_a_symlink_out_of_the_jail_is_refused(
     ("op", "path"),
     [
         ({"op": "add_sublayer", "layer_uri": "/etc/layout.usd", "position": "strongest"}, None),
+        ({"op": "replace_sublayer", "layer_uri": "/etc/layout.usd", "with_layer_uri": "/usd/b.usd"}, "/etc/layout.usd"),
+        ({"op": "replace_sublayer", "layer_uri": "/usd/a.usd", "with_layer_uri": "/etc/layout.usd"}, "/etc/layout.usd"),
         ({"op": "queue_workflow", "workflow_uri": "/etc/upscale.api.json"}, None),
         (
             {
