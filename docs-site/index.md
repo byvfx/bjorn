@@ -19,8 +19,9 @@ for final waits for a person to approve it.
     (`pnpm orchestrator`), and `harness workers` reports on the sidecars it supervises. The
     end-to-end acceptance tests of Phase 1 pass against the mock. Two real workers are built,
     for OpenUSD and for Blender, and Phase 2's acceptance test runs them in one chain over
-    the bus with a scripted model. No real model has driven them yet, and Houdini, Nuke and
-    ComfyUI have no worker. The
+    the bus with a scripted model. A real model has driven them too, in runs by hand: the
+    layout sweep in Blender through to the shot's stage in OpenUSD. No test has a real model
+    in it. Houdini, Nuke and ComfyUI have no worker. The
     [roadmap](roadmap.md) says what is built, what is in progress and what is planned.
 
 ```mermaid
@@ -75,6 +76,7 @@ flowchart LR
 - [Configuration](configuration.md)
 - [The mock worker](mock-worker.md)
 - [The USD worker](usd-worker.md)
+- [The Blender worker](blender-worker.md)
 
 </div>
 
@@ -90,6 +92,26 @@ flowchart LR
 </div>
 
 </div>
+
+## What it is for
+
+Bjorn is for the pipeline work around a shot that happens between artists: checking,
+validating, exporting and handing work from one tool to the next, unattended, with a person
+approving anything final. It is not built to do the artist's creative work. These are the
+cases its design is shaped around, and how far each is built.
+
+| Case | What it looks like | Today |
+| :--- | :--- | :--- |
+| Unattended work on a schedule | A nightly layout check, an FX cook, an hourly asset validation, a morning slapcomp for dailies: a [schedule](schedules.md) fires and an agent does the work in its own DCC. | <span class="bj-badge bj-badge-progress">Partly built</span> Schedules and [recipes](recipes.md) are built; the layout sweep in Blender is the one that runs in a real DCC. |
+| A handoff from one tool to the next | One agent publishes, the next picks it up, and nobody carries a file across. The chain it aims at is Blender layout, USD assembly, Houdini FX cache, ComfyUI pass, Nuke slapcomp, review. | <span class="bj-badge bj-badge-progress">Partly built</span> Blender layout to the shot's USD stage is built. The rest waits for its workers. |
+| One agent asking another for something | The Nuke agent finds an AOV missing from a render and asks the Houdini agent for it. | <span class="bj-badge bj-badge-planned">Planned</span> The contract for the request is defined; the [architecture page](architecture.md) says what is there. |
+| A person signs off before anything final | An export, a queued workflow or a final render on an event marked for approval waits at the [gate](approvals.md). | <span class="bj-badge bj-badge-built">Built</span> From the command line. Discord and Kitsu adapters are planned. |
+| A shot that must not leave the building | A shot under NDA or with a content flag runs on local models only, and its preview stays out of outside messages. | <span class="bj-badge bj-badge-built">Built</span> See [model routing and content flags](routing-and-content-flags.md). |
+| Failure that does no damage | A crash, an event delivered twice or a worker out of memory leaves no broken workfile and no second publish. | <span class="bj-badge bj-badge-progress">Partly built</span> Checkpoints, rollback, respawn and the write-once publish folder are built and tested. The chaos tests of the full chain are planned. |
+| An artist working beside the agents | The artist keeps their own DCC open: they look at what the agents publish, and what they save is what the agents work on next. | <span class="bj-badge bj-badge-progress">Partly built</span> A [saved workfile is opened again](sessions-and-dispatch.md) before the next event. A panel in the DCC is planned. |
+
+What it is not built for today: an assistant inside an artist's open session, anything before
+the shot exists (ingest, creating shots, setting up a show), and running a render farm.
 
 ## What it holds to
 
@@ -108,6 +130,6 @@ and every phase keeps them.
 | Everything is on the record | Calls, rollbacks, approvals and dead letters each append a line to the audit log. |
 
 Not all of this is exercised end to end yet. A handoff from one agent to the next is built and
-tested with the mock worker standing in for both DCCs; of the real DCC workers only the
-[USD worker](usd-worker.md) is built. The
+tested, with the mock worker and with the two real DCC workers that are built, the
+[USD worker](usd-worker.md) and the [Blender worker](blender-worker.md). The
 [roadmap](roadmap.md) has the detail.

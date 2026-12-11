@@ -73,8 +73,14 @@ requests from collaborators only, set 12-08). The spec,
       times (`WORKFILE_UNREADABLE`), the event was dead-lettered, nothing was published
       from the older scene. Put to the user: switch `C:\BjornLive\agents.json` to Blender
       5.2, or edit in 4.2 (the 4.2 scene is in the worker's copies under
-      `C:\BjornLive\scratch`; the `.blend1` beside the file is 5.x too). **Still not seen
-      live: a save that is published.** A follow-up worth making: the refusal's reason
+      `C:\BjornLive\scratch`; the `.blend1` beside the file is 5.x too). The user chose
+      5.2: `C:\BjornLive\agents.json` starts the Blender agent with Blender 5.2 now.
+      **The sixth live run (12-11, `-KeepLast`, Blender 5.2, a real model): the save was
+      opened again, the agent was told and inspected the scene, and validation refused it:
+      the user had scaled `hero` to 2.34 without applying it (`UNAPPLIED_TRANSFORM`).
+      Nothing was published, which is right.** The report calls that event DONE. **Still
+      not seen live: a save that is published** (the scale applied, the file saved, the
+      run again). A follow-up worth making: the refusal's reason
       says Blender's "not a blend file"; it should name the versions, and the audit line
       carries no reason at all.
       Left: no audit line says why a workfile was opened again (a kind for it is a contract
