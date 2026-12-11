@@ -15,6 +15,7 @@ import {
   fauxText,
   fauxToolCall,
 } from "@earendil-works/pi-ai/providers/faux";
+import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import { Harness, createRegistry } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { AuditEntry, EventEnvelope, PiDccAppState } from "@vfx-harness/contracts";
@@ -263,6 +264,53 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(after?.lease.owner_id).toBe(host.ownerId);
     // The pinned target follows the latest event, not the session's first.
     expect(after?.pipeline_target.frame_range).toEqual([1001, 1120]);
+  });
+
+  test("the model is told each op's fields, and a call without them is told which are missing (the first live run)", async () => {
+    const run = await setup();
+    const dispatcher = run.dispatcher(run.host());
+    let offered: { name: string; parameters: unknown }[] = [];
+    const answers = [
+      // What the model of the first live run sent, thirty times: the op and none of its fields.
+      () => toolUse("scene_mutate", { ops: [{ op: "export" }], dry_run: true }),
+      () => toolUse("scene_mutate", { ops: [{ op: "export_layered" }] }),
+      // What the harness repairs is still repaired: one rule for a list of one, "2" for 2.
+      () => toolUse("scene_validate", { rules: "usd_compliance" }),
+      () => toolUse("scene_inspect", { target: "/", depth: "2" }),
+      createFx,
+      () => fauxAssistantMessage(fauxText("staged fx1")),
+    ];
+    run.ollama.setResponses(
+      answers.map((answer) => (context, options, state, model) => {
+        offered = getCurrentTools(context.messages).map((tool) => ({ name: tool.name, parameters: tool.parameters }));
+        return (step(run, answer) as Exclude<FauxResponseStep, { role: string }>)(context, options, state, model);
+      }),
+    );
+    expect(await dispatcher.handle(new Message_(envelope()))).toBe("completed");
+
+    // The provider was given the contract's ops, each with its own fields.
+    expect(offered.map((tool) => tool.name)).toEqual(["scene_inspect", "scene_validate", "scene_mutate", "scene_checkpoint"]);
+    const mutate = JSON.stringify(offered.find((tool) => tool.name === "scene_mutate")?.parameters);
+    expect(mutate).toContain('"output_uri"');
+    expect(mutate).toContain('"required":["op","target","output_uri"]');
+    expect(mutate).not.toContain('"meta"');
+
+    // Each refusal names what is wrong with the call that was made, in the contract's words.
+    const told = (index: number) => JSON.stringify(run.seen[index]?.messages.findLast((m) => m.role === "toolResult"));
+    expect(told(1)).toContain("invalid arguments for scene.mutate: ops.0.target: Invalid input: expected string, received undefined; ops.0.output_uri:");
+    expect(told(1)).not.toContain("workflow_uri");
+    expect(told(2)).toContain("invalid arguments for scene.mutate: ops.0.op: Invalid");
+    expect(told(2)).toContain("'export'");
+    // Neither reached the sidecar; the repaired calls and the right one did.
+    const calls = run.lines().filter((line) => line.kind === "rpc_call" && line.trace_id === "trc_test_sh010");
+    expect(calls.filter((line) => line.method === "scene.mutate")).toHaveLength(1);
+    expect(calls.filter((line) => line.method === "scene.validate")).toHaveLength(1);
+    // (The host reads the scene itself after a mutation, so the model's inspect is not the only one.)
+    expect(calls.filter((line) => line.method === "scene.inspect").length).toBeGreaterThanOrEqual(1);
+    expect(told(3)).toContain("passed");
+    expect(told(4)).toContain("items");
+    for (const index of [3, 4]) expect(told(index)).not.toContain("invalid arguments");
+    expect(await run.nodes()).toContain("/obj/fx1");
   });
 
   test("an attach whose scene.open meets a cook's lock (-32005) waits it out, not reported as failed", async () => {
