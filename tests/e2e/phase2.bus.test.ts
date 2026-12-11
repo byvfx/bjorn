@@ -6,8 +6,9 @@
 // Real: the cron bridge's tick, JetStream, the orchestrator, Blender (the `blender-worker`) and
 // OpenUSD (the `usd-worker`), the shipped recipes and the agents' workfile templates (ADR-033).
 // Scripted: the two models, so the run is the same every time. Each follows its recipe: the
-// Blender agent validates its scene by the sweep's rules before it exports, so the broken
-// asset path is injected after that check, by taking a texture's file away.
+// Blender agent validates its scene by the sweep's rules before it exports, and the export
+// itself refuses a layer that names a missing file, so the broken asset path is injected after
+// the publish, by taking a texture's file away.
 //
 // Needs `pnpm bus:up` and VFX_BLENDER naming a Blender whose worker dependencies are installed
 // (packages/sidecars/blender-worker/install_deps.py); skipped without either.
@@ -297,6 +298,17 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !BLENDER)("Phase 2 accept
     const usdState = (await orchestrator.host.state(usd))!;
     expect(usdState.pipeline_target.workfile).toBe(`${shotUri}/usd/sh010.usda`);
     expect(usdState.dcc_context).toMatchObject({ kind: "usd", sublayer_stack: [hostPath(publish("v001"))] });
+    // The agent was shown the stage's sublayers without asking: none in its first request, the
+    // layer once it had staged it. (`scene.inspect` of a prim path does not list them, and in a
+    // live run an agent spent half its turns looking.)
+    const pinned = (messages: Message[]) =>
+      messages.flatMap((message) => Object.values((message as { sections?: Record<string, string> }).sections ?? {})).join("\n");
+    const requests = seen.filter((messages) => JSON.stringify(messages).includes("was published as"));
+    const shown = `"sublayer_stack":[${JSON.stringify(hostPath(publish("v001")))}]`;
+    expect(pinned(requests[0]!)).toContain("Scene, as the usd worker reported it");
+    expect(pinned(requests[0]!)).toContain('"sublayer_stack":[]');
+    expect(pinned(requests[0]!)).not.toContain(shown);
+    expect(pinned(requests.at(-1)!)).toContain(shown);
     expect(PiDccAppState.safeParse(usdState).success).toBe(true);
     expect(await prims()).toContain("/root/crate");
     const usdCalls = lines().filter((line) => line.kind === "rpc_call" && line.session_id === usd);
@@ -312,20 +324,17 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !BLENDER)("Phase 2 accept
 
   test("a layer with a broken asset path fails the USD agent's validation, and the stage is rolled back cleanly", async () => {
     // The next hour's sweep publishes the other collection. The scene passes Blender's own
-    // check, and then the injected fault: the texture's file is gone before the export.
-    // Blender writes its path all the same, so v002 carries a broken asset path into the handoff.
+    // check and its export, and then the injected fault: the texture's file is gone before
+    // the USD agent looks. So v002 carries a broken asset path into the handoff.
     clock += HOUR_MS;
     ollama.setResponses([
       call("scene_validate", { rules: SWEEP_RULES }),
+      call("scene_mutate", { ops: [{ op: "export", target: "collections/dressing", output_uri: publish("v002") }] }),
       (context) => {
         seen.push([...context.messages]);
         rmSync(banner, { force: true }); // a step may be asked again
-        return fauxAssistantMessage(
-          fauxToolCall("scene_mutate", { ops: [{ op: "export", target: "collections/dressing", output_uri: publish("v002") }] }),
-          { stopReason: "toolUse" },
-        );
+        return fauxAssistantMessage(fauxText("layout v002 published"));
       },
-      say("layout v002 published"),
       // Strongest, as the recipe says: under v001 a newer version's opinions would be hidden.
       call("scene_mutate", { ops: [{ op: "add_sublayer", layer_uri: publish("v002"), position: "strongest" }] }),
       call("scene_validate", { rules: ["composition_arcs", "asset_paths"] }),
@@ -344,8 +353,8 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !BLENDER)("Phase 2 accept
       interval: 250,
     });
 
-    // Blender's check passed while the file was there, and it did publish v002, with the path
-    // of a file that is not there any more.
+    // Blender's check and its export passed while the file was there, and it did publish
+    // v002, with the path of a file that is not there any more.
     expect(blenderValidations(fire)).toEqual(["ok"]);
     expect((await orchestrator.host.state(blender))!.processed_keys[fire.durability.idempotency_key]).toMatchObject({
       status: "completed",

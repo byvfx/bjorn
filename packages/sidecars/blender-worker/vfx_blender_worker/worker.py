@@ -68,6 +68,7 @@ MAX_ISSUES = 100
 MAX_NAME_BYTES = 63
 """Blender cuts a longer datablock name short without a word."""
 ROOT_PRIM = "/root"
+MAX_NAMED_FILES = 10
 """The prim an export puts everything under (Blender's default, set so that it stays it)."""
 
 _COPY_NAME = re.compile(r"snap_[0-9a-f]{12}\.blend")
@@ -101,14 +102,81 @@ def _takes_frame_range(scene: Any, frame_range: Sequence[int]) -> bool:
         scene.frame_start, scene.frame_end = span
 
 
-def _wrote_an_object(path: Path) -> bool:
-    """Whether the USD file Blender wrote holds an object. Each one is an ``Xform`` below the
-    root prim; a world's light or a material is there without any."""
+def _written(path: Path) -> tuple[bool, list[str]]:
+    """What the USD file Blender wrote holds: whether there is an object in it, and the files
+    it names that are not there, as it names them.
+
+    An object is an ``Xform`` below the root prim; a material is there without any. A file is
+    named by an ``asset`` attribute (a texture's ``inputs:file``). Blender names one for an
+    image packed into the ``.blend`` or never saved, which has no file (measured: 4.2 names the
+    path the packed image came from, 5.2 ``./textures/<name>`` and writes nothing there)."""
     stage = Usd.Stage.Open(str(path))
-    return any(
-        prim.GetTypeName() == "Xform" and str(prim.GetPath()) != ROOT_PRIM
-        for prim in stage.Traverse()
-    )
+    has_object = False
+    there: dict[str, bool] = {}  # a file many materials name is looked for once
+    for prim in stage.Traverse():
+        if prim.GetTypeName() == "Xform" and str(prim.GetPath()) != ROOT_PRIM:
+            has_object = True
+        for attribute in prim.GetAuthoredAttributes():
+            if str(attribute.GetTypeName()) not in ("asset", "asset[]"):
+                continue
+            value = attribute.Get()
+            if value is None:  # animated: the first sample stands for the rest
+                samples = attribute.GetTimeSamples()
+                value = attribute.Get(samples[0]) if samples else None
+            if value is None:
+                continue
+            for asset in [value] if hasattr(value, "path") else list(value):
+                if asset.path and asset.path not in there:
+                    there[asset.path] = _is_there(asset.path)
+    return has_object, [name for name, found in there.items() if not found]
+
+
+def _is_there(name: str) -> bool:
+    """Whether a file a layer names will be there for a reader of the published layer. A name
+    relative to the layer never is: the layer is written in one folder and moved to another."""
+    file = Path(name)
+    if not file.is_absolute():
+        return False
+    try:
+        if "<UDIM>" not in file.name:
+            return file.is_file()
+        # A tiled image, which Blender names with the token (measured, 4.2 and 5.2): there
+        # when one tile is.
+        tile = re.compile(re.escape(file.name).replace(re.escape("<UDIM>"), "[0-9]{4}"))
+        return any(tile.fullmatch(entry.name) for entry in file.parent.iterdir())
+    except (OSError, ValueError):  # a folder that is not there or cannot be read, a bad name
+        return False
+
+
+def _refuse_unfit(path: Path, *, wanted: bool, refused: dict[str, Any]) -> None:
+    """``EXPORT_FAILED`` for a file Blender wrote and that must not be published: a published
+    version is never written again, so this file would be the version for good."""
+    try:
+        has_object, missing = _written(path)
+    except RuntimeError as error:  # pxr's errors are RuntimeErrors: not a file USD reads
+        raise RpcError(
+            ErrorCode.DCC_SCENE_ERROR, "EXPORT_FAILED", reason=_reason(error), **refused
+        ) from None
+    if wanted and not has_object:
+        # Blender exports what a render of the active scene shows and says FINISHED over an
+        # empty file.
+        raise RpcError(
+            ErrorCode.DCC_SCENE_ERROR, "EXPORT_FAILED",
+            reason="Blender wrote none of the objects: they are in another scene, "
+            "excluded from the view layer or hidden from renders",
+            **refused,
+        )
+    if missing:
+        # The agent reads this: enough names to act on, not a page of them.
+        listed = ", ".join(missing[:MAX_NAMED_FILES])
+        more = f" and {len(missing) - MAX_NAMED_FILES} more" if len(missing) > MAX_NAMED_FILES else ""
+        raise RpcError(
+            ErrorCode.DCC_SCENE_ERROR, "EXPORT_FAILED",
+            reason=f"the layer would name {len(missing)} file(s) that are not there: "
+            f"{listed}{more}. A texture packed into the .blend or never saved has no file to "
+            "name: save it beside the scene, or take it off the material",
+            **refused,
+        )
 
 
 def _target(block: Any) -> str:
@@ -713,21 +781,7 @@ class BlenderWorker(SidecarWorker):
         if "FINISHED" not in result or not partial.is_file():
             raise RpcError(ErrorCode.DCC_SCENE_ERROR, "EXPORT_FAILED", **refused)
         asked = scene.objects if collection is None else collection.all_objects
-        try:
-            empty = len(asked) > 0 and not _wrote_an_object(partial)
-        except RuntimeError as error:  # pxr's errors are RuntimeErrors: not a file USD reads
-            raise RpcError(
-                ErrorCode.DCC_SCENE_ERROR, "EXPORT_FAILED", reason=_reason(error), **refused
-            ) from None
-        if empty:
-            # Blender exports what a render of the active scene shows and says FINISHED over
-            # an empty file: published, that file would be the version for good.
-            raise RpcError(
-                ErrorCode.DCC_SCENE_ERROR, "EXPORT_FAILED",
-                reason="Blender wrote none of the objects: they are in another scene, "
-                "excluded from the view layer or hidden from renders",
-                **refused,
-            )
+        _refuse_unfit(partial, wanted=len(asked) > 0, refused=refused)
         answer: dict[str, Any] = {"artifact_uri": op.output_uri}
         if op.frame_range is not None:
             answer["frame_range"] = list(op.frame_range)

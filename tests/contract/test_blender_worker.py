@@ -69,8 +69,8 @@ def ready(blender: str) -> str:
 
 @pytest.fixture(scope="session")
 def scenes(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The folder with ``sh010.blend``, ``heavy.blend``, ``crowded.blend`` and
-    ``library.blend``, written once by Blender."""
+    """The folder with ``sh010.blend``, ``heavy.blend``, ``crowded.blend``, ``library.blend``,
+    ``sh010_layout.blend`` and ``packed.blend``, written once by Blender."""
     assert BLENDER is not None
     folder = tmp_path_factory.mktemp("blender-scenes")
     script = Path(__file__).with_name("blender_scene.py")
@@ -685,6 +685,52 @@ async def test_an_export_that_wrote_none_of_its_objects_is_refused(
     assert far["detail"] == "EXPORT_FAILED"
     await mutate(client, export(out, "collections/set"), key="set", timeout_ms=60_000)
     assert "/root/floor" in prims(out)
+
+
+async def test_an_export_that_would_name_a_file_that_is_not_there_is_refused(
+    blender: tuple[RpcClient, Shot], scenes: Path
+) -> None:
+    """A published layer is never written again, so one that names a missing texture would be
+    broken for good. Blender writes the path whether the file is there or not, and writes one
+    for an image packed into the ``.blend``, which has no file."""
+    client, first = blender
+    shot = Shot(first.root.parent / secrets.token_hex(4), scenes, "sh010_layout.blend")
+    await client.result(
+        "scene.open", {"workfile": shot.workfile.as_posix(), "reset_checkpoints": True}, key="lay"
+    )
+    banner = shot.folder / "tex" / "banner.png"
+    there = shot.publish("v001")
+    await mutate(client, export(there, "collections/dressing"), key="there", timeout_ms=60_000)
+    assert [Path(name) for name in asset_paths(there)] == [banner]
+
+    banner.unlink()
+    gone = shot.publish("v002")
+    answer = await refused(client, export(gone, "collections/dressing"))
+    assert answer["detail"] == "EXPORT_FAILED" and "banner.png" in answer["reason"], answer
+    assert not Path(gone).parent.exists()  # no file and no folder: v002 is not taken
+    # The other collection's texture is there, and the version is still free for it.
+    await mutate(client, export(gone), key="layout", timeout_ms=60_000)
+    assert "/root/crate" in prims(gone)
+
+    packed = Shot(first.root.parent / secrets.token_hex(4), scenes, "packed.blend")
+    await client.result(
+        "scene.open", {"workfile": packed.workfile.as_posix(), "reset_checkpoints": True}, key="pack"
+    )
+    # The scene's own check passes: a packed image is not a missing one.
+    checked = await client.result("scene.validate", {"rules": ["missing_textures"]}, key="check")
+    assert checked["passed"] is True
+    out = packed.publish("v001")
+    answer = await refused(client, export(out, "collections/set"))
+    assert answer["detail"] == "EXPORT_FAILED" and "label.png" in answer["reason"], answer
+    assert not Path(out).parent.exists()
+
+    # A tiled image is named once, with the token for its tiles: there while a tile is.
+    await mutate(client, export(out, "collections/tiled"), key="tiled", timeout_ms=60_000)
+    assert [Path(name).name for name in asset_paths(out)] == ["wall.<UDIM>.png"]
+    for tile in (packed.folder / "tex").glob("wall.*.png"):
+        tile.unlink()
+    answer = await refused(client, export(packed.publish("v002"), "collections/tiled"))
+    assert answer["detail"] == "EXPORT_FAILED" and "wall.<UDIM>.png" in answer["reason"], answer
 
 
 async def test_a_collection_in_no_scenes_tree_is_not_deleted(

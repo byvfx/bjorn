@@ -29,10 +29,19 @@ requests from collaborators only, set 12-08). The spec,
     fix as the live run did. **The user's third live run, on its branch, ran the chain
     clean: one version published, no stray file, the USD agent's validation passed and
     the layer stayed staged.**
-  - **Found on the way, the user's call:** a texture packed into the `.blend` (or only in
-    memory) still exports a path to no file, and `missing_textures` does not check packed
-    images. Either the export refuses a layer that names a missing file, or the rule
-    reports packed images.
+  - **Two more from the runs, in https://github.com/byvfx/bjorn/pull/44 (open), on the
+    user's word ("fix the texture and agent tyrn"):**
+    - *A texture with no file.* The Blender worker's export now refuses (`EXPORT_FAILED`,
+      the files in `reason`) a layer that would name a file that is not there: a missing
+      texture, one packed into the `.blend`, one never saved. Read from the file Blender
+      wrote, so a dry run does not foresee it. `missing_textures` is as it was. Phase 2's
+      acceptance test takes its texture away after the publish now, not before the export.
+    - *The USD agent's turns.* The model's pinned block now carries the worker's own account
+      of the scene (`dcc_context`: a stage's sublayers and edited prims, a Blender file's
+      scene, camera and collections), which the host already held. And the layout recipe
+      says what "the checkpoint the mutation returned" holds. **Not shown: that a real model
+      then stops asking.** The next live run shows it.
+    - **Then, with the user: the open-DCC workflow** ("then we can discuss then open dcc").
   - The first run, for the record: thirty `scene_mutate` calls with `{"op": "export"}`
     alone, three attempts at the turn limit, the dead-letter queue. The host had told the
     model an op has the one field `op`; the tools' parameters are now built from
@@ -40,10 +49,8 @@ requests from collaborators only, set 12-08). The spec,
     with the contract's own issues.
   - **Seen in the runs and left as they are:** a tool call the host refuses writes no audit
     line; a retry goes on in the same conversation; `harness sessions inspect` shows no
-    conversation (I read the session's SQLite file read-only); `scene.inspect` on a USD
-    stage does not show its sublayers, and the USD agent spent half its turn limit (8)
-    looking; the recipe's "the checkpoint the mutation returned" reads as ambiguous to a
-    model; the export has no frame range, so the camera's move is not in the layer.
+    conversation (I read the session's SQLite file read-only); the export has no frame
+    range, so the camera's move is not in the layer.
   - **The live run is one command now:** `pwsh -File C:\BjornLive\tools\live_run.ps1`, in a
     window where the user has set the key. It puts the last run aside (`reset_run.ps1`,
     nothing deleted), starts the orchestrator, sends one event, shows the audit log as it

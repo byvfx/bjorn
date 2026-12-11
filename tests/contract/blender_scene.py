@@ -1,6 +1,6 @@
 """Run inside Blender to write the files the blender-worker's tests open:
 
-    blender --background --factory-startup --python blender_scene.py -- <folder> [sh010] [heavy] [library] [layout]
+    blender --background --factory-startup --python blender_scene.py -- <folder> [sh010] [heavy] [library] [layout] [packed]
 
 (every file where none is named).
 
@@ -40,7 +40,7 @@ import bmesh
 import bpy
 
 folder = Path(sys.argv[sys.argv.index("--") + 1])
-wanted = sys.argv[sys.argv.index("--") + 2 :] or ["sh010", "heavy", "crowded", "library", "layout"]
+wanted = sys.argv[sys.argv.index("--") + 2 :] or ["sh010", "heavy", "crowded", "library", "layout", "packed"]
 (folder / "tex").mkdir(parents=True, exist_ok=True)
 
 
@@ -184,6 +184,63 @@ def layout() -> None:
     bpy.ops.wm.save_mainfile()
 
 
+def packed() -> None:
+    """``packed.blend``: collection ``set`` with the mesh ``label``, whose material reads an
+    image packed into the ``.blend``. The file it was packed from is gone, as it is on any
+    machine but the one that packed it: an export has no file to name for it. And collection
+    ``tiled`` with the mesh ``wall``, whose image is the UDIM tiles ``tex/wall.1001.png`` and
+    ``tex/wall.1002.png``."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    collection = bpy.data.collections.new("set")
+    scene.collection.children.link(collection)
+    obj = bpy.data.objects.new("label", sphere("label"))
+    collection.objects.link(obj)
+    material = bpy.data.materials.new("label")
+    material.use_nodes = True
+    obj.data.materials.append(material)
+    image = bpy.data.images.new("label", 4, 4)
+    source = folder / "tex" / "label.png"
+    image.filepath_raw = str(source)
+    image.file_format = "PNG"
+    image.save()
+    bpy.ops.wm.save_as_mainfile(filepath=str(folder / "packed.blend"))
+    image.source = "FILE"
+    image.filepath = "//tex/label.png"
+    node = material.node_tree.nodes.new("ShaderNodeTexImage")
+    node.image = image
+    surface = next(n for n in material.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+    material.node_tree.links.new(node.outputs["Color"], surface.inputs["Base Color"])
+    image.pack()
+    # And collection ``tiled`` with the mesh ``wall``, whose image is two UDIM tiles on disk.
+    for number in (1001, 1002):
+        tile = bpy.data.images.new(f"tile{number}", 4, 4)
+        tile.filepath_raw = str(folder / "tex" / f"wall.{number}.png")
+        tile.file_format = "PNG"
+        tile.save()
+        bpy.data.images.remove(tile)
+    tiles = bpy.data.images.load(str(folder / "tex" / "wall.1001.png"))
+    tiles.source = "TILED"
+    tiles.filepath = "//tex/wall.<UDIM>.png"
+    tiles.reload()
+    tiled = bpy.data.collections.new("tiled")
+    scene.collection.children.link(tiled)
+    wall = bpy.data.objects.new("wall", sphere("wall"))
+    tiled.objects.link(wall)
+    paint = bpy.data.materials.new("wall")
+    paint.use_nodes = True
+    wall.data.materials.append(paint)
+    node = paint.node_tree.nodes.new("ShaderNodeTexImage")
+    node.image = tiles
+    surface = next(n for n in paint.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+    paint.node_tree.links.new(node.outputs["Color"], surface.inputs["Base Color"])
+    bpy.ops.wm.save_mainfile()
+    source.unlink()
+
+
 for name in wanted:
-    {"sh010": sh010, "heavy": heavy, "crowded": crowded, "library": library, "layout": layout}[name]()
+    {
+        "sh010": sh010, "heavy": heavy, "crowded": crowded, "library": library, "layout": layout,
+        "packed": packed,
+    }[name]()
 print("BLENDER_SCENE_WRITTEN", flush=True)

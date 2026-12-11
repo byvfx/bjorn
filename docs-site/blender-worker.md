@@ -188,7 +188,12 @@ collection, or `/` for the whole active scene.
   worker runs. Outside the publish prefixes a file already at `output_uri` is replaced.
 - The file is written under a temporary name and moved to its place when the whole batch went
   through. A failed batch leaves no file and no folder it made.
-- The file names its textures by absolute path and copies none of them.
+- The file names its textures by absolute path and copies none of them. An export whose
+  layer would name a file that is not there is refused with `EXPORT_FAILED`, and its
+  `reason` lists the files: a texture whose file is missing, or one packed into the
+  `.blend` or never saved, which has no file (Blender writes a path for it all the same).
+  The `missing_textures` rule does not see the last two, and a dry run does not foresee
+  the refusal: it is read from the file Blender wrote.
 - The scene's world is left out. Blender would write its colour or image as a dome light
   with a texture file of its own beside the export, named by a relative path: a file
   outside the version folder, and a path that is wrong once the export is moved into place.
