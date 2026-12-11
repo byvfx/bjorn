@@ -319,7 +319,7 @@ requests from collaborators only, set 12-08). The spec,
   (https://github.com/byvfx/bjorn/pull/31, /32 and /33) are closed unmerged and their
   `eval/*` branches deleted, on the user's word (12-09); the closed pull requests keep the
   commits and Copilot's comments. **The two findings left of it were run on 12-10, both are
-  real, and both are fixed in PR_REF (open, waiting on its reviews and the user's word).**
+  real, and both are fixed in https://github.com/byvfx/bjorn/pull/40 (open, waiting on its reviews and the user's word).**
   (1) The ack wait running out during a long preparation (#31): on a live bus, a start and
   an open that each end within the wait and together outlast it got the event delivered a
   second time. Harmless as it was (handed back as busy, the first delivery's ack settled
