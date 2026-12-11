@@ -37,7 +37,8 @@ first, agreed with the user, then the schema, then the code.
   `dcc_context` after every mutation (ADR-034): a worker answers that read without cooking
   or evaluating anything, and has a test of its cost (`CONTEXT_READ_BUDGET_S`). `FileBatch`
   is the files of one batch of exports: written under temporary names, moved into place or
-  discarded together.
+  discarded together. Given the worker's jail (`FileBatch(dry_run=..., jail=self.jail)`), its
+  commit holds the write-once rule against another sidecar publishing the same version.
 - `packages/sidecars/mock-worker` (`vfx_mock_worker`): the deterministic in-memory sidecar the
   contract tests and (from Phase 1) the orchestrator's tests run against. Faults are injected with
   `--fault NAME[:COUNT]` or `MOCK_WORKER_FAULTS`. Its checkpoints, with their idempotency keys,

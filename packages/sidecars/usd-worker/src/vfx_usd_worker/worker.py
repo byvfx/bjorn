@@ -405,7 +405,7 @@ class UsdWorker(SidecarWorker):
         # The batch is atomic: a failed, timed-out or cancelled one puts the two layers back
         # as they were and leaves no file.
         before = scene.snapshot()
-        batch = Batch(dry_run=dry_run)
+        batch = Batch(dry_run=dry_run, jail=self.jail)
         notes: list[str] = []
         outputs: list[dict[str, Any]] = []
         try:
@@ -588,7 +588,7 @@ class UsdWorker(SidecarWorker):
             layer.startTimeCode, layer.endTimeCode = op.frame_range
         relative_assets(layer, output.parent)
         try:
-            batch.write(layer, output, index)
+            batch.write(layer, output, index, op.output_uri)
         except OSError as error:
             raise RpcError(
                 ErrorCode.DCC_SCENE_ERROR, "EXPORT_FAILED", reason=type(error).__name__, **refused

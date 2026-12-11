@@ -12,6 +12,11 @@ exists: the agent writes ``v005`` instead. Such a write answers ``-32001`` with 
 ``PUBLISH_IMMUTABLE``. One export may write many files into a new version folder, but a
 second export into it is refused, in the same batch or a later one.
 
+That check is made when a request names the path, and the file is written later, when
+its batch commits. Another sidecar may publish the same version in between, so the commit
+holds the rule again, by steps the file system makes atomic (``FileBatch.commit``, with
+``guards`` and ``forms`` here): the losing writer is the one answered ``PUBLISH_IMMUTABLE``.
+
 The jail sees host paths only. A logical URI (``shows://...``) is translated by the orchestrator
 through ``path_map.json`` before it is sent, so a path with a scheme, or a relative path, is
 refused rather than guessed at.
@@ -118,12 +123,30 @@ class PathJail:
         realpath turns a mapped drive into its UNC name; a published name that is a symlink is
         only seen in the second, since realpath follows it out of the publish folder."""
         resolved = self.resolve(path, **data)
-        as_sent = Path(os.path.normcase(os.path.abspath(path)))
-        forms = (as_sent, resolved)
-        if not any(self.is_published(form) for form in forms):
+        guards = self._guards((Path(os.path.normcase(os.path.abspath(path))), resolved))
+        if not guards:
             return resolved
         written = set(also_written)
         holding = {folder for done in written for folder in done.parents}
+        if any(taken in written or taken in holding or _exists(taken) for taken in guards):
+            raise RpcError(ErrorCode.DCC_SCENE_ERROR, "PUBLISH_IMMUTABLE", path=path, **data)
+        return resolved
+
+    @staticmethod
+    def forms(path: str | os.PathLike[str]) -> tuple[Path, Path]:
+        """The two forms a written path is judged in: as sent (absolute, ``..`` folded, no
+        symlink followed) and resolved, both in the case the file system compares in."""
+        return Path(os.path.normcase(os.path.abspath(path))), Path(_canonical(path))
+
+    def guards(self, path: str | os.PathLike[str]) -> tuple[Path, ...]:
+        """What must not be there before ``path`` is written, when it is a publish: the
+        path itself and every version folder above it, each in both of its ``forms``.
+        Empty for a path no publish prefix matches, which may be written again."""
+        return self._guards(self.forms(path))
+
+    def _guards(self, forms: tuple[Path, Path]) -> tuple[Path, ...]:
+        if not any(self.is_published(form) for form in forms):
+            return ()
         version_folders = [
             folder
             for form in forms
@@ -131,12 +154,7 @@ class PathJail:
             if _VERSION_FOLDER.fullmatch(folder.name)
             and (self.is_published(folder) or self._matches(folder, self._publish_folders))
         ]
-        if any(
-            taken in written or taken in holding or _exists(taken)
-            for taken in (*forms, *version_folders)
-        ):
-            raise RpcError(ErrorCode.DCC_SCENE_ERROR, "PUBLISH_IMMUTABLE", path=path, **data)
-        return resolved
+        return (*forms, *version_folders)
 
     def is_published(self, resolved: Path) -> bool:
         """Whether a canonical path matches a publish prefix. The globs are matched against

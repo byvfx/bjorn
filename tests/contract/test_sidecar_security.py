@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -13,7 +14,7 @@ from typing import Any
 import pytest
 from conftest import WORKFILE, RpcClient, meta
 from vfx_mock_worker import MockWorker
-from vfx_sidecar_common import PathJail, RpcError, SidecarConfig, SidecarServer
+from vfx_sidecar_common import FileBatch, PathJail, RpcError, SidecarConfig, SidecarServer
 from vfx_sidecar_common.worker import CallContext
 
 INVALID_REQUEST = -32600
@@ -437,3 +438,145 @@ def test_a_published_path_that_cannot_be_looked_at_counts_as_there(
     monkeypatch.setattr(os, "lstat", no_permission)
     with pytest.raises(RpcError, match="PUBLISH_IMMUTABLE"):
         jail.check_write(target)
+
+
+# --- the write-once rule at the commit: two sidecars and one version (Copilot on #32) ---
+
+
+def staged(root: Path, target: Path, text: str, index: int = 0) -> FileBatch:
+    """A sidecar's batch with ``target`` checked by its own jail and written, not yet committed."""
+    jail = PathJail([root])
+    batch = FileBatch(dry_run=False, jail=jail)
+    batch.written.add(jail.check_write(str(target)))
+    batch.partial(target, index, target.as_posix()).write_text(text, encoding="utf-8")
+    return batch
+
+
+@pytest.mark.parametrize("theirs", ["sh010.usd", "other.usd"])
+def test_a_version_folder_another_sidecar_made_since_the_check_takes_no_file(
+    tmp_path: Path, theirs: str
+) -> None:
+    """Both sidecars pass the check before either has made ``v001``. The first to commit has
+    the version; the second is refused, whether it wrote the same file name or another."""
+    publish = tmp_path / "TEST_SHOW" / "publish" / "fx"
+    publish.mkdir(parents=True)
+    mine = publish / "v001" / "sh010.usd"
+    first = staged(tmp_path, publish / "v001" / theirs, "the first sidecar's", index=0)
+    second = staged(tmp_path, mine, "the second sidecar's", index=1)
+    first.commit()
+    with pytest.raises(RpcError, match="PUBLISH_IMMUTABLE") as refusal:
+        second.commit()
+    assert refusal.value.data == {"detail": "PUBLISH_IMMUTABLE", "path": mine.as_posix(), "op_index": 1}
+    # The loser takes back its own temporary file and nothing of the winner's.
+    second.discard()
+    assert [path.name for path in publish.iterdir()] == ["v001"]
+    assert [path.name for path in (publish / "v001").iterdir()] == [theirs]
+    assert (publish / "v001" / theirs).read_text(encoding="utf-8") == "the first sidecar's"
+
+
+def test_a_published_file_outside_a_version_folder_is_created_never_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    publish = tmp_path / "TEST_SHOW" / "publish"
+    publish.mkdir(parents=True)
+    target = publish / "sh010_latest.usd"
+    first = staged(tmp_path, target, "the first sidecar's", index=0)
+    second = staged(tmp_path, target, "the second sidecar's", index=1)
+    first.commit()
+    with pytest.raises(RpcError, match="PUBLISH_IMMUTABLE"):
+        second.commit()
+    second.discard()
+    assert target.read_text(encoding="utf-8") == "the first sidecar's"
+    assert [path.name for path in publish.iterdir()] == [target.name]
+    # Where the file system has no hard links, the name is taken by creating it.
+    def no_links(*args: Any, **kwargs: Any) -> None:
+        raise PermissionError(1, "Operation not permitted")
+
+    other = publish / "sh020_latest.usd"
+    first = staged(tmp_path, other, "the first sidecar's", index=0)
+    second = staged(tmp_path, other, "the second sidecar's", index=1)
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "link", no_links)
+        first.commit()
+        with pytest.raises(RpcError, match="PUBLISH_IMMUTABLE"):
+            second.commit()
+        second.discard()
+    assert other.read_text(encoding="utf-8") == "the first sidecar's"
+    assert sorted(path.name for path in publish.iterdir()) == ["sh010_latest.usd", "sh020_latest.usd"]
+    # Outside the publish prefixes a file is replaced, with the jail or without it.
+    work = tmp_path / "TEST_SHOW" / "work" / "sh010.usd"
+    work.parent.mkdir()
+    for text in ("one", "two"):
+        batch = staged(tmp_path, work, text)
+        batch.commit()
+        assert work.read_text(encoding="utf-8") == text
+
+
+@pytest.mark.parametrize("name", ["v001/sh010.usd", "sh010_latest.usd"])
+def test_of_many_sidecars_committing_one_publish_at_once_exactly_one_has_it(
+    tmp_path: Path, name: str
+) -> None:
+    """In a new version folder, and with no version folder above the file."""
+    sidecars = 8
+    for round_ in range(20):
+        publish = tmp_path / f"round{round_}" / "publish" / "fx"
+        publish.mkdir(parents=True)
+        target = publish / name
+        batches = [staged(tmp_path, target, f"sidecar {n}", index=n) for n in range(sidecars)]
+        together = threading.Barrier(sidecars)
+        outcomes: dict[int, str] = {}
+
+        def commit(n: int, batch: FileBatch, together: threading.Barrier, outcomes: dict[int, str]) -> None:
+            together.wait()
+            try:
+                batch.commit()
+                outcomes[n] = "published"
+            except RpcError as error:
+                outcomes[n] = str(error.data["detail"])
+                batch.discard()
+
+        threads = [
+            threading.Thread(target=commit, args=(n, batch, together, outcomes))
+            for n, batch in enumerate(batches)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        winners = [n for n, outcome in outcomes.items() if outcome == "published"]
+        assert len(winners) == 1, outcomes
+        assert sorted(outcomes.values()) == ["PUBLISH_IMMUTABLE"] * (sidecars - 1) + ["published"]
+        assert target.read_text(encoding="utf-8") == f"sidecar {winners[0]}"
+        # The winner's file, and no temporary file of anybody's.
+        assert [path.name for path in publish.iterdir()] == [name.split("/")[0]]
+        assert [path.name for path in target.parent.iterdir()] == [target.name]
+
+
+def test_an_ordinary_folder_two_sidecars_make_at_once_fails_neither(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``publish/fx`` is no version folder: the sidecar that finds it made in the instant
+    after it looked goes on, and a batch that fails later does not take the folder away."""
+    target = tmp_path / "TEST_SHOW" / "publish" / "fx" / "v001" / "sh010.usd"
+    (tmp_path / "TEST_SHOW").mkdir()
+    batch = staged(tmp_path, target, "mine")
+    mkdir = Path.mkdir
+    shared = target.parent.parent
+
+    def someone_was_first(self: Path, *args: Any, **kwargs: Any) -> None:
+        mkdir(self, *args, **kwargs)
+        if self == shared:
+            raise FileExistsError(17, "File exists")
+
+    monkeypatch.setattr(Path, "mkdir", someone_was_first)
+    batch.commit()
+    assert target.read_text(encoding="utf-8") == "mine"
+    monkeypatch.undo()
+    # The folder is not this batch's to remove: another batch into it that fails leaves it.
+    blocked = shared / "v002" / "a.usd"
+    later = staged(tmp_path, blocked, "later")
+    blocked.parent.mkdir()  # another sidecar took v002 meanwhile
+    with pytest.raises(RpcError, match="PUBLISH_IMMUTABLE"):
+        later.commit()
+    later.discard()
+    assert sorted(path.name for path in shared.iterdir()) == ["v001", "v002"]

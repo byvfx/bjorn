@@ -136,6 +136,12 @@ A turn can take longer than `ack_wait`. Every `worker.progress` notification fro
 calls `working()` on the bus message, which restarts its acknowledgement timer, so a long cook
 is not redelivered while it is still reporting.
 
+Before the turn, while a session is prepared (its sidecar started, its workfile opened, an
+earlier owner's work recovered), the dispatcher calls `working()` on a timer, four times
+within `ack_wait`. Each of those steps ends within the wait, and together they need not.
+A message that is delivered again under its own event all the same (a model request with
+no sidecar call can outlast the wait) is handed back as busy, which is not a failed try.
+
 The same function consumes `VFX_APPROVALS` when given that stream and a filter for
 `workflow.approved` and `workflow.rejected`, which is how a decision reaches a held call.
 

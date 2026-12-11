@@ -53,6 +53,13 @@ One export may write many files into a new version folder. A second export into 
 is refused, in the same batch or a later one. The agent's way forward is always a new version:
 `v005`, not another write into `v004`.
 
+The rule also holds between two sidecars that publish the same version at the same moment.
+A path is checked when the request names it, and the file is moved into place later, when
+the whole batch went through. At that point the USD and Blender workers take the version
+folder by creating it and a published file by creating it, which the file system lets only
+one of them do. The other is answered `PUBLISH_IMMUTABLE`, its batch is undone, and it
+leaves the winner's files alone.
+
 The path is judged in two forms, as resolved and as sent, so a glob written with a drive
 letter still matches a mapped drive, and a published name that is a symlink is not written
 through even where it points outside the publish folder.
