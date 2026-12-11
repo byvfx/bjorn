@@ -89,8 +89,9 @@ Around those two planes:
 Everything marked built is exercised by tests. Where a test needs a sidecar it is mostly the
 mock worker, a deterministic in-memory sidecar with injectable faults; the two real workers
 have tests of their own on real files, and Phase 2's acceptance test runs both under the
-orchestrator. In every test the model is a scripted stand-in: no real model has driven a real
-DCC yet. The orchestrator is a program that can be started, one process per shot:
+orchestrator. In every test the model is a scripted stand-in. A real model has driven
+Blender and OpenUSD through the layout recipes in runs by hand, and no test repeats that.
+The orchestrator is a program that can be started, one process per shot:
 `pnpm orchestrator --target <show>/<sequence>/<shot>` (see
 [the orchestrator process](sessions-and-dispatch.md#the-orchestrator-process)). The shipped
 `agents.json` names the launch commands of five workers, of which the USD and the Blender

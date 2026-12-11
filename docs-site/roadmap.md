@@ -118,9 +118,10 @@ Since then the same test also shows the workflow with an artist's own DCC beside
 and a layout scene that is saved in another Blender while the harness runs is what the next
 sweep publishes.
 
-!!! note "Planned"
-    A run with a real model in place of the scripted ones. It needs no new code, only a model
-    the agents can reach and a show on disk.
+A real model in place of the scripted ones has run the two recipes by hand, on a show on
+disk: the layout layer and the shot's stage were published, and a scene saved with an
+unapplied scale was opened again, failed validation, and was not published. No test has a
+real model in it.
 
 **Accepted when:** a scheduled Blender sweep exports a layout layer, the bus routes
 `blender.layout.published` to the USD agent, and the USD agent stages it, validates it, and

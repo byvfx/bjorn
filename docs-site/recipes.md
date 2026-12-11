@@ -193,5 +193,6 @@ session with neither has no scene open, and its scene calls are answered `NO_SCE
 
 !!! note "Planned"
     The two layout recipes are run by Phase 2's acceptance test, in Blender and OpenUSD, with
-    a scripted model following them. No real model has run a recipe in a real DCC yet, and
-    `nightly_slapcomp` waits for the Nuke worker.
+    a scripted model following them. A real model has run both by hand, to a published
+    layout layer and shot stage; no test has a real model in it. `nightly_slapcomp` waits
+    for the Nuke worker.

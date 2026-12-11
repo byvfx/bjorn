@@ -28,7 +28,7 @@ built, so a hands-on run of another agent needs an agents file that starts the m
 of an event needs a model the agent can reach.
 [Start the orchestrator for one shot](#start-the-orchestrator-for-one-shot) has the steps.
 Phase 1's acceptance tests pass against the mock worker, and Phase 2's against Blender and
-OpenUSD with a scripted model. No real model has driven a real DCC yet. The
+OpenUSD with a scripted model. A real model has driven the two by hand, outside the tests. The
 [roadmap](roadmap.md) has the order of what comes next.
 
 ## Prerequisites
