@@ -48,7 +48,7 @@ requests from collaborators only, set 12-08). The spec,
       that order. The third is not chosen: it comes up again with Resolve, which only
       scripts a running app. **Nothing of it is built or specified yet.**
     - **The viewer picture's two gaps, built on the user's word ("Yes, build both"), in the
-      pull request after #44 (branch `feat/viewer-fresh-workfile-and-published-stage`,
+      https://github.com/byvfx/bjorn/pull/45 (open, branch `feat/viewer-fresh-workfile-and-published-stage`,
       stacked on #44's): ADR-037, written as accepted on that word; the user has not read
       its text.**
       (1) *A workfile saved under a session is opened again.* The host keeps the file's time
