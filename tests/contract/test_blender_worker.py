@@ -225,6 +225,17 @@ def prims(path: str) -> set[str]:
     return {str(prim.GetPath()) for prim in stage.Traverse()}
 
 
+def asset_paths(path: str) -> list[str]:
+    """Every file a layer names in an attribute, as written in it."""
+    stage = Usd.Stage.Open(path)
+    return [
+        attribute.Get().path
+        for prim in stage.Traverse()
+        for attribute in prim.GetAttributes()
+        if str(attribute.GetTypeName()) == "asset" and attribute.Get() is not None
+    ]
+
+
 # --- scene.open ---
 
 
@@ -571,6 +582,21 @@ async def test_export_writes_a_collection_or_the_scene_as_usd_and_never_the_work
     folder = Path(layout).parent
     assert [path.name for path in folder.iterdir()] == ["sh010_layout.usda"]  # no temporary file
     assert shot.workfile.read_bytes() == original
+    # The two layers are all the export wrote. Blender would write the world's colour as a
+    # dome light's texture in `textures/` beside the temporary file, in a folder above the
+    # version, and the layer would name it by a path relative to where it no longer is (the
+    # second live run: the USD agent's validation found `.\textures\color_121725.hdr`).
+    publish = folder.parent
+    assert sorted(path.relative_to(publish).as_posix() for path in publish.rglob("*") if path.is_file()) == [
+        "v001/sh010_layout.usda",
+        "v002/sh010_scene.usdc",
+    ]
+    assert not [path for path in shot.root.rglob("textures") if path.is_dir()]
+    for layer in (layout, whole):
+        # Nothing a layer names is relative to it (this scene's textures are on no surface,
+        # so it names none; the layout scene's are, in the test of the whole chain).
+        assert all(Path(name).is_absolute() for name in asset_paths(layer))
+        assert not [prim for prim in prims(layer) if "env_light" in prim]
 
 
 async def test_an_export_with_a_frame_range_is_animated_and_leaves_the_scenes_range(

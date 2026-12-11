@@ -15,17 +15,21 @@ requests from collaborators only, set 12-08). The spec,
 
 - **Two live runs happened (the user's, 12-10, `deepseek/deepseek-v4-pro` on
   `SYNTH/s000/sh000`). The first found that the model was never told an op's fields, fixed in
-  https://github.com/byvfx/bjorn/pull/42 (open: both reviews done with no open issue, CI
-  green, and now run with the real provider from its branch; it waits on the user's word).
+  https://github.com/byvfx/bjorn/pull/42 (merged, `94c532e`, after a run with the real provider
+  from its branch).
   The second, from that branch, ran the whole chain: the Blender agent published `v001` (and
   `v002` for an event sent twice), the handoff reached the USD agent, which staged the
   layer, failed validation on a broken texture path, rolled back and said so.**
-  - **Next, not fixed: the Blender worker's export breaks a texture path.** Blender writes
-    the world colour as `textures\color_<hex>.hdr` beside the file it is told to write,
-    which is the worker's temporary file in another folder (`FileBatch.partial`), and the
-    commit moves the `.usda` alone. The published layer then names a file that is not
-    there, and a `textures` folder is left in `publish` outside any version. Measure in
-    Blender first.
+  - **The texture path the second run broke on: fixed in
+    https://github.com/byvfx/bjorn/pull/43 (open).** Blender wrote the world's colour as a
+    dome light's texture beside the worker's temporary file and named it by a relative
+    path; the worker now leaves the world out (`convert_world_material: False`, measured on
+    4.2 and 5.2). The test scenes have a world now, and the chain's test fails without the
+    fix as the live run did. **The user has not run it live yet.**
+  - **Found on the way, the user's call:** a texture packed into the `.blend` (or only in
+    memory) still exports a path to no file, and `missing_textures` does not check packed
+    images. Either the export refuses a layer that names a missing file, or the rule
+    reports packed images.
   - The first run, for the record: thirty `scene_mutate` calls with `{"op": "export"}`
     alone, three attempts at the turn limit, the dead-letter queue. The host had told the
     model an op has the one field `op`; the tools' parameters are now built from

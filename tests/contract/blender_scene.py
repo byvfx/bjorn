@@ -53,9 +53,19 @@ def sphere(name: str, subdivisions: int = 1):
     return mesh
 
 
+def world(scene) -> None:
+    """A world with a colour, as a scene made in Blender's window has one. An export turns it
+    into a dome light whose texture Blender writes beside the file, unless told not to."""
+    made = bpy.data.worlds.new("World")
+    made.use_nodes = True
+    made.node_tree.nodes["Background"].inputs["Color"].default_value = (0.05, 0.07, 0.1, 1.0)
+    scene.world = made
+
+
 def sh010() -> None:
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
+    world(scene)
     layout = bpy.data.collections.new("layout")
     props = bpy.data.collections.new("props")
     scene.collection.children.link(layout)
@@ -144,6 +154,7 @@ def library() -> None:
 def layout() -> None:
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
+    world(scene)
     shotcam = bpy.data.objects.new("shotcam", bpy.data.cameras.new("shotcam"))
     scene.collection.objects.link(shotcam)
     scene.camera = shotcam

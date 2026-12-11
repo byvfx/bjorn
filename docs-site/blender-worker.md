@@ -189,6 +189,10 @@ collection, or `/` for the whole active scene.
 - The file is written under a temporary name and moved to its place when the whole batch went
   through. A failed batch leaves no file and no folder it made.
 - The file names its textures by absolute path and copies none of them.
+- The scene's world is left out. Blender would write its colour or image as a dome light
+  with a texture file of its own beside the export, named by a relative path: a file
+  outside the version folder, and a path that is wrong once the export is moved into place.
+  A layout layer carries no world lighting.
 - Blender exports what a render of the active scene shows. An object in another scene, in a
   collection the view layer excludes, or hidden from renders is left out. An export that
   wrote none of the target's objects is refused with `EXPORT_FAILED`, so an empty file is
