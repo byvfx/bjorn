@@ -26,7 +26,9 @@ requests from collaborators only, set 12-08). The spec,
     dome light's texture beside the worker's temporary file and named it by a relative
     path; the worker now leaves the world out (`convert_world_material: False`, measured on
     4.2 and 5.2). The test scenes have a world now, and the chain's test fails without the
-    fix as the live run did. **The user has not run it live yet.**
+    fix as the live run did. **The user's third live run, on its branch, ran the chain
+    clean: one version published, no stray file, the USD agent's validation passed and
+    the layer stayed staged.**
   - **Found on the way, the user's call:** a texture packed into the `.blend` (or only in
     memory) still exports a path to no file, and `missing_textures` does not check packed
     images. Either the export refuses a layer that names a missing file, or the rule
@@ -47,8 +49,10 @@ requests from collaborators only, set 12-08). The spec,
     nothing deleted), starts the orchestrator, sends one event, shows the audit log as it
     comes, stops the orchestrator with Ctrl+C when every event is done or given up, and
     writes a report and the conversations to `C:\BjornLive\runs\<date>_<time>_live-run`.
-    Run by me only to a failed end (a local model without tools) and on run 2's kept logs:
-    a run that ends well is still to be seen.
+    Its first real run (the third live run) ended well but the script called it "TIMED
+    OUT": its watch was left early, most likely by Ctrl+C in its window. It now says how
+    the watch ended and how the events stand; a run it itself calls finished is still to
+    be seen.
 - **Phase 0 (contracts, mock sidecar, local bus): merged to main by the user on 12-07**
   (PR https://github.com/byvfx/bjorn/pull/1, merge `f13a14b`). Its five items are checked off
   in spec section 9. The reviews it went through and what each found are in the 12-07 log
