@@ -244,6 +244,16 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Waiting on the user
 
+- **The user's picture of working with the harness (12-10, before their first live run):
+  "ideally the work flow would be id have my dccs opn and the harness on the side in the
+  show/seq/shot".** Not what is built, and not designed: every worker today is a DCC the
+  harness starts for itself with no window (`blender --background`), and an open Blender
+  is another process that sees none of its work until the file is opened again. The
+  Blender worker never saves the workfile itself (copies in the scratch folder, and
+  exports), so a window open on the same `.blend` loses nothing and shows nothing. A
+  worker inside the artist's open DCC is a design question of its own (who may change the
+  scene and when, undo, what a crash takes with it), to raise with the user after the
+  live run; nothing of it is to be built or put in the spec before they say so.
 - **ADR-036 is accepted as a direction (user, 12-10: "accept the shape and the file
   first", with a note that it may change with testing and hardening), and is not to be
   built now.** The user, as a user of the harness: it should "not just only do shots" but
@@ -319,7 +329,9 @@ requests from collaborators only, set 12-08). The spec,
   (https://github.com/byvfx/bjorn/pull/31, /32 and /33) are closed unmerged and their
   `eval/*` branches deleted, on the user's word (12-09); the closed pull requests keep the
   commits and Copilot's comments. **The two findings left of it were run on 12-10, both are
-  real, and both are fixed in https://github.com/byvfx/bjorn/pull/40 (open, waiting on its reviews and the user's word).**
+  real, and both are fixed in https://github.com/byvfx/bjorn/pull/40, merged (`6eae71b`, the
+  user's word 12-10) after Copilot's four reviews: its first two each found one real bug
+  in the publish fix, both fixed, the last two nothing.**
   (1) The ack wait running out during a long preparation (#31): on a live bus, a start and
   an open that each end within the wait and together outlast it got the event delivered a
   second time. Harmless as it was (handed back as busy, the first delivery's ack settled
