@@ -91,9 +91,11 @@ requests from collaborators only, set 12-08). The spec,
       only when none is staged. https://github.com/byvfx/bjorn/pull/49, merged 12-11 on the
       user's word (`a5331c5`), after three findings of Copilot's, all real: a sublayer the
       root layer names by a relative path, a sublayer's time offset lost by a replacement,
-      a rollback and (older) every export, and a checkpoint offset no float holds. Not yet
-      tried live: needs a third layout version published in the live
-      shot, whose stage still holds v001 and v002.** Next after it, the user's order
+      a rollback and (older) every export, and a checkpoint offset no float holds. Tried
+      live 12-11 (runs `2026-12-11_135158` fresh and `_135927` kept): the model replaced
+      layout v001 with v002 and stage v002 names v002 alone. The two layouts were alike,
+      so a run where the newer one drops an object is still unseen live (the tests have
+      it).** Next after it, the user's order
       (12-11): the unreadable-file message, then the cockpit. A follow-up worth making: the refusal's reason
       says Blender's "not a blend file"; it should name the versions, and the audit line
       carries no reason at all.
@@ -351,6 +353,18 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Waiting on the user
 
+- **A live run still to make, for `replace_sublayer` (the user, 12-11: "document that bit
+  about the two layout versions for later"):** live run eight showed the model replacing
+  layout v001 with v002, but the two versions were alike (the same four objects at the same
+  places), so it did not show the point of ADR-038: that what only the older version had
+  is gone from the shot stage. The tests show it; no live run has. To see it:
+  1. `C:\BjornLive\tools\live_run.ps1` with no `-KeepLast` (a reset and a fresh run:
+     `layout/v001` and `usd/v001`).
+  2. In Blender, open the shot's layout scene, delete one object from the `layout`
+     collection (the crate, say), save.
+  3. `live_run.ps1 -KeepLast`.
+  What to look for: `usd/v002/sh000.usda` names `layout/v002` alone and, opened, has no
+  crate; `usd/v001` still has it. Before ADR-038 the crate stayed, held by v001 under v002.
 - **ADR-036 is accepted as a direction (user, 12-10: "accept the shape and the file
   first", with a note that it may change with testing and hardening), and is not to be
   built now.** The user, as a user of the harness: it should "not just only do shots" but
