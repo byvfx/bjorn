@@ -13,25 +13,33 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Where the build is
 
-- **The first live run happened (the user's, 12-10, `deepseek/deepseek-v4-pro` on
-  `SYNTH/s000/sh000`) and found a bug of the harness, fixed in
-  https://github.com/byvfx/bjorn/pull/42 (open: my review and Copilot's are done with no
-  open issue, CI is green, and it waits on the user's word). The run after the fix is the
-  next thing, and the user's to do: no real provider has been sent the new tool schemas,
-  and that run is the check (it can be done from the branch, before the merge).** The agent
-  opened the scene, inspected it and validated it (passed), then called `scene_mutate`
-  about thirty times with `{"op": "export"}` and no other field, while its own reasoning
-  spelled out the right call. Three attempts at the turn limit of 10, then the dead-letter
-  queue; nothing published; about 4 cents. Cause: the host told the model that an op has
-  the one field `op` (a hand-written schema in `pi_host.ts`). Now the tools' parameters are
-  built from `rpc_protocol.v1.json` (`src/tool_schema.ts`), and a call that does not fit is
-  answered with the contract's own issues before the library's check, whose message for an
-  op that fits none names the wrong op's fields. Not confirmed: that the provider held the
-  model to the schema it was given (the run fits it; no request of mine checked it, the
-  key is the user's). **Seen in that run and left as they are:** a tool call the host
-  refuses writes no audit line, so thirty refused calls read as silence; a retry goes on
-  in the same conversation, so attempts 2 and 3 repeated the loop; `harness sessions
-  inspect` shows no conversation (I read the session's SQLite file read-only to see it).
+- **Two live runs happened (the user's, 12-10, `deepseek/deepseek-v4-pro` on
+  `SYNTH/s000/sh000`). The first found that the model was never told an op's fields, fixed in
+  https://github.com/byvfx/bjorn/pull/42 (open: both reviews done with no open issue, CI
+  green, and now run with the real provider from its branch; it waits on the user's word).
+  The second, from that branch, ran the whole chain: the Blender agent published `v001` (and
+  `v002` for an event sent twice), the handoff reached the USD agent, which staged the
+  layer, failed validation on a broken texture path, rolled back and said so.**
+  - **Next, not fixed: the Blender worker's export breaks a texture path.** Blender writes
+    the world colour as `textures\color_<hex>.hdr` beside the file it is told to write,
+    which is the worker's temporary file in another folder (`FileBatch.partial`), and the
+    commit moves the `.usda` alone. The published layer then names a file that is not
+    there, and a `textures` folder is left in `publish` outside any version. Measure in
+    Blender first.
+  - The first run, for the record: thirty `scene_mutate` calls with `{"op": "export"}`
+    alone, three attempts at the turn limit, the dead-letter queue. The host had told the
+    model an op has the one field `op`; the tools' parameters are now built from
+    `rpc_protocol.v1.json` (`src/tool_schema.ts`), and a call that does not fit is answered
+    with the contract's own issues.
+  - **Seen in the runs and left as they are:** a tool call the host refuses writes no audit
+    line; a retry goes on in the same conversation; `harness sessions inspect` shows no
+    conversation (I read the session's SQLite file read-only); `scene.inspect` on a USD
+    stage does not show its sublayers, and the USD agent spent half its turn limit (8)
+    looking; the recipe's "the checkpoint the mutation returned" reads as ambiguous to a
+    model; the export has no frame range, so the camera's move is not in the layer.
+  - **The live-run folder:** `C:\BjornLive\runs` keeps each run's conversations, and
+    `pwsh -File C:\BjornLive\tools\reset_run.ps1` puts a run's sessions, logs, scratch and
+    `publish` aside for a clean start (it refuses while an orchestrator runs).
 - **Phase 0 (contracts, mock sidecar, local bus): merged to main by the user on 12-07**
   (PR https://github.com/byvfx/bjorn/pull/1, merge `f13a14b`). Its five items are checked off
   in spec section 9. The reviews it went through and what each found are in the 12-07 log
