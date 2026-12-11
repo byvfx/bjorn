@@ -91,9 +91,11 @@ requests from collaborators only, set 12-08). The spec,
       only when none is staged. https://github.com/byvfx/bjorn/pull/49, merged 12-11 on the
       user's word (`a5331c5`), after three findings of Copilot's, all real: a sublayer the
       root layer names by a relative path, a sublayer's time offset lost by a replacement,
-      a rollback and (older) every export, and a checkpoint offset no float holds. Not yet
-      tried live: needs a third layout version published in the live
-      shot, whose stage still holds v001 and v002.** Next after it, the user's order
+      a rollback and (older) every export, and a checkpoint offset no float holds. Tried
+      live 12-11 (runs `2026-12-11_135158` fresh and `_135927` kept): the model replaced
+      layout v001 with v002 and stage v002 names v002 alone. The two layouts were alike,
+      so a run where the newer one drops an object is still unseen live (the tests have
+      it).** Next after it, the user's order
       (12-11): the unreadable-file message, then the cockpit. A follow-up worth making: the refusal's reason
       says Blender's "not a blend file"; it should name the versions, and the audit line
       carries no reason at all.
