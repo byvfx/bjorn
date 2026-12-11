@@ -21,8 +21,8 @@ requests from collaborators only, set 12-08). The spec,
   `v002` for an event sent twice), the handoff reached the USD agent, which staged the
   layer, failed validation on a broken texture path, rolled back and said so.**
   - **The texture path the second run broke on: fixed in
-    https://github.com/byvfx/bjorn/pull/43 (open: both reviews done with no open issue, CI
-    green, it waits on the user's word).** Blender wrote the world's colour as a
+    https://github.com/byvfx/bjorn/pull/43 (merged on the user's word, 12-10, after the
+    third live run).** Blender wrote the world's colour as a
     dome light's texture beside the worker's temporary file and named it by a relative
     path; the worker now leaves the world out (`convert_world_material: False`, measured on
     4.2 and 5.2). The test scenes have a world now, and the chain's test fails without the
