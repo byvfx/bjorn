@@ -382,9 +382,11 @@ async def test_publish_prefixes_replace_the_default(
     assert error == immutable(delivered, 0)
 
 
-def symlink_or_skip(link: Path, target: Path) -> None:
+def symlink_or_skip(link: Path, target: Path, *, directory: bool | None = None) -> None:
+    """``directory`` says what a target that is not there yet will be: Windows makes a link
+    to a file or to a folder, and one to a file that leads to a folder cannot be read."""
     try:
-        link.symlink_to(target, target_is_directory=target.is_dir())
+        link.symlink_to(target, target_is_directory=target.is_dir() if directory is None else directory)
     except OSError:
         pytest.skip("this machine cannot make symlinks (Windows without developer mode)")
 
@@ -480,7 +482,7 @@ def test_a_symlinked_folder_does_not_lead_a_second_batch_into_a_published_versio
     publish = tmp_path / "TEST_SHOW" / "publish"
     publish.mkdir(parents=True)
     alias = tmp_path / "TEST_SHOW" / "cache_alias"
-    symlink_or_skip(alias, publish / "v001" / "cache")
+    symlink_or_skip(alias, publish / "v001" / "cache", directory=True)
     first = staged(tmp_path, publish / "v001" / "cache" / "first.usd", "the first sidecar's", index=0)
     through = alias / "sub" / "second.usd"
     second = staged(tmp_path, through, "the second sidecar's", index=1)
