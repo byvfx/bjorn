@@ -124,7 +124,7 @@ class Snapshot:
             and all(
                 isinstance(pair, list)
                 and len(pair) == 2
-                and all(isinstance(n, int | float) and not isinstance(n, bool) and math.isfinite(n) for n in pair)
+                and all(_finite(n) for n in pair)
                 for pair in offsets
             )
         ):
@@ -175,6 +175,17 @@ def _reason(error: Exception) -> str:
     """One line of a ``pxr`` error: its text is several lines of source locations."""
     lines = [line.strip() for line in str(error).splitlines() if line.strip()]
     return lines[-1] if lines else type(error).__name__
+
+
+def _finite(number: Any) -> bool:
+    """A number a float holds. A JSON integer can be one no float does (``10**400``), and
+    asking whether that is finite raises instead of answering."""
+    if isinstance(number, bool) or not isinstance(number, int | float):
+        return False
+    try:
+        return math.isfinite(number)
+    except OverflowError:
+        return False
 
 
 def _offsets(root: Sdf.Layer) -> tuple[Offset, ...]:

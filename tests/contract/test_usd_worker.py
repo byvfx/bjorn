@@ -1147,6 +1147,8 @@ async def test_a_respawned_worker_restores_the_checkpoint_it_is_named(
         {"edit_layer": "#usda 1.0\n"},
         {"edit_layer": "#usda 1.0\n", "sublayers": ["/a.usda"], "sublayer_offsets": []},
         {"edit_layer": "#usda 1.0\n", "sublayers": ["/a.usda"], "sublayer_offsets": [[0, "1"]]},
+        # An integer no float holds (Copilot on #49): read as corrupt, not a crash at start.
+        {"edit_layer": "#usda 1.0\n", "sublayers": ["/a.usda"], "sublayer_offsets": [[10**400, 1]]},
         {"edit_layer": "#usda 1.0\n", "sublayers": [], "more": 1},
         [],
     ],
