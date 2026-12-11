@@ -497,6 +497,81 @@ def test_a_symlinked_folder_does_not_lead_a_second_batch_into_a_published_versio
         PathJail([tmp_path]).check_write(str(alias / "third.usd"))
 
 
+def test_the_loser_makes_no_folder_inside_the_winners_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Copilot on #40. Both sidecars find ``v001`` not there. The winner makes it; the loser,
+    held until then, must stop at it. Were it to go on and make ``cache`` inside, the winner
+    would take that folder for one that was there, and the loser's discard would remove it
+    from under the winner's file. Each step below is held until the other side's is done."""
+    publish = tmp_path / "TEST_SHOW" / "publish"
+    publish.mkdir(parents=True)
+    version, cache = publish / "v001", publish / "v001" / "cache"
+    winner = staged(tmp_path, cache / "first.usd", "the winner's", index=0)
+    loser = staged(tmp_path, cache / "second.usd", "the loser's", index=1)
+    version_made, cache_made, cache_seen, discarded = (threading.Event() for _ in range(4))
+    who = lambda: threading.current_thread().name  # noqa: E731
+    exists, mkdir, replace, discard = Path.exists, Path.mkdir, os.replace, FileBatch.discard
+
+    def held_exists(self: Path, *args: Any, **kwargs: Any) -> bool:
+        if who() == "loser" and self == version:
+            version_made.wait(5)  # past its first look, the loser meets the winner's v001
+        if who() == "winner" and self == cache:
+            cache_made.wait(1)  # time for the loser to make a folder here, if it will
+            try:
+                return exists(self, *args, **kwargs)
+            finally:
+                cache_seen.set()
+        return exists(self, *args, **kwargs)
+
+    def held_mkdir(self: Path, *args: Any, **kwargs: Any) -> None:
+        mkdir(self, *args, **kwargs)
+        if who() == "winner" and self == version:
+            version_made.set()
+        if who() == "loser" and self == cache:
+            cache_made.set()
+
+    def held_replace(source: Any, target: Any) -> None:
+        if who() == "winner":
+            discarded.wait(5)  # the loser has taken back whatever it made
+        replace(source, target)
+
+    def held_discard(self: FileBatch) -> None:
+        cache_seen.wait(5)
+        discard(self)
+        discarded.set()
+
+    monkeypatch.setattr(Path, "exists", held_exists)
+    monkeypatch.setattr(Path, "mkdir", held_mkdir)
+    monkeypatch.setattr(os, "replace", held_replace)
+    monkeypatch.setattr(FileBatch, "discard", held_discard)
+    outcomes: dict[str, str] = {}
+
+    def commit(batch: FileBatch) -> None:
+        try:
+            batch.commit()
+            outcomes[who()] = "published"
+        except RpcError as error:
+            outcomes[who()] = str(error.data["detail"])
+            batch.discard()
+        except OSError as error:
+            outcomes[who()] = type(error).__name__
+            batch.discard()
+
+    threads = [
+        threading.Thread(target=commit, args=(loser,), name="loser"),
+        threading.Thread(target=commit, args=(winner,), name="winner"),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    monkeypatch.undo()
+    assert outcomes == {"winner": "published", "loser": "PUBLISH_IMMUTABLE"}
+    assert [path.name for path in cache.iterdir()] == ["first.usd"]
+    assert (cache / "first.usd").read_text(encoding="utf-8") == "the winner's"
+
+
 def test_a_published_file_outside_a_version_folder_is_created_never_replaced(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

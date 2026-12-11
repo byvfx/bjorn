@@ -10,10 +10,12 @@ files in, it leaves that folder, empty or part filled, and the version is taken.
 A batch given the worker's jail also holds the write-once rule at the commit. The jail
 checked each path when the request named it, and another sidecar may have published the
 same version since. A version folder is taken by making it, which only one of two
-sidecars can do, and a file moved into a folder this batch made replaces nobody's. That
-goes for every version folder above the file as the jail resolves it, not only those on
-the path as sent: a symlinked folder on that path can lead into a version another
-sidecar made. A
+sidecars can do, and a file moved into a folder this batch made replaces nobody's. The
+batch makes no folder and places no file below a version folder it did not make itself:
+a folder made inside another sidecar's version, and removed again by this batch's
+discard, would go from under that sidecar's file. That goes for every version folder
+above the file as the jail resolves it, not only those on the path as sent: a symlinked
+folder on that path can lead into a version another sidecar made. A
 published file with no version folder above it is put in place whole and never over
 another (``_place_new``). Whoever finds the folder or the file there already is answered
 ``PUBLISH_IMMUTABLE``.
@@ -112,27 +114,33 @@ class FileBatch:
             taken = RpcError(
                 ErrorCode.DCC_SCENE_ERROR, "PUBLISH_IMMUTABLE", path=sent, op_index=index
             )
-            # A version folder of a publish is this batch's only if this batch makes it:
-            # one that is there and is not, is somebody else's. Before any folder is made
-            # (none goes into another's version), and again once the way is there.
-            if self._taken(versions):
-                raise taken
+            # A version folder of a publish is this batch's only if this batch makes it,
+            # and below one that is not this batch's it makes no folder and places no
+            # file. So the loser of a race stops at the winner's version folder, and
+            # nothing it would take back in its discard is ever inside it.
             for folder in reversed(output.parents):
-                if folder in self._folders or folder.exists():
-                    continue  # made for an earlier file of this batch, or there before
+                if folder in self._folders:
+                    continue  # made for an earlier file of this batch
+                both = PathJail.forms(folder) if versions else ()
+                version = any(form in versions for form in both)
+                if folder.exists():
+                    if any(form in versions and form not in self._made for form in both):
+                        raise taken  # somebody else's version
+                    continue
+                above = {found for found in versions if any(found in form.parents for form in both)}
+                self._own(above, taken)
                 try:
                     folder.mkdir()  # atomic: of two sidecars, one makes it
                 except FileExistsError:
-                    if any(form in versions for form in PathJail.forms(folder)):
+                    if version:
                         raise taken from None
                     continue  # an ordinary folder, made by someone else this instant
                 self._folders.append(folder)
-                self._made.update(PathJail.forms(folder))
+                self._made.update(both or PathJail.forms(folder))
             if guards:
-                if self._taken(versions):
-                    raise taken
+                self._own(versions, taken)
                 # Above the file as resolved, which is where another sidecar would look.
-                versioned = any(folder in self._made for folder in versions & set(forms[1].parents))
+                versioned = bool(versions & set(forms[1].parents))
                 if versioned:
                     # No other sidecar publishes into a version folder it did not make.
                     os.replace(partial, output)
@@ -168,9 +176,17 @@ class FileBatch:
         self._replaced.clear()
         self._ops.clear()
 
-    def _taken(self, versions: set[Path]) -> bool:
-        """Whether a version folder above a publish is there and is not one this batch made."""
-        return any(folder not in self._made and PathJail.exists(folder) for folder in versions)
+    def _own(self, versions: set[Path], taken: RpcError) -> None:
+        """Every one of these version folders is one this batch made, or the write is
+        refused: ``taken`` where one of them is there (it is somebody else's), and
+        ``FileNotFoundError`` where none is (a link on the path leads below a version
+        folder nobody has made, so there is no way to the file)."""
+        others = versions - self._made
+        if not others:
+            return
+        if any(PathJail.exists(folder) for folder in others):
+            raise taken
+        raise FileNotFoundError(f"no version folder of this batch above {sorted(others)[0].name}")
 
     def discard(self) -> None:
         """A failed batch: no temporary file stays, nor a new file that reached its name, nor
