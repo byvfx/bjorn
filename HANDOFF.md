@@ -15,7 +15,7 @@ requests from collaborators only, set 12-08). The spec,
 
 - **The first live run happened (the user's, 12-10, `deepseek/deepseek-v4-pro` on
   `SYNTH/s000/sh000`) and found a bug of the harness, fixed in
-  https://github.com/byvfx/bjorn/pull/PR_REF (open, waiting on its reviews and the user's
+  https://github.com/byvfx/bjorn/pull/42 (open, waiting on its reviews and the user's
   word). The run after the fix is the next thing, and the user's to do.** The agent
   opened the scene, inspected it and validated it (passed), then called `scene_mutate`
   about thirty times with `{"op": "export"}` and no other field, while its own reasoning
