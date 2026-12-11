@@ -143,7 +143,7 @@ def _is_there(name: str) -> bool:
         # A tiled image, which Blender names with the token (measured, 4.2 and 5.2): there
         # when one tile is.
         tile = re.compile(re.escape(file.name).replace(re.escape("<UDIM>"), "[0-9]{4}"))
-        return any(tile.fullmatch(entry.name) for entry in file.parent.iterdir())
+        return any(tile.fullmatch(entry.name) and entry.is_file() for entry in file.parent.iterdir())
     except (OSError, ValueError):  # a folder that is not there or cannot be read, a bad name
         return False
 
