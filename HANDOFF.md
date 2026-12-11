@@ -29,7 +29,8 @@ requests from collaborators only, set 12-08). The spec,
     fix as the live run did. **The user's third live run, on its branch, ran the chain
     clean: one version published, no stray file, the USD agent's validation passed and
     the layer stayed staged.**
-  - **Two more from the runs, in https://github.com/byvfx/bjorn/pull/44 (open), on the
+  - **Two more from the runs, in https://github.com/byvfx/bjorn/pull/44 (merged 12-11 on the
+    user's word, "Yes, merge both"), on the
     user's word ("fix the texture and agent tyrn"):**
     - *A texture with no file.* The Blender worker's export now refuses (`EXPORT_FAILED`,
       the files in `reason`) a layer that would name a file that is not there: a missing
@@ -48,7 +49,7 @@ requests from collaborators only, set 12-08). The spec,
       that order. The third is not chosen: it comes up again with Resolve, which only
       scripts a running app. **Nothing of it is built or specified yet.**
     - **The viewer picture's two gaps, built on the user's word ("Yes, build both"), in the
-      https://github.com/byvfx/bjorn/pull/45 (open, branch `feat/viewer-fresh-workfile-and-published-stage`,
+      https://github.com/byvfx/bjorn/pull/45 (merged 12-11 on the same word; it was,
       stacked on #44's): ADR-037, written as accepted on that word; the user has not read
       its text.**
       (1) *A workfile saved under a session is opened again.* The host keeps the file's time
@@ -66,7 +67,16 @@ requests from collaborators only, set 12-08). The spec,
       then `live_run.ps1 -KeepLast` (the same sessions): layout v002 and stage v002 should
       hold the change. The first half is done: the user's fourth live run (12-11, on this
       branch) ran to the end and published `usd/v001/sh000.usda`, the USD agent in 7
-      requests. **Not yet tried live: the save and the second run.**
+      requests. **The second half, the fifth live run (12-11): the user saved the scene
+      in Blender 5.1; the live config's Blender agent runs 4.2, which cannot read a 5.x
+      file.** The host saw the save and sent `scene.open`; the worker refused it three
+      times (`WORKFILE_UNREADABLE`), the event was dead-lettered, nothing was published
+      from the older scene. Put to the user: switch `C:\BjornLive\agents.json` to Blender
+      5.2, or edit in 4.2 (the 4.2 scene is in the worker's copies under
+      `C:\BjornLive\scratch`; the `.blend1` beside the file is 5.x too). **Still not seen
+      live: a save that is published.** A follow-up worth making: the refusal's reason
+      says Blender's "not a blend file"; it should name the versions, and the audit line
+      carries no reason at all.
       Left: no audit line says why a workfile was opened again (a kind for it is a contract
       change); only the workfile is watched, not what it links; an mtime that is not stable
       on a share would reopen with no save.
