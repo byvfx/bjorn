@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import bpy
-from pxr import Usd  # Blender's own USD library
+from pxr import Usd, UsdShade  # Blender's own USD library
 from vfx_contracts.rpc_protocol import (
     CreateNodeOp,
     DeleteNodeOp,
@@ -127,24 +127,26 @@ def _written(path: Path) -> tuple[bool, list[str]]:
                 continue
             for asset in [value] if hasattr(value, "path") else list(value):
                 if asset.path and asset.path not in there:
-                    there[asset.path] = _is_there(asset.path)
+                    there[asset.path] = _is_there(asset.path, stage.GetRootLayer())
     return has_object, [name for name, found in there.items() if not found]
 
 
-def _is_there(name: str) -> bool:
+def _is_there(name: str, layer: Any) -> bool:
     """Whether a file a layer names will be there for a reader of the published layer. A name
     relative to the layer never is: the layer is written in one folder and moved to another."""
     file = Path(name)
     if not file.is_absolute():
         return False
     try:
-        if "<UDIM>" not in file.name:
+        if not UsdShade.UdimUtils.IsUdimIdentifier(name):
             return file.is_file()
         # A tiled image, which Blender names with the token (measured, 4.2 and 5.2): there
-        # when one tile is.
-        tile = re.compile(re.escape(file.name).replace(re.escape("<UDIM>"), "[0-9]{4}"))
-        return any(tile.fullmatch(entry.name) and entry.is_file() for entry in file.parent.iterdir())
-    except (OSError, ValueError):  # a folder that is not there or cannot be read, a bad name
+        # when one tile is, by USD's own lookup, which is the reader's. Measured in both: it
+        # looks for tiles 1001 to 1100, so 0000 or 1500 is none, and it takes a folder named
+        # like a tile for one, so each must be a file as well.
+        tiles = UsdShade.UdimUtils.ResolveUdimTilePaths(name, layer)
+        return any(Path(tile).is_file() for tile, _ in tiles)
+    except (OSError, ValueError):  # a folder that cannot be read, a bad name
         return False
 
 
