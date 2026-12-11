@@ -334,15 +334,19 @@ export class SidecarSupervisor {
    * opened (outside the jail, say) throws and is not kept, so a respawn does not fail on it.
    * Resolves true when it opened the workfile (whatever the scene held and no checkpoint had is
    * gone), false for the no-op.
+   *
+   * `fresh` is for a workfile that was written again since it was opened (ADR-037): it is opened
+   * even while it is open, its checkpoints are dropped and none is restored, since each holds
+   * the scene of a file that is no longer the one on disk.
    */
-  async attach(sessionId: string, workfile: string): Promise<boolean> {
+  async attach(sessionId: string, workfile: string, fresh = false): Promise<boolean> {
     const sidecar = this.#sidecars.get(sessionId);
     if (!sidecar) throw new SupervisorError(`session ${sessionId} has no sidecar`);
     while (sidecar.attaching !== null) await sidecar.attaching.catch(() => {});
-    if (sameHostPath(sidecar.workfile, workfile) && sidecar.opened === sidecar.generation) return false;
+    if (!fresh && sameHostPath(sidecar.workfile, workfile) && sidecar.opened === sidecar.generation) return false;
     const client = this.client(sessionId);
     const generation = sidecar.generation;
-    sidecar.attaching = this.#openScene(sidecar, client, workfile, generation, "session_attach").finally(() => {
+    sidecar.attaching = this.#openScene(sidecar, client, workfile, generation, "session_attach", fresh).finally(() => {
       sidecar.attaching = null;
     });
     await sidecar.attaching;
@@ -570,15 +574,19 @@ export class SidecarSupervisor {
     await this.#openScene(sidecar, client, sidecar.workfile, sidecar.generation, respawn ? "sidecar_respawn" : "sidecar_start");
   }
 
-  /** `scene.open`, then a rollback to the checkpoint `checkpointRef` names or the newest verified. */
+  /**
+   * `scene.open`, then a rollback to the checkpoint `checkpointRef` names or the newest verified.
+   * `fresh`: the checkpoints are dropped with the open and nothing is restored.
+   */
   async #openScene(
     sidecar: ManagedSidecar,
     client: SidecarClient,
     workfile: string,
     generation: number,
     reason: "sidecar_start" | "sidecar_respawn" | "session_attach",
+    fresh = false,
   ): Promise<void> {
-    const ref = this.#options.checkpointRef?.(sidecar.sessionId, sidecar.dcc);
+    const ref = fresh ? null : this.#options.checkpointRef?.(sidecar.sessionId, sidecar.dcc);
     const open = ref === null ? { workfile, reset_checkpoints: true } : { workfile };
     try {
       await client.call("scene.open", open, this.#callOptions(sidecar, "open", 120_000));

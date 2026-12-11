@@ -113,6 +113,11 @@ whose file is taken away after Blender published the layer and before the USD ag
 it: Blender's own export refuses a layer that names a missing file. The Phase 2 items in section 9 of the
 spec are checked off.
 
+Since then the same test also shows the workflow with an artist's own DCC beside the harness
+(ADR-037): the USD agent publishes the shot's stage once a layout is staged in it and valid,
+and a layout scene that is saved in another Blender while the harness runs is what the next
+sweep publishes.
+
 !!! note "Planned"
     A run with a real model in place of the scripted ones. It needs no new code, only a model
     the agents can reach and a show on disk.

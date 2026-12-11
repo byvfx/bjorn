@@ -415,6 +415,29 @@ describe("SidecarSupervisor", { timeout: 60_000 }, () => {
     expect(auditLines(run).filter((line) => line.method === "scene.checkpoint" && line.error_code === -32004)).toHaveLength(1);
   });
 
+  test("attach, fresh: the open workfile is opened again, its checkpoints dropped and none restored (ADR-037)", async () => {
+    const run = setup();
+    await run.supervisor.start({ dcc: "usd", command: MOCK });
+    const client = () => run.supervisor.client(own("usd"));
+    const list = async () => (await client().call("scene.checkpoint", { action: "list" }, call(`list:${Math.random()}`))).checkpoints ?? [];
+    await run.supervisor.attach(own("usd"), run.workfile);
+    await client().call("scene.mutate", { ops: [node("a")] }, call("a"));
+    await client().call("scene.validate", { rules: ["usd_compliance"] }, call("check")); // verified: an open would restore it
+    expect((await list()).some((checkpoint) => checkpoint.verified)).toBe(true);
+    const opens = () => auditLines(run).filter((line) => line.method === "scene.open").length;
+    const rollbacks = () => auditLines(run).filter((line) => line.kind === "checkpoint_rollback").length;
+    const [opened, rolled] = [opens(), rollbacks()];
+
+    expect(await run.supervisor.attach(own("usd"), run.workfile)).toBe(false); // open: a no-op
+    expect(await run.supervisor.attach(own("usd"), run.workfile, true)).toBe(true);
+    expect(opens()).toBe(opened + 1);
+    expect(rollbacks()).toBe(rolled);
+    expect(await list()).toEqual([]);
+    // It is the open workfile again: the next attach of it is a no-op.
+    expect(await run.supervisor.attach(own("usd"), run.workfile)).toBe(false);
+    expect(opens()).toBe(opened + 1);
+  });
+
   test("attach: a workfile whose rollback failed is not open, so the next attach of it tries again", async () => {
     let ref: string | null | undefined = null;
     const run = setup({ checkpointRef: () => ref });

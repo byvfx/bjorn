@@ -1,6 +1,6 @@
 """Run inside Blender to write the files the blender-worker's tests open:
 
-    blender --background --factory-startup --python blender_scene.py -- <folder> [sh010] [heavy] [library] [layout] [packed]
+    blender --background --factory-startup --python blender_scene.py -- <folder> [sh010] [heavy] [library] [layout] [packed] [layout_saved]
 
 (every file where none is named).
 
@@ -30,7 +30,11 @@ collections to publish: ``layout`` (the mesh ``crate``, whose material's base co
 ``//tex/planks.png``) and ``dressing`` (the mesh ``banner``, which reads
 ``//tex/banner.png``). Blender writes a texture's path into the USD file whether the image
 is there or not (measured in 4.2 and 5.2), so the test breaks an asset path by deleting
-``banner.png`` after the scene was validated and before ``dressing`` is exported.
+``banner.png`` once ``dressing`` is published and before the USD agent reads the layer.
+
+``layout_saved`` is an artist's save of that scene, made while a session has it open: the
+file ``<folder>/sh010_layout.blend`` is opened, the mesh ``tower`` is added to the collection
+``layout``, and the file is saved in place.
 """
 
 import sys
@@ -238,9 +242,16 @@ def packed() -> None:
     source.unlink()
 
 
+def layout_saved() -> None:
+    bpy.ops.wm.open_mainfile(filepath=str(folder / "sh010_layout.blend"))
+    tower = bpy.data.objects.new("tower", sphere("tower"))
+    bpy.data.collections["layout"].objects.link(tower)
+    bpy.ops.wm.save_mainfile()
+
+
 for name in wanted:
     {
         "sh010": sh010, "heavy": heavy, "crowded": crowded, "library": library, "layout": layout,
-        "packed": packed,
+        "packed": packed, "layout_saved": layout_saved,
     }[name]()
 print("BLENDER_SCENE_WRITTEN", flush=True)

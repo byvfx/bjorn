@@ -280,7 +280,29 @@ one takes its agent's own: the `workfile` template of the agent's entry in
 in (ADR-033). From then on that is the session's workfile, as if an event had named it. Before
 a turn, the host has the
 supervisor open it in the session's sidecar: `scene.open`, then a rollback to the newest
-verified checkpoint when there is one. Opening the workfile that is already open does nothing.
+verified checkpoint when there is one. Opening the workfile that is already open does nothing,
+unless its file was saved since.
+
+**A workfile someone saved.** An artist can have the same file open in a DCC of their own. A
+sidecar reads its workfile when it opens it and not again, so the host looks at the file
+before each event: it keeps the file's time of change and its size from every open, and when
+either differs it has the workfile opened again as it is on disk (ADR-037).
+
+- The file wins. What earlier events staged in the scene and did not publish is gone, and so
+  are the session's checkpoints: each held the scene of the older file, so none is restored.
+- The agent is told, in the event's prompt and in the pinned block while that event runs. An
+  unfinished event that had changed the scene redoes its changes.
+- The record is the session's. A save made while no orchestrator ran is found at the next
+  start, where a restarted sidecar would otherwise restore a checkpoint of the older file.
+- A file that cannot be read at that moment says nothing: a DCC that saves takes its file
+  away for an instant. What the host kept of it stays.
+- The host keeps a file's time and size only when it has the file opened. A workfile it has
+  nothing kept for (a session's first open, or a record that was lost) is opened as it is on
+  disk too, with no checkpoint restored: nothing says an older checkpoint is this file's.
+- Only the workfile itself is watched, not the files it refers to (a stage's other layers, a
+  linked library).
+- An agent never writes the workfile, so a window open on it loses nothing. It shows nothing
+  either: what an agent did is in what it published.
 
 - A workfile given as a logical URI is sent as a host path, like every path in a call's
   params (see [Security](security.md#cross-os-path-mapping)).
@@ -402,7 +424,8 @@ Scene listings fill a context window quickly. The host applies three tiers:
    (never overwrite a published version, validate before publishing, change the scene only
    through `scene_mutate`). The scene's account is what the host read after the last change:
    a USD stage's sublayers and edited prims, a Blender file's scene, camera and collections.
-   It is there so that an agent does not spend its turns asking for it.
+   It is there so that an agent does not spend its turns asking for it. For an event whose
+   workfile was opened again because someone saved it, the block says so.
 
 ## The supervisor
 

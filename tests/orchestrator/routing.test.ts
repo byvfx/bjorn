@@ -55,7 +55,7 @@ describe("agents.json", () => {
     const agents = Agents.load(CONFIG);
     expect(agents.all().map((agent) => agent.dcc).sort()).toEqual(["blender", "comfyui", "houdini", "nuke", "usd"]);
     expect(agents.forDcc("nuke")?.name).toBe("nuke_agent");
-    expect(agents.get("usd_agent")?.max_turns_per_event).toBe(8);
+    expect(agents.get("usd_agent")?.max_turns_per_event).toBe(12);
   });
 
   test("the shipped config's handoff and workfiles are ones the orchestrator starts with", () => {

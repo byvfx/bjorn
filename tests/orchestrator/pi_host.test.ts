@@ -27,6 +27,9 @@ import {
   Dispatcher,
   Handoffs,
   PiHost,
+  stampAfterOpen,
+  workfileChanged,
+  workfilePlan,
   PathResolver,
   type PiHostOptions,
   RpcCallError,
@@ -549,6 +552,131 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(run.supervisor.get(SESSION)?.workfile).toBe(v002);
   });
 
+
+  test("a workfile saved by someone else is opened again as it is on disk, its checkpoints dropped, and the model is told (ADR-037)", async () => {
+    const run = await setup();
+    const workfile = join(run.root, "shows", "TEST_SHOW", "sh010_layout_v001.usda");
+    mkdirSync(join(workfile, ".."), { recursive: true });
+    writeFileSync(workfile, "#usda 1.0\n");
+    const host = run.host({ sidecars: run.supervisor });
+    const dispatcher = run.dispatcher(host);
+    const opens = () => run.lines().filter((line) => line.method === "scene.open").length;
+    /** Where the last request said the workfile had changed: in the event's own prompt, in the pinned block as it is now. */
+    const told = () => {
+      const last = (role: string) => JSON.stringify(run.seen.at(-1)!.messages.findLast((message) => message.role === role));
+      const says = (text: string) => text.includes("saved by someone else since this session last opened it");
+      return { prompt: says(last("user")), pinned: says(last("system")) };
+    };
+    const say = (text: string) => step(run, () => fauxAssistantMessage(fauxText(text)));
+    const event = (n: number) => envelope({ key: `sh010:layout:usd:v001:step${n}`, event_id: `evt_test_000${n}`, workfile });
+
+    // The agent stages fx1, which no file holds: it is in the worker's scene alone.
+    run.ollama.setResponses([step(run, createFx), say("staged fx1")]);
+    expect(await dispatcher.handle(new Message_(event(1)))).toBe("completed");
+    expect(fx(await run.nodes())).toEqual(["/obj/fx1"]);
+    expect((await host.state(SESSION))?.checkpoints).toHaveLength(2);
+    const opened = opens();
+
+    // The file as it was: the next event goes on in the scene the session has, and is told nothing.
+    run.ollama.setResponses([say("nothing to do")]);
+    expect(await dispatcher.handle(new Message_(event(2)))).toBe("completed");
+    expect(opens()).toBe(opened);
+    expect(fx(await run.nodes())).toEqual(["/obj/fx1"]);
+    expect(told()).toEqual({ prompt: false, pinned: false });
+
+    // An artist saves the file. The next event has it opened again: the file wins, so what was
+    // staged is gone, and no checkpoint of the older file is restored or kept.
+    writeFileSync(workfile, "#usda 1.0\n(\n)\n");
+    run.ollama.setResponses([step(run, () => toolUse("scene_inspect", { target: "/" })), say("looked again")]);
+    expect(await dispatcher.handle(new Message_(event(3)))).toBe("completed");
+    expect(opens()).toBe(opened + 1);
+    expect(fx(await run.nodes())).toEqual([]);
+    expect((await host.state(SESSION))?.checkpoints).toEqual([]);
+    expect(run.lines().filter((line) => line.kind === "checkpoint_rollback")).toEqual([]);
+    expect(told()).toEqual({ prompt: true, pinned: true });
+
+    // Told for that event alone: the one after it is not, in its prompt or in the pinned block.
+    run.ollama.setResponses([say("nothing to do")]);
+    expect(await dispatcher.handle(new Message_(event(4)))).toBe("completed");
+    expect(opens()).toBe(opened + 1);
+    expect(told()).toEqual({ prompt: false, pinned: false });
+
+    // The stamp is the session's, not the process's: a host started later finds the save made
+    // while none ran. (Its sidecar would restore the newest verified checkpoint otherwise,
+    // which is the older file's scene.)
+    run.ollama.setResponses([step(run, createFx), say("staged fx1")]);
+    expect(await dispatcher.handle(new Message_(event(5)))).toBe("completed");
+    await host.close();
+    writeFileSync(workfile, "#usda 1.0\n(\n    doc = \"again\"\n)\n");
+    const later = run.host({ sidecars: run.supervisor });
+    run.ollama.setResponses([say("looked")]);
+    expect(await run.dispatcher(later).handle(new Message_(event(6)))).toBe("completed");
+    expect(opens()).toBe(opened + 2);
+    expect(fx(await run.nodes())).toEqual([]);
+    expect(told()).toEqual({ prompt: true, pinned: true });
+  });
+
+  test("a workfile the session keeps no stamp for is opened again before its stamp is kept (Copilot on #45)", async () => {
+    // The sidecar has the workfile open from its start, and the session has no stamp of it: as
+    // after an open whose stamp was not committed. What the sidecar holds may be older than the
+    // file, so the file's stamp is not taken for the scene's: the file is opened first.
+    const run = await setup();
+    const workfile = join(run.root, "shows", "sh010_layout_v001.usda"); // the one setup() started the sidecar with
+    const client = run.supervisor.client(SESSION);
+    await client.call("scene.mutate", { ops: [{ op: "create_node", parent: "/obj", node_type: "null", name: "fx0" }] }, { traceId: "t", sessionId: SESSION, idempotencyKey: "older", timeoutMs: 5000 });
+    expect(fx(await run.nodes())).toEqual(["/obj/fx0"]);
+    mkdirSync(join(workfile, ".."), { recursive: true });
+    writeFileSync(workfile, "#usda 1.0\n"); // saved since the sidecar opened it
+    const host = run.host({ sidecars: run.supervisor });
+    const opens = () => run.lines().filter((line) => line.method === "scene.open").length;
+    const opened = opens();
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("looked")))]);
+    expect(await run.dispatcher(host).handle(new Message_(envelope({ workfile })))).toBe("completed");
+    expect(opens()).toBe(opened + 1);
+    expect(fx(await run.nodes())).toEqual([]);
+    expect((await host.state(SESSION))?.checkpoints).toEqual([]);
+    // Not a save the session saw happen: the agent is not told one was made.
+    expect(JSON.stringify(run.seen.at(-1)!.messages)).not.toContain("saved by someone else");
+    // From here the stamp is the scene's: the next event opens nothing.
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("nothing to do")))]);
+    expect(await run.dispatcher(host).handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002", workfile })))).toBe("completed");
+    expect(opens()).toBe(opened + 1);
+  });
+
+  test("what the host does with a workfile, from the stamp it kept and the file's", () => {
+    const path = join("shows", "sh010.usda");
+    const had = { path, mtime_ms: 1000, size: 10 };
+    const other = { path: join("shows", "sh020.usda"), mtime_ms: 5, size: 5 };
+    // The file as it was: the open workfile is left open, a restarted sidecar restores its checkpoint.
+    expect(workfilePlan(had, { ...had })).toEqual({ fresh: false, changed: false });
+    // Written again: opened as it is, nothing restored, the agent told.
+    expect(workfilePlan(had, { ...had, mtime_ms: 2000 })).toEqual({ fresh: true, changed: true });
+    // No stamp vouches for the scene of this file (none kept, or one of another file): opened
+    // as it is before a stamp of it is kept. Nobody is told of a save.
+    expect(workfilePlan(undefined, had)).toEqual({ fresh: true, changed: false });
+    expect(workfilePlan(other, had)).toEqual({ fresh: true, changed: false });
+    // A file that cannot be read says nothing.
+    expect(workfilePlan(had, undefined)).toEqual({ fresh: false, changed: false });
+
+    // What is kept after an open. The file's stamp, read before it:
+    expect(stampAfterOpen(had, { ...had, size: 11 }, path)).toEqual({ ...had, size: 11 });
+    // A file that could not be read then: the stamp of the same file stays, so that a save made
+    // meanwhile is met at the next read (Copilot on #45), and another file's goes.
+    expect(stampAfterOpen(had, undefined, path)).toEqual(had);
+    expect(stampAfterOpen(other, undefined, path)).toBeUndefined();
+    expect(stampAfterOpen(undefined, undefined, path)).toBeUndefined();
+  });
+
+  test("a workfile that cannot be read now, or another path, says nothing of a change", () => {
+    const had = { path: join("shows", "sh010.usda"), mtime_ms: 1000, size: 10 };
+    expect(workfileChanged(had, { ...had })).toBe(false);
+    expect(workfileChanged(had, { ...had, mtime_ms: 2000 })).toBe(true);
+    expect(workfileChanged(had, { ...had, size: 11 })).toBe(true); // written again within the clock's step
+    // A DCC that saves takes its file away for a moment: no stamp is no news.
+    expect(workfileChanged(had, undefined)).toBe(false);
+    expect(workfileChanged(undefined, had)).toBe(false);
+    expect(workfileChanged(had, { ...had, path: join("shows", "sh020.usda"), size: 11 })).toBe(false);
+  });
 
   test("an event retried after its sidecar had another workfile opened redoes its changes", async () => {
     const run = await setup();

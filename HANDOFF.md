@@ -47,18 +47,31 @@ requests from collaborators only, set 12-08). The spec,
       hidden DCCs; an agent inside the artist's open session), they took the first two in
       that order. The third is not chosen: it comes up again with Resolve, which only
       scripts a running app. **Nothing of it is built or specified yet.**
-    - **What the viewer picture lacks today, both measured, both the user's call before any
-      code:** (1) *An agent works on the scene as it was when its session first opened it.*
-      The host's open is "a no-op while it is open" (run 2: one `scene.open` for two
-      events), and a worker does not see a later save (a probe in Blender: the same items
-      after the file was replaced, the new ones only after `scene.open` again). So "edit,
-      save, run the sweep" publishes the old layout until the orchestrator is restarted
-      with fresh sessions, which is what `live_run.ps1` does each time. A fix is the
-      host's: see that the file changed and open it again, dropping what the agent had
-      staged. That changes what 6.2 says. (2) *The assembled stage is not on disk.* The
-      USD agent stages in memory and the layout recipe says "Export nothing", so an artist
-      can open the published layout layer but no shot stage that holds it. That is a
-      recipe's choice (a published stage version), not the architecture's.
+    - **The viewer picture's two gaps, built on the user's word ("Yes, build both"), in the
+      https://github.com/byvfx/bjorn/pull/45 (open, branch `feat/viewer-fresh-workfile-and-published-stage`,
+      stacked on #44's): ADR-037, written as accepted on that word; the user has not read
+      its text.**
+      (1) *A workfile saved under a session is opened again.* The host keeps the file's time
+      of change and size from each open in the session (`workfile_stamp` in the host's own
+      `TurnDoc`, no contract change) and reads them before each event; a file that differs
+      is opened with `reset_checkpoints`, nothing restored, and the agent is told in its
+      prompt and in the pinned block. The file wins over staged work. No change to the
+      wire. Shown with real Blender in the chain's test: a scene saved by another Blender
+      is what the next sweep publishes. (2) *The layout recipe publishes the stage*
+      (`publish/usd/<version>/<shot>.usda`, its sublayers the layout layers by relative
+      paths), so there is one file to open. The USD agent's turn limit is 12 now (8 before;
+      it used 7 without the export), in the shipped config, the spec's copy and
+      `C:\BjornLive\agents.json`.
+      **To see it live:** `live_run.ps1`, then save a change to the `.blend` in Blender,
+      then `live_run.ps1 -KeepLast` (the same sessions): layout v002 and stage v002 should
+      hold the change. The first half is done: the user's fourth live run (12-11, on this
+      branch) ran to the end and published `usd/v001/sh000.usda`, the USD agent in 7
+      requests. **Not yet tried live: the save and the second run.**
+      Left: no audit line says why a workfile was opened again (a kind for it is a contract
+      change); only the workfile is watched, not what it links; an mtime that is not stable
+      on a share would reopen with no save.
+    - **Next in that picture: the cockpit** (a harness panel in the DCC that sends events
+      and shows what the agents do). A design of its own, with the user; nothing started.
   - The first run, for the record: thirty `scene_mutate` calls with `{"op": "export"}`
     alone, three attempts at the turn limit, the dead-letter queue. The host had told the
     model an op has the one field `op`; the tools' parameters are now built from

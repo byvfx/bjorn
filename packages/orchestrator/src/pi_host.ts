@@ -5,6 +5,7 @@
 // submission deduplicated by its idempotency key, and routes every model call through LlmRouter.
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai/models";
@@ -68,7 +69,7 @@ import {
   recordProcessedKey,
 } from "./app_state.ts";
 import { utcTimestamp, type AuditInput, type AuditLog } from "./audit_log.ts";
-import { type CycleRecord, cycleSummary, pinnedInvariants, pruneToolResults } from "./compaction.ts";
+import { type CycleRecord, WORKFILE_CHANGED_NOTICE, cycleSummary, pinnedInvariants, pruneToolResults } from "./compaction.ts";
 import { LeaseHeldError, type SessionHost, SidecarBusyError } from "./dispatcher.ts";
 import { type EventPublisher, type Handoffs, handoffEnvelope } from "./handoffs.ts";
 import { LlmRouter, type Route, type RouteContext, RoutingError, TriggerCounter, llmName } from "./llm_routing.ts";
@@ -86,7 +87,7 @@ import {
   withProvenance,
 } from "./provenance.ts";
 import { type ParamsOf, RpcCallError, type SidecarClient } from "./sidecar_client.ts";
-import { attachReplacedScene } from "./supervisor.ts";
+import { attachReplacedScene, sameHostPath } from "./supervisor.ts";
 import { type ToolSchema, toolParameters } from "./tool_schema.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -107,7 +108,7 @@ export interface SidecarAccess {
    * true when it opened it, false when it was open already. Without it the sidecar works on
    * whatever scene it has open.
    */
-  attach?(sessionId: string, workfile: string): Promise<boolean>;
+  attach?(sessionId: string, workfile: string, fresh?: boolean): Promise<boolean>;
 }
 
 /** What the host remembers of an event until its submission settles. */
@@ -137,6 +138,8 @@ export type PendingEvent = {
   workfile?: string;
   /** Its workfile was opened again after its changes, which rolled them back: the model redoes them. */
   reopened?: boolean;
+  /** Its workfile was written again by someone else and opened again as it is on disk (ADR-037): the model is told. */
+  workfile_changed?: boolean;
   /** Times the scene was rolled back under the event (a restart, a reopen) and the model asked to redo its changes. */
   restarts?: number;
   /** A redo prompt is owed or out: its number, so a crash before it settles sends the same one. */
@@ -205,7 +208,64 @@ type TurnState = {
   recover_from?: string;
   /** Calls waiting for a decision, by approval id. */
   held?: Record<string, HeldCall>;
+  /**
+   * The session's workfile as its file was when the host last had it opened (ADR-037). A file
+   * that differs was written again since: by an artist, as a rule, in a DCC of their own.
+   */
+  workfile_stamp?: WorkfileStamp;
+  /** The workfile was opened again because its file had changed: the next event admitted is told. */
+  workfile_changed?: boolean;
 };
+
+/** What tells a file written again from the one that was opened: where it is, when it was last written, how long it is. */
+export type WorkfileStamp = { path: string; mtime_ms: number; size: number };
+
+/** A file's stamp, or `undefined` for one this host cannot read (not there, not a path of this machine). */
+export async function workfileStamp(path: string): Promise<WorkfileStamp | undefined> {
+  try {
+    const found = await stat(path);
+    return found.isFile() ? { path, mtime_ms: found.mtimeMs, size: found.size } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether the file was written again since `had` was read. A file that cannot be read now says
+ * nothing: a DCC that saves takes its file away for a moment, and a session is not failed for it.
+ */
+export function workfileChanged(had: WorkfileStamp | undefined, now: WorkfileStamp | undefined): boolean {
+  if (had === undefined || now === undefined || !sameHostPath(had.path, now.path)) return false;
+  return had.mtime_ms !== now.mtime_ms || had.size !== now.size;
+}
+
+/**
+ * What the host does with a workfile before an event (ADR-037), from the stamp it kept and the
+ * file's now. The stamp kept is what vouches that the sidecar's scene is the file's.
+ *
+ * - `fresh`: open it as it is on disk, whether or not it is open, and restore no checkpoint.
+ *   For a file written again, and for one no stamp of this file vouches for (a first open, an
+ *   open whose stamp was never committed, a stamp of another file): its checkpoints may be an
+ *   older file's, and the scene a sidecar holds may be too.
+ * - `changed`: the session had this file open and it was written again. The agent is told.
+ */
+export function workfilePlan(had: WorkfileStamp | undefined, now: WorkfileStamp | undefined): { fresh: boolean; changed: boolean } {
+  if (now === undefined) return { fresh: false, changed: false };
+  const changed = workfileChanged(had, now);
+  const vouched = had !== undefined && sameHostPath(had.path, now.path) && !changed;
+  return { fresh: !vouched, changed };
+}
+
+/**
+ * The stamp to keep once `path` was opened: the file's as it was read before the open. For a
+ * file that could not be read then, the stamp of the same file stays: the open may have
+ * restored a checkpoint of the file that stamp is of, and a save made meanwhile is met at the
+ * next read. One of another file vouches for nothing here.
+ */
+export function stampAfterOpen(had: WorkfileStamp | undefined, now: WorkfileStamp | undefined, path: string): WorkfileStamp | undefined {
+  if (now !== undefined) return now;
+  return had !== undefined && sameHostPath(had.path, path) ? had : undefined;
+}
 
 /** The event the session's run goes on for now. */
 export function currentEvent(turns: Readonly<TurnState> | undefined): Readonly<PendingEvent> | undefined {
@@ -620,8 +680,13 @@ export class PiHost implements SessionHost {
     let opened = false;
     if (sidecars.attach !== undefined && workfile !== "unset") {
       const sent = this.#options.paths?.hostPaths(workfile) ?? workfile;
+      // Read before the open: a save that lands between the two is then met at the next event,
+      // where one read after it would take the older scene for the newer file.
+      const stamp = await workfileStamp(sent);
+      const had = (await session.harness.snapshot(TurnDoc, context))?.workfile_stamp;
+      const { fresh, changed } = workfilePlan(had, stamp);
       try {
-        opened = await this.#attach(session, sent);
+        opened = await this.#attach(session, sent, fresh);
       } catch (error) {
         // Opened (or perhaps opened: no answer), then its checkpoint not restored: the scene was
         // replaced all the same. A refused or busy open left it as it was.
@@ -632,6 +697,22 @@ export class PiHost implements SessionHost {
         throw error;
       }
       if (opened) session.reopenOwed = true;
+      // A stamp is kept only with an open, never taken for a scene that was open already
+      // (Copilot on #45): that scene may be older than the file. Not committed (a crash, a
+      // storage error), no stamp vouches for this file at the next event, which opens it again.
+      const keep = stampAfterOpen(had, stamp, sent);
+      if (opened && (keep !== had || changed)) {
+        await session.root.commit(async (tx) => {
+          const turns = await tx.doc(TurnDoc);
+          if (keep === undefined) delete turns.workfile_stamp;
+          else turns.workfile_stamp = keep;
+          if (!changed) return;
+          // Told to the event this open is for (the next one admitted) and to every event
+          // still unfinished, whose turn goes on in the scene that was opened.
+          turns.workfile_changed = true;
+          for (const entry of Object.values(turns.pending)) entry.workfile_changed = true;
+        }, context);
+      }
     }
     if (session.reopenOwed === true) await this.#markReopened(session);
     if (sidecars.attach === undefined || workfile === "unset") return;
@@ -660,11 +741,11 @@ export class PiHost implements SessionHost {
    * tried again until the open's own timeout. After that the event is handed back as busy, which
    * no more counts as a failure than the lock does (6.5, 5.11).
    */
-  async #attach(session: OpenSession, workfile: string): Promise<boolean> {
+  async #attach(session: OpenSession, workfile: string, fresh: boolean): Promise<boolean> {
     const deadline = Date.now() + (this.#options.openWaitMs ?? OPEN_TIMEOUT_MS);
     for (let tries = 1; ; tries++) {
       try {
-        return await this.#options.sidecars.attach!(session.sessionId, workfile);
+        return await this.#options.sidecars.attach!(session.sessionId, workfile, fresh);
       } catch (error) {
         const locked = error instanceof RpcCallError && error.code === ERROR_CODES.BUSY_LOCKED && !attachReplacedScene(error);
         if (!locked) throw error;
@@ -747,7 +828,12 @@ export class PiHost implements SessionHost {
     return session.root.commit(async (tx) => {
       const turns = await tx.doc(TurnDoc);
       turns.current = key;
+      // The event a changed workfile was opened again for (ADR-037) is the one admitted next,
+      // new or not: an event after it is not told of an open made before this one's work.
+      const changed = turns.workfile_changed === true;
+      delete turns.workfile_changed;
       const known = turns.pending[key];
+      if (known !== undefined && changed) known.workfile_changed = true;
       // A deep copy: the draft and everything in it are only valid inside the commit.
       if (known !== undefined) return JSON.parse(JSON.stringify(known)) as PendingEvent;
       // An approval goes on with the chain its held call belongs to: what the call exports is
@@ -775,6 +861,7 @@ export class PiHost implements SessionHost {
       };
       const workfile = (await tx.doc(AppStateDoc)).state?.pipeline_target.workfile;
       if (workfile !== undefined && workfile !== "unset") fresh.workfile = workfile;
+      if (changed) fresh.workfile_changed = true;
       if (envelope.governance.requires_approval) {
         fresh.gate = {
           initiator: envelope.governance.initiator,
@@ -814,7 +901,12 @@ export class PiHost implements SessionHost {
       const submission = await session.root.submit(
         {
           type: "input",
-          content: entry.again === undefined ? withProvenance(of, body) : withProvenance(of, AGAIN_NOTICE[entry.again], body),
+          content: withProvenance(
+            of,
+            ...(entry.workfile_changed === true ? [WORKFILE_CHANGED_NOTICE] : []),
+            ...(entry.again === undefined ? [] : [AGAIN_NOTICE[entry.again]]),
+            body,
+          ),
           requestId: `${key}#${entry.tries}`,
         },
         context,

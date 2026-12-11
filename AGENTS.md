@@ -68,7 +68,10 @@ first, agreed with the user, then the schema, then the code.
   names under `handoffs`, and the host publishes one when an event completes with an export.
   A session no event has given a workfile opens its agent's own, the `workfile` template of
   its `agents.json` entry (`agentWorkfile` in `src/agents.ts`, spec 5.12, ADR-033), and the
-  host keeps the worker's `dcc_context` in the session's state (6.9). Every message the host
+  host keeps the worker's `dcc_context` in the session's state (6.9). Before each event the
+  host compares the workfile's file with the stamp it kept from the last open (`workfileStamp`
+  in `src/pi_host.ts`), and has one that was saved since opened again with its checkpoints
+  dropped (ADR-037): the file wins, and the agent is told. Every message the host
   writes into a session goes out under the header of `src/provenance.ts` (`withProvenance`:
   who wrote it, its cause, what the task is, that the rest is data), and a string it repeats
   from an envelope goes through `named`. What a model is told a scene tool takes is built
