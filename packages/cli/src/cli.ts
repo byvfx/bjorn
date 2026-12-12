@@ -338,6 +338,9 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
       /** The replies: with `--json` as the contract has them, and how many answers were not one. */
       const report = (replies: readonly WorkersReply[], malformed = 0) =>
         say({ replies, malformed }, replies.flatMap(replyLines));
+      const notReplies = (malformed: number) => {
+        if (malformed > 0) io.err(`harness: ${malformed} answer${malformed === 1 ? " was" : "s were"} not a harness_control.v1 reply to this request`);
+      };
       return withBus(io, async ({ nc }) => {
         let answers;
         try {
@@ -348,7 +351,8 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
             const served = await askWorkers(nc, workersRequest("status", user, dcc, target, session, via));
             const refusal = served.replies.find((reply) => reply.error !== undefined);
             if (served.replies.length === 0 || refusal !== undefined) {
-              report(refusal === undefined ? [] : [refusal]);
+              report(refusal === undefined ? [] : [refusal], served.malformed);
+              notReplies(served.malformed);
               if (refusal === undefined) io.err(`harness: no orchestrator serves ${targetText(target!)}`);
               return 1;
             }
@@ -356,7 +360,8 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
             // with several sessions of the DCC, say which (the orchestrator refuses it too).
             const several = served.replies.find((reply) => (reply.workers?.length ?? 0) > 1);
             if (several !== undefined) {
-              report([several]);
+              report([several], served.malformed);
+              notReplies(served.malformed);
               io.err(`harness: ${targetText(target!)} has several ${dcc} sidecars: name one with --session <id>`);
               return 2;
             }
@@ -374,7 +379,7 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
           io.err(`harness: no orchestrator ${target === undefined ? "answered" : `serves ${targetText(target)}`}`);
           return 1;
         }
-        if (malformed > 0) io.err(`harness: ${malformed} answer${malformed === 1 ? " was" : "s were"} not a harness_control.v1 reply to this request`);
+        notReplies(malformed);
         const failed = malformed > 0 || replies.some((reply) => reply.error !== undefined || reply.workers?.some((worker) => worker.ping?.ok === false));
         return failed ? 1 : 0;
       });

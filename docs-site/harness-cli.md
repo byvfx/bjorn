@@ -78,7 +78,7 @@ with another command it is a usage error.
 | `run` | `event_id`, `topic`, `trace_id`, `session_id`, `idempotency_key`, `requires_approval` |
 | `approve` with no trace id | `open`: a list of `approval_id`, `trace_id`, `agent`, `show`, `sequence`, `shot`, `action_summary`, `expires_at`, `content_flags` |
 | `approve <trace_id>`, `reject <trace_id>` | `decision` (`approved` or `rejected`), `approval_id`, `trace_id`, `action_summary`, `decision_by` |
-| `workers` | `replies`: the [`WorkersReply`](contracts.md) of each orchestrator as it came, and `malformed`: how many answers were not one. Both are there when no orchestrator answered (`replies` is then empty and the exit code 1) |
+| `workers` | `replies`: the [`WorkersReply`](contracts.md) of each orchestrator as it came, and `malformed`: how many answers were not one (of a restart that went no further than asking who serves the shot, the answers to that asking). Both are there when no orchestrator answered (`replies` is then empty and the exit code 1) |
 | `where` | `file` and `matches`: see [harness where](#harness-where) |
 | `recipes` | `recipes` and `unreadable`: see [harness recipes](#harness-recipes) |
 

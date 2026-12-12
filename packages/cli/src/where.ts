@@ -2,7 +2,7 @@
 // A panel in a DCC knows the file it has open and nothing else; agents.json says where each
 // agent's workfile of a shot is (ADR-033), so the file's own path names the shot.
 import { type DccKind, LogicalUri, WORKFILE_PLACEHOLDERS } from "@vfx-harness/contracts";
-import { realpathSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { type NamedAgent, PathMapError, type PathResolver, shotSessionId } from "@vfx-harness/orchestrator";
 
 /** What a file is to the harness. */
@@ -98,36 +98,41 @@ export function whereIs(file: string, agents: readonly NamedAgent[], resolver: P
 }
 
 /**
+ * `file` with each of its names as the folder that holds it spells it. A name that is not
+ * listed there but exists (a short name such as `RUNNER~1`) stays as given, and from the
+ * first name that does not exist the rest does. Nothing is resolved: a mapped drive, a
+ * junction or a link on the way stays the name it was reached by, which is the one the path
+ * map knows.
+ */
+function asOnDisk(file: string): string {
+  const parts = file.split(/[\\/]/);
+  // `C:` or `\\server\share` is where the folders start.
+  const start = parts[0] === "" && parts[1] === "" ? 4 : 1;
+  let prefix = parts.slice(0, start).join("/");
+  for (let at = start; at < parts.length; at += 1) {
+    const name = parts[at]!;
+    if (name === "") continue;
+    let listed: string[];
+    try {
+      listed = readdirSync(`${prefix}/`);
+    } catch {
+      return [prefix, ...parts.slice(at)].join("/");
+    }
+    const spelled = listed.includes(name) ? name : listed.find((entry) => entry.toLowerCase() === name.toLowerCase());
+    if (spelled === undefined && !existsSync(`${prefix}/${name}`)) return [prefix, ...parts.slice(at)].join("/");
+    prefix = `${prefix}/${spelled ?? name}`;
+  }
+  return prefix;
+}
+
+/**
  * `whereIs` of a file with its names as the disk spells them. On Windows a path opens whatever
  * its case, and a DCC reports it as it was typed: `shows\synth` would name a show "synth", and
- * a run for it a second session beside SYNTH's. So where the file is there, the end of its
- * path that its real path shares (but for case) is taken from the real path. Only the end:
- * the start may rightly differ (a mapped drive, a short name, a junction), and it is the
- * start as given that the path map knows.
+ * a run for it a second session beside SYNTH's. So there each name of the path is looked up in
+ * its folder first.
  */
 export function whereOnDisk(file: string, agents: readonly NamedAgent[], resolver: PathResolver): Where[] {
-  const given = whereIs(file, agents, resolver);
-  if (resolver.platform !== "win32" || given.length === 0) return given;
-  let real: string;
-  try {
-    real = realpathSync.native(file);
-  } catch {
-    return given;
-  }
-  const typed = file.split(/[\\/]/);
-  const onDisk = real.split(/[\\/]/);
-  let shared = 0;
-  while (
-    shared < typed.length &&
-    shared < onDisk.length &&
-    typed[typed.length - 1 - shared]!.toLowerCase() === onDisk[onDisk.length - 1 - shared]!.toLowerCase()
-  ) {
-    shared += 1;
-  }
-  if (shared === 0) return given;
-  const respelled = [...typed.slice(0, typed.length - shared), ...onDisk.slice(onDisk.length - shared)].join("/");
-  const found = whereIs(respelled, agents, resolver);
-  return found.length > 0 ? found : given;
+  return whereIs(resolver.platform === "win32" ? asOnDisk(file) : file, agents, resolver);
 }
 
 export const whereLine = (where: Where): string =>
