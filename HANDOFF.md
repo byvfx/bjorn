@@ -93,9 +93,10 @@ requests from collaborators only, set 12-08). The spec,
       root layer names by a relative path, a sublayer's time offset lost by a replacement,
       a rollback and (older) every export, and a checkpoint offset no float holds. Tried
       live 12-11 (runs `2026-12-11_135158` fresh and `_135927` kept): the model replaced
-      layout v001 with v002 and stage v002 names v002 alone. The two layouts were alike,
-      so a run where the newer one drops an object is still unseen live (the tests have
-      it).** Next after it, the user's order
+      layout v001 with v002 and stage v002 names v002 alone. And shown
+      whole in run twelve (`2026-12-11_162439`, kept): `ground` deleted and saved between
+      two runs, layout v003 has the camera alone, the model replaced v002 with v003, and
+      stage v003 names v003 alone and has no ground (v001 and v002 still have it).** Next after it, the user's order
       (12-11): the unreadable-file message, then the cockpit. A follow-up worth making: the refusal's reason
       says Blender's "not a blend file"; it should name the versions, and the audit line
       carries no reason at all.
@@ -353,26 +354,6 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Waiting on the user
 
-- **A live run still to make, for `replace_sublayer` (the user, 12-11: "document that bit
-  about the two layout versions for later"):** live run eight showed the model replacing
-  layout v001 with v002, but the two versions were alike (the same four objects at the same
-  places), so it did not show the point of ADR-038: that what only the older version had
-  is gone from the shot stage. The tests show it; no live run has. To see it:
-  1. `C:\BjornLive\tools\live_run.ps1` with no `-KeepLast` (a reset and a fresh run:
-     `layout/v001` and `usd/v001`).
-  2. In Blender, open the shot's layout scene, delete one object from the `layout`
-     collection (the crate, say), save.
-  3. `live_run.ps1 -KeepLast`.
-  What to look for: `usd/v002/sh000.usda` names `layout/v002` alone and, opened, has no
-  crate; `usd/v001` still has it. Before ADR-038 the crate stayed, held by v001 under v002.
-  Tried once (run nine, 12-11, `2026-12-11_143804` and `_143939`): the crate was deleted
-  and saved before the first run opened the scene (saved 14:38:07, opened 14:38:11), so
-  both layout versions lack it and the run shows what run eight did, no more. From the
-  shot as it stands no reset is needed: delete one more object (the ball), save,
-  `live_run.ps1 -KeepLast`; `usd/v003` should name `layout/v003` alone and have no ball.
-  Tried twice more the same day (runs ten and eleven), neither with a scene saved between
-  two runs: see the log. As the shot stands (v001 and v002 published, both with ground and
-  shotcam): delete `ground`, save, `-KeepLast`, and look at v003.
 - **ADR-036 is accepted as a direction (user, 12-10: "accept the shape and the file
   first", with a note that it may change with testing and hardening), and is not to be
   built now.** The user, as a user of the harness: it should "not just only do shots" but
