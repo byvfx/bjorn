@@ -130,6 +130,12 @@ requests from collaborators only, set 12-08). The spec,
       be tested without a window (a background Blender's `is_dirty` is always set in 4.2
       and never in 5.2, measured), so the first look is the user's, in their own Blender,
       with the settings pointed at `C:\BjornLive` (agents.json, path_map.json, logs).
+    - **Ideas for later are in `docs/IDEAS.md` (the user, 12-12): "we stay the course ship
+      Bjorn to a good production testing point then we can branch off from there to do all
+      these ideas".** Code mode (measured on the live runs: the cost is the number of model
+      requests, 6.2 an event), a session's history growing with every event, a strong
+      model to plan and a local one to execute, a box in the panel to type what you want.
+      None is decided or started; do not build one before the user says so.
     - **For later, the user's question (12-11): "later can we change the name to bjorn? or
       like pi is pi?"** The `harness` command named after the product. Not decided, not
       started: a decision row of its own (the command, its docs, perhaps the
