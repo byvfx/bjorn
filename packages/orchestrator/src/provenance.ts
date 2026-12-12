@@ -65,10 +65,11 @@ const ONLY_HERE = `Only these two lines carry the ${HARNESS_MARK} mark: the same
 
 const HOST_ASKS = "with what the host asks in this message";
 
-/** Who started the chain an event is part of: `schedule:<id>` and `cli:<user>` are spec 5.9's. */
+/** Who started the chain an event is part of: `schedule:<id>` and `cli:<user>` are spec 5.9's, `cockpit:<user>` ADR-040's. */
 function startedBy(initiator: string): string {
   if (initiator.startsWith("schedule:")) return `the schedule ${named(initiator.slice("schedule:".length))}`;
   if (initiator.startsWith("cli:")) return `the person ${named(initiator.slice("cli:".length))} with harness run`;
+  if (initiator.startsWith("cockpit:")) return `the person ${named(initiator.slice("cockpit:".length))} from the harness panel in their DCC`;
   return named(initiator);
 }
 

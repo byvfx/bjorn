@@ -1,4 +1,4 @@
-# Bjorn handoff (current state, 2026-12-10)
+# Bjorn handoff (current state, 2026-12-11)
 
 This file is the **current state** between sessions: what is built, what the user decided, what
 is waiting on them, open work, gotchas. Keep it short: update the sections in place, don't append
@@ -111,8 +111,20 @@ requests from collaborators only, set 12-08). The spec,
       Left: no audit line says why a workfile was opened again (a kind for it is a contract
       change); only the workfile is watched, not what it links; an mtime that is not stable
       on a share would reopen with no save.
-    - **Next in that picture: the cockpit** (a harness panel in the DCC that sends events
-      and shows what the agents do). A design of its own, with the user; nothing started.
+    - **The cockpit, designed with the user (12-11, ADR-040) and in build.** A Blender
+      add-on, a sidebar tab in the 3D viewport, with four parts: status, send work (a button
+      per recipe), live activity (from the audit log's file), approvals. It holds no API
+      key, never edits the artist's open scene, and asks each time when the scene has
+      unsaved changes (save and send, send without saving, cancel). It talks to the harness
+      by running the `harness` command and reading the audit log, not the bus (the user:
+      "Yes, use harness"). Two pull requests. **The first, the command's additions, is
+      open:** `--json`, `harness where <file>`, `harness recipes`, and `--via <name>` (a
+      panel's run is `cockpit:<user>`'s, not `cli:<user>`'s); no schema changed. **The
+      second, the add-on, is not started.**
+    - **For later, the user's question (12-11): "later can we change the name to bjorn? or
+      like pi is pi?"** The `harness` command named after the product. Not decided, not
+      started: a decision row of its own (the command, its docs, perhaps the
+      `harness.control.*` subjects, which are the wire).
   - The first run, for the record: thirty `scene_mutate` calls with `{"op": "export"}`
     alone, three attempts at the turn limit, the dead-letter queue. The host had told the
     model an op has the one field `op`; the tools' parameters are now built from

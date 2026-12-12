@@ -1,7 +1,8 @@
 // The harness CLI without a bus (spec 5.8, 5.10, ADR-025): recipes read and resolved, the
 // envelope `harness run` publishes, schedules.json entries that run a recipe, and the choice of
 // approval request a decision answers.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,7 +10,9 @@ import { EventEnvelope, type Recipe } from "@vfx-harness/contracts";
 import { afterEach, describe, expect, test } from "vitest";
 import { ApprovalError, chooseRequest, describeRequest, openRequests } from "../../packages/cli/src/approve.ts";
 import { type Io, USAGE, harness } from "../../packages/cli/src/cli.ts";
+import { listRecipes, recipeLine } from "../../packages/cli/src/recipes.ts";
 import { parseParams, recipeEnvelope } from "../../packages/cli/src/run.ts";
+import { whereIs } from "../../packages/cli/src/where.ts";
 import { replyLines, workersRequest } from "../../packages/cli/src/workers.ts";
 import { addSchedule, entryFor, fireNow, nextFire, scheduleLine } from "../../packages/cli/src/schedule.ts";
 import {
@@ -24,7 +27,9 @@ import {
   recipePayload,
   resolveParameters,
 } from "../../packages/cron-bridge/src/index.ts";
+import { Agents } from "../../packages/orchestrator/src/agents.ts";
 import { type ApprovalSource, approvalDecision, approvalRequest } from "../../packages/orchestrator/src/approvals.ts";
+import { PathResolver } from "../../packages/orchestrator/src/path_map.ts";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const SLAPCOMP = join(REPO, "recipes", "nightly_slapcomp.yaml");
@@ -521,5 +526,260 @@ describe("harness workers' lines", () => {
     expect(workersRequest("ping", "tester", undefined, undefined, "pi_sess_usd_alt")).toMatchObject({ verb: "ping", session_id: "pi_sess_usd_alt" });
     expect(workersRequest("status", "tester")).not.toHaveProperty("session_id");
     expect(() => workersRequest("restart", "tester", "usd")).toThrow();
+    // Asked through a panel (ADR-040): the same request, signed with what it came through.
+    expect(workersRequest("status", "tester", undefined, undefined, undefined, "cockpit").initiator).toBe("cockpit:tester");
+  });
+});
+
+describe("harness where: the shot a file is an agent's workfile of (ADR-040)", () => {
+  const llm = { provider: "ollama", model: "m" };
+  const agent = (dcc: string, workfile?: string) => ({
+    dcc,
+    primary_llm: llm,
+    local_fallback_llm: llm,
+    escalation_llm: llm,
+    escalate_on: [],
+    max_tokens_per_turn: 1024,
+    max_turns_per_event: 4,
+    sidecar_cmd: ["x"],
+    ...(workfile === undefined ? {} : { workfile }),
+  });
+  const agents = Agents.from({
+    agents: {
+      blender_agent: agent("blender", "shows://{{show}}/{{sequence}}/{{shot}}/layout/{{shot}}_layout.blend"),
+      usd_agent: agent("usd", "shows://{{show}}/{{sequence}}/{{shot}}/usd/{{shot}}.usda"),
+      nuke_agent: agent("nuke"),
+      houdini_agent: agent("houdini", "/mnt/fx/{{show}}/{{sequence}}/{{shot}}/fx.hip"),
+      comfyui_agent: agent("comfyui", "shows://{{show}}/graphs/{{shot}}.json"),
+    },
+  }).all();
+  const map = { roots: { shows: { win32: "Z:/Shows", linux: "/mnt/shows" } } };
+  const linux = new PathResolver(map, "linux");
+  const win32 = new PathResolver(map, "win32");
+
+  test("the file names the agent, the shot and the agent's own session of it", () => {
+    expect(whereIs("/mnt/shows/SYNTH/s000/sh000/layout/sh000_layout.blend", agents, linux)).toEqual([
+      {
+        agent: "blender_agent",
+        dcc: "blender",
+        show: "SYNTH",
+        sequence: "s000",
+        shot: "sh000",
+        workfile: "shows://SYNTH/s000/sh000/layout/sh000_layout.blend",
+        session_id: "pi_sess_blender_SYNTH_s000_sh000",
+      },
+    ]);
+    expect(whereIs("/mnt/shows/SYNTH/s000/sh000/usd/sh000.usda", agents, linux)).toMatchObject([{ agent: "usd_agent", shot: "sh000" }]);
+    // A template that is a host path is held against the path itself.
+    expect(whereIs("/mnt/fx/SYNTH/s000/sh000/fx.hip", agents, linux)).toMatchObject([{ agent: "houdini_agent", workfile: "/mnt/fx/SYNTH/s000/sh000/fx.hip" }]);
+  });
+
+  test("a file that is no agent's workfile of a shot matches nothing", () => {
+    for (const file of [
+      "/mnt/shows/SYNTH/s000/sh000/layout/sh010_layout.blend", // the two {{shot}}s disagree
+      "/mnt/shows/SYNTH/s000/sh000/layout/extra/sh000_layout.blend", // a name is one folder
+      "/mnt/shows/SYNTH/s000/sh000/layout/sh000_layout.blend1",
+      "/mnt/shows/SYNTH/s000/sh000/layout/SH000_layout.blend", // names keep their case off Windows
+      "/elsewhere/SYNTH/s000/sh000/layout/sh000_layout.blend", // under no root
+      "/mnt/shows/SYNTH/graphs/sh000.json", // a template that does not name a sequence
+      "/mnt/shows/SYNTH/s000/sh.000/layout/sh.000_layout.blendx",
+    ]) {
+      expect(whereIs(file, agents, linux), file).toEqual([]);
+    }
+  });
+
+  test("on Windows a path matches without case and with either slash, and the names are the path's", () => {
+    const [found] = whereIs("z:\\shows\\SYNTH\\s000\\sh000\\Layout\\SH000_layout.blend", agents, win32);
+    expect(found).toMatchObject({ agent: "blender_agent", show: "SYNTH", sequence: "s000", shot: "sh000" });
+  });
+
+  test("a root mounted inside another does not hide the outer root's workfiles", () => {
+    // The path map answers with the innermost root; a template is held against its own.
+    const nested = new PathResolver({ roots: { shows: { linux: "/mnt/shows" }, shows_hi: { linux: "/mnt/shows/hi" }, other: { win32: "X:/" } } }, "linux");
+    expect(whereIs("/mnt/shows/hi/q/h/layout/h_layout.blend", agents, nested)).toMatchObject([
+      { agent: "blender_agent", show: "hi", sequence: "q", shot: "h", workfile: "shows://hi/q/h/layout/h_layout.blend" },
+    ]);
+    // A template of a root with no mount here, or of no root at all, matches nothing and breaks nothing.
+    const elsewhere = Agents.from({ agents: { usd_agent: agent("usd", "other://{{show}}/{{sequence}}/{{shot}}.usda"), nuke_agent: agent("nuke", "nowhere://{{show}}/{{sequence}}/{{shot}}.nk") } }).all();
+    expect(whereIs("/mnt/shows/S/q/h.usda", elsewhere, nested)).toEqual([]);
+  });
+
+  test("a `.` between slashes names no folder, in a template or in the file", () => {
+    // The contract takes such a template, and the orchestrator opens the file it fills in to.
+    const dotted = Agents.from({
+      agents: {
+        usd_agent: agent("usd", "shows://./{{show}}/./{{sequence}}/{{shot}}/usd/./{{shot}}.usda"),
+        houdini_agent: agent("houdini", "/mnt/./fx/{{show}}/{{sequence}}/{{shot}}/fx.hip"),
+        blender_agent: agent("blender", "Z:\\Shows\\.\\{{show}}\\{{sequence}}\\{{shot}}.blend"),
+      },
+    }).all();
+    expect(whereIs("/mnt/shows/S/q/h/usd/h.usda", dotted, linux)).toMatchObject([{ agent: "usd_agent", show: "S", sequence: "q", shot: "h", workfile: "shows://S/q/h/usd/h.usda" }]);
+    expect(whereIs("/mnt/fx/S/q/h/fx.hip", dotted, linux)).toMatchObject([{ agent: "houdini_agent", shot: "h", workfile: "/mnt/fx/S/q/h/fx.hip" }]);
+    expect(whereIs("/mnt/shows/./S/q/./h/usd/h.usda", dotted, linux)).toMatchObject([{ agent: "usd_agent", workfile: "shows://S/q/h/usd/h.usda" }]);
+    expect(whereIs("z:\\shows\\S\\q\\h.blend", dotted, win32)).toMatchObject([{ agent: "blender_agent", show: "S", shot: "h" }]);
+    // And in a root's mount in the path map, with the file's path given either way.
+    const dottedMounts = { roots: { shows: { linux: "/mnt/./shows/.", win32: "Z:\\.\\Shows\\." } } };
+    for (const file of ["/mnt/shows/S/q/h/usd/h.usda", "/mnt/./shows/S/q/h/usd/h.usda"]) {
+      expect(whereIs(file, dotted, new PathResolver(dottedMounts, "linux")), file).toMatchObject([{ agent: "usd_agent", shot: "h", workfile: "shows://S/q/h/usd/h.usda" }]);
+    }
+    expect(whereIs("z:\\shows\\S\\q\\h\\usd\\h.usda", dotted, new PathResolver(dottedMounts, "win32"))).toMatchObject([
+      { agent: "usd_agent", show: "S", workfile: "shows://S/q/h/usd/h.usda" },
+    ]);
+    // A name that only has a dot in it, or two dots, is a name as before.
+    const names = Agents.from({ agents: { usd_agent: agent("usd", "shows://{{show}}/{{sequence}}/{{shot}}/v./.usd/{{shot}}.usda") } }).all();
+    expect(whereIs("/mnt/shows/S/q/h/v./.usd/h.usda", names, linux)).toMatchObject([{ shot: "h" }]);
+    expect(whereIs("/mnt/shows/S/q/h/v/usd/h.usda", names, linux)).toEqual([]);
+    expect(whereIs("/mnt/shows/S/q/../q/h/usd/h.usda", agents, linux)).toEqual([]);
+  });
+
+  test("a name with a regex's characters in it is a name, not a pattern", () => {
+    const odd = Agents.from({ agents: { usd_agent: agent("usd", "shows://{{show}}/{{sequence}}/{{shot}}/usd(1)/{{shot}}.usda") } }).all();
+    expect(whereIs("/mnt/shows/S/q/sh+1/usd(1)/sh+1.usda", odd, linux)).toMatchObject([{ shot: "sh+1" }]);
+    expect(whereIs("/mnt/shows/S/q/sh+1/usd1/sh+1.usda", odd, linux)).toEqual([]);
+    expect(whereIs("/mnt/shows/S/q/sh1/usd(1)/sh1xusda", odd, linux)).toEqual([]);
+  });
+
+  test("the command: one line or one document, and exit 1 for a file that is nobody's", async () => {
+    const dir = scratch();
+    const shows = join(dir, "shows");
+    const agentsPath = join(dir, "agents.json");
+    const mapPath = join(dir, "path_map.json");
+    writeFileSync(agentsPath, JSON.stringify({ agents: { usd_agent: agent("usd", "shows://{{show}}/{{sequence}}/{{shot}}/usd/{{shot}}.usda") } }));
+    writeFileSync(mapPath, JSON.stringify({ roots: { shows: { win32: shows, linux: shows, wsl2: shows } } }));
+    const run = async (argv: string[]) => {
+      const out: string[] = [];
+      const err: string[] = [];
+      const code = await harness([...argv, "--agents", agentsPath, "--path-map", mapPath], { out: (line) => out.push(line), err: (line) => err.push(line), env: {}, now: () => NOW });
+      return { code, out, err };
+    };
+    const file = join(shows, "S", "q", "h", "usd", "h.usda");
+    const lines = await run(["where", file]);
+    expect(lines).toMatchObject({ code: 0, err: [] });
+    expect(lines.out).toEqual(["usd_agent (usd) S/q/h  shows://S/q/h/usd/h.usda  session pi_sess_usd_S_q_h"]);
+    const document = await run(["where", file, "--json"]);
+    expect(document.out).toHaveLength(1);
+    expect(JSON.parse(document.out[0]!)).toEqual({
+      file,
+      matches: [{ agent: "usd_agent", dcc: "usd", show: "S", sequence: "q", shot: "h", workfile: "shows://S/q/h/usd/h.usda", session_id: "pi_sess_usd_S_q_h" }],
+    });
+    // A file that is there gives its names as the disk spells them: on Windows a path typed in
+    // another case opens the same file, and must not name another show.
+    mkdirSync(join(shows, "S", "q", "h", "usd"), { recursive: true });
+    writeFileSync(file, "#usda 1.0\n");
+    if (process.platform === "win32") {
+      const typed = join(shows, "s", "Q", "H", "USD", "h.usda");
+      expect(JSON.parse((await run(["where", typed, "--json"])).out[0]!).matches).toMatchObject([{ show: "S", sequence: "q", shot: "h", session_id: "pi_sess_usd_S_q_h" }]);
+      // And where a folder inside the shot is a junction to another place: the names above
+      // it are still the disk's, though the file's real path shares only its last name.
+      const shared = join(dir, "elsewhere", "SharedUsd");
+      mkdirSync(shared, { recursive: true });
+      writeFileSync(join(shared, "j.usda"), "#usda 1.0\n");
+      mkdirSync(join(shows, "SYNTH", "q", "j"), { recursive: true });
+      symlinkSync(shared, join(shows, "SYNTH", "q", "j", "usd"), "junction");
+      const through = await run(["where", join(shows, "synth", "Q", "J", "USD", "J.usda"), "--json"]);
+      expect(JSON.parse(through.out[0]!).matches).toMatchObject([{ show: "SYNTH", sequence: "q", shot: "j", session_id: "pi_sess_usd_SYNTH_q_j" }]);
+      // Also where the folder is reached under another name than its real one (a drive
+      // letter for a folder, as a mapped drive or a short name is): the root is as given.
+      const letter = "PQRSTUVW".split("").find((candidate) => !existsSync(`${candidate}:/`));
+      if (letter !== undefined && spawnSync("subst", [`${letter}:`, shows]).status === 0) {
+        try {
+          writeFileSync(mapPath, JSON.stringify({ roots: { shows: { win32: `${letter}:/` } } }));
+          const mapped = await run(["where", `${letter}:\\s\\Q\\H\\usd\\H.USDA`, "--json"]);
+          expect(JSON.parse(mapped.out[0]!).matches).toMatchObject([{ show: "S", sequence: "q", shot: "h", workfile: "shows://S/q/h/usd/h.usda" }]);
+        } finally {
+          spawnSync("subst", [`${letter}:`, "/D"]);
+          writeFileSync(mapPath, JSON.stringify({ roots: { shows: { win32: shows, linux: shows, wsl2: shows } } }));
+        }
+      }
+    }
+    expect((await run(["where", file])).out).toEqual(lines.out);
+    const nobody = await run(["where", join(dir, "notes.txt"), "--json"]);
+    expect(nobody.code).toBe(1);
+    expect(JSON.parse(nobody.out[0]!)).toEqual({ file: join(dir, "notes.txt"), matches: [] });
+    expect(nobody.err[0]).toContain("is no agent's workfile of a shot");
+    // No file, or a path map that is not there: a command to fix.
+    expect((await run(["where"])).code).toBe(2);
+    const out: string[] = [];
+    const err: string[] = [];
+    expect(await harness(["where", file, "--agents", agentsPath, "--path-map", join(dir, "nope.json")], { out: (line) => out.push(line), err: (line) => err.push(line), env: {}, now: () => NOW })).toBe(2);
+    expect(err[0]).toContain("cannot read");
+  });
+});
+
+describe("harness recipes: the recipes of a folder (ADR-040)", () => {
+  test("the shipped recipes, by name, each with its agent, its gate and what a run must give", () => {
+    const list = listRecipes(join(REPO, "recipes"));
+    expect(list.unreadable).toEqual([]);
+    expect(list.recipes.map((recipe) => recipe.name)).toEqual(["blender_layout_sweep", "nightly_slapcomp", "usd_stage_layout"]);
+    const sweep = list.recipes[0]!;
+    expect(sweep).toMatchObject({
+      target_agent: "blender_agent",
+      requires_approval: false,
+      path: join(REPO, "recipes", "blender_layout_sweep.yaml"),
+      // show, sequence and shot are the shot's: not listed. A parameter with a default is not required.
+      parameters: [{ name: "collection", type: "string", required: false }],
+    });
+    expect(recipeLine(sweep)).toMatch(/^blender_layout_sweep  for blender_agent: Check the shot's layout scene/);
+    expect(recipeLine(list.recipes[1]!)).toContain("for nuke_agent, waits for approval");
+    expect(recipeLine(list.recipes[2]!)).toContain("needs artifact_uri");
+    expect(listRecipes(join(REPO, "recipes"), "usd_agent").recipes.map((recipe) => recipe.name)).toEqual(["usd_stage_layout"]);
+    expect(listRecipes(join(REPO, "recipes"), "nobody").recipes).toEqual([]);
+  });
+
+  test("a file that is not a recipe is listed apart with why, and the command exits 1; a folder that is not there, 2", async () => {
+    const dir = scratch();
+    writeFileSync(join(dir, "a.yaml"), readFileSync(SLAPCOMP, "utf8"));
+    writeFileSync(join(dir, "b.yml"), "name: [not, a, recipe]\n");
+    writeFileSync(join(dir, "notes.txt"), "not yaml");
+    mkdirSync(join(dir, "old.yaml")); // a folder is not a recipe that failed to load
+    const list = listRecipes(dir);
+    expect(list.recipes.map((recipe) => recipe.name)).toEqual(["nightly_slapcomp"]);
+    expect(list.unreadable).toEqual([{ path: join(dir, "b.yml"), message: expect.any(String) }]);
+
+    const run = async (argv: string[]) => {
+      const out: string[] = [];
+      const err: string[] = [];
+      const code = await harness(argv, { out: (line) => out.push(line), err: (line) => err.push(line), env: {}, now: () => NOW });
+      return { code, out, err };
+    };
+    const listed = await run(["recipes", "--dir", dir, "--json"]);
+    expect(listed.code).toBe(1);
+    expect(JSON.parse(listed.out[0]!)).toMatchObject({ recipes: [{ name: "nightly_slapcomp" }], unreadable: [{ path: join(dir, "b.yml") }] });
+    expect(listed.err).toHaveLength(1);
+    expect(await run(["recipes", "--dir", join(dir, "nope")])).toMatchObject({ code: 2, out: [] });
+    expect(await run(["recipes", "extra"])).toMatchObject({ code: 2 });
+  });
+});
+
+describe("--json and --via (ADR-040)", () => {
+  const run = async (argv: string[]) => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = await harness(argv, { out: (line) => out.push(line), err: (line) => err.push(line), env: { NATS_URL: "nats://127.0.0.1:1" }, now: () => NOW });
+    return { code, out, err };
+  };
+
+  test("--json is for the commands that answer with a document", async () => {
+    for (const argv of [["sessions", "list", "--json"], ["schedule", "list", "--json"]]) {
+      const refused = await run(argv);
+      expect(refused.code).toBe(2);
+      expect(refused.err[0]).toBe("harness: --json is for run, approve, reject, workers, where, recipes");
+    }
+  });
+
+  test("--via is a short lowercase name, and never the schedule's", async () => {
+    for (const via of ["Cockpit", "schedule", "a:b", "", "x".repeat(33), "cock pit"]) {
+      const refused = await run(["recipes", "--via", via]);
+      expect(refused.code, via).toBe(2);
+      expect(refused.err[0]).toContain("--via");
+    }
+    expect((await run(["recipes", "--via", "cockpit"])).code).toBe(0);
+  });
+
+  test("a run sent through a panel is that panel's person's", () => {
+    const recipe = loadRecipe(SLAPCOMP);
+    const values = resolveParameters(recipe, { show: "S", sequence: "q", shot: "h", frame_range: "1001-1010" });
+    expect(recipeEnvelope(recipe, values, { dcc: "nuke", user: "maya", via: "cockpit", now: NOW }).governance.initiator).toBe("cockpit:maya");
+    expect(recipeEnvelope(recipe, values, { dcc: "nuke", user: "maya", now: NOW }).governance.initiator).toBe("cli:maya");
   });
 });

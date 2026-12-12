@@ -26,6 +26,8 @@ folder the command was typed in: the CLI resolves paths against pnpm's `INIT_CWD
 | `harness sessions list` and `inspect` | Reads session state from disk | No |
 | `harness approve` and `harness reject` | Lists open approval requests, or decides one | Yes |
 | `harness workers status`, `ping` and `restart` | Asks the running orchestrators about their sidecars, or restarts one | Yes |
+| `harness where` | Says which agent's workfile of which shot a file is | No |
+| `harness recipes` | Lists the recipes of a folder | No |
 
 Only `harness workers` needs a running orchestrator, started with
 `pnpm orchestrator --target show/sequence/shot`: see
@@ -41,6 +43,10 @@ These apply to every command that uses the file or service in question.
 | `--agents <path>` | `HARNESS_AGENTS` | `packages/orchestrator/config/agents.json` | The agents file, used to find the DCC of a recipe's `target_agent` |
 | `--schedules <path>` | `HARNESS_SCHEDULES` | `packages/cron-bridge/schedules.json` | The schedules file |
 | `--sessions <dir>` | `HARNESS_SESSIONS` | `data/sessions` | The folder of the orchestrator's session stores |
+| `--path-map <path>` | `HARNESS_PATH_MAP` | `packages/orchestrator/config/path_map.json` | The path map, for `harness where` |
+| `--dir <folder>` | `HARNESS_RECIPES` | `recipes` | The folder `harness recipes` lists |
+| `--json` | | | One JSON document on stdout in place of the lines: see [Output for a program](#output-for-a-program) |
+| `--via <name>` | | `cli` | What you act through, when it is not the command typed by hand: see [Output for a program](#output-for-a-program) |
 | | `NATS_URL` | `nats://127.0.0.1:<NATS_PORT>` | Where the bus is |
 | | `NATS_PORT` | `4222` | The port, when `NATS_URL` is not set |
 | | `HARNESS_USER` | the login name | Who is acting: it becomes `cli:<user>` |
@@ -53,11 +59,38 @@ A flag wins over its environment variable.
 | Code | When |
 | :--- | :--- |
 | `0` | The command did what was asked. |
-| `1` | `harness workers` only: no orchestrator answered, one answered with an error, an answer was not a valid reply, or a ping failed. |
+| `1` | `harness workers`: no orchestrator answered, one answered with an error, an answer was not a valid reply, or a ping failed. `harness where`: the file is no agent's workfile of a shot. `harness recipes`: a file of the folder is not a recipe. |
 | `2` | An error a person can act on, printed as one line starting `harness:`. That covers a usage error (followed by the usage text), a recipe, schedules or agents file that does not load, an approval or session that cannot be found, a bus that cannot be reached, and a bus that refuses the request. |
 
 Any other failure is a bug: it is thrown, not caught. A NATS URL that carries a password is
 printed with the credentials replaced by `***`.
+
+## Output for a program
+
+A program that runs the command (the panel in a DCC is the one it was made for, ADR-040) passes
+`--json` and reads one JSON document, on one line of stdout, in place of the lines a person
+reads. The exit code means the same, and an error is still a line starting `harness:` on
+stderr. `--json` is taken by `run`, `approve`, `reject`, `workers`, `where` and `recipes`;
+with another command it is a usage error.
+
+| Command | The document |
+| :--- | :--- |
+| `run` | `event_id`, `topic`, `trace_id`, `session_id`, `idempotency_key`, `requires_approval` |
+| `approve` with no trace id | `open`: a list of `approval_id`, `trace_id`, `agent`, `show`, `sequence`, `shot`, `action_summary`, `expires_at`, `content_flags` |
+| `approve <trace_id>`, `reject <trace_id>` | `decision` (`approved` or `rejected`), `approval_id`, `trace_id`, `action_summary`, `decision_by` |
+| `workers` | `replies`: the [`WorkersReply`](contracts.md) of each orchestrator as it came, and `malformed`: how many answers were not one (of a restart that went no further than asking who serves the shot, the answers to that asking). Both are there when no orchestrator answered (`replies` is then empty and the exit code 1) |
+| `where` | `file` and `matches`: see [harness where](#harness-where) |
+| `recipes` | `recipes` and `unreadable`: see [harness recipes](#harness-recipes) |
+
+These documents are the command's own output, not a contract of the wire: no schema in
+`packages/contracts` describes them.
+
+`--via <name>` says what the command was run through. A run, a decision and a workers request
+are signed `<name>:<user>` in place of `cli:<user>`: the panel passes `--via cockpit`, so the
+audit log and the agent's own account of an event tell a run sent from a panel from one typed
+in a terminal. The name is lowercase letters, digits and `_`, 32 characters at most, starting
+with a letter, and not `schedule`, which is the cron bridge's word. It is a label, not a
+credential: like `HARNESS_USER`, the command takes the caller's word for it.
 
 ## harness run
 
@@ -192,7 +225,7 @@ every running orchestrator answers.
 | `--target show/sequence/shot` | The shot whose orchestrator is asked. Three non-empty parts, given once. Required for `restart`, so that one command cannot restart every shot's worker. |
 | `--session <id>` | The one session whose sidecar is meant. With a `<dcc>` too, the session must be that DCC's. Required for `restart` when the shot has several sidecars of the DCC. |
 
-The request carries a fresh id (`ctl_` and 26 hex digits) and the initiator `cli:<user>`.
+The request carries a fresh id (`ctl_` and 26 hex digits) and the initiator `cli:<user>` (`<name>:<user>` with `--via`).
 
 **`status`** reports each sidecar as its supervisor sees it now. No call goes to the sidecar.
 The command waits at most 3 seconds, and stops 500 ms after the last answer.
@@ -254,3 +287,50 @@ sidecars prints `S/q/h (host:7): no sidecars`.
 A usage error exits 2 before the bus is touched: a verb other than `status`, `ping` or
 `restart`, a name that is not a DCC, a `--target` that is not `show/sequence/shot`, more than
 one `--target`, or a `restart` without both a DCC and a `--target`.
+
+## harness where
+
+```sh
+pnpm harness where <file> [--agents <path>] [--path-map <path>] [--json]
+```
+
+Says which agent's workfile of which shot a file is. It reads no bus and opens no file: it
+holds the file's path against the `workfile` template of each agent in `agents.json`
+([Configuration](configuration.md)), a template that is a logical URI through the mount of
+the root it names in the path map (so a root mounted inside another hides nothing).
+`{{show}}`, `{{sequence}}` and `{{shot}}` each stand for one folder or file name part, and a
+name a template has twice must be the same both times. A `.` between slashes, in the
+template or in the file's path, names no folder and is left out. On Windows the path matches without
+regard to case and with either slash. The names come out as the disk spells them when the
+file is there (a path typed as `shows\synth` still names the show `SYNTH`), and as the path
+spells them when it is not.
+
+```text
+blender_agent (blender) SYNTH/s000/sh000  shows://SYNTH/s000/sh000/layout/sh000_layout.blend  session pi_sess_blender_SYNTH_s000_sh000
+```
+
+With `--json`, `matches` is a list of `agent`, `dcc`, `show`, `sequence`, `shot`, `workfile`
+and `session_id` (the agent's own session of the shot, where `harness run` sends a recipe for
+it). A file that fits no template prints nothing but one line on stderr, and the command exits
+1; with `--json` the document is still there, with `matches` empty. A template that does not
+name all three of show, sequence and shot matches no file.
+
+## harness recipes
+
+```sh
+pnpm harness recipes [--dir <folder>] [--agent <name>] [--json]
+```
+
+Lists the `.yaml` and `.yml` files of a folder (not of the folders inside it) that are [recipes](recipes.md), by file name:
+each with the agent it is for, whether a run of it waits for approval, and the parameters a
+run must give besides the shot's. `--agent` keeps the recipes for one agent.
+
+```text
+usd_stage_layout  for usd_agent, needs artifact_uri: Stage a published layout layer in the shot's USD stage, ...
+```
+
+With `--json`, `recipes` is a list of `name`, `path`, `target_agent`, `topic`, `description`,
+`requires_approval` and `parameters` (each `name`, `type` and `required`, without `show`,
+`sequence` and `shot`), and `unreadable` a list of `path` and `message` for the files that did
+not load. Such a file is also one line on stderr, and the command then exits 1: the recipes
+that did load are still listed.

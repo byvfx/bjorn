@@ -22,12 +22,14 @@ import {
   printableNatsUrl,
   resolveParameters,
 } from "@vfx-harness/cron-bridge";
-import { DccKind, Verb } from "@vfx-harness/contracts";
-import { Agents, AgentsConfigError, parseTarget, targetText } from "@vfx-harness/orchestrator";
-import { ApprovalError, chooseRequest, decide, describeRequest, openRequests, readApprovals } from "./approve.ts";
+import { DccKind, Verb, type WorkersReply } from "@vfx-harness/contracts";
+import { Agents, AgentsConfigError, PathMapError, PathResolver, parseTarget, targetText } from "@vfx-harness/orchestrator";
+import { ApprovalError, chooseRequest, decide, describeRequest, openRequests, readApprovals, requestSummary } from "./approve.ts";
+import { listRecipes, recipeLine } from "./recipes.ts";
 import { parseParams, recipeEnvelope } from "./run.ts";
 import { addSchedule, entryFor, fireNow, scheduleLine } from "./schedule.ts";
 import { SessionError, listSessionIds, readSession, sessionDetail, sessionLine } from "./sessions.ts";
+import { whereLine, whereOnDisk } from "./where.ts";
 import { askWorkers, replyLines, workersRequest } from "./workers.ts";
 
 const repo = (path: string) => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
@@ -43,13 +45,22 @@ export const USAGE = `usage:
   harness reject <trace_id> --reason "..." [--approval <id>]
   harness workers status|ping [<dcc>] [--target show/sequence/shot] [--session <id>]
   harness workers restart <dcc> --target show/sequence/shot [--session <id>]
+  harness where <file> [--path-map <path>]
+  harness recipes [--dir <folder>] [--agent <name>]
 
+  --json              one JSON document on stdout in place of the lines (run, approve, reject, workers,
+                      where, recipes): what a panel or a script reads
+  --via <name>        what you act through, when it is not this command typed by hand: a run, a
+                      decision or a request is then <name>:<user>'s (default cli)
   --agents <path>     agents.json (default packages/orchestrator/config/agents.json, or HARNESS_AGENTS)
   --schedules <path>  schedules.json (default packages/cron-bridge/schedules.json, or HARNESS_SCHEDULES)
   --sessions <dir>    the orchestrator's session stores (default data/sessions, or HARNESS_SESSIONS)
+  --path-map <path>   path_map.json (default packages/orchestrator/config/path_map.json, or HARNESS_PATH_MAP)
+  --dir <folder>      the recipes \`harness recipes\` lists (default recipes, or HARNESS_RECIPES)
   NATS_URL or NATS_PORT say where the bus is; HARNESS_USER names you (default: your login).
   Exit 2 is a command to fix; \`workers\` exits 1 when no orchestrator answers, one answers with an
-  error, or a ping fails.`;
+  error, or a ping fails; \`where\` exits 1 for a file that is no agent's workfile of a shot, and
+  \`recipes\` when a file of the folder is not a recipe.`;
 
 /** Where the CLI writes; a test passes its own. */
 export interface Io {
@@ -71,7 +82,12 @@ class UsageError extends Error {
 }
 
 /** The errors a person can act on: one line, exit 2. Anything else is a bug and is thrown. */
-const KNOWN = [UsageError, RecipeError, ScheduleConfigError, AgentsConfigError, ApprovalError, SessionError];
+const KNOWN = [UsageError, RecipeError, ScheduleConfigError, AgentsConfigError, ApprovalError, SessionError, PathMapError];
+
+/** The commands whose answer `--json` gives as one document. */
+const JSON_COMMANDS = ["run", "approve", "reject", "workers", "where", "recipes"];
+/** What `--via` may name: short and lowercase, and not the cron bridge's own word. */
+const VIA = /^[a-z][a-z0-9_]{0,31}$/;
 
 export async function harness(argv: readonly string[], io: Io = processIo): Promise<number> {
   try {
@@ -101,6 +117,11 @@ const OPTIONS = {
   agents: { type: "string" },
   schedules: { type: "string" },
   sessions: { type: "string" },
+  "path-map": { type: "string" },
+  dir: { type: "string" },
+  agent: { type: "string" },
+  via: { type: "string" },
+  json: { type: "boolean" },
   help: { type: "boolean", short: "h" },
 } as const;
 
@@ -115,8 +136,9 @@ function parse(argv: readonly string[]) {
 
 async function dispatch(argv: readonly string[], io: Io): Promise<number> {
   const { values, positionals } = parse(argv);
-  const option = (name: "recipe" | "session" | "workfile" | "cron" | "timezone" | "overlap" | "id" | "approval" | "reason" | "agents" | "schedules" | "sessions") =>
-    values[name];
+  const option = (
+    name: "recipe" | "session" | "workfile" | "cron" | "timezone" | "overlap" | "id" | "approval" | "reason" | "agents" | "schedules" | "sessions" | "path-map" | "dir" | "agent" | "via",
+  ) => values[name];
   const list = (name: "param" | "target") => values[name] ?? [];
   const [command, verb, argument] = positionals;
   if (values.help === true) {
@@ -124,10 +146,21 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
     return 0;
   }
   if (command === undefined) throw new UsageError("no command");
+  const json = values.json === true;
+  if (json && !JSON_COMMANDS.includes(command)) throw new UsageError(`--json is for ${JSON_COMMANDS.join(", ")}`);
+  /** The answer: one document with `--json`, else the lines a person reads. */
+  const say = (document: unknown, lines: readonly string[]) => {
+    if (json) io.out(JSON.stringify(document));
+    else for (const line of lines) io.out(line);
+  };
+  const via = option("via") ?? "cli";
+  if (!VIA.test(via) || via === "schedule") {
+    throw new UsageError(`--via ${via}: a short lowercase name for what you act through, such as cockpit`);
+  }
   // `pnpm harness` runs in the repo root; INIT_CWD is the folder the command was typed in, which
   // is what a relative path on the command line means.
   const here = (path: string) => resolve(io.env.INIT_CWD ?? process.cwd(), path);
-  const given = (name: "agents" | "schedules" | "sessions", variable: string) => {
+  const given = (name: "agents" | "schedules" | "sessions" | "path-map" | "dir", variable: string) => {
     const path = option(name) ?? io.env[variable];
     return path === undefined ? undefined : here(path);
   };
@@ -152,17 +185,30 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
       const envelope = recipeEnvelope(recipe, parameters, {
         dcc: dccOf(recipe.target_agent),
         user,
+        via,
         now: io.now(),
         ...(session === undefined ? {} : { session }),
         ...(workfile === undefined ? {} : { workfile }),
       });
       return withBus(io, async ({ js }) => {
         await jetStreamPublisher(js).publish(envelope.topic, bytes(envelope), envelope.durability.idempotency_key);
-        io.out(`published ${envelope.event_id} on ${envelope.topic}`);
-        io.out(`  trace ${envelope.trace.trace_id}, session ${envelope.durability.session_id}, key ${envelope.durability.idempotency_key}`);
-        if (envelope.governance.requires_approval) {
-          io.out(`  an export or final render in it waits for approval: harness approve ${envelope.trace.trace_id}`);
-        }
+        say(
+          {
+            event_id: envelope.event_id,
+            topic: envelope.topic,
+            trace_id: envelope.trace.trace_id,
+            session_id: envelope.durability.session_id,
+            idempotency_key: envelope.durability.idempotency_key,
+            requires_approval: envelope.governance.requires_approval,
+          },
+          [
+            `published ${envelope.event_id} on ${envelope.topic}`,
+            `  trace ${envelope.trace.trace_id}, session ${envelope.durability.session_id}, key ${envelope.durability.idempotency_key}`,
+            ...(envelope.governance.requires_approval
+              ? [`  an export or final render in it waits for approval: harness approve ${envelope.trace.trace_id}`]
+              : []),
+          ],
+        );
         return 0;
       });
     }
@@ -249,13 +295,24 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
         const envelopes = await readApprovals(js, jsm);
         if (trace === undefined) {
           const open = openRequests(envelopes, io.now());
-          io.out(open.length === 0 ? "no open approval requests" : "open approval requests (harness approve <trace_id>):");
-          for (const request of open) io.out(`  ${describeRequest(request)}`);
+          say({ open: open.map(requestSummary) }, [
+            open.length === 0 ? "no open approval requests" : "open approval requests (harness approve <trace_id>):",
+            ...open.map((request) => `  ${describeRequest(request)}`),
+          ]);
           return 0;
         }
         const request = chooseRequest(envelopes, trace, io.now(), option("approval"));
-        const sent = await decide(js, request, decision, `cli:${user}`, reason, io.now());
-        io.out(`${decision} ${String(sent.payload.approval_id)} for trace ${trace}: ${String(sent.payload.action_summary)}`);
+        const sent = await decide(js, request, decision, `${via}:${user}`, reason, io.now());
+        say(
+          {
+            decision,
+            approval_id: sent.payload.approval_id,
+            trace_id: trace,
+            action_summary: sent.payload.action_summary,
+            decision_by: sent.payload.decision_by,
+          },
+          [`${decision} ${String(sent.payload.approval_id)} for trace ${trace}: ${String(sent.payload.action_summary)}`],
+        );
         return 0;
       });
     }
@@ -277,7 +334,13 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
       if (session !== undefined && !/^[A-Za-z0-9_.-]+$/.test(session)) {
         throw new UsageError(`workers --session "${session}": a session id holds only letters, digits, _ . -`);
       }
-      const request = workersRequest(parsedVerb.data, user, dcc, target, session);
+      const request = workersRequest(parsedVerb.data, user, dcc, target, session, via);
+      /** The replies: with `--json` as the contract has them, and how many answers were not one. */
+      const report = (replies: readonly WorkersReply[], malformed = 0) =>
+        say({ replies, malformed }, replies.flatMap(replyLines));
+      const notReplies = (malformed: number) => {
+        if (malformed > 0) io.err(`harness: ${malformed} answer${malformed === 1 ? " was" : "s were"} not a harness_control.v1 reply to this request`);
+      };
       return withBus(io, async ({ nc }) => {
         let answers;
         try {
@@ -285,18 +348,20 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
             // A restart's answer comes once the sidecar is up again, perhaps a minute later, and an
             // orchestrator that does not serve the target never answers: ask first whether one
             // does, so a mistyped target is not a two-minute wait.
-            const served = await askWorkers(nc, workersRequest("status", user, dcc, target, session));
+            const served = await askWorkers(nc, workersRequest("status", user, dcc, target, session, via));
             const refusal = served.replies.find((reply) => reply.error !== undefined);
             if (served.replies.length === 0 || refusal !== undefined) {
-              if (refusal !== undefined) for (const line of replyLines(refusal)) io.out(line);
-              else io.err(`harness: no orchestrator serves ${targetText(target!)}`);
+              report(refusal === undefined ? [] : [refusal], served.malformed);
+              notReplies(served.malformed);
+              if (refusal === undefined) io.err(`harness: no orchestrator serves ${targetText(target!)}`);
               return 1;
             }
             // A restart drops what no checkpoint holds, so it restarts the one sidecar it names:
             // with several sessions of the DCC, say which (the orchestrator refuses it too).
             const several = served.replies.find((reply) => (reply.workers?.length ?? 0) > 1);
             if (several !== undefined) {
-              for (const line of replyLines(several)) io.out(line);
+              report([several], served.malformed);
+              notReplies(served.malformed);
               io.err(`harness: ${targetText(target!)} has several ${dcc} sidecars: name one with --session <id>`);
               return 2;
             }
@@ -304,19 +369,45 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
           answers = await askWorkers(nc, request);
         } catch (error) {
           if (!(error instanceof NoRespondersError)) throw error;
+          report([]);
           io.err("harness: no orchestrator is running: start one with `pnpm orchestrator --target show/sequence/shot`");
           return 1;
         }
         const { replies, malformed } = answers;
+        report(replies, malformed);
         if (replies.length === 0 && malformed === 0) {
           io.err(`harness: no orchestrator ${target === undefined ? "answered" : `serves ${targetText(target)}`}`);
           return 1;
         }
-        for (const reply of replies) for (const line of replyLines(reply)) io.out(line);
-        if (malformed > 0) io.err(`harness: ${malformed} answer${malformed === 1 ? " was" : "s were"} not a harness_control.v1 reply to this request`);
+        notReplies(malformed);
         const failed = malformed > 0 || replies.some((reply) => reply.error !== undefined || reply.workers?.some((worker) => worker.ping?.ok === false));
         return failed ? 1 : 0;
       });
+    }
+    case "where": {
+      if (verb === undefined) throw new UsageError("where needs a file");
+      const file = here(verb);
+      const mapPath = given("path-map", "HARNESS_PATH_MAP") ?? repo("packages/orchestrator/config/path_map.json");
+      let resolver: PathResolver;
+      try {
+        resolver = PathResolver.load(mapPath);
+      } catch (error) {
+        throw new PathMapError(`cannot read ${mapPath}: ${(error as Error).message}`);
+      }
+      const matches = whereOnDisk(file, Agents.load(agentsPath).all(), resolver);
+      say({ file, matches }, matches.map(whereLine));
+      if (matches.length === 0) {
+        io.err(`harness: ${file} is no agent's workfile of a shot (the \`workfile\` templates of ${agentsPath}, under ${mapPath})`);
+        return 1;
+      }
+      return 0;
+    }
+    case "recipes": {
+      if (verb !== undefined) throw new UsageError(`recipes takes no ${verb}: name a folder with --dir`);
+      const list = listRecipes(given("dir", "HARNESS_RECIPES") ?? repo("recipes"), option("agent"));
+      say(list, list.recipes.map(recipeLine));
+      for (const file of list.unreadable) io.err(`harness: ${file.message}`);
+      return list.unreadable.length > 0 ? 1 : 0;
     }
     default:
       throw new UsageError(`unknown command ${command}`);

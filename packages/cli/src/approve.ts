@@ -60,6 +60,22 @@ export function openRequests(envelopes: readonly EventEnvelope[], now: Date, tra
   });
 }
 
+/** An open request as `--json` lists it: what a person choosing is shown, field by field. */
+export function requestSummary(request: EventEnvelope) {
+  const payload = payloadOf(request);
+  return {
+    approval_id: payload.approval_id,
+    trace_id: payload.trace_id,
+    agent: request.routing.source_agent,
+    show: request.pipeline.show,
+    sequence: request.pipeline.sequence,
+    shot: request.pipeline.shot,
+    action_summary: payload.action_summary,
+    expires_at: payload.expires_at,
+    content_flags: payload.content_flags,
+  };
+}
+
 /** One line per open request, for a person choosing. */
 export function describeRequest(request: EventEnvelope): string {
   const payload = payloadOf(request);

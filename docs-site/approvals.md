@@ -124,7 +124,7 @@ open request (not decided, not expired), and publish the decision back to the sa
 - A rejection needs `--reason`.
 - A trace with several open requests needs `--approval <id>` to name one.
 - The decision is addressed to the agent that asked, in the same session and trace, with
-  `decision_by: "cli:<user>"`. The user is `HARNESS_USER`, or the login name.
+  `decision_by: "cli:<user>"` (`"<name>:<user>"` when the command is run with `--via <name>`, as the panel in a DCC does). The user is `HARNESS_USER`, or the login name.
 - The decision's publish id is `<approval_id>:approved` or `<approval_id>:rejected`, so a
   second approve of the same request is a duplicate on the bus inside its duplicate window.
   After the first decision the CLI refuses another for that request as decided already.

@@ -37,12 +37,12 @@ export function waitFor(request: WorkersRequest): Wait {
   }
 }
 
-export function workersRequest(verb: Verb, user: string, dcc?: DccKind, target?: ControlTarget, sessionId?: string): WorkersRequest {
+export function workersRequest(verb: Verb, user: string, dcc?: DccKind, target?: ControlTarget, sessionId?: string, via = "cli"): WorkersRequest {
   return WorkersRequest.parse({
     spec_version: "1.0",
     verb,
     request_id: controlRequestId(),
-    initiator: `cli:${user}`,
+    initiator: `${via}:${user}`,
     ...(dcc === undefined ? {} : { dcc }),
     ...(target === undefined ? {} : { target }),
     ...(sessionId === undefined ? {} : { session_id: sessionId }),

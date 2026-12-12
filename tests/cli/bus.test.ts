@@ -86,6 +86,44 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
       payload: { recipe: "nightly_slapcomp", parameters: { frame_range: [1001, 1010] } },
     });
     expect(envelope.durability.idempotency_key).toMatch(/^sh010:nightly_slapcomp:nuke:[0-9a-f]{26}:run$/);
+
+    // With --json the answer is one document, and --via signs the run (ADR-040).
+    const panel = streams();
+    expect(await harness([...argv, "--json", "--via", "cockpit"], panel.io)).toBe(0);
+    expect(panel.out).toHaveLength(1);
+    const sent = EventEnvelope.parse(JSON.parse(new TextDecoder().decode((await jsm.streams.getMessage("VFX_EVENTS", { last_by_subj: topic }))!.data)));
+    expect(JSON.parse(panel.out[0]!)).toEqual({
+      event_id: sent.event_id,
+      topic,
+      trace_id: sent.trace.trace_id,
+      session_id: "pi_sess_nuke_TEST_SHOW_sq010_sh010",
+      idempotency_key: sent.durability.idempotency_key,
+      requires_approval: true,
+    });
+    expect(sent.event_id).not.toBe(envelope.event_id);
+    expect(sent.governance.initiator).toBe("cockpit:tester");
+  });
+
+  test("workers restart --json: answers to its first asking that are not replies are counted, not taken for silence", async () => {
+    // Something on the control subject that answers this test's shot with what is no reply.
+    const shot = `sh_${run}`;
+    const responder = nc.subscribe("harness.control.workers.status", {
+      callback: (_error, message) => {
+        try {
+          if ((JSON.parse(new TextDecoder().decode(message.data)) as { target?: { shot?: string } }).target?.shot === shot) message.respond(new TextEncoder().encode("not a reply"));
+        } catch {
+          // not ours
+        }
+      },
+    });
+    try {
+      const { io, out, err } = streams();
+      expect(await harness(["workers", "restart", "usd", "--target", `TEST_SHOW/sq010/${shot}`, "--json"], io)).toBe(1);
+      expect(out.map((line) => JSON.parse(line))).toEqual([{ replies: [], malformed: 1 }]);
+      expect(err.join("\n")).toContain("1 answer was not a harness_control.v1 reply");
+    } finally {
+      responder.unsubscribe();
+    }
   });
 
   test("a bus that refuses the publish (no stream takes the topic) is one line and exit 2, not a stack", async () => {
@@ -169,6 +207,21 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
     const listed = streams();
     expect(await harness(["approve"], listed.io)).toBe(0);
     expect(listed.out.join("\n")).toContain(`${approval}  ${trace}  nuke_agent on TEST_SHOW/sq010/sh010: render /Write1 (1001-1010)`);
+
+    const document = streams();
+    expect(await harness(["approve", "--json"], document.io)).toBe(0);
+    expect(document.out).toHaveLength(1);
+    expect((JSON.parse(document.out[0]!) as { open: unknown[] }).open).toContainEqual({
+      approval_id: approval,
+      trace_id: trace,
+      agent: "nuke_agent",
+      show: "TEST_SHOW",
+      sequence: "sq010",
+      shot: "sh010",
+      action_summary: "render /Write1 (1001-1010)",
+      expires_at: request.payload.expires_at,
+      content_flags: [],
+    });
 
     // A rejection without a reason is refused before anything is published.
     const bare = streams();
