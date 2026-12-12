@@ -21,6 +21,12 @@ export interface Where {
 const LOGICAL = /^([a-z0-9_]+):\/\//;
 const PLACEHOLDER = new RegExp(`\\{\\{(${WORKFILE_PLACEHOLDERS.join("|")})\\}\\}`, "g");
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/**
+ * A path or a URI without its `.` segments. The contract takes a template with one
+ * (`shows://./{{show}}`), the file it fills in to is the same file, and no DCC names its open
+ * file with one. `..` stays: a logical URI has none, and a path with one is not judged here.
+ */
+const withoutDots = (text: string) => text.replace(/(^|\/)(?:\.\/)+/g, "$1").replace(/\/\.$/, "");
 
 /**
  * A template as a pattern over a path: each placeholder is one name between slashes, and one
@@ -71,14 +77,14 @@ function uriUnder(root: string, file: string, resolver: PathResolver): string | 
  */
 export function whereIs(file: string, agents: readonly NamedAgent[], resolver: PathResolver): Where[] {
   const win32 = resolver.platform === "win32";
-  const path = win32 ? file.replace(/\\/g, "/") : file;
+  const path = withoutDots(win32 ? file.replace(/\\/g, "/") : file);
   const found: Where[] = [];
   for (const agent of agents) {
     if (agent.workfile === undefined) continue;
     const root = LOGICAL.exec(agent.workfile)?.[1];
-    const subject = root === undefined ? path : uriUnder(root, file, resolver);
+    const subject = root === undefined ? path : uriUnder(root, path, resolver);
     if (subject === null) continue;
-    const template = root === undefined && win32 ? agent.workfile.replace(/\\/g, "/") : agent.workfile;
+    const template = withoutDots(root === undefined && win32 ? agent.workfile.replace(/\\/g, "/") : agent.workfile);
     const names = pattern(template, win32).exec(subject)?.groups;
     if (names === undefined) continue;
     const { show, sequence, shot } = names;
