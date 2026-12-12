@@ -617,6 +617,14 @@ describe("harness where: the shot a file is an agent's workfile of (ADR-040)", (
     expect(whereIs("/mnt/fx/S/q/h/fx.hip", dotted, linux)).toMatchObject([{ agent: "houdini_agent", shot: "h", workfile: "/mnt/fx/S/q/h/fx.hip" }]);
     expect(whereIs("/mnt/shows/./S/q/./h/usd/h.usda", dotted, linux)).toMatchObject([{ agent: "usd_agent", workfile: "shows://S/q/h/usd/h.usda" }]);
     expect(whereIs("z:\\shows\\S\\q\\h.blend", dotted, win32)).toMatchObject([{ agent: "blender_agent", show: "S", shot: "h" }]);
+    // And in a root's mount in the path map, with the file's path given either way.
+    const dottedMounts = { roots: { shows: { linux: "/mnt/./shows/.", win32: "Z:\\.\\Shows\\." } } };
+    for (const file of ["/mnt/shows/S/q/h/usd/h.usda", "/mnt/./shows/S/q/h/usd/h.usda"]) {
+      expect(whereIs(file, dotted, new PathResolver(dottedMounts, "linux")), file).toMatchObject([{ agent: "usd_agent", shot: "h", workfile: "shows://S/q/h/usd/h.usda" }]);
+    }
+    expect(whereIs("z:\\shows\\S\\q\\h\\usd\\h.usda", dotted, new PathResolver(dottedMounts, "win32"))).toMatchObject([
+      { agent: "usd_agent", show: "S", workfile: "shows://S/q/h/usd/h.usda" },
+    ]);
     // A name that only has a dot in it, or two dots, is a name as before.
     const names = Agents.from({ agents: { usd_agent: agent("usd", "shows://{{show}}/{{sequence}}/{{shot}}/v./.usd/{{shot}}.usda") } }).all();
     expect(whereIs("/mnt/shows/S/q/h/v./.usd/h.usda", names, linux)).toMatchObject([{ shot: "h" }]);
