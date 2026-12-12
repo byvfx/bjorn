@@ -6,8 +6,11 @@ JetStream. The repository is built one phase at a time. What exists so far: the 
 every sidecar is built on (`packages/sidecars/common-py`), an in-memory mock sidecar
 (`packages/sidecars/mock-worker`), the OpenUSD sidecar (`packages/sidecars/usd-worker`, on `pxr`
 from the `usd-core` wheel), the Blender sidecar (`packages/sidecars/blender-worker`, which runs
-inside `blender --background` on `bpy`), the local bus topology (`infra/`) and the contract
-tests (`tests/contract`). A real sidecar runs its blocking DCC calls on one thread beside the
+inside `blender --background` on `bpy`), the orchestrator (`packages/orchestrator`, TypeScript:
+it supervises the sidecars, runs the agents' sessions and writes `logs/audit.jsonl`, every line
+through a redactor), the `harness` command (`packages/cli`), the cockpit
+(`packages/cockpit/blender`: an add-on that is a panel in the artist's own Blender), the local
+bus topology (`infra/`) and the tests (`tests/`). A real sidecar runs its blocking DCC calls on one thread beside the
 server's asyncio loop (`DccThread` in common-py): a call that is cancelled or times out while
 the DCC works on it is answered and then the process ends itself, by design, so that the
 supervisor's respawn restores the last checkpoint. Such a call moves no exported file into
@@ -46,6 +49,12 @@ Also check the project's own rules, where the change breaks one:
   state object, an envelope, a checkpoint or a log line; `-32602` data lists error locations
   and messages only, never the values sent;
 - a sidecar never writes to the socket itself except through `CallContext.progress`;
+- the cockpit holds no API key and changes no scene. Its `core.py` imports no `bpy`; it runs
+  the `harness` command as Node on the source, never through a shell, with `--json --via
+  cockpit` and an environment without anything named like a secret, and reads `audit.jsonl`.
+  Its `ui.py` draws the snapshot `core.Cockpit` leaves and queues work on the cockpit's
+  thread: the command never runs while Blender draws;
+- what `bpy` does is measured in Blender, not remembered: a claim about it is library behavior;
 - TypeScript runs without a build step: relative imports end in `.ts`, erasable syntax only;
   Python must run on 3.11;
 - a page of the docs site (`docs-site/`) says what the code does today and marks the rest
