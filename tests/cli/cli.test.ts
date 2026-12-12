@@ -1,7 +1,8 @@
 // The harness CLI without a bus (spec 5.8, 5.10, ADR-025): recipes read and resolved, the
 // envelope `harness run` publishes, schedules.json entries that run a recipe, and the choice of
 // approval request a decision answers.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -592,6 +593,17 @@ describe("harness where: the shot a file is an agent's workfile of (ADR-040)", (
     expect(found).toMatchObject({ agent: "blender_agent", show: "SYNTH", sequence: "s000", shot: "sh000" });
   });
 
+  test("a root mounted inside another does not hide the outer root's workfiles", () => {
+    // The path map answers with the innermost root; a template is held against its own.
+    const nested = new PathResolver({ roots: { shows: { linux: "/mnt/shows" }, shows_hi: { linux: "/mnt/shows/hi" }, other: { win32: "X:/" } } }, "linux");
+    expect(whereIs("/mnt/shows/hi/q/h/layout/h_layout.blend", agents, nested)).toMatchObject([
+      { agent: "blender_agent", show: "hi", sequence: "q", shot: "h", workfile: "shows://hi/q/h/layout/h_layout.blend" },
+    ]);
+    // A template of a root with no mount here, or of no root at all, matches nothing and breaks nothing.
+    const elsewhere = Agents.from({ agents: { usd_agent: agent("usd", "other://{{show}}/{{sequence}}/{{shot}}.usda"), nuke_agent: agent("nuke", "nowhere://{{show}}/{{sequence}}/{{shot}}.nk") } }).all();
+    expect(whereIs("/mnt/shows/S/q/h.usda", elsewhere, nested)).toEqual([]);
+  });
+
   test("a name with a regex's characters in it is a name, not a pattern", () => {
     const odd = Agents.from({ agents: { usd_agent: agent("usd", "shows://{{show}}/{{sequence}}/{{shot}}/usd(1)/{{shot}}.usda") } }).all();
     expect(whereIs("/mnt/shows/S/q/sh+1/usd(1)/sh+1.usda", odd, linux)).toMatchObject([{ shot: "sh+1" }]);
@@ -629,6 +641,19 @@ describe("harness where: the shot a file is an agent's workfile of (ADR-040)", (
     if (process.platform === "win32") {
       const typed = join(shows, "s", "Q", "H", "USD", "h.usda");
       expect(JSON.parse((await run(["where", typed, "--json"])).out[0]!).matches).toMatchObject([{ show: "S", sequence: "q", shot: "h", session_id: "pi_sess_usd_S_q_h" }]);
+      // Also where the folder is reached under another name than its real one (a drive
+      // letter for a folder, as a mapped drive or a short name is): the root is as given.
+      const letter = "PQRSTUVW".split("").find((candidate) => !existsSync(`${candidate}:/`));
+      if (letter !== undefined && spawnSync("subst", [`${letter}:`, shows]).status === 0) {
+        try {
+          writeFileSync(mapPath, JSON.stringify({ roots: { shows: { win32: `${letter}:/` } } }));
+          const mapped = await run(["where", `${letter}:\\s\\Q\\H\\usd\\H.USDA`, "--json"]);
+          expect(JSON.parse(mapped.out[0]!).matches).toMatchObject([{ show: "S", sequence: "q", shot: "h", workfile: "shows://S/q/h/usd/h.usda" }]);
+        } finally {
+          spawnSync("subst", [`${letter}:`, "/D"]);
+          writeFileSync(mapPath, JSON.stringify({ roots: { shows: { win32: shows, linux: shows, wsl2: shows } } }));
+        }
+      }
     }
     expect((await run(["where", file])).out).toEqual(lines.out);
     const nobody = await run(["where", join(dir, "notes.txt"), "--json"]);

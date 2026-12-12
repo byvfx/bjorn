@@ -296,7 +296,8 @@ pnpm harness where <file> [--agents <path>] [--path-map <path>] [--json]
 
 Says which agent's workfile of which shot a file is. It reads no bus and opens no file: it
 holds the file's path against the `workfile` template of each agent in `agents.json`
-([Configuration](configuration.md)), a template that is a logical URI through the path map.
+([Configuration](configuration.md)), a template that is a logical URI through the mount of
+the root it names in the path map (so a root mounted inside another hides nothing).
 `{{show}}`, `{{sequence}}` and `{{shot}}` each stand for one folder or file name part, and a
 name a template has twice must be the same both times. On Windows the path matches without
 regard to case and with either slash. The names come out as the disk spells them when the
