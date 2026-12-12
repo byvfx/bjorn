@@ -844,6 +844,20 @@ describe("auditReason", () => {
     expect(auditReason({ reason: secret }, redact)).toBe("[REDACTED]");
   });
 
+  test("has no line of a secret that is several lines", () => {
+    // Copilot on #54, again. A key in PEM form is lines, and the log knows it only whole: the
+    // first line taken before the redaction would be the secret's own first line.
+    for (const secret of ["first-secret-value\nsecond-secret-value", "first-secret-value\r\nsecond-secret-value", "first-secret-value\nsecond-secret-value\n"]) {
+      const redactor = new Redactor({ SIGNING_PRIVATE_KEY: secret });
+      const redact = (text: string) => redactor.redact(text);
+      expect(auditReason({ reason: secret }, redact)).toBe("[REDACTED]");
+      expect(auditReason({ reason: `${secret}and what follows it` }, redact)).toBe("[REDACTED]and what follows it");
+      expect(auditReason({ reason: `could not read ${secret}` }, redact)).toBe("could not read [REDACTED]");
+      expect(auditReason({ reason: `\n\n  key: ${secret}` }, redact)).toBe("key: [REDACTED]");
+      expect(auditReason({ reason: `${"x".repeat(AUDIT_REASON_MAX - 5)}${secret}` }, redact)).not.toContain("first");
+    }
+  });
+
   test("is redacted before the cut in the line a refused call writes", async () => {
     const root = mkdtempSync(join(tmpdir(), "vfx-reason-"));
     try {
