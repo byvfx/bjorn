@@ -104,9 +104,9 @@ requests from collaborators only, set 12-08). The spec,
       Blender's own message names the file by its name alone so the cut keeps the cause, and
       a refused call's audit line carries the worker's reason (ADR-039, the user: "Yes, log
       the reason"), redacted whole before its first line is taken and cut (Copilot's two
-      findings). `C:\BjornLive\tools\live_run.ps1` prints it as a `why:` line. Not yet
-      seen in a live run: it takes the Blender agent back on 4.2 in
-      `C:\BjornLive\agents.json` and a scene saved by 5.x. Next: the cockpit, a design
+      findings). `C:\BjornLive\tools\live_run.ps1` prints it as a `why:` line. Seen
+      in a live run the same day (`2026-12-11_195413`, the agent on 4.2 for it, a scene
+      saved by 5.2; the agent is back on 5.2). Next: the cockpit, a design
       first (ADR-037's second half).
       Left: no audit line says why a workfile was opened again (a kind for it is a contract
       change); only the workfile is watched, not what it links; an mtime that is not stable
