@@ -104,6 +104,28 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
     expect(sent.governance.initiator).toBe("cockpit:tester");
   });
 
+  test("workers restart --json: answers to its first asking that are not replies are counted, not taken for silence", async () => {
+    // Something on the control subject that answers this test's shot with what is no reply.
+    const shot = `sh_${run}`;
+    const responder = nc.subscribe("harness.control.workers.status", {
+      callback: (_error, message) => {
+        try {
+          if ((JSON.parse(new TextDecoder().decode(message.data)) as { target?: { shot?: string } }).target?.shot === shot) message.respond(new TextEncoder().encode("not a reply"));
+        } catch {
+          // not ours
+        }
+      },
+    });
+    try {
+      const { io, out, err } = streams();
+      expect(await harness(["workers", "restart", "usd", "--target", `TEST_SHOW/sq010/${shot}`, "--json"], io)).toBe(1);
+      expect(out.map((line) => JSON.parse(line))).toEqual([{ replies: [], malformed: 1 }]);
+      expect(err.join("\n")).toContain("1 answer was not a harness_control.v1 reply");
+    } finally {
+      responder.unsubscribe();
+    }
+  });
+
   test("a bus that refuses the publish (no stream takes the topic) is one line and exit 2, not a stack", async () => {
     const recipe = join(dir, "nowhere.yaml");
     writeFileSync(recipe, readFileSync(SLAPCOMP, "utf8").replace("topic: \"schedule.nuke.dailies_slapcomp\"", `topic: "nowhere.cli_test_${run}.slapcomp"`));

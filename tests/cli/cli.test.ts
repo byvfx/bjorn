@@ -2,7 +2,7 @@
 // envelope `harness run` publishes, schedules.json entries that run a recipe, and the choice of
 // approval request a decision answers.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -641,6 +641,15 @@ describe("harness where: the shot a file is an agent's workfile of (ADR-040)", (
     if (process.platform === "win32") {
       const typed = join(shows, "s", "Q", "H", "USD", "h.usda");
       expect(JSON.parse((await run(["where", typed, "--json"])).out[0]!).matches).toMatchObject([{ show: "S", sequence: "q", shot: "h", session_id: "pi_sess_usd_S_q_h" }]);
+      // And where a folder inside the shot is a junction to another place: the names above
+      // it are still the disk's, though the file's real path shares only its last name.
+      const shared = join(dir, "elsewhere", "SharedUsd");
+      mkdirSync(shared, { recursive: true });
+      writeFileSync(join(shared, "j.usda"), "#usda 1.0\n");
+      mkdirSync(join(shows, "SYNTH", "q", "j"), { recursive: true });
+      symlinkSync(shared, join(shows, "SYNTH", "q", "j", "usd"), "junction");
+      const through = await run(["where", join(shows, "synth", "Q", "J", "USD", "J.usda"), "--json"]);
+      expect(JSON.parse(through.out[0]!).matches).toMatchObject([{ show: "SYNTH", sequence: "q", shot: "j", session_id: "pi_sess_usd_SYNTH_q_j" }]);
       // Also where the folder is reached under another name than its real one (a drive
       // letter for a folder, as a mapped drive or a short name is): the root is as given.
       const letter = "PQRSTUVW".split("").find((candidate) => !existsSync(`${candidate}:/`));
