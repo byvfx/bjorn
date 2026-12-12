@@ -277,6 +277,11 @@ def status_of(answer: Answer) -> Status:
             state = "halted" if halted else _text(sidecar.get("status")) or "unknown"
             workers.append(Worker(_text(worker.get("dcc")) or "?", state, not halted and state in ("warm", "busy")))
     if not replies:
+        # An answer that could not be read came from someone: that is not nobody.
+        unread = (answer.document or {}).get("malformed")
+        garbled = isinstance(unread, int) and not isinstance(unread, bool) and unread > 0
+        if garbled:
+            return Status(message=answer.error or "an orchestrator answered, and its answer could not be read")
         return Status(message=answer.error or "no orchestrator serves this shot", absent=True)
     if refusal and not workers:
         return Status(serving=True, message=refusal, refused=True)

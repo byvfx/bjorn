@@ -119,6 +119,9 @@ class TestReadingTheAnswers:
 
     def test_status_no_orchestrator_a_refusal_and_workers(self) -> None:
         assert core.status_of(core.Answer(1, {"replies": [], "malformed": 0}, "no orchestrator is running")) == core.Status(False, (), "no orchestrator is running", absent=True)
+        # An answer nobody could read came from someone.
+        garbled = core.status_of(core.Answer(1, {"replies": [], "malformed": 1}))
+        assert not garbled.absent and not garbled.serving and "could not be read" in garbled.message
         # No answer from the command is not an answer that nobody serves the shot.
         assert not core.status_of(core.Answer(2, None, "the harness command did not answer in 20 s")).absent
         assert core.status_of(core.Answer(2, None, "NATS is not reachable")).message == "NATS is not reachable"
