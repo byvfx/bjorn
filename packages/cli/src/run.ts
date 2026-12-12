@@ -16,8 +16,9 @@ import { CLI_AGENT } from "@vfx-harness/orchestrator";
 export interface RunOptions {
   /** The DCC of the recipe's `target_agent` (agents.json): it names the session and the key. */
   dcc: DccKind;
-  /** `governance.initiator` is `cli:<user>` (5.9). */
+  /** `governance.initiator` is `cli:<user>` (5.9), or `<via>:<user>` for a run sent through something else (ADR-040). */
   user: string;
+  via?: string;
   now: Date;
   /**
    * Default `pi_sess_<dcc>_<show>_<sequence>_<shot>`, the session `schedule add`'s template gives
@@ -95,7 +96,7 @@ export function recipeEnvelope(recipe: Recipe, values: ParameterValues, options:
       ttl_sec: ENVELOPE_DEFAULTS.ttlSec,
     },
     pipeline: { show, sequence, shot, ...(options.workfile === undefined ? {} : { workfile: options.workfile }) },
-    governance: { initiator: `cli:${options.user}`, ...recipe.governance },
+    governance: { initiator: `${options.via ?? "cli"}:${options.user}`, ...recipe.governance },
     payload: recipePayload(recipe, values),
   });
   if (!parsed.success) {

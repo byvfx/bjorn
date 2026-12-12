@@ -33,6 +33,10 @@ describe("the provenance header", () => {
     run.routing.source_agent = "harness_cli";
     expect(eventCause(run)).toBe('the person "maya" with harness run, published by "harness_cli"');
 
+    // A run sent from the panel in a DCC (ADR-040): the same command, signed as the panel's.
+    run.governance.initiator = "cockpit:maya";
+    expect(eventCause(run)).toBe('the person "maya" from the harness panel in their DCC, published by "harness_cli"');
+
     // A handoff names the event whose export it hands on, and keeps the chain's initiator (6.9).
     const handoff = envelope();
     handoff.governance.initiator = "schedule:nightly_layout";
