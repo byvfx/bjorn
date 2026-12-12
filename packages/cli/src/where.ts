@@ -63,7 +63,8 @@ function uriUnder(root: string, file: string, resolver: PathResolver): string | 
   if (!win32 && file.includes("\\")) return null;
   const path = win32 ? file.replace(/\\/g, "/") : file;
   const fold = (text: string) => (win32 ? text.toLowerCase() : text);
-  const base = (win32 ? mount.replace(/\\/g, "/") : mount).replace(/\/+$/, "");
+  // The file's path comes here without its `.` segments: the mount is held the same way.
+  const base = withoutDots(win32 ? mount.replace(/\\/g, "/") : mount).replace(/\/+$/, "");
   if (fold(path) !== fold(base) && !fold(path).startsWith(`${fold(base)}/`)) return null;
   const uri = `${root}://${path.slice(base.length).replace(/^\/+/, "")}`;
   return LogicalUri.safeParse(uri).success ? uri : null;
