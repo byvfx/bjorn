@@ -97,9 +97,14 @@ requests from collaborators only, set 12-08). The spec,
       whole in run twelve (`2026-12-11_162439`, kept): `ground` deleted and saved between
       two runs, layout v003 has the camera alone, the model replaced v002 with v003, and
       stage v003 names v003 alone and has no ground (v001 and v002 still have it).** Next after it, the user's order
-      (12-11): the unreadable-file message, then the cockpit. A follow-up worth making: the refusal's reason
-      says Blender's "not a blend file"; it should name the versions, and the audit line
-      carries no reason at all.
+      (12-11): the unreadable-file message, then the cockpit. **The message is built
+      (12-11, branch `fix/newer-blender-reason`, in review):** a scene a newer Blender saved
+      is refused with the reason "saved by Blender 5.1, which is newer than this worker's
+      Blender 4.2" (read from the file's first bytes, only once Blender has refused it),
+      Blender's own message names the file by its name alone so the cut keeps the cause, and
+      a refused call's audit line carries the worker's reason (ADR-039, the user: "Yes, log
+      the reason"). `C:\BjornLive\tools\live_run.ps1` prints it as a `why:` line. Not yet
+      seen in a live run. Then the cockpit.
       Left: no audit line says why a workfile was opened again (a kind for it is a contract
       change); only the workfile is watched, not what it links; an mtime that is not stable
       on a share would reopen with no save.

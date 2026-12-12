@@ -6,15 +6,18 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { AuditEntry, type DccKind, Sidecar } from "@vfx-harness/contracts";
+import { AuditEntry, type DccKind, type JsonObject, Sidecar } from "@vfx-harness/contracts";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
+  AUDIT_REASON_MAX,
   AuditLog,
   type CallOptions,
+  Redactor,
   type RpcCallError,
   SidecarSupervisor,
   type SupervisorOptions,
   attachReplacedScene,
+  auditReason,
   holdsLock,
   isAlive,
   killTree,
@@ -779,6 +782,94 @@ describe("the usd-worker under the supervisor", { timeout: 60_000 }, () => {
     });
     // The workfile was never written.
     expect(readFileSync(run.workfile, "utf8")).not.toContain('"a"');
+  });
+
+  test("a refused call's audit line says why, in the worker's words", async () => {
+    const run = setup();
+    mkdirSync(join(run.root, "shows"), { recursive: true });
+    writeFileSync(run.workfile, '#usda 1.0\ndef Xform "World"\n{\n}\n');
+    const garbage = join(run.root, "shows", "garbage.usda");
+    writeFileSync(garbage, "not a usd layer");
+    await run.supervisor.start({ dcc: "usd", command: USD, workfile: run.workfile });
+    const client = run.supervisor.client(own("usd"));
+
+    const refused = await client.call("scene.open", { workfile: garbage }, call("bad")).catch((error: unknown) => error);
+    expect(refused).toMatchObject({ code: -32001, data: { detail: "WORKFILE_UNREADABLE" } });
+    const said = (refused as RpcCallError).data?.reason;
+    expect(typeof said === "string" && said.length > 0).toBe(true);
+    const line = auditLines(run).find((entry) => entry.method === "scene.open" && entry.outcome === "error");
+    expect(line).toMatchObject({
+      level: "error",
+      error_code: -32001,
+      data: { error: "DCC_SCENE_ERROR", detail: "WORKFILE_UNREADABLE", reason: auditReason({ reason: said as string }) },
+    });
+    // A refusal with no reason has none in its line, and a call that went well has no data at all.
+    await client.call("scene.checkpoint", { action: "rollback", checkpoint_ref: "chk_usd_sh010_000099" }, call("rb")).catch(() => undefined);
+    const rollback = auditLines(run).find((entry) => entry.method === "scene.checkpoint" && entry.outcome === "error");
+    expect(rollback?.data).toEqual({ error: "ROLLBACK_FAILED", detail: "CHECKPOINT_NOT_FOUND" });
+  });
+});
+
+describe("auditReason", () => {
+  test("is the first line of the worker's reason, cut to what a log line should carry", () => {
+    expect(auditReason({ detail: "X", reason: "saved by Blender 5.1" })).toBe("saved by Blender 5.1");
+    expect(auditReason({ reason: "\n  first line  \nsecond line" })).toBe("first line");
+    expect(auditReason({ reason: "é".repeat(AUDIT_REASON_MAX + 50) })).toBe("é".repeat(AUDIT_REASON_MAX));
+    // Cut by character, not by half of one.
+    expect(auditReason({ reason: "😀".repeat(AUDIT_REASON_MAX + 1) })).toBe("😀".repeat(AUDIT_REASON_MAX));
+    expect(auditReason({ reason: "x".repeat(5_000_000) })).toBe("x".repeat(AUDIT_REASON_MAX));
+    expect(auditReason({ reason: "\n".repeat(5_000_000) + "late" })).toBe("late");
+    expect(auditReason({ reason: " ".repeat(5_000_000) })).toBeUndefined();
+    expect(auditReason({ reason: `${" ".repeat(5_000_000)}\r\n  late, after spaces  \r\nand more` })).toBe("late, after spaces");
+    expect(auditReason({ reason: "one\rtwo" })).toBe("one");
+    const none: (JsonObject | undefined)[] = [undefined, {}, { reason: "" }, { reason: " \n " }, { reason: 5 }, { reason: ["a"] }, { reason: null }];
+    for (const data of none) {
+      expect(auditReason(data)).toBeUndefined();
+    }
+  });
+
+  test("has no part of a secret in it, wherever the cut falls", () => {
+    // Copilot on #54. The log redacts a line when it writes it, and knows a secret only whole.
+    const secret = "sk-or-v1-0123456789abcdef0123456789abcdef";
+    const redactor = new Redactor({ OPENROUTER_API_KEY: secret });
+    const redact = (text: string) => redactor.redact(text);
+    for (const before of [0, 1, AUDIT_REASON_MAX - secret.length, AUDIT_REASON_MAX - 20, AUDIT_REASON_MAX - 1, AUDIT_REASON_MAX]) {
+      const said = auditReason({ reason: `${"x".repeat(before)}${secret} and more` }, redact)!;
+      expect([...said].length).toBeLessThanOrEqual(AUDIT_REASON_MAX);
+      for (let length = 8; length <= secret.length; length += 1) expect(said, `${before}`).not.toContain(secret.slice(0, length));
+    }
+    // Whole, it is the marker that is there.
+    expect(auditReason({ reason: `the key ${secret} was refused` }, redact)).toBe("the key [REDACTED] was refused");
+    // A line that is nothing but a secret is still a line.
+    expect(auditReason({ reason: secret }, redact)).toBe("[REDACTED]");
+  });
+
+  test("has no line of a secret that is several lines", () => {
+    // Copilot on #54, again. A key in PEM form is lines, and the log knows it only whole: the
+    // first line taken before the redaction would be the secret's own first line.
+    for (const secret of ["first-secret-value\nsecond-secret-value", "first-secret-value\r\nsecond-secret-value", "first-secret-value\nsecond-secret-value\n"]) {
+      const redactor = new Redactor({ SIGNING_PRIVATE_KEY: secret });
+      const redact = (text: string) => redactor.redact(text);
+      expect(auditReason({ reason: secret }, redact)).toBe("[REDACTED]");
+      expect(auditReason({ reason: `${secret}and what follows it` }, redact)).toBe("[REDACTED]and what follows it");
+      expect(auditReason({ reason: `could not read ${secret}` }, redact)).toBe("could not read [REDACTED]");
+      expect(auditReason({ reason: `\n\n  key: ${secret}` }, redact)).toBe("key: [REDACTED]");
+      expect(auditReason({ reason: `${"x".repeat(AUDIT_REASON_MAX - 5)}${secret}` }, redact)).not.toContain("first");
+    }
+  });
+
+  test("is redacted before the cut in the line a refused call writes", async () => {
+    const root = mkdtempSync(join(tmpdir(), "vfx-reason-"));
+    try {
+      const secret = "sk-or-v1-0123456789abcdef0123456789abcdef";
+      const audit = new AuditLog({ dir: join(root, "logs"), redactor: new Redactor({ OPENROUTER_API_KEY: secret }) });
+      const said = auditReason({ reason: "x".repeat(AUDIT_REASON_MAX - 20) + secret }, (text) => audit.redactor.redact(text));
+      const entry = audit.write({ level: "error", kind: "rpc_call", trace_id: "t", session_id: "s", dcc: "usd", method: "scene.open", idempotency_key: "k", duration_ms: 1, outcome: "error", error_code: -32001, data: { error: "DCC_SCENE_ERROR", reason: said! } });
+      expect(JSON.stringify(entry)).not.toContain("sk-or");
+      expect(readFileSync(audit.path, "utf8")).not.toContain("sk-or");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

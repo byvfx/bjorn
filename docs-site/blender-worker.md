@@ -73,6 +73,14 @@ A workfile that is not there is answered `-32001` with detail `WORKFILE_NOT_FOUN
 that is not a `.blend` file Blender can read with `WORKFILE_UNREADABLE`. Either leaves the
 scene that was open as it was.
 
+A file a newer Blender saved is the usual unreadable one, and Blender does not say so: 4.2
+calls a scene saved by 5.x "not a blend file", because the start of the file changed in
+5.0. The first bytes of a `.blend` name the Blender that wrote it, so when Blender has
+refused a file the worker reads them, and the refusal's `reason` is then "saved by Blender
+5.1, which is newer than this worker's Blender 4.2". A file Blender opens is never
+second-guessed: it opens many that a newer one saved. The cure is a worker on that Blender
+or a newer one (`sidecar_cmd` in `agents.json`).
+
 ## Methods
 
 | Method | What the worker does |

@@ -39,6 +39,36 @@ export class RpcCallError extends Error {
   }
 }
 
+/** The longest reason an audit line carries. */
+export const AUDIT_REASON_MAX = 300;
+
+/**
+ * What a sidecar gave as the reason for refusing a call (`error.data.reason`: one line of what
+ * the DCC said, or the worker's own sentence), as an audit line carries it: its first line, cut
+ * to `AUDIT_REASON_MAX` characters. The detail token says which refusal it was; the reason is
+ * what a person reading the log needs to act on it ("saved by Blender 5.1, which is newer than
+ * this worker's Blender 4.2"). `undefined` when the answer has none.
+ *
+ * `redact` is applied to the whole reason before anything is taken from it. The audit log
+ * redacts every line it writes, but it knows a secret only whole: one that the cut went through,
+ * or one of several lines (a key in PEM form) whose first line was taken, would be written in
+ * part. A reason the worker itself cut is past that help, so a worker must not put a secret in
+ * one.
+ */
+export function auditReason(data: JsonObject | undefined, redact: (text: string) => string = (text) => text): string | undefined {
+  const given = data?.reason;
+  if (typeof given !== "string") return undefined;
+  const reason = redact(given);
+  // The first line with anything on it, found in one pass over a reason of any length.
+  const at = reason.search(/\S/);
+  if (at === -1) return undefined;
+  const start = Math.max(reason.lastIndexOf("\n", at), reason.lastIndexOf("\r", at)) + 1;
+  const end = reason.slice(at).search(/[\r\n]/);
+  const line = reason.slice(start, end === -1 ? undefined : at + end).trim();
+  // By character, not by half of one; `slice` first so that only a little is spread.
+  return [...line.slice(0, AUDIT_REASON_MAX * 2)].slice(0, AUDIT_REASON_MAX).join("");
+}
+
 export interface CallOptions {
   traceId: string;
   sessionId: string;
@@ -266,6 +296,10 @@ export class SidecarClient {
     const failed = "error" in outcome;
     const code = failed && outcome.error instanceof RpcCallError ? outcome.error.code : undefined;
     const result = failed ? undefined : (outcome.answer.result as Record<string, unknown>);
+    const reason =
+      failed && outcome.error instanceof RpcCallError
+        ? auditReason(outcome.error.data, (text) => audit.redactor.redact(text))
+        : undefined;
     const checkpointRef = typeof result?.checkpoint_ref === "string" ? result.checkpoint_ref : undefined;
     try {
       audit.write({
@@ -287,6 +321,7 @@ export class SidecarClient {
                 ...(outcome.error instanceof RpcCallError && outcome.error.detail
                   ? { detail: outcome.error.detail }
                   : {}),
+                ...(reason === undefined ? {} : { reason }),
               },
             }
           : outcome.answer.replayed

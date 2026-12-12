@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -270,6 +271,86 @@ async def test_open_answers_the_workfile_and_refuses_what_it_cannot_open(
     await client.result("scene.open", {"workfile": workfile}, key="reopen")
     error = await client.error(-32001, "scene.inspect", {"target": "objects/marker"}, key="gone")
     assert error["data"]["detail"] == "NODE_NOT_FOUND"
+
+
+SAVED_BY_NEWER = re.compile(
+    r"saved by Blender ([0-9]+\.[0-9]+), which is newer than this worker's Blender [0-9]+\.[0-9]+"
+)
+
+
+async def test_a_file_a_newer_blender_saved_is_refused_by_that_name(
+    blender: tuple[RpcClient, Shot],
+) -> None:
+    """Live run five: a scene saved by Blender 5.1, a worker on 4.2, and "not a blend file"
+    for a reason. The first bytes of a .blend name the Blender that wrote it."""
+    client, shot = blender
+
+    async def reason(name: str, content: bytes) -> str:
+        path = shot.folder / name
+        path.write_bytes(content)
+        error = await client.error(-32001, "scene.open", {"workfile": path.as_posix()}, key=name)
+        assert error["data"]["detail"] == "WORKFILE_UNREADABLE", name
+        return error["data"]["reason"]
+
+    rest = b"and then nothing a Blender could read"
+    # The header since 5.0, and the one until 4.x, each from a Blender no worker is yet.
+    said = SAVED_BY_NEWER.fullmatch(await reason("since5.blend", b"BLENDER17-01v9901" + rest))
+    assert said is not None and said[1] == "99.1"
+    said = SAVED_BY_NEWER.fullmatch(await reason("until4.blend", b"BLENDER-v999REND" + rest))
+    assert said is not None and said[1] == "9.99"
+    # A file no newer than the worker, or none at all, keeps what Blender said of it.
+    for name, content in [
+        ("older.blend", b"BLENDER-v279REND" + rest),
+        ("garbage.blend", b"not a blend file"),
+        ("cut.blend", b"BLENDER17"),
+        ("squeezed.blend", b"\x28\xb5\x2f\xfd" + rest),
+        ("empty.blend", b""),
+    ]:
+        assert SAVED_BY_NEWER.fullmatch(await reason(name, content)) is None, name
+    # What Blender says of a file comes after the file's whole path, given twice: in a deep
+    # folder the cut at 300 characters left the path and nothing of what was wrong.
+    deep = "a_folder_as_deep_as_a_show_has_them/sequence_0100/shot_0100_0010"
+    (shot.folder / deep).mkdir(parents=True)
+    said = await reason(f"{deep}/deep.blend", b"BLENDER-v279REND" + rest)
+    assert "deep.blend" in said and "a_folder_as_deep" not in said and "shot_0100_0010" not in said
+    assert not said.endswith("deep.blend'"), said  # what is wrong with it is there, after the name
+    # The scene that was open is still the one open.
+    assert (await client.result("scene.inspect", {"target": "/"}, key="still"))["workfile"] == (
+        shot.workfile.as_posix()
+    )
+
+
+@pytest.mark.skipif(SMOKE is None, reason="no newer Blender (set VFX_BLENDER_SMOKE)")
+async def test_a_scene_the_newer_blender_saved_is_refused_by_its_version_or_opened(
+    blender: tuple[RpcClient, Shot], tmp_path: Path
+) -> None:
+    """The real thing where there are two Blenders: files the newer one saved, plain and
+    compressed, opened by the worker's. Refused, they are refused by the version."""
+    assert SMOKE is not None
+    client, shot = blender
+    script = tmp_path / "save.py"
+    script.write_text(
+        "import sys, bpy\n"
+        "out = sys.argv[sys.argv.index('--') + 1]\n"
+        "for name, compress in (('plain', False), ('compressed', True)):\n"
+        "    bpy.ops.wm.save_as_mainfile(filepath=f'{out}/{name}.blend', compress=compress)\n"
+        "print('SAVED_BY', '%d.%d' % bpy.app.version[:2])\n",
+        encoding="utf-8",
+    )
+    done = subprocess.run(
+        [SMOKE, "--background", "--factory-startup", "--python", str(script), "--", shot.folder.as_posix()],
+        capture_output=True, text=True, timeout=300, check=False,
+    )
+    found = re.search(r"SAVED_BY ([0-9]+\.[0-9]+)", done.stdout)
+    assert found is not None, done.stdout[-2000:] + done.stderr[-2000:]
+    for name in ("plain", "compressed"):
+        params = {"workfile": (shot.folder / f"{name}.blend").as_posix()}
+        answer = await client.call("scene.open", params, key=name)
+        if "error" in answer:
+            said = SAVED_BY_NEWER.fullmatch(answer["error"]["data"]["reason"])
+            assert said is not None and said[1] == found[1], answer["error"]
+        else:  # a Blender that reads the newer one's files: nothing to explain
+            assert answer["result"]["loaded"] is True
 
 
 # --- scene.inspect ---
