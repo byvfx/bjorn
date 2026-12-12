@@ -314,6 +314,31 @@ class TestTheCockpit:
             cockpit.refresh(dataclasses.replace(changed, logs=str(tmp_path / "other")), "/s/a.blend")
             assert [call[0] for call in harness.calls] == ["workers", "approve"]
 
+    def test_recipes_that_could_not_be_listed_are_asked_for_again_and_a_list_with_gaps_is_kept(self, tmp_path: Path) -> None:
+        harness = Harness()
+        cockpit = core.Cockpit(harness)
+        settings = core.Settings(repo="/b", logs=audit(tmp_path, []))
+        harness.fail.add("recipes")
+        shown = cockpit.refresh(settings, "/s/a.blend")
+        assert shown.shot == SHOT and shown.recipes == () and shown.recipes_message == "the recipes could not be listed: the bus refused it"
+        # The next refresh asks for the recipes again, and not for the shot it already has.
+        del harness.calls[:]
+        harness.fail.clear()
+        shown = cockpit.refresh(settings, "/s/a.blend")
+        assert [call[0] for call in harness.calls] == ["recipes", "workers", "approve"]
+        assert len(shown.recipes) == 2 and shown.recipes_message == ""
+        del harness.calls[:]
+        cockpit.refresh(settings, "/s/a.blend")
+        assert [call[0] for call in harness.calls] == ["workers", "approve"]
+
+        # A list the command gave with a file it could not read (exit 1) is a list: kept, with the note.
+        partial = core.Cockpit(lambda s, args, timeout: core.Answer(1, {"recipes": [SWEEP], "unreadable": [{"path": "/r/b.yml", "message": "bad"}]}, "bad") if args[0] == "recipes" else harness(s, args, timeout))
+        shown = partial.refresh(settings, "/s/a.blend")
+        assert [recipe.name for recipe in shown.recipes] == ["sweep"] and shown.recipes_message == "1 file of the recipes folder is not a recipe"
+        del harness.calls[:]
+        partial.refresh(settings, "/s/a.blend")
+        assert [call[0] for call in harness.calls] == ["workers", "approve"]
+
     def test_a_decision_answers_the_named_request_and_takes_it_off_the_list(self, tmp_path: Path) -> None:
         harness = Harness()
         cockpit = core.Cockpit(harness)

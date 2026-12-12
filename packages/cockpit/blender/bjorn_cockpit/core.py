@@ -421,6 +421,10 @@ class Snapshot:
     shot: Shot | None = None
     shot_message: str = "save the scene as a shot's layout file to begin"
     recipes: tuple[Recipe, ...] = ()
+    #: Why there are no recipes, or fewer than the folder has files.
+    recipes_message: str = ""
+    #: Whether the command gave a list of recipes: until it has, a refresh asks again.
+    recipes_listed: bool = False
     status: Status = Status()
     approvals: tuple[Approval, ...] = ()
     activity: tuple[ActivityLine, ...] = ()
@@ -477,14 +481,25 @@ class Cockpit:
         now = self.snapshot
         if file != now.file or now.shot is None or now.found_with != settings.discovery():
             if not file:
-                self._set(file="", shot=None, shot_message=Snapshot.shot_message, recipes=(), status=Status(), approvals=(), activity=(), found_with=settings.discovery())
+                self._set(file="", shot=None, shot_message=Snapshot.shot_message, recipes=(), recipes_message="", recipes_listed=False, status=Status(), approvals=(), activity=(), found_with=settings.discovery())
             else:
                 shot, message = shot_of(self._run(settings, ["where", file], 20.0))
-                recipes: tuple[Recipe, ...] = ()
-                if shot is not None:
-                    recipes = recipes_of(self._run(settings, ["recipes", "--agent", shot.agent], 20.0))
-                self._set(file=file, shot=shot, shot_message=message, recipes=recipes, status=Status(), approvals=(), activity=(), found_with=settings.discovery())
+                self._set(file=file, shot=shot, shot_message=message, recipes=(), recipes_message="", recipes_listed=False, status=Status(), approvals=(), activity=(), found_with=settings.discovery())
         shot = self.snapshot.shot
+        if shot is not None and not self.snapshot.recipes_listed:
+            # A run that gave no list (a timeout, a folder it could not read) is not an empty
+            # list: it is asked again by the next refresh.
+            answer = self._run(settings, ["recipes", "--agent", shot.agent], 20.0)
+            document = answer.document or {}
+            listed = isinstance(document.get("recipes"), list)
+            unreadable = document.get("unreadable")
+            gaps = len(unreadable) if isinstance(unreadable, list) else 0
+            note = f"{gaps} file{'' if gaps == 1 else 's'} of the recipes folder {'is' if gaps == 1 else 'are'} not a recipe" if gaps else ""
+            self._set(
+                recipes=recipes_of(answer),
+                recipes_listed=listed,
+                recipes_message=note if listed else f"the recipes could not be listed: {answer.error or 'no answer'}",
+            )
         if shot is None:
             return self._set(refreshed_at=time.time())
         status = status_of(self._run(settings, ["workers", "status", "--target", shot.target], 20.0))

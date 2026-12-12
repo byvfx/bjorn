@@ -326,7 +326,9 @@ def _draw_status(box, shown: core.Snapshot) -> None:
 
 def _draw_send(box, shown: core.Snapshot) -> None:
     box.label(text="Send work")
-    if not shown.recipes and shown.shot is not None:
+    if shown.recipes_message:
+        box.label(text=shown.recipes_message, icon="ERROR")
+    elif not shown.recipes and shown.shot is not None:
         box.label(text=f"No recipes for {shown.shot.agent}")
     for recipe in shown.recipes:
         row = box.row()
