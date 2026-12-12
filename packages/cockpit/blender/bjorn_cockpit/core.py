@@ -274,6 +274,8 @@ class Approval:
     summary: str
     expires_at: str
     content_flags: tuple[str, ...]
+    #: The shot it is of, `show/sequence/shot`: what a decision's message names.
+    target: str = ""
 
 
 def approvals_of(answer: Answer, shot: Shot) -> tuple[Approval, ...]:
@@ -297,6 +299,7 @@ def approvals_of(answer: Answer, shot: Shot) -> tuple[Approval, ...]:
                 summary=one_line(_text(item.get("action_summary"))),
                 expires_at=_text(item.get("expires_at")),
                 content_flags=tuple(one_line(flag, 40) for flag in (flags if isinstance(flags, list) else [])),
+                target=shot.target,
             )
         )
     return tuple(found)
@@ -557,10 +560,11 @@ class Cockpit:
             return False
         answer = self._run(settings, send_args(recipe.path, shot), 30.0)
         if answer.code != 0 or answer.document is None:
-            self._set(message=f"{recipe.name} was not sent: {answer.error or 'no answer'}", message_is_error=True)
+            self._set(message=f"{recipe.name} was not sent for {shot.target}: {answer.error or 'no answer'}", message_is_error=True)
             return False
         gate = ", an export in it will wait for approval" if answer.document.get("requires_approval") is True else ""
-        self._set(message=f"sent {recipe.name}{gate}", message_is_error=False)
+        # The message names its shot: by now the panel may show another file's.
+        self._set(message=f"sent {recipe.name} for {shot.target}{gate}", message_is_error=False)
         return True
 
     def decide(self, settings: Settings, decision: str, approval: Approval, reason: str = "") -> bool:
@@ -569,13 +573,14 @@ class Cockpit:
         except ValueError as error:
             self._set(message=str(error), message_is_error=True)
             return False
+        of = f" for {approval.target}" if approval.target else ""
         answer = self._run(settings, args, 30.0)
         if answer.code != 0:
-            self._set(message=f"not decided: {answer.error or 'no answer'}", message_is_error=True)
+            self._set(message=f"not decided{of}: {answer.error or 'no answer'}", message_is_error=True)
             return False
         word = "approved" if decision == "approve" else "rejected"
         left = tuple(item for item in self.snapshot.approvals if item.approval_id != approval.approval_id)
-        self._set(message=f"{word}: {approval.summary}", message_is_error=False, approvals=left)
+        self._set(message=f"{word}{of}: {approval.summary}", message_is_error=False, approvals=left)
         return True
 
     def submit(self, name: str, job: Callable[[], None]) -> bool:

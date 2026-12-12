@@ -134,7 +134,7 @@ class TestReadingTheAnswers:
     def test_approvals_are_this_shots_only(self) -> None:
         other = {**REQUEST, "approval_id": "apr_2", "shot": "sh010"}
         found = core.approvals_of(core.Answer(0, {"open": [REQUEST, other, {**REQUEST, "approval_id": ""}, None]}), SHOT)
-        assert found == (core.Approval("apr_1", "trc_1", "blender_agent", "export the layout", "2099-01-01T00:00:00Z", ("nda",)),)
+        assert found == (core.Approval("apr_1", "trc_1", "blender_agent", "export the layout", "2099-01-01T00:00:00Z", ("nda",), "SYNTH/s000/sh000"),)
         assert core.approvals_of(core.Answer(2, None, "x"), SHOT) == ()
 
     def test_what_is_sent_and_decided(self) -> None:
@@ -298,14 +298,14 @@ class TestTheCockpit:
         del harness.calls[:]
         assert cockpit.send(settings, sweep, SHOT)
         assert harness.calls == [core.send_args("/r/sweep.yaml", SHOT)]
-        assert cockpit.snapshot.message == "sent sweep, an export in it will wait for approval" and not cockpit.snapshot.message_is_error
+        assert cockpit.snapshot.message == "sent sweep for SYNTH/s000/sh000, an export in it will wait for approval" and not cockpit.snapshot.message_is_error
         # A recipe that needs what the panel cannot give is not sent.
         del harness.calls[:]
         assert not cockpit.send(settings, stage, SHOT) and harness.calls == []
         assert cockpit.snapshot.message == "stage needs artifact_uri: run it with harness run"
         harness.fail.add("run")
         assert not cockpit.send(settings, sweep, SHOT)
-        assert cockpit.snapshot.message == "sweep was not sent: the bus refused it" and cockpit.snapshot.message_is_error
+        assert cockpit.snapshot.message == "sweep was not sent for SYNTH/s000/sh000: the bus refused it" and cockpit.snapshot.message_is_error
 
     def test_a_send_goes_to_the_shot_shown_at_the_click_whatever_a_refresh_brings_meanwhile(self, tmp_path: Path) -> None:
         harness = Harness()
@@ -318,6 +318,11 @@ class TestTheCockpit:
         assert cockpit.refresh(settings, "/s/b.blend").shot != clicked_for
         assert cockpit.send(settings, recipe, clicked_for)
         assert harness.calls[-1] == core.send_args(recipe.path, SHOT)
+        # The panel shows the other shot by now: the message says which shot the send was for.
+        assert cockpit.snapshot.shot.shot == "sh999" and cockpit.snapshot.message.startswith("sent sweep for SYNTH/s000/sh000")
+        # It is kept across files: the job that sent it reads the panel again afterwards, and a
+        # send that left no word would be worse than a word about another shot that names it.
+        assert cockpit.refresh(settings, "/s/c.blend").message.startswith("sent sweep for SYNTH/s000/sh000")
 
     def test_a_change_of_the_settings_a_shot_was_found_with_asks_again(self, tmp_path: Path) -> None:
         harness = Harness()
@@ -397,11 +402,11 @@ class TestTheCockpit:
         assert cockpit.snapshot.message == "a rejection needs a reason" and len(cockpit.snapshot.approvals) == 1
         harness.fail.add("reject")
         assert not cockpit.decide(settings, "reject", approval, "wrong camera")
-        assert cockpit.snapshot.message == "not decided: the bus refused it" and len(cockpit.snapshot.approvals) == 1
+        assert cockpit.snapshot.message == "not decided for SYNTH/s000/sh000: the bus refused it" and len(cockpit.snapshot.approvals) == 1
         harness.fail.clear()
         assert cockpit.decide(settings, "reject", approval, "wrong camera")
         assert harness.calls[-1] == ["reject", "trc_1", "--approval=apr_1", "--reason=wrong camera"]
-        assert cockpit.snapshot.approvals == () and cockpit.snapshot.message == "rejected: export the layout"
+        assert cockpit.snapshot.approvals == () and cockpit.snapshot.message == "rejected for SYNTH/s000/sh000: export the layout"
 
     def test_the_log_alone_is_read_without_the_command(self, tmp_path: Path) -> None:
         harness = Harness()
@@ -504,7 +509,7 @@ class TestWithTheRealCommand:
         assert not shown.status.serving and "NATS is not reachable" in shown.status.message
         assert shown.approvals == ()
         assert not cockpit.send(settings, shown.recipes[0], shown.shot)
-        assert "blender_layout_sweep was not sent: NATS is not reachable" in cockpit.snapshot.message
+        assert "blender_layout_sweep was not sent for SYNTH/s000/sh000: NATS is not reachable" in cockpit.snapshot.message
 
         stage = cockpit.refresh(settings, str(scene.parents[1] / "usd" / "sh000.usda"))
         assert stage.shot is None and stage.shot_message == "this file is not a Blender workfile of a shot"

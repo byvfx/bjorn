@@ -113,7 +113,7 @@ def main() -> None:  # noqa: C901 - one check, read from top to bottom
         settle()
         sent = [call for call in calls if call[0] == "run"]
         assert sent == [["run", f"--recipe={recipe['path']}", "--param=show=S", "--param=sequence=q", "--param=shot=h"]], calls
-        assert cockpit.snapshot.message == "sent sweep", cockpit.snapshot.message
+        assert cockpit.snapshot.message == "sent sweep for S/q/h", cockpit.snapshot.message
     assert os.path.isfile(scene)
 
     # Settings the shot was not found with: nothing is sent until the panel has read again.
@@ -149,7 +149,7 @@ def main() -> None:  # noqa: C901 - one check, read from top to bottom
     assert bpy.ops.bjorn.cockpit_approve(approval="apr_1") == {"FINISHED"}
     settle()
     assert ["approve", "trc_1", "--approval=apr_1"] in calls, calls
-    assert cockpit.snapshot.approvals == () and cockpit.snapshot.message == "approved: export"
+    assert cockpit.snapshot.approvals == () and cockpit.snapshot.message == "approved for S/q/h: export"
     try:
         bpy.ops.bjorn.cockpit_approve(approval="apr_1")
         raise AssertionError("a request no longer open was approved")
