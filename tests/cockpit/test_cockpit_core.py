@@ -23,7 +23,7 @@ sys.path.insert(0, str(REPO / "packages" / "cockpit" / "blender"))
 
 from bjorn_cockpit import core  # noqa: E402
 
-SHOT = core.Shot("blender_agent", "SYNTH", "s000", "sh000", "pi_sess_blender_SYNTH_s000_sh000")
+SHOT = core.Shot("blender_agent", "SYNTH", "s000", "sh000", "pi_sess_blender_SYNTH_s000_sh000", "shows://x")
 MATCH = {"agent": "blender_agent", "dcc": "blender", "show": "SYNTH", "sequence": "s000", "shot": "sh000", "workfile": "shows://x", "session_id": SHOT.session_id}
 SWEEP = {"name": "sweep", "path": "/r/sweep.yaml", "target_agent": "blender_agent", "topic": "t", "description": "Check\nthe layout", "requires_approval": True, "parameters": [{"name": "collection", "type": "string", "required": False}]}
 STAGE = {"name": "stage", "path": "/r/stage.yaml", "target_agent": "blender_agent", "topic": "t", "description": "d", "requires_approval": False, "parameters": [{"name": "artifact_uri", "type": "string", "required": True}]}
@@ -107,7 +107,7 @@ class TestReadingTheAnswers:
         assert core.shot_of(core.Answer(1, {"matches": []}, "x is no agent's workfile")) == (None, "this file is not a Blender workfile of a shot")
         assert core.shot_of(core.Answer(None, None, "Node was not found")) == (None, "Node was not found")
         # A match that does not say its shot is no match.
-        assert core.shot_of(core.Answer(0, {"matches": [{**MATCH, "shot": ""}, "junk", {**MATCH, "show": 5}]}))[0] is None
+        assert core.shot_of(core.Answer(0, {"matches": [{**MATCH, "shot": ""}, "junk", {**MATCH, "show": 5}, {**MATCH, "workfile": ""}]}))[0] is None
 
     def test_recipes_say_what_they_need_and_whether_they_wait(self) -> None:
         recipes = core.recipes_of(core.Answer(0, {"recipes": [SWEEP, STAGE, {"name": "nameless"}, 7], "unreadable": []}))
@@ -139,7 +139,7 @@ class TestReadingTheAnswers:
 
     def test_what_is_sent_and_decided(self) -> None:
         approval = core.approvals_of(core.Answer(0, {"open": [REQUEST]}), SHOT)[0]
-        assert core.send_args("/r/sweep.yaml", SHOT) == ["run", "--recipe=/r/sweep.yaml", "--param=show=SYNTH", "--param=sequence=s000", "--param=shot=sh000"]
+        assert core.send_args("/r/sweep.yaml", SHOT) == ["run", "--recipe=/r/sweep.yaml", "--param=show=SYNTH", "--param=sequence=s000", "--param=shot=sh000", "--workfile=shows://x"]
         assert core.decide_args("approve", approval) == ["approve", "trc_1", "--approval=apr_1"]
         assert core.decide_args("reject", approval, " wrong camera ") == ["reject", "trc_1", "--approval=apr_1", "--reason=wrong camera"]
         # A reason that starts like a flag is still the reason.
@@ -513,7 +513,7 @@ class TestWithTheRealCommand:
         environ = {**os.environ, "NATS_URL": "nats://127.0.0.1:1", "OPENROUTER_API_KEY": "not-for-the-command"}
         cockpit = core.Cockpit(lambda s, args, timeout: core.run_harness(s, args, timeout, environ=environ))
         shown = cockpit.refresh(settings, str(scene))
-        assert shown.shot == SHOT, shown
+        assert shown.shot == dataclasses.replace(SHOT, workfile="shows://SYNTH/s000/sh000/layout/sh000_layout.blend"), shown
         assert [(recipe.name, recipe.needs) for recipe in shown.recipes] == [("blender_layout_sweep", ())]
         assert not shown.status.serving and "NATS is not reachable" in shown.status.message
         assert shown.approvals == ()
@@ -522,6 +522,19 @@ class TestWithTheRealCommand:
 
         stage = cockpit.refresh(settings, str(scene.parents[1] / "usd" / "sh000.usda"))
         assert stage.shot is None and stage.shot_message == "this file is not a Blender workfile of a shot"
+
+    def test_a_send_names_the_open_file_as_the_runs_workfile(self, tmp_path: Path) -> None:
+        # No bus here, so nothing is published: this checks that the real command takes the
+        # flag as the panel writes it. The refusal is the bus's, not the command line's.
+        settings = self.settings(tmp_path)
+        scene = tmp_path / "shows" / "SYNTH" / "s000" / "sh000" / "layout" / "sh000_layout.blend"
+        environ = {**os.environ, "NATS_URL": "nats://127.0.0.1:1"}
+        cockpit = core.Cockpit(lambda s, args, timeout: core.run_harness(s, args, timeout, environ=environ))
+        shown = cockpit.refresh(settings, str(scene))
+        args = core.send_args(shown.recipes[0].path, shown.shot)
+        assert args[-1] == "--workfile=shows://SYNTH/s000/sh000/layout/sh000_layout.blend"
+        answer = core.run_harness(settings, args, 60.0, environ=environ)
+        assert answer.code == 2 and answer.error.startswith("NATS is not reachable"), answer
 
     def test_a_path_with_a_shells_characters_is_one_argument(self, tmp_path: Path) -> None:
         settings = self.settings(tmp_path)

@@ -112,7 +112,7 @@ def main() -> None:  # noqa: C901 - one check, read from top to bottom
         assert bpy.ops.bjorn.cockpit_send(recipe=recipe["path"], mode=mode) == {"FINISHED"}
         settle()
         sent = [call for call in calls if call[0] == "run"]
-        assert sent == [["run", f"--recipe={recipe['path']}", "--param=show=S", "--param=sequence=q", "--param=shot=h"]], calls
+        assert sent == [["run", f"--recipe={recipe['path']}", "--param=show=S", "--param=sequence=q", "--param=shot=h", "--workfile=x"]], calls
         assert cockpit.snapshot.message == "sent sweep for S/q/h", cockpit.snapshot.message
     assert os.path.isfile(scene)
 

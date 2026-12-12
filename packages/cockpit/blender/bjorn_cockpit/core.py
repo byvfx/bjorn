@@ -166,6 +166,9 @@ class Shot:
     sequence: str
     shot: str
     session_id: str
+    #: The open file as the agent's template names it (a logical URI or a host path): what a
+    #: send names as the run's workfile.
+    workfile: str
 
     @property
     def target(self) -> str:
@@ -183,7 +186,7 @@ def shot_of(answer: Answer) -> tuple[Shot | None, str]:
         return None, answer.error or "the harness command gave no answer"
     for match in matches:
         if isinstance(match, dict) and match.get("dcc") == DCC:
-            names = [_text(match.get(key)) for key in ("agent", "show", "sequence", "shot", "session_id")]
+            names = [_text(match.get(key)) for key in ("agent", "show", "sequence", "shot", "session_id", "workfile")]
             if all(names):
                 return Shot(*names), ""
     return None, "this file is not a Blender workfile of a shot"
@@ -306,7 +309,18 @@ def approvals_of(answer: Answer, shot: Shot) -> tuple[Approval, ...]:
 
 
 def send_args(recipe_path: str, shot: Shot) -> list[str]:
-    return ["run", f"--recipe={recipe_path}", f"--param=show={shot.show}", f"--param=sequence={shot.sequence}", f"--param=shot={shot.shot}"]
+    """A run of the recipe for the shot, in the file that is open. The run names its workfile:
+    a session keeps the last file an event named (5.12), and an earlier `harness run
+    --workfile` of another file would otherwise have the agent work there, not in the scene
+    the artist has just saved."""
+    return [
+        "run",
+        f"--recipe={recipe_path}",
+        f"--param=show={shot.show}",
+        f"--param=sequence={shot.sequence}",
+        f"--param=shot={shot.shot}",
+        f"--workfile={shot.workfile}",
+    ]
 
 
 def send_job(recipe: Recipe, shot: Shot) -> str:

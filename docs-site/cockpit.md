@@ -34,6 +34,9 @@ The agent reads the saved file, not what is on screen
 ([a saved workfile is opened again](sessions-and-dispatch.md) before the next event). So when
 the scene has unsaved changes, a click on a recipe asks each time:
 
+Every send names the open file as the run's workfile (`harness run --workfile`), so the
+agent works in this file even where an earlier run of the session named another.
+
 - **Save and send** saves the scene, then sends.
 - **Send without saving** sends; the agent sees the file as it was last saved.
 - Clicking away sends nothing.
