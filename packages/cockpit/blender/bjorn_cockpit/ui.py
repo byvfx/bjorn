@@ -93,7 +93,10 @@ def _tick() -> float:
         seen = _state["drawn_at"] >= _state["asked_at"]
         stale = now - _state["asked_at"] >= _interval()
         moved = bpy.data.filepath != _cockpit.snapshot.file
-        if seen and not _cockpit.busy and (stale or moved):
+        # Settings changed since the shot was found: a click on Refresh while a reading was
+        # under way queued nothing, so the timer reads again with the settings of now.
+        changed = _cockpit.snapshot.found_with != settings(None).discovery()
+        if seen and not _cockpit.busy and (stale or moved or changed):
             queue_refresh()
     except Exception as error:  # noqa: BLE001 - a timer that raises is dropped by Blender
         print(f"bjorn cockpit: {error}")
@@ -325,20 +328,23 @@ class BJORN_PT_cockpit(bpy.types.Panel):
         _draw_activity(layout.box(), shown)
 
 
+ICONS = {"ok": "CHECKMARK", "error": "ERROR", "info": "INFO"}
+
+
 def _draw_status(box, shown: core.Snapshot) -> None:
     box.label(text="Status")
-    if shown.status.message:
-        box.label(text=shown.status.message, icon="CHECKMARK" if shown.status.serving else "ERROR")
+    text, kind = core.status_note(shown.status)
+    if text:
+        box.label(text=text, icon=ICONS[kind])
     for worker in shown.status.workers:
         box.label(text=f"{worker.dcc}: {worker.state}", icon="CHECKMARK" if worker.ok else "ERROR")
 
 
 def _draw_send(box, shown: core.Snapshot) -> None:
     box.label(text="Send work")
-    if shown.recipes_message:
-        box.label(text=shown.recipes_message, icon="ERROR")
-    elif not shown.recipes and shown.shot is not None:
-        box.label(text=f"No recipes for {shown.shot.agent}")
+    text, kind = core.recipes_note(shown)
+    if text:
+        box.label(text=text, icon=ICONS[kind])
     for recipe in shown.recipes:
         row = box.row()
         if recipe.needs:

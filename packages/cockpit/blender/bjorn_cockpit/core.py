@@ -240,6 +240,8 @@ class Status:
     serving: bool = False
     workers: tuple[Worker, ...] = ()
     message: str = "not checked yet"
+    #: An orchestrator of the shot answered with an error (it is shutting down, say).
+    refused: bool = False
 
 
 def status_of(answer: Answer) -> Status:
@@ -253,7 +255,9 @@ def status_of(answer: Answer) -> Status:
             continue
         error = reply.get("error")
         if isinstance(error, dict):
-            refusal = one_line(_text(error.get("message")) or "an orchestrator answered with an error")
+            data = error.get("data") if isinstance(error.get("data"), dict) else {}
+            named = f"{_text(error.get('message'))} {_text(data.get('detail'))}".strip()
+            refusal = one_line(named or "an orchestrator answered with an error")
             continue
         for worker in reply.get("workers") or []:
             if not isinstance(worker, dict):
@@ -265,8 +269,16 @@ def status_of(answer: Answer) -> Status:
     if not replies:
         return Status(message=answer.error or "no orchestrator serves this shot")
     if refusal and not workers:
-        return Status(serving=True, message=refusal)
+        return Status(serving=True, message=refusal, refused=True)
     return Status(serving=True, workers=tuple(workers), message="" if workers else "an orchestrator serves this shot, with no sidecars yet")
+
+
+def status_note(status: Status) -> tuple[str, str]:
+    """The status line of the panel and its kind: ``ok``, ``error`` or ``info``. A status
+    nobody has asked for yet is not an error, and a refusal is not good news."""
+    if status == Status():
+        return status.message, "info"
+    return status.message, "ok" if status.serving and not status.refused else "error"
 
 
 @dataclass(frozen=True)
@@ -306,6 +318,18 @@ def approvals_of(answer: Answer, shot: Shot) -> tuple[Approval, ...]:
             )
         )
     return tuple(found)
+
+
+def recipes_note(shown: Snapshot) -> tuple[str, str]:
+    """What the panel says above the recipes, and its kind. A list not read yet is not an
+    empty list."""
+    if shown.recipes_message:
+        return shown.recipes_message, "error"
+    if not shown.recipes_listed:
+        return "reading the recipes…", "info"
+    if not shown.recipes and shown.shot is not None:
+        return f"No recipes for {shown.shot.agent}", "info"
+    return "", "info"
 
 
 def send_args(recipe_path: str, shot: Shot) -> list[str]:

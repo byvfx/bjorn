@@ -128,7 +128,24 @@ class TestReadingTheAnswers:
         status = core.status_of(core.Answer(0, {"replies": [{"workers": workers}], "malformed": 0}))
         assert status == core.Status(True, (core.Worker("blender", "warm", True), core.Worker("usd", "halted", False), core.Worker("nuke", "crashed", False)), "")
         refused = core.status_of(core.Answer(1, {"replies": [{"error": {"code": -1, "message": "NOT_SERVED"}}], "malformed": 0}))
-        assert refused == core.Status(True, (), "NOT_SERVED")
+        assert refused == core.Status(True, (), "NOT_SERVED", refused=True)
+        closing = {"error": {"code": -32603, "message": "INTERNAL_ERROR", "data": {"detail": "SHUTTING_DOWN"}}}
+        assert core.status_of(core.Answer(1, {"replies": [closing], "malformed": 0})).message == "INTERNAL_ERROR SHUTTING_DOWN"
+
+    def test_what_the_panel_says_of_a_status_and_of_the_recipes(self) -> None:
+        # Not asked yet is not an error, and an orchestrator's refusal is not a tick.
+        assert core.status_note(core.Status()) == ("not checked yet", "info")
+        assert core.status_note(core.Status(True, (), "NOT_SERVED", refused=True)) == ("NOT_SERVED", "error")
+        assert core.status_note(core.Status(False, (), "no orchestrator is running")) == ("no orchestrator is running", "error")
+        assert core.status_note(core.Status(True, (), "an orchestrator serves this shot, with no sidecars yet"))[1] == "ok"
+        assert core.status_note(core.Status(True, (core.Worker("blender", "warm", True),), "")) == ("", "ok")
+        # A list not read yet is not an empty list.
+        reading = core.Snapshot(file="/s/a.blend", shot=SHOT)
+        assert core.recipes_note(reading) == ("reading the recipes…", "info")
+        assert core.recipes_note(dataclasses.replace(reading, recipes_listed=True)) == ("No recipes for blender_agent", "info")
+        assert core.recipes_note(dataclasses.replace(reading, recipes_message="the recipes could not be listed: x")) == ("the recipes could not be listed: x", "error")
+        listed = dataclasses.replace(reading, recipes_listed=True, recipes=(core.Recipe("sweep", "/r/sweep.yaml", "", False, ()),))
+        assert core.recipes_note(listed) == ("", "info")
         assert core.status_of(core.Answer(0, {"replies": [{"workers": []}], "malformed": 0})).message.startswith("an orchestrator serves this shot")
 
     def test_approvals_are_this_shots_only(self) -> None:

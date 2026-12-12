@@ -9,6 +9,7 @@ command. Prints COCKPIT_OK at the end; any failure is a traceback and exit code 
 
 import os
 import sys
+import time
 import traceback
 
 
@@ -161,6 +162,15 @@ def main() -> None:  # noqa: C901 - one check, read from top to bottom
     assert ui._tick() == ui.TICK_S
     settle()
     assert calls == [], calls
+
+    # Settings changed under a panel that is looked at: the timer reads again, without a click
+    # and without waiting for the interval (a click while a reading is under way is not queued).
+    prefs.recipes = os.path.join(work, "more-recipes")
+    ui._state["asked_at"] = ui._state["drawn_at"] = time.monotonic()
+    assert ui._tick() == ui.TICK_S
+    settle()
+    assert [call[0] for call in calls][:1] == ["where"], calls
+    assert cockpit.snapshot.found_with == ui.settings(None).discovery()
 
     addon_utils.disable("bjorn_cockpit", default_set=True)
     assert not hasattr(bpy.types, "BJORN_PT_cockpit") and not bpy.app.timers.is_registered(ui._tick)
