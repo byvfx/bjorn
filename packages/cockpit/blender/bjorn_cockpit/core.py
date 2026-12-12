@@ -283,8 +283,9 @@ def status_of(answer: Answer) -> Status:
         if garbled:
             return Status(message=answer.error or "an orchestrator answered, and its answer could not be read")
         return Status(message=answer.error or "no orchestrator serves this shot", absent=True)
-    if refusal and not workers:
-        return Status(serving=True, message=refusal, refused=True)
+    if refusal:
+        # Beside another orchestrator's workers too: one of the answers was an error.
+        return Status(serving=True, workers=tuple(workers), message=refusal, refused=True)
     return Status(serving=True, workers=tuple(workers), message="" if workers else "an orchestrator serves this shot, with no sidecars yet")
 
 
@@ -446,7 +447,9 @@ def _activity_text(entry: dict) -> str:
         method = _text(entry.get("method")) or "call"
         if entry.get("outcome") != "error":
             return f"{who}{method} ok"
-        why = " ".join(part for part in (_text(data.get("detail")), _text(data.get("reason"))) if part)
+        # The reason's token and its words; a call that failed without them still has the
+        # error's name (a timeout, a worker that went away).
+        why = " ".join(part for part in (_text(data.get("detail")), _text(data.get("reason"))) if part) or _text(data.get("error"))
         return f"{who}{method} failed{': ' + why if why else ''}"
     if kind == "approval_decision":
         return _decision_text(data)

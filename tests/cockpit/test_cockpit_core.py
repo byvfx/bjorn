@@ -134,6 +134,8 @@ class TestReadingTheAnswers:
         assert status == core.Status(True, (core.Worker("blender", "warm", True), core.Worker("usd", "halted", False), core.Worker("nuke", "crashed", False)), "")
         refused = core.status_of(core.Answer(1, {"replies": [{"error": {"code": -1, "message": "NOT_SERVED"}}], "malformed": 0}))
         assert refused == core.Status(True, (), "NOT_SERVED", refused=True)
+        both = core.status_of(core.Answer(1, {"replies": [{"workers": workers[:1]}, {"error": {"code": -32603, "message": "INTERNAL_ERROR"}}], "malformed": 0}))
+        assert both == core.Status(True, (core.Worker("blender", "warm", True),), "INTERNAL_ERROR", refused=True)
         closing = {"error": {"code": -32603, "message": "INTERNAL_ERROR", "data": {"detail": "SHUTTING_DOWN"}}}
         assert core.status_of(core.Answer(1, {"replies": [closing], "malformed": 0})).message == "INTERNAL_ERROR SHUTTING_DOWN"
 
@@ -233,7 +235,8 @@ class TestActivity:
                 {**line, "method": "scene.validate"},
                 {**line, "method": "scene.mutate"},
                 {**line, "method": "scene.checkpoint", "checkpoint_ref": "chk_1"},
-                # One that failed is news, whatever its method.
+                # One that failed is news, whatever its method; with no reason, the error's name says why.
+                {**line, "method": "scene.mutate", "level": "error", "outcome": "error", "error_code": -32003, "data": {"error": "TIMEOUT"}},
                 {**line, "method": "scene.checkpoint", **failed},
                 {**line, "method": "scene.inspect", **failed},
             ],
@@ -242,11 +245,12 @@ class TestActivity:
             "blender: scene.open ok",
             "blender: scene.validate ok",
             "blender: scene.mutate ok",
+            "blender: scene.mutate failed: TIMEOUT",
             "blender: scene.checkpoint failed: CHECKPOINT_NOT_FOUND",
             "blender: scene.inspect failed: CHECKPOINT_NOT_FOUND",
         ]
         # The limit counts the lines shown, not the ones passed over.
-        assert [entry.text for entry in core.read_activity(logs, SHOT, limit=3)][-1] == "blender: scene.mutate ok"
+        assert [entry.text for entry in core.read_activity(logs, SHOT, limit=3)][-1] == "blender: scene.mutate failed: TIMEOUT"
 
     def test_a_logs_folder_without_an_audit_log_is_said_not_shown_as_a_quiet_day(self, tmp_path: Path) -> None:
         harness = Harness()
