@@ -604,6 +604,26 @@ describe("harness where: the shot a file is an agent's workfile of (ADR-040)", (
     expect(whereIs("/mnt/shows/S/q/h.usda", elsewhere, nested)).toEqual([]);
   });
 
+  test("a `.` between slashes names no folder, in a template or in the file", () => {
+    // The contract takes such a template, and the orchestrator opens the file it fills in to.
+    const dotted = Agents.from({
+      agents: {
+        usd_agent: agent("usd", "shows://./{{show}}/./{{sequence}}/{{shot}}/usd/./{{shot}}.usda"),
+        houdini_agent: agent("houdini", "/mnt/./fx/{{show}}/{{sequence}}/{{shot}}/fx.hip"),
+        blender_agent: agent("blender", "Z:\\Shows\\.\\{{show}}\\{{sequence}}\\{{shot}}.blend"),
+      },
+    }).all();
+    expect(whereIs("/mnt/shows/S/q/h/usd/h.usda", dotted, linux)).toMatchObject([{ agent: "usd_agent", show: "S", sequence: "q", shot: "h", workfile: "shows://S/q/h/usd/h.usda" }]);
+    expect(whereIs("/mnt/fx/S/q/h/fx.hip", dotted, linux)).toMatchObject([{ agent: "houdini_agent", shot: "h", workfile: "/mnt/fx/S/q/h/fx.hip" }]);
+    expect(whereIs("/mnt/shows/./S/q/./h/usd/h.usda", dotted, linux)).toMatchObject([{ agent: "usd_agent", workfile: "shows://S/q/h/usd/h.usda" }]);
+    expect(whereIs("z:\\shows\\S\\q\\h.blend", dotted, win32)).toMatchObject([{ agent: "blender_agent", show: "S", shot: "h" }]);
+    // A name that only has a dot in it, or two dots, is a name as before.
+    const names = Agents.from({ agents: { usd_agent: agent("usd", "shows://{{show}}/{{sequence}}/{{shot}}/v./.usd/{{shot}}.usda") } }).all();
+    expect(whereIs("/mnt/shows/S/q/h/v./.usd/h.usda", names, linux)).toMatchObject([{ shot: "h" }]);
+    expect(whereIs("/mnt/shows/S/q/h/v/usd/h.usda", names, linux)).toEqual([]);
+    expect(whereIs("/mnt/shows/S/q/../q/h/usd/h.usda", agents, linux)).toEqual([]);
+  });
+
   test("a name with a regex's characters in it is a name, not a pattern", () => {
     const odd = Agents.from({ agents: { usd_agent: agent("usd", "shows://{{show}}/{{sequence}}/{{shot}}/usd(1)/{{shot}}.usda") } }).all();
     expect(whereIs("/mnt/shows/S/q/sh+1/usd(1)/sh+1.usda", odd, linux)).toMatchObject([{ shot: "sh+1" }]);

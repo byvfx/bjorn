@@ -299,7 +299,8 @@ holds the file's path against the `workfile` template of each agent in `agents.j
 ([Configuration](configuration.md)), a template that is a logical URI through the mount of
 the root it names in the path map (so a root mounted inside another hides nothing).
 `{{show}}`, `{{sequence}}` and `{{shot}}` each stand for one folder or file name part, and a
-name a template has twice must be the same both times. On Windows the path matches without
+name a template has twice must be the same both times. A `.` between slashes, in the
+template or in the file's path, names no folder and is left out. On Windows the path matches without
 regard to case and with either slash. The names come out as the disk spells them when the
 file is there (a path typed as `shows\synth` still names the show `SYNTH`), and as the path
 spells them when it is not.
