@@ -199,6 +199,30 @@ class TestActivity:
         assert lines[0].time == "" and len(lines[1].time) == 8
         assert [line.text for line in core.read_activity(logs, SHOT, limit=2)] == ["something new", "given up: max_attempts"]
 
+    def test_a_line_says_what_happened_not_what_was_hoped(self, tmp_path: Path) -> None:
+        line = {"ts": "2026-12-12T03:54:48Z", "session_id": self.SESSION, "dcc": "blender"}
+        logs = audit(
+            tmp_path,
+            [
+                # The supervisor's three lines of a crash: it will try again, it gave up, it gave up at once.
+                {**line, "level": "warn", "kind": "sidecar_respawn", "data": {"reason": "exit 70", "attempt": 2, "backoff_ms": 2000}},
+                {**line, "level": "error", "kind": "sidecar_respawn", "outcome": "error", "data": {"reason": "exit 70", "circuit_open": True, "crashes": 3, "window_ms": 60000}},
+                {**line, "level": "error", "kind": "sidecar_respawn", "outcome": "error", "error_code": -32004, "data": {"reason": "exit 70", "halted": True, "crashes": 1}},
+                # A rollback that was made, a takeover with no checkpoint to go back to, and one that failed.
+                {**line, "level": "info", "kind": "checkpoint_rollback", "outcome": "ok", "checkpoint_ref": "ckpt_1", "data": {"reason": "respawn"}},
+                {**line, "level": "warn", "kind": "checkpoint_rollback", "data": {"reason": "lease_expired", "rolled_back": False}},
+                {**line, "level": "error", "kind": "checkpoint_rollback", "outcome": "error", "data": {"reason": "respawn"}},
+            ],
+        )
+        assert [entry.text for entry in reversed(core.read_activity(logs, SHOT))] == [
+            "blender: sidecar crashed (exit 70), restart 2 to come",
+            "blender: sidecar halted after 3 crashes (exit 70): not restarted",
+            "blender: sidecar halted after 1 crash (exit 70): not restarted",
+            "blender: rolled back to the last checkpoint",
+            "blender: session taken over, with no checkpoint to roll back to",
+            "blender: the rollback to the last checkpoint failed",
+        ]
+
     def test_only_the_end_of_a_long_log_is_read_and_a_missing_one_is_no_activity(self, tmp_path: Path) -> None:
         entry = {"ts": "2026-12-12T03:54:43Z", "level": "info", "kind": "rpc_call", "session_id": self.SESSION, "dcc": "blender", "method": "scene.inspect", "outcome": "ok"}
         logs = audit(tmp_path, [{**entry, "method": f"m{n}"} for n in range(200)])

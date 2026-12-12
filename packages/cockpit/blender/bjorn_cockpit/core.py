@@ -370,8 +370,19 @@ def _activity_text(entry: dict) -> str:
     if kind == "dlq_routed":
         return f"given up: {_text(data.get('reason')) or 'see the audit log'}"
     if kind == "sidecar_respawn":
-        return f"{who}sidecar restarted: {_text(data.get('reason'))}"
+        # The line is written at the crash: a restart is still to come, or will not come.
+        why = f" ({_text(data.get('reason'))})" if _text(data.get("reason")) else ""
+        if data.get("halted") is True or data.get("circuit_open") is True or entry.get("outcome") == "error":
+            crashes = data.get("crashes")
+            count = f" after {crashes} crash{'' if crashes == 1 else 'es'}" if isinstance(crashes, int) else ""
+            return f"{who}sidecar halted{count}{why}: not restarted"
+        attempt = data.get("attempt")
+        return f"{who}sidecar crashed{why}, restart{f' {attempt}' if isinstance(attempt, int) else ''} to come"
     if kind == "checkpoint_rollback":
+        if entry.get("outcome") == "error":
+            return f"{who}the rollback to the last checkpoint failed"
+        if data.get("rolled_back") is False:
+            return f"{who}session taken over, with no checkpoint to roll back to"
         return f"{who}rolled back to the last checkpoint"
     if kind == "llm_escalation":
         return f"escalated to {_text(data.get('model')) or 'another model'}"
