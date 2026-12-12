@@ -1,0 +1,649 @@
+"""The cockpit's logic (ADR-040), with no ``bpy`` in it.
+
+The panel reaches the harness in two ways only: it runs the ``harness`` command with ``--json``
+and ``--via cockpit`` and reads the one document it prints, and it reads the audit log's file.
+It holds no API key, asks no model and changes no scene. Everything here runs under plain
+Python 3.11, so it is tested without a Blender; ``ui.py`` is the part that draws.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import os
+import re
+import subprocess
+import threading
+import time
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+
+VIA = "cockpit"
+#: The panel is Blender's: of a file's matches it takes the Blender agent's.
+DCC = "blender"
+AUDIT_FILE = "audit.jsonl"
+#: How much of the end of the audit log one read looks at.
+AUDIT_TAIL_BYTES = 256_000
+TEXT_MAX = 200
+
+# A variable whose name says it is a secret is not handed to the command: it needs none.
+_SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL", re.IGNORECASE)
+# Where the bus is may carry a password, and the command needs it.
+_KEPT = {"NATS_URL"}
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Where the harness is. Only ``repo`` is needed; the rest default as the command's do."""
+
+    repo: str = ""
+    node: str = "node"
+    agents: str = ""
+    path_map: str = ""
+    recipes: str = ""
+    logs: str = ""
+
+    def logs_dir(self) -> str:
+        return self.logs or os.path.join(self.repo, "logs")
+
+    def discovery(self) -> tuple[str, ...]:
+        """What the shot of a file and its recipes were found with: another value, another answer."""
+        return (self.repo, self.node, self.agents, self.path_map, self.recipes)
+
+
+@dataclass(frozen=True)
+class Answer:
+    """One run of the command: its exit code (None when it did not run), document and error."""
+
+    code: int | None
+    document: dict | None = None
+    error: str = ""
+
+
+Runner = Callable[[Sequence[str], float], Answer]
+
+
+def one_line(text: object, limit: int = TEXT_MAX) -> str:
+    """Text from outside (a log, the command) as one line a label can show."""
+    line = " ".join(str(text).split())
+    return line if len(line) <= limit else line[: limit - 1] + "…"
+
+
+def child_env(environ: Mapping[str, str], settings: Settings) -> dict[str, str]:
+    """The command's environment: ours without what is named like a secret, plus the paths."""
+    env = {name: value for name, value in environ.items() if name in _KEPT or not _SECRET_NAME.search(name)}
+    # pnpm's word for the folder a command was typed in: ours are absolute paths, run in the repo.
+    env.pop("INIT_CWD", None)
+    for name, value in (
+        ("HARNESS_AGENTS", settings.agents),
+        ("HARNESS_PATH_MAP", settings.path_map),
+        ("HARNESS_RECIPES", settings.recipes),
+    ):
+        if value:
+            env[name] = os.path.abspath(value)
+    return env
+
+
+def harness_argv(settings: Settings, args: Sequence[str]) -> list[str]:
+    """The command as ``pnpm harness`` runs it, but with no shell and no ``.cmd`` between."""
+    return [
+        settings.node or "node",
+        "--import",
+        "./tools/workspace-packages.mjs",
+        "packages/cli/src/main.ts",
+        *args,
+        "--json",
+        "--via",
+        VIA,
+    ]
+
+
+def _document(stdout: str) -> dict | None:
+    for line in reversed(stdout.splitlines()):
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            parsed = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(parsed, dict):
+            return parsed
+    return None
+
+
+def _error(stderr: str, code: int) -> str:
+    lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+    for line in lines:
+        if line.startswith("harness: "):
+            return one_line(line[len("harness: ") :], 300)
+    if code == 0:
+        return ""
+    return one_line(lines[-1], 300) if lines else f"the harness command ended with code {code}"
+
+
+def run_harness(
+    settings: Settings,
+    args: Sequence[str],
+    timeout: float = 30.0,
+    *,
+    environ: Mapping[str, str] | None = None,
+    run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+) -> Answer:
+    """Run the command and read its document. Never raises: a failure is the answer's error."""
+    if not settings.repo:
+        return Answer(None, error="the Bjorn folder is not set: see the add-on's settings")
+    if not os.path.isfile(os.path.join(settings.repo, "packages", "cli", "src", "main.ts")):
+        return Answer(None, error=f"{settings.repo} is not a Bjorn checkout: see the add-on's settings")
+    try:
+        done = run(
+            harness_argv(settings, args),
+            cwd=settings.repo,
+            env=child_env(os.environ if environ is None else environ, settings),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            stdin=subprocess.DEVNULL,
+            # No console window flashing over the artist's work.
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except FileNotFoundError:
+        return Answer(None, error=f"Node was not found ({settings.node or 'node'}): name it in the add-on's settings")
+    except subprocess.TimeoutExpired:
+        return Answer(None, error=f"the harness command did not answer in {timeout:g} s")
+    except OSError as error:
+        return Answer(None, error=one_line(f"the harness command could not start: {error}", 300))
+    return Answer(done.returncode, _document(done.stdout or ""), _error(done.stderr or "", done.returncode))
+
+
+@dataclass(frozen=True)
+class Shot:
+    agent: str
+    show: str
+    sequence: str
+    shot: str
+    session_id: str
+    #: The open file as the agent's template names it (a logical URI or a host path): what a
+    #: send names as the run's workfile.
+    workfile: str
+
+    @property
+    def target(self) -> str:
+        return f"{self.show}/{self.sequence}/{self.shot}"
+
+
+def _text(value: object) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def shot_of(answer: Answer) -> tuple[Shot | None, str]:
+    """The shot ``harness where`` names for the open file, or why there is none."""
+    matches = (answer.document or {}).get("matches")
+    if not isinstance(matches, list):
+        return None, answer.error or "the harness command gave no answer"
+    for match in matches:
+        if isinstance(match, dict) and match.get("dcc") == DCC:
+            names = [_text(match.get(key)) for key in ("agent", "show", "sequence", "shot", "session_id", "workfile")]
+            if all(names):
+                return Shot(*names), ""
+    return None, "this file is not a Blender workfile of a shot"
+
+
+@dataclass(frozen=True)
+class Recipe:
+    name: str
+    path: str
+    description: str
+    requires_approval: bool
+    #: Parameters a run must give that the panel cannot: such a recipe is listed, not sent.
+    needs: tuple[str, ...]
+
+
+def recipes_of(answer: Answer) -> tuple[Recipe, ...]:
+    listed = (answer.document or {}).get("recipes")
+    found = []
+    for item in listed if isinstance(listed, list) else []:
+        if not isinstance(item, dict) or not _text(item.get("name")) or not _text(item.get("path")):
+            continue
+        parameters = item.get("parameters")
+        needs = tuple(
+            _text(parameter.get("name"))
+            for parameter in (parameters if isinstance(parameters, list) else [])
+            if isinstance(parameter, dict) and parameter.get("required") is True
+        )
+        found.append(
+            Recipe(
+                name=item["name"],
+                path=item["path"],
+                description=one_line(_text(item.get("description"))),
+                requires_approval=item.get("requires_approval") is True,
+                needs=needs,
+            )
+        )
+    return tuple(found)
+
+
+@dataclass(frozen=True)
+class Worker:
+    dcc: str
+    state: str
+    ok: bool
+
+
+@dataclass(frozen=True)
+class Status:
+    """Whether an orchestrator serves the shot, and its sidecars."""
+
+    serving: bool = False
+    workers: tuple[Worker, ...] = ()
+    message: str = "not checked yet"
+
+
+def status_of(answer: Answer) -> Status:
+    replies = (answer.document or {}).get("replies")
+    if not isinstance(replies, list):
+        return Status(message=answer.error or "the harness command gave no answer")
+    workers: list[Worker] = []
+    refusal = ""
+    for reply in replies:
+        if not isinstance(reply, dict):
+            continue
+        error = reply.get("error")
+        if isinstance(error, dict):
+            refusal = one_line(_text(error.get("message")) or "an orchestrator answered with an error")
+            continue
+        for worker in reply.get("workers") or []:
+            if not isinstance(worker, dict):
+                continue
+            sidecar = worker.get("sidecar") if isinstance(worker.get("sidecar"), dict) else {}
+            halted = worker.get("halted") is True
+            state = "halted" if halted else _text(sidecar.get("status")) or "unknown"
+            workers.append(Worker(_text(worker.get("dcc")) or "?", state, not halted and state in ("warm", "busy")))
+    if not replies:
+        return Status(message=answer.error or "no orchestrator serves this shot")
+    if refusal and not workers:
+        return Status(serving=True, message=refusal)
+    return Status(serving=True, workers=tuple(workers), message="" if workers else "an orchestrator serves this shot, with no sidecars yet")
+
+
+@dataclass(frozen=True)
+class Approval:
+    approval_id: str
+    trace_id: str
+    agent: str
+    summary: str
+    expires_at: str
+    content_flags: tuple[str, ...]
+    #: The shot it is of, `show/sequence/shot`: what a decision's message names.
+    target: str = ""
+
+
+def approvals_of(answer: Answer, shot: Shot) -> tuple[Approval, ...]:
+    """The open requests of this shot: another shot's are not this panel's to decide."""
+    listed = (answer.document or {}).get("open")
+    found = []
+    for item in listed if isinstance(listed, list) else []:
+        if not isinstance(item, dict):
+            continue
+        if (item.get("show"), item.get("sequence"), item.get("shot")) != (shot.show, shot.sequence, shot.shot):
+            continue
+        approval_id, trace_id = _text(item.get("approval_id")), _text(item.get("trace_id"))
+        if not approval_id or not trace_id:
+            continue
+        flags = item.get("content_flags")
+        found.append(
+            Approval(
+                approval_id=approval_id,
+                trace_id=trace_id,
+                agent=one_line(_text(item.get("agent")), 60),
+                summary=one_line(_text(item.get("action_summary"))),
+                expires_at=_text(item.get("expires_at")),
+                content_flags=tuple(one_line(flag, 40) for flag in (flags if isinstance(flags, list) else [])),
+                target=shot.target,
+            )
+        )
+    return tuple(found)
+
+
+def send_args(recipe_path: str, shot: Shot) -> list[str]:
+    """A run of the recipe for the shot, in the file that is open. The run names its workfile:
+    a session keeps the last file an event named (5.12), and an earlier `harness run
+    --workfile` of another file would otherwise have the agent work there, not in the scene
+    the artist has just saved."""
+    return [
+        "run",
+        f"--recipe={recipe_path}",
+        f"--param=show={shot.show}",
+        f"--param=sequence={shot.sequence}",
+        f"--param=shot={shot.shot}",
+        f"--workfile={shot.workfile}",
+    ]
+
+
+def send_job(recipe: Recipe, shot: Shot) -> str:
+    """The queue's name for one send: the same recipe for the same shot, pressed twice, is one
+    send; the same recipe for another shot is another."""
+    return f"send:{shot.session_id}:{recipe.path}"
+
+
+def decide_args(decision: str, approval: Approval, reason: str = "") -> list[str]:
+    """``approve`` or ``reject`` of one request, named by its id so no other is answered."""
+    if decision not in ("approve", "reject"):
+        raise ValueError(f"not a decision: {decision}")
+    reason = reason.strip()
+    if decision == "reject" and not reason:
+        raise ValueError("a rejection needs a reason")
+    # Each value rides on its flag: one that starts with a dash is still a value, not a flag.
+    args = [decision, approval.trace_id, f"--approval={approval.approval_id}"]
+    return [*args, f"--reason={reason}"] if reason else args
+
+
+def send_choice(has_file: bool, dirty: bool) -> str:
+    """What a click on a recipe does: the agent reads the file on disk, not the open scene."""
+    if not has_file:
+        return "no_file"
+    return "ask" if dirty else "send"
+
+
+@dataclass(frozen=True)
+class ActivityLine:
+    time: str
+    text: str
+    level: str
+
+
+def _belongs(entry: dict, shot: Shot) -> bool:
+    """A line of one of the shot's own sessions (`pi_sess_<dcc>_<show>_<sequence>_<shot>`).
+
+    A line that names no session is nobody's here: a trace id holds the shot's names too, but
+    between other words, where show "SYNTH" cannot be told from the end of show "OLD_SYNTH".
+    Every line the orchestrator writes for an event names its session."""
+    names = f"_{shot.show}_{shot.sequence}_{shot.shot}"
+    # A DCC's name has no underscore, so show "B" is not taken for the end of show "A_B".
+    return re.fullmatch(r"pi_sess_[a-z0-9]+" + re.escape(names), _text(entry.get("session_id"))) is not None
+
+
+def _clock(ts: str) -> str:
+    try:
+        return datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone().strftime("%H:%M:%S")
+    except ValueError:
+        return ""
+
+
+def _activity_text(entry: dict) -> str:
+    kind = _text(entry.get("kind"))
+    data = entry.get("data") if isinstance(entry.get("data"), dict) else {}
+    dcc = _text(entry.get("dcc"))
+    who = f"{dcc}: " if dcc else ""
+    if kind == "event_received":
+        topic = _text(data.get("topic")) or "?"
+        attempt = data.get("attempt")
+        again = isinstance(attempt, int) and not isinstance(attempt, bool) and attempt > 1
+        if entry.get("outcome") == "error":
+            # The same kind, written when the turn failed: why, and when it is tried again.
+            retry = data.get("retry_in_ms")
+            wait = f", retry in {retry / 1000:g} s" if isinstance(retry, (int, float)) and not isinstance(retry, bool) else ""
+            return f"{who}event failed{f' (attempt {attempt})' if isinstance(attempt, int) else ''}{wait}: {_text(data.get('error')) or topic}"
+        return f"{who}event received{f' again (attempt {attempt})' if again else ''}: {topic}"
+    if kind == "rpc_call":
+        method = _text(entry.get("method")) or "call"
+        if entry.get("outcome") != "error":
+            return f"{who}{method} ok"
+        why = " ".join(part for part in (_text(data.get("detail")), _text(data.get("reason"))) if part)
+        return f"{who}{method} failed{': ' + why if why else ''}"
+    if kind == "approval_decision":
+        decision = _text(data.get("decision")) or "decision"
+        by = _text(data.get("decision_by"))
+        return f"approval {decision}{' by ' + by if by else ''}: {_text(data.get('action'))}"
+    if kind == "dlq_routed":
+        return f"given up: {_text(data.get('reason')) or 'see the audit log'}"
+    if kind == "sidecar_respawn":
+        # The line is written at the crash: a restart is still to come, or will not come.
+        why = f" ({_text(data.get('reason'))})" if _text(data.get("reason")) else ""
+        if data.get("halted") is True or data.get("circuit_open") is True or entry.get("outcome") == "error":
+            crashes = data.get("crashes")
+            count = f" after {crashes} crash{'' if crashes == 1 else 'es'}" if isinstance(crashes, int) else ""
+            return f"{who}sidecar halted{count}{why}: not restarted"
+        attempt = data.get("attempt")
+        return f"{who}sidecar crashed{why}, restart{f' {attempt}' if isinstance(attempt, int) else ''} to come"
+    if kind == "checkpoint_rollback":
+        if entry.get("outcome") == "error":
+            return f"{who}the rollback to the last checkpoint failed"
+        if data.get("rolled_back") is False:
+            return f"{who}session taken over, with no checkpoint to roll back to"
+        return f"{who}rolled back to the last checkpoint"
+    if kind == "llm_escalation":
+        return f"escalated to {_text(data.get('model')) or 'another model'}"
+    if kind == "cloud_escalation_blocked":
+        return "a cloud model was asked for and refused"
+    return kind.replace("_", " ") or "?"
+
+
+def read_activity(logs_dir: str, shot: Shot, limit: int = 12, max_bytes: int = AUDIT_TAIL_BYTES) -> tuple[ActivityLine, ...]:
+    """The shot's latest audit lines, newest first, without the supervisor's pings.
+
+    Reads the end of today's file only; a line it cannot read is passed over, and a missing
+    file is no activity.
+    """
+    path = os.path.join(logs_dir, AUDIT_FILE)
+    try:
+        with open(path, "rb") as file:
+            size = file.seek(0, os.SEEK_END)
+            start = max(0, size - max_bytes)
+            file.seek(start)
+            raw = file.read()
+    except OSError:
+        return ()
+    lines = raw.split(b"\n")
+    if start > 0:
+        lines = lines[1:]  # the first is the end of a line
+    found: list[ActivityLine] = []
+    for line in reversed(lines):
+        if len(found) >= limit:
+            break
+        try:
+            entry = json.loads(line.decode("utf-8"))
+        except ValueError:
+            continue
+        if not isinstance(entry, dict) or entry.get("method") == "worker.ping" or not _belongs(entry, shot):
+            continue
+        level = _text(entry.get("level"))
+        found.append(ActivityLine(_clock(_text(entry.get("ts"))), one_line(_activity_text(entry)), level if level in ("warn", "error") else "info"))
+    return tuple(found)
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    """What the panel draws. Replaced whole, never changed in place."""
+
+    file: str = ""
+    shot: Shot | None = None
+    shot_message: str = "save the scene as a shot's layout file to begin"
+    recipes: tuple[Recipe, ...] = ()
+    #: Why there are no recipes, or fewer than the folder has files.
+    recipes_message: str = ""
+    #: Whether the command gave a list of recipes: until it has, a refresh asks again.
+    recipes_listed: bool = False
+    status: Status = Status()
+    approvals: tuple[Approval, ...] = ()
+    #: Why the approvals shown may not be the open ones: the last listing failed.
+    approvals_message: str = ""
+    activity: tuple[ActivityLine, ...] = ()
+    #: What the last send or decision came to.
+    message: str = ""
+    message_is_error: bool = False
+    refreshed_at: float | None = None
+    #: The settings the shot and the recipes were found with (`Settings.discovery`).
+    found_with: tuple[str, ...] = ()
+
+
+class Cockpit:
+    """The panel's state, and the one thread that runs the command so the UI never waits.
+
+    ``refresh``, ``send`` and ``decide`` do the work where they are called; ``submit`` runs one
+    of them on the worker thread. The panel reads ``snapshot`` and asks ``take_changed``.
+    """
+
+    def __init__(self, run: Callable[[Settings, Sequence[str], float], Answer] = run_harness) -> None:
+        self._run = run
+        self._lock = threading.Lock()
+        self._snapshot = Snapshot()
+        self._changed = False
+        self._jobs: list[tuple[str, Callable[[], None]]] = []
+        self._wake = threading.Condition(self._lock)
+        self._thread: threading.Thread | None = None
+        self._working = ""
+        self._closed = False
+
+    @property
+    def snapshot(self) -> Snapshot:
+        with self._lock:
+            return self._snapshot
+
+    @property
+    def busy(self) -> bool:
+        with self._lock:
+            return bool(self._working) or bool(self._jobs)
+
+    def take_changed(self) -> bool:
+        """True once after the snapshot changed or a job ended: the panel redraws."""
+        with self._lock:
+            changed, self._changed = self._changed, False
+            return changed
+
+    def _set(self, **changes: object) -> Snapshot:
+        with self._lock:
+            self._snapshot = dataclasses.replace(self._snapshot, **changes)
+            self._changed = True
+            return self._snapshot
+
+    def refresh(self, settings: Settings, file: str, limit: int = 12) -> Snapshot:
+        """Everything the panel shows, read again. The shot is asked once per file and settings."""
+        now = self.snapshot
+        if file != now.file or now.shot is None or now.found_with != settings.discovery():
+            if not file:
+                self._set(file="", shot=None, shot_message=Snapshot.shot_message, recipes=(), recipes_message="", recipes_listed=False, status=Status(), approvals=(), approvals_message="", activity=(), found_with=settings.discovery())
+            else:
+                shot, message = shot_of(self._run(settings, ["where", file], 20.0))
+                self._set(file=file, shot=shot, shot_message=message, recipes=(), recipes_message="", recipes_listed=False, status=Status(), approvals=(), approvals_message="", activity=(), found_with=settings.discovery())
+        shot = self.snapshot.shot
+        if shot is not None and not self.snapshot.recipes_listed:
+            # A run that gave no list (a timeout, a folder it could not read) is not an empty
+            # list: it is asked again by the next refresh.
+            answer = self._run(settings, ["recipes", "--agent", shot.agent], 20.0)
+            document = answer.document or {}
+            listed = isinstance(document.get("recipes"), list)
+            unreadable = document.get("unreadable")
+            gaps = len(unreadable) if isinstance(unreadable, list) else 0
+            note = f"{gaps} file{'' if gaps == 1 else 's'} of the recipes folder {'is' if gaps == 1 else 'are'} not a recipe" if gaps else ""
+            self._set(
+                recipes=recipes_of(answer),
+                recipes_listed=listed,
+                recipes_message=note if listed else f"the recipes could not be listed: {answer.error or 'no answer'}",
+            )
+        if shot is None:
+            return self._set(refreshed_at=time.time())
+        status = status_of(self._run(settings, ["workers", "status", "--target", shot.target], 20.0))
+        listing = self._run(settings, ["approve"], 30.0)
+        if isinstance((listing.document or {}).get("open"), list):
+            approvals, approvals_message = approvals_of(listing, shot), ""
+        else:
+            # No list is not an empty list: the requests last read stay, and the panel says so.
+            approvals = self.snapshot.approvals
+            approvals_message = f"the approvals could not be read: {listing.error or 'no answer'}"
+        return self._set(
+            status=status,
+            approvals=approvals,
+            approvals_message=approvals_message,
+            activity=read_activity(settings.logs_dir(), shot, limit),
+            refreshed_at=time.time(),
+        )
+
+    def read_activity(self, settings: Settings, limit: int = 12) -> None:
+        """The audit log alone, which costs no run of the command."""
+        shot = self.snapshot.shot
+        if shot is None:
+            return
+        activity = read_activity(settings.logs_dir(), shot, limit)
+        if activity != self.snapshot.activity:
+            self._set(activity=activity)
+
+    def send(self, settings: Settings, recipe: Recipe, shot: Shot | None) -> bool:
+        """Send `recipe` for `shot`: the shot the panel showed when the button was pressed, which
+        the caller read then. The snapshot may be another file's by the time this runs."""
+        if shot is None:
+            self._set(message="there is no shot to send for", message_is_error=True)
+            return False
+        if recipe.needs:
+            self._set(message=f"{recipe.name} needs {', '.join(recipe.needs)}: run it with harness run", message_is_error=True)
+            return False
+        answer = self._run(settings, send_args(recipe.path, shot), 30.0)
+        if answer.code != 0 or answer.document is None:
+            self._set(message=f"{recipe.name} was not sent for {shot.target}: {answer.error or 'no answer'}", message_is_error=True)
+            return False
+        gate = ", an export in it will wait for approval" if answer.document.get("requires_approval") is True else ""
+        # The message names its shot: by now the panel may show another file's.
+        self._set(message=f"sent {recipe.name} for {shot.target}{gate}", message_is_error=False)
+        return True
+
+    def decide(self, settings: Settings, decision: str, approval: Approval, reason: str = "") -> bool:
+        try:
+            args = decide_args(decision, approval, reason)
+        except ValueError as error:
+            self._set(message=str(error), message_is_error=True)
+            return False
+        of = f" for {approval.target}" if approval.target else ""
+        answer = self._run(settings, args, 30.0)
+        if answer.code != 0:
+            self._set(message=f"not decided{of}: {answer.error or 'no answer'}", message_is_error=True)
+            return False
+        word = "approved" if decision == "approve" else "rejected"
+        left = tuple(item for item in self.snapshot.approvals if item.approval_id != approval.approval_id)
+        self._set(message=f"{word}{of}: {approval.summary}", message_is_error=False, approvals=left)
+        return True
+
+    def submit(self, name: str, job: Callable[[], None]) -> bool:
+        """Queue a job for the worker thread. A job of a name already waiting or running is not
+        queued again: a second click on Send while the first is going out is one send."""
+        with self._wake:
+            if self._closed or name == self._working or any(queued == name for queued, _ in self._jobs):
+                return False
+            self._jobs.append((name, job))
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(target=self._work, name="bjorn-cockpit", daemon=True)
+                self._thread.start()
+            self._wake.notify()
+            return True
+
+    def _work(self) -> None:
+        while True:
+            with self._wake:
+                while not self._jobs and not self._closed:
+                    self._wake.wait()
+                if self._closed:
+                    return
+                name, job = self._jobs.pop(0)
+                self._working = name
+            try:
+                job()
+            except Exception as error:  # noqa: BLE001 - a job that breaks must not end the thread
+                self._set(message=one_line(f"the panel failed: {error}"), message_is_error=True)
+            finally:
+                with self._lock:
+                    self._working = ""
+                    self._changed = True
+
+    def close(self) -> None:
+        """Stop taking jobs; the thread ends after the one it is on."""
+        with self._wake:
+            self._closed = True
+            self._jobs.clear()
+            self._wake.notify_all()
+
+    def join(self, timeout: float = 5.0) -> None:
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout)

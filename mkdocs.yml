@@ -58,6 +58,7 @@ nav:
       - The mock worker: mock-worker.md
       - The USD worker: usd-worker.md
       - The Blender worker: blender-worker.md
+      - The cockpit (Blender panel): cockpit.md
   - Reference:
       - Contracts: contracts.md
       - Error codes: error-codes.md

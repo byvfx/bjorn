@@ -13,6 +13,7 @@ requests and reviews. The last section covers editing these docs.
 | `packages/sidecars/mock-worker` | `vfx_mock_worker`, the in-memory sidecar. See [The mock worker](mock-worker.md). |
 | `packages/sidecars/usd-worker` | `vfx_usd_worker`, the OpenUSD sidecar, on the `usd-core` wheel. See [The USD worker](usd-worker.md). |
 | `packages/sidecars/blender-worker` | `vfx_blender_worker`, the sidecar that runs inside Blender, and `install_deps.py` for what Blender's Python lacks. See [The Blender worker](blender-worker.md). |
+| `packages/cockpit/blender` | `bjorn_cockpit`, the panel in Blender, and `make_zip.py` that packs it. See [The cockpit](cockpit.md). |
 | `packages/orchestrator` | The control plane: supervisor, sidecar client, path map, audit log, redactor, dispatcher, Pi host, model routing, the `harness workers` responder, and the per-shot entry point `src/main.ts` that `pnpm orchestrator` runs. Its config is in `config/`. |
 | `packages/cron-bridge` | The cron bridge and `schedules.json`. See [Schedules and the cron bridge](schedules.md). |
 | `packages/cli` | The `harness` command. See [The harness CLI](harness-cli.md). |

@@ -118,9 +118,18 @@ requests from collaborators only, set 12-08). The spec,
       unsaved changes (save and send, send without saving, cancel). It talks to the harness
       by running the `harness` command and reading the audit log, not the bus (the user:
       "Yes, use harness"). Two pull requests. **The first, the command's additions, is
-      open:** `--json`, `harness where <file>`, `harness recipes`, and `--via <name>` (a
-      panel's run is `cockpit:<user>`'s, not `cli:<user>`'s); no schema changed. **The
-      second, the add-on, is not started.**
+      merged (12-12, on the user's word):** `--json`, `harness where <file>`, `harness recipes`, and `--via <name>` (a
+      panel's run is `cockpit:<user>`'s, not `cli:<user>`'s); no schema changed
+      (https://github.com/byvfx/bjorn/pull/56). **The second, the add-on, is open
+      against main** (`packages/cockpit/blender`, branch `feat/cockpit-blender`,
+      https://github.com/byvfx/bjorn/pull/57; both reviews handled, CI green, waiting on the
+      user's look at the panel and their word): `core.py` without `bpy` (runs the command with Node directly, never a shell,
+      and without the environment's secrets; reads `audit.jsonl`), `ui.py` the panel.
+      Tested under plain Python and by installing its zip in Blender 4.2 and 5.2. **Not
+      yet seen by a person:** the panel's drawing and the unsaved-changes question cannot
+      be tested without a window (a background Blender's `is_dirty` is always set in 4.2
+      and never in 5.2, measured), so the first look is the user's, in their own Blender,
+      with the settings pointed at `C:\BjornLive` (agents.json, path_map.json, logs).
     - **For later, the user's question (12-11): "later can we change the name to bjorn? or
       like pi is pi?"** The `harness` command named after the product. Not decided, not
       started: a decision row of its own (the command, its docs, perhaps the

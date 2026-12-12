@@ -60,6 +60,14 @@ first, agreed with the user, then the schema, then the code.
   check a behaviour with a script in Blender before writing code on it. Its tests
   (`tests/contract/test_blender_worker.py`, one in `tests/orchestrator/supervisor.test.ts`)
   build their `.blend` files with `tests/contract/blender_scene.py`.
+- `packages/cockpit/blender` (ADR-040): the cockpit, an add-on that is a panel in the artist's
+  own Blender (`bjorn_cockpit`, packed by `make_zip.py`). Not a uv workspace member. `core.py`
+  has the logic and no `bpy`: it runs the `harness` command (Node on the source, never a
+  shell, `--json --via cockpit`, an environment without anything named like a secret) and
+  reads `audit.jsonl`; `ui.py` draws the snapshot `core.Cockpit` leaves and queues work on its
+  thread, never running the command while Blender draws. It holds no API key and changes no
+  scene. Its tests are `tests/cockpit`: the logic under plain Python, and the zip installed in
+  a real Blender (`VFX_BLENDER`) with its user folders in a temporary folder.
 - `packages/orchestrator` (TypeScript, Phase 1): `SidecarSupervisor` (one sidecar per session, ADR-027: spawns each with the
   6.1 flags and a fresh token, pings, respawns with backoff and rolls back to the latest
   checkpoint, reaps the process tree), `SidecarClient`, `PathResolver` for
