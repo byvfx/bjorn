@@ -116,6 +116,21 @@ def main() -> None:  # noqa: C901 - one check, read from top to bottom
         assert cockpit.snapshot.message == "sent sweep", cockpit.snapshot.message
     assert os.path.isfile(scene)
 
+    # Settings the shot was not found with: nothing is sent until the panel has read again.
+    prefs.recipes = os.path.join(work, "other-recipes")
+    del calls[:]
+    try:
+        bpy.ops.bjorn.cockpit_send(recipe=recipe["path"], mode="AS_IS")
+        raise AssertionError("sent with settings the shot was not found with")
+    except RuntimeError as error:
+        assert "settings changed" in str(error)
+    assert calls == []
+    bpy.ops.bjorn.cockpit_refresh()
+    settle()
+    assert [call[0] for call in calls] == ["where", "recipes", "workers", "approve"], calls
+    assert bpy.ops.bjorn.cockpit_send(recipe=recipe["path"], mode="AS_IS") == {"FINISHED"}
+    settle()
+
     # A recipe that is not listed is not sent, whatever a script passes.
     try:
         bpy.ops.bjorn.cockpit_send(recipe=os.path.join(work, "other.yaml"), mode="AS_IS")

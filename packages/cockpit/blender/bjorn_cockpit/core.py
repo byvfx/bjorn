@@ -47,6 +47,10 @@ class Settings:
     def logs_dir(self) -> str:
         return self.logs or os.path.join(self.repo, "logs")
 
+    def discovery(self) -> tuple[str, ...]:
+        """What the shot of a file and its recipes were found with: another value, another answer."""
+        return (self.repo, self.node, self.agents, self.path_map, self.recipes)
+
 
 @dataclass(frozen=True)
 class Answer:
@@ -424,6 +428,8 @@ class Snapshot:
     message: str = ""
     message_is_error: bool = False
     refreshed_at: float | None = None
+    #: The settings the shot and the recipes were found with (`Settings.discovery`).
+    found_with: tuple[str, ...] = ()
 
 
 class Cockpit:
@@ -467,17 +473,17 @@ class Cockpit:
             return self._snapshot
 
     def refresh(self, settings: Settings, file: str, limit: int = 12) -> Snapshot:
-        """Everything the panel shows, read again. The shot is asked once per file."""
+        """Everything the panel shows, read again. The shot is asked once per file and settings."""
         now = self.snapshot
-        if file != now.file or now.shot is None:
+        if file != now.file or now.shot is None or now.found_with != settings.discovery():
             if not file:
-                self._set(file="", shot=None, shot_message=Snapshot.shot_message, recipes=(), status=Status(), approvals=(), activity=())
+                self._set(file="", shot=None, shot_message=Snapshot.shot_message, recipes=(), status=Status(), approvals=(), activity=(), found_with=settings.discovery())
             else:
                 shot, message = shot_of(self._run(settings, ["where", file], 20.0))
                 recipes: tuple[Recipe, ...] = ()
                 if shot is not None:
                     recipes = recipes_of(self._run(settings, ["recipes", "--agent", shot.agent], 20.0))
-                self._set(file=file, shot=shot, shot_message=message, recipes=recipes, status=Status(), approvals=(), activity=())
+                self._set(file=file, shot=shot, shot_message=message, recipes=recipes, status=Status(), approvals=(), activity=(), found_with=settings.discovery())
         shot = self.snapshot.shot
         if shot is None:
             return self._set(refreshed_at=time.time())
@@ -494,8 +500,9 @@ class Cockpit:
         if activity != self.snapshot.activity:
             self._set(activity=activity)
 
-    def send(self, settings: Settings, recipe: Recipe) -> bool:
-        shot = self.snapshot.shot
+    def send(self, settings: Settings, recipe: Recipe, shot: Shot | None) -> bool:
+        """Send `recipe` for `shot`: the shot the panel showed when the button was pressed, which
+        the caller read then. The snapshot may be another file's by the time this runs."""
         if shot is None:
             self._set(message="there is no shot to send for", message_is_error=True)
             return False

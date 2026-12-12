@@ -147,10 +147,6 @@ class BJORN_AP_cockpit(bpy.types.AddonPreferences):
             layout.prop(self, name)
 
 
-def _recipe(path: str) -> core.Recipe | None:
-    return next((recipe for recipe in _cockpit.snapshot.recipes if recipe.path == path), None)
-
-
 def _approval(approval_id: str) -> core.Approval | None:
     return next((item for item in _cockpit.snapshot.approvals if item.approval_id == approval_id), None)
 
@@ -199,7 +195,9 @@ class BJORN_OT_cockpit_send(bpy.types.Operator):
         return {"CANCELLED"}
 
     def execute(self, context):
-        recipe = _recipe(self.recipe)
+        # One reading of the panel's state: what is checked here is what is sent.
+        shown = _cockpit.snapshot
+        recipe = next((item for item in shown.recipes if item.path == self.recipe), None)
         if recipe is None:
             self.report({"ERROR"}, "That recipe is no longer listed: refresh the panel")
             return {"CANCELLED"}
@@ -215,12 +213,17 @@ class BJORN_OT_cockpit_send(bpy.types.Operator):
             self.report({"ERROR"}, "The scene was not saved, so nothing was sent")
             return {"CANCELLED"}
         now, file, limit = settings(context), bpy.data.filepath, _lines(context)
-        if file != _cockpit.snapshot.file:
+        shot = shown.shot
+        if file != shown.file or shot is None:
             self.report({"ERROR"}, "The open file changed: refresh the panel")
+            return {"CANCELLED"}
+        if shown.found_with != now.discovery():
+            self.report({"ERROR"}, "The add-on's settings changed: refresh the panel")
             return {"CANCELLED"}
 
         def job() -> None:
-            _cockpit.send(now, recipe)
+            # The shot read at the click: a refresh for another file may end before this runs.
+            _cockpit.send(now, recipe, shot)
             _cockpit.refresh(now, file, limit)
 
         _cockpit.submit(f"send:{recipe.path}", job)

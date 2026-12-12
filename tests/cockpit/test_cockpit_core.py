@@ -7,6 +7,7 @@ The last tests run the real command with Node (skipped where there is none, or o
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import shutil
@@ -266,19 +267,52 @@ class TestTheCockpit:
         cockpit = core.Cockpit(harness)
         settings = core.Settings(repo="/b", logs=audit(tmp_path, []))
         sweep, stage = core.recipes_of(core.Answer(0, {"recipes": [SWEEP, STAGE]}))
-        assert not cockpit.send(settings, sweep) and cockpit.snapshot.message == "there is no shot to send for"
+        assert not cockpit.send(settings, sweep, None) and cockpit.snapshot.message == "there is no shot to send for"
         cockpit.refresh(settings, "/s/a.blend")
         del harness.calls[:]
-        assert cockpit.send(settings, sweep)
+        assert cockpit.send(settings, sweep, SHOT)
         assert harness.calls == [core.send_args("/r/sweep.yaml", SHOT)]
         assert cockpit.snapshot.message == "sent sweep, an export in it will wait for approval" and not cockpit.snapshot.message_is_error
         # A recipe that needs what the panel cannot give is not sent.
         del harness.calls[:]
-        assert not cockpit.send(settings, stage) and harness.calls == []
+        assert not cockpit.send(settings, stage, SHOT) and harness.calls == []
         assert cockpit.snapshot.message == "stage needs artifact_uri: run it with harness run"
         harness.fail.add("run")
-        assert not cockpit.send(settings, sweep)
+        assert not cockpit.send(settings, sweep, SHOT)
         assert cockpit.snapshot.message == "sweep was not sent: the bus refused it" and cockpit.snapshot.message_is_error
+
+    def test_a_send_goes_to_the_shot_shown_at_the_click_whatever_a_refresh_brings_meanwhile(self, tmp_path: Path) -> None:
+        harness = Harness()
+        cockpit = core.Cockpit(harness)
+        settings = core.Settings(repo="/b", logs=audit(tmp_path, []))
+        shown = cockpit.refresh(settings, "/s/a.blend")
+        clicked_for, recipe = shown.shot, shown.recipes[0]
+        # A refresh for another file, already on its way, ends before the queued send runs.
+        harness.matches = [{**MATCH, "shot": "sh999", "session_id": "pi_sess_blender_SYNTH_s000_sh999"}]
+        assert cockpit.refresh(settings, "/s/b.blend").shot != clicked_for
+        assert cockpit.send(settings, recipe, clicked_for)
+        assert harness.calls[-1] == core.send_args(recipe.path, SHOT)
+
+    def test_a_change_of_the_settings_a_shot_was_found_with_asks_again(self, tmp_path: Path) -> None:
+        harness = Harness()
+        cockpit = core.Cockpit(harness)
+        logs = audit(tmp_path, [])
+        first = core.Settings(repo="/b", logs=logs)
+        assert cockpit.refresh(first, "/s/a.blend").found_with == first.discovery()
+        for changed in (
+            core.Settings(repo="/c", logs=logs),
+            core.Settings(repo="/c", logs=logs, node="/opt/node"),
+            core.Settings(repo="/c", logs=logs, node="/opt/node", agents="/live/agents.json"),
+            core.Settings(repo="/c", logs=logs, node="/opt/node", agents="/live/agents.json", path_map="/live/path_map.json"),
+            core.Settings(repo="/c", logs=logs, node="/opt/node", agents="/live/agents.json", path_map="/live/path_map.json", recipes="/live/recipes"),
+        ):
+            del harness.calls[:]
+            assert cockpit.refresh(changed, "/s/a.blend").found_with == changed.discovery()
+            assert [call[0] for call in harness.calls] == ["where", "recipes", "workers", "approve"], changed
+            # The same settings again, or only the logs folder: the shot is not asked again.
+            del harness.calls[:]
+            cockpit.refresh(dataclasses.replace(changed, logs=str(tmp_path / "other")), "/s/a.blend")
+            assert [call[0] for call in harness.calls] == ["workers", "approve"]
 
     def test_a_decision_answers_the_named_request_and_takes_it_off_the_list(self, tmp_path: Path) -> None:
         harness = Harness()
@@ -377,7 +411,7 @@ class TestWithTheRealCommand:
         assert [(recipe.name, recipe.needs) for recipe in shown.recipes] == [("blender_layout_sweep", ())]
         assert not shown.status.serving and "NATS is not reachable" in shown.status.message
         assert shown.approvals == ()
-        assert not cockpit.send(settings, shown.recipes[0])
+        assert not cockpit.send(settings, shown.recipes[0], shown.shot)
         assert "blender_layout_sweep was not sent: NATS is not reachable" in cockpit.snapshot.message
 
         stage = cockpit.refresh(settings, str(scene.parents[1] / "usd" / "sh000.usda"))
