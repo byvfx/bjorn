@@ -204,6 +204,11 @@ class TestActivity:
         logs = audit(
             tmp_path,
             [
+                # An event as it arrives, as it arrives again, and a turn that failed and will be tried again.
+                {**line, "level": "info", "kind": "event_received", "data": {"topic": "schedule.blender.layout_sweep", "attempt": 1, "delivery": 1}},
+                {**line, "level": "info", "kind": "event_received", "data": {"topic": "schedule.blender.layout_sweep", "attempt": 2, "delivery": 2}},
+                {**line, "level": "warn", "kind": "event_received", "outcome": "error", "data": {"topic": "schedule.blender.layout_sweep", "attempt": 2, "retry_in_ms": 10000, "error": "the turn limit\nwas reached"}},
+                {**line, "level": "warn", "kind": "event_received", "outcome": "error", "data": {"topic": "t"}},
                 # The supervisor's three lines of a crash: it will try again, it gave up, it gave up at once.
                 {**line, "level": "warn", "kind": "sidecar_respawn", "data": {"reason": "exit 70", "attempt": 2, "backoff_ms": 2000}},
                 {**line, "level": "error", "kind": "sidecar_respawn", "outcome": "error", "data": {"reason": "exit 70", "circuit_open": True, "crashes": 3, "window_ms": 60000}},
@@ -215,6 +220,10 @@ class TestActivity:
             ],
         )
         assert [entry.text for entry in reversed(core.read_activity(logs, SHOT))] == [
+            "blender: event received: schedule.blender.layout_sweep",
+            "blender: event received again (attempt 2): schedule.blender.layout_sweep",
+            "blender: event failed (attempt 2), retry in 10 s: the turn limit was reached",
+            "blender: event failed: t",
             "blender: sidecar crashed (exit 70), restart 2 to come",
             "blender: sidecar halted after 3 crashes (exit 70): not restarted",
             "blender: sidecar halted after 1 crash (exit 70): not restarted",

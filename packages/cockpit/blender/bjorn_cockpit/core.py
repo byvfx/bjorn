@@ -365,7 +365,15 @@ def _activity_text(entry: dict) -> str:
     dcc = _text(entry.get("dcc"))
     who = f"{dcc}: " if dcc else ""
     if kind == "event_received":
-        return f"event received: {_text(data.get('topic')) or '?'}"
+        topic = _text(data.get("topic")) or "?"
+        attempt = data.get("attempt")
+        again = isinstance(attempt, int) and not isinstance(attempt, bool) and attempt > 1
+        if entry.get("outcome") == "error":
+            # The same kind, written when the turn failed: why, and when it is tried again.
+            retry = data.get("retry_in_ms")
+            wait = f", retry in {retry / 1000:g} s" if isinstance(retry, (int, float)) and not isinstance(retry, bool) else ""
+            return f"{who}event failed{f' (attempt {attempt})' if isinstance(attempt, int) else ''}{wait}: {_text(data.get('error')) or topic}"
+        return f"{who}event received{f' again (attempt {attempt})' if again else ''}: {topic}"
     if kind == "rpc_call":
         method = _text(entry.get("method")) or "call"
         if entry.get("outcome") != "error":
