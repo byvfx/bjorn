@@ -469,8 +469,25 @@ def _activity_text(entry: dict) -> str:
     return kind.replace("_", " ") or "?"
 
 
+#: Calls the host makes around every step of an agent's work. One that went well says
+#: nothing an artist asks about, and a run has more of them than of everything else.
+ROUTINE = frozenset({"worker.ping", "scene.checkpoint", "scene.inspect"})
+
+
+def _routine(entry: dict) -> bool:
+    return entry.get("kind") == "rpc_call" and entry.get("method") in ROUTINE and entry.get("outcome") != "error"
+
+
+def activity_note(logs_dir: str) -> str:
+    """Why there may be no activity to show: a folder with no audit log is not a quiet day."""
+    if os.path.isfile(os.path.join(logs_dir, AUDIT_FILE)):
+        return ""
+    return f"No audit log in {logs_dir}: nothing ran today, or the Logs folder setting names another folder"
+
+
 def read_activity(logs_dir: str, shot: Shot, limit: int = 12, max_bytes: int = AUDIT_TAIL_BYTES) -> tuple[ActivityLine, ...]:
-    """The shot's latest audit lines, newest first, without the supervisor's pings.
+    """The shot's latest audit lines, newest first: events, the calls that change or check a
+    scene, and whatever failed. The routine calls that went well are left out.
 
     Reads the end of today's file only; a line it cannot read is passed over, and a missing
     file is no activity.
@@ -495,7 +512,7 @@ def read_activity(logs_dir: str, shot: Shot, limit: int = 12, max_bytes: int = A
             entry = json.loads(line.decode("utf-8"))
         except ValueError:
             continue
-        if not isinstance(entry, dict) or entry.get("method") == "worker.ping" or not _belongs(entry, shot):
+        if not isinstance(entry, dict) or _routine(entry) or not _belongs(entry, shot):
             continue
         level = _text(entry.get("level"))
         found.append(ActivityLine(_clock(_text(entry.get("ts"))), one_line(_activity_text(entry)), level if level in ("warn", "error") else "info"))
@@ -519,6 +536,7 @@ class Snapshot:
     #: Why the approvals shown may not be the open ones: the last listing failed.
     approvals_message: str = ""
     activity: tuple[ActivityLine, ...] = ()
+    activity_message: str = ""
     #: What the last send or decision came to.
     message: str = ""
     message_is_error: bool = False
@@ -572,10 +590,10 @@ class Cockpit:
         now = self.snapshot
         if file != now.file or now.shot is None or now.found_with != settings.discovery():
             if not file:
-                self._set(file="", shot=None, shot_message=Snapshot.shot_message, recipes=(), recipes_message="", recipes_listed=False, status=Status(), approvals=(), approvals_message="", activity=(), found_with=settings.discovery())
+                self._set(file="", shot=None, shot_message=Snapshot.shot_message, recipes=(), recipes_message="", recipes_listed=False, status=Status(), approvals=(), approvals_message="", activity=(), activity_message="", found_with=settings.discovery())
             else:
                 shot, message = shot_of(self._run(settings, ["where", file], 20.0))
-                self._set(file=file, shot=shot, shot_message=message, recipes=(), recipes_message="", recipes_listed=False, status=Status(), approvals=(), approvals_message="", activity=(), found_with=settings.discovery())
+                self._set(file=file, shot=shot, shot_message=message, recipes=(), recipes_message="", recipes_listed=False, status=Status(), approvals=(), approvals_message="", activity=(), activity_message="", found_with=settings.discovery())
         shot = self.snapshot.shot
         if shot is not None and not self.snapshot.recipes_listed:
             # A run that gave no list (a timeout, a folder it could not read) is not an empty
@@ -606,6 +624,7 @@ class Cockpit:
             approvals=approvals,
             approvals_message=approvals_message,
             activity=read_activity(settings.logs_dir(), shot, limit),
+            activity_message=activity_note(settings.logs_dir()),
             refreshed_at=time.time(),
         )
 
@@ -614,9 +633,9 @@ class Cockpit:
         shot = self.snapshot.shot
         if shot is None:
             return
-        activity = read_activity(settings.logs_dir(), shot, limit)
-        if activity != self.snapshot.activity:
-            self._set(activity=activity)
+        activity, note = read_activity(settings.logs_dir(), shot, limit), activity_note(settings.logs_dir())
+        if activity != self.snapshot.activity or note != self.snapshot.activity_message:
+            self._set(activity=activity, activity_message=note)
 
     def send(self, settings: Settings, recipe: Recipe, shot: Shot | None) -> bool:
         """Send `recipe` for `shot`: the shot the panel showed when the button was pressed, which

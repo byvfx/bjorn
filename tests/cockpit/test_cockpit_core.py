@@ -218,6 +218,47 @@ class TestActivity:
         assert lines[0].time == "" and len(lines[1].time) == 8
         assert [line.text for line in core.read_activity(logs, SHOT, limit=2)] == ["something new", "given up: max_attempts"]
 
+    def test_the_routine_calls_that_went_well_are_left_out(self, tmp_path: Path) -> None:
+        line = {"ts": "2026-12-12T23:29:13Z", "level": "info", "session_id": self.SESSION, "dcc": "blender", "kind": "rpc_call", "outcome": "ok"}
+        failed = {"level": "error", "outcome": "error", "data": {"detail": "CHECKPOINT_NOT_FOUND"}}
+        logs = audit(
+            tmp_path,
+            [
+                {**line, "method": "scene.open"},
+                {**line, "method": "scene.checkpoint"},
+                {**line, "method": "scene.inspect"},
+                {**line, "method": "scene.validate"},
+                {**line, "method": "scene.mutate"},
+                {**line, "method": "scene.checkpoint", "checkpoint_ref": "chk_1"},
+                # One that failed is news, whatever its method.
+                {**line, "method": "scene.checkpoint", **failed},
+                {**line, "method": "scene.inspect", **failed},
+            ],
+        )
+        assert [entry.text for entry in reversed(core.read_activity(logs, SHOT))] == [
+            "blender: scene.open ok",
+            "blender: scene.validate ok",
+            "blender: scene.mutate ok",
+            "blender: scene.checkpoint failed: CHECKPOINT_NOT_FOUND",
+            "blender: scene.inspect failed: CHECKPOINT_NOT_FOUND",
+        ]
+        # The limit counts the lines shown, not the ones passed over.
+        assert [entry.text for entry in core.read_activity(logs, SHOT, limit=3)][-1] == "blender: scene.mutate ok"
+
+    def test_a_logs_folder_without_an_audit_log_is_said_not_shown_as_a_quiet_day(self, tmp_path: Path) -> None:
+        harness = Harness()
+        cockpit = core.Cockpit(harness)
+        empty = tmp_path / "wrong"
+        empty.mkdir()
+        wrong = core.Settings(repo="/b", logs=str(empty))
+        shown = cockpit.refresh(wrong, "/s/a.blend")
+        assert shown.activity == () and shown.activity_message == f"No audit log in {empty}: nothing ran today, or the Logs folder setting names another folder"
+        # A log with nothing of this shot in it is a quiet day.
+        right = core.Settings(repo="/b", logs=audit(tmp_path, []))
+        assert cockpit.refresh(right, "/s/a.blend").activity_message == ""
+        cockpit.read_activity(wrong)
+        assert cockpit.snapshot.activity_message.startswith("No audit log in")
+
     def test_an_approval_line_says_what_became_of_the_held_call(self, tmp_path: Path) -> None:
         line = {"ts": "2026-12-12T03:54:48Z", "session_id": self.SESSION, "kind": "approval_decision"}
         said = {"decision": "approved", "decision_by": "cockpit:maya"}

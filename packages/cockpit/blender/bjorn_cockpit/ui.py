@@ -394,7 +394,9 @@ def _draw_approvals(box, shown: core.Snapshot) -> None:
 
 def _draw_activity(box, shown: core.Snapshot) -> None:
     box.label(text="Activity")
-    if not shown.activity:
+    if shown.activity_message:
+        _say(box, shown.activity_message, "ERROR")
+    elif not shown.activity:
         box.label(text="Nothing yet today")
     for line in shown.activity:
         icon = {"error": "ERROR", "warn": "INFO"}.get(line.level, "DOT")
