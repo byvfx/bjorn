@@ -226,7 +226,10 @@ class BJORN_OT_cockpit_send(bpy.types.Operator):
             _cockpit.send(now, recipe, shot)
             _cockpit.refresh(now, file, limit)
 
-        _cockpit.submit(f"send:{recipe.path}", job)
+        if not _cockpit.submit(core.send_job(recipe, shot), job):
+            # Not queued: say so, so a click that sent nothing is not taken for a send.
+            self.report({"WARNING"}, f"{recipe.name} is already being sent for {shot.target}")
+            return {"CANCELLED"}
         return {"FINISHED"}
 
 
@@ -276,7 +279,9 @@ def _decide(operator, context, decision: str, approval_id: str, reason: str):
         _cockpit.decide(now, decision, approval, reason)
         _cockpit.refresh(now, file, limit)
 
-    _cockpit.submit(f"decide:{approval.approval_id}", job)
+    if not _cockpit.submit(f"decide:{approval.approval_id}", job):
+        operator.report({"WARNING"}, "That request is already being decided")
+        return {"CANCELLED"}
     return {"FINISHED"}
 
 

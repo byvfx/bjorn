@@ -306,6 +306,12 @@ def send_args(recipe_path: str, shot: Shot) -> list[str]:
     return ["run", f"--recipe={recipe_path}", f"--param=show={shot.show}", f"--param=sequence={shot.sequence}", f"--param=shot={shot.shot}"]
 
 
+def send_job(recipe: Recipe, shot: Shot) -> str:
+    """The queue's name for one send: the same recipe for the same shot, pressed twice, is one
+    send; the same recipe for another shot is another."""
+    return f"send:{shot.session_id}:{recipe.path}"
+
+
 def decide_args(decision: str, approval: Approval, reason: str = "") -> list[str]:
     """``approve`` or ``reject`` of one request, named by its id so no other is answered."""
     if decision not in ("approve", "reject"):

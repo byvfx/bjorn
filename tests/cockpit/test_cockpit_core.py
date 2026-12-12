@@ -416,6 +416,25 @@ class TestTheCockpit:
         cockpit.read_activity(settings)
         assert cockpit.take_changed() and cockpit.snapshot.activity[0].text == "event received: t" and harness.calls == []
 
+    def test_a_send_for_another_shot_is_another_job_while_the_first_is_going_out(self) -> None:
+        cockpit = core.Cockpit(Harness())
+        (sweep,) = core.recipes_of(core.Answer(0, {"recipes": [SWEEP]}))
+        other = dataclasses.replace(SHOT, shot="sh010", session_id="pi_sess_blender_SYNTH_s000_sh010")
+        assert core.send_job(sweep, SHOT) != core.send_job(sweep, other)
+        gate, started, ran = threading.Event(), threading.Event(), []
+        assert cockpit.submit(core.send_job(sweep, SHOT), lambda: (started.set(), gate.wait(10), ran.append("sh000")))
+        assert started.wait(10)
+        # The same recipe for the same shot again is the double click; for the other shot it is a send.
+        assert not cockpit.submit(core.send_job(sweep, SHOT), lambda: ran.append("twice"))
+        assert cockpit.submit(core.send_job(sweep, other), lambda: ran.append("sh010"))
+        gate.set()
+        for _ in range(500):
+            if not cockpit.busy:
+                break
+            threading.Event().wait(0.01)
+        assert ran == ["sh000", "sh010"]
+        cockpit.close()
+
     def test_jobs_run_one_at_a_time_on_its_thread_and_a_broken_one_does_not_end_it(self) -> None:
         cockpit = core.Cockpit(Harness())
         gate, ran = threading.Event(), []
