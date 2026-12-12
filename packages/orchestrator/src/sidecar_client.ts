@@ -39,6 +39,25 @@ export class RpcCallError extends Error {
   }
 }
 
+/** The longest reason an audit line carries. */
+export const AUDIT_REASON_MAX = 300;
+
+/**
+ * What a sidecar gave as the reason for refusing a call (`error.data.reason`: one line of what
+ * the DCC said, or the worker's own sentence), as an audit line carries it: its first line, cut
+ * to `AUDIT_REASON_MAX` characters. The detail token says which refusal it was; the reason is
+ * what a person reading the log needs to act on it ("saved by Blender 5.1, which is newer than
+ * this worker's Blender 4.2"). `undefined` when the answer has none.
+ */
+export function auditReason(data: JsonObject | undefined): string | undefined {
+  const reason = data?.reason;
+  if (typeof reason !== "string") return undefined;
+  // Looked at only as far as a line could matter: a worker's reason is its to bound, not ours to trust.
+  const line = reason.slice(0, AUDIT_REASON_MAX * 16).split(/\r?\n/).find((part) => part.trim() !== "")?.trim();
+  if (line === undefined) return undefined;
+  return [...line].slice(0, AUDIT_REASON_MAX).join("");
+}
+
 export interface CallOptions {
   traceId: string;
   sessionId: string;
@@ -266,6 +285,7 @@ export class SidecarClient {
     const failed = "error" in outcome;
     const code = failed && outcome.error instanceof RpcCallError ? outcome.error.code : undefined;
     const result = failed ? undefined : (outcome.answer.result as Record<string, unknown>);
+    const reason = failed && outcome.error instanceof RpcCallError ? auditReason(outcome.error.data) : undefined;
     const checkpointRef = typeof result?.checkpoint_ref === "string" ? result.checkpoint_ref : undefined;
     try {
       audit.write({
@@ -287,6 +307,7 @@ export class SidecarClient {
                 ...(outcome.error instanceof RpcCallError && outcome.error.detail
                   ? { detail: outcome.error.detail }
                   : {}),
+                ...(reason === undefined ? {} : { reason }),
               },
             }
           : outcome.answer.replayed

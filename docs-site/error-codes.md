@@ -68,6 +68,7 @@ An error response has no `result`. Its `error` is `{ code, message, data? }`:
 | `message` | The code's name, exactly. The contract refuses `-32005` with any message but `BUSY_LOCKED`. |
 | `data` | Optional, except for `-32006`. An open object. |
 | `data.detail` | When present, a non-empty string: the machine-readable reason, by convention an uppercase token. |
+| `data.reason` | When present, one line for a person: what the DCC said, or the worker's own sentence. The audit log keeps it beside the detail. |
 | other `data` keys | Free per code, such as `issues`, `timeout_ms`, `checkpoint_ref`, `op_index` or `path`. |
 
 Code branches on `code` and `data.detail`. The `message` is for people reading a log.

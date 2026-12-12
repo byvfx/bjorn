@@ -49,7 +49,7 @@ from vfx_sidecar_common import (
     SidecarWorker,
 )
 
-from . import VERSION, rules
+from . import VERSION, blendfile, rules
 from .params import BadValue, Unsupported, convert
 
 log = logging.getLogger("vfx_sidecar")
@@ -74,10 +74,36 @@ MAX_NAMED_FILES = 10
 _COPY_NAME = re.compile(r"snap_[0-9a-f]{12}\.blend")
 
 
-def _reason(error: BaseException) -> str:
-    """One line of what Blender said, without its ``Error:`` prefix."""
+def _reason(error: BaseException, *, file: str | None = None) -> str:
+    """One line of what Blender said, without its ``Error:`` prefix.
+
+    Of a file it cannot read Blender gives the whole path twice, and what is wrong with it
+    last (measured, 4.2: 507 characters for a scene eight folders down, "not a blend file"
+    the last of them). So ``file`` is named by its name alone, and the cut keeps the rest."""
     lines = str(error).strip().splitlines() or [type(error).__name__]
-    return lines[0].removeprefix("Error: ")[:300]
+    line = lines[0].removeprefix("Error: ")
+    if file is not None:
+        # Blender spells the path its platform's way, whichever way it was given.
+        for spelt in sorted({file, os.path.normpath(file)}, key=len, reverse=True):
+            line = line.replace(spelt, os.path.basename(file))
+    return line[:300]
+
+
+def _saved_by_a_newer_blender(workfile: str) -> str | None:
+    """Why Blender refused a file a newer Blender saved, ``None`` for any other file.
+
+    Asked only once Blender has refused the file: it opens many a file a newer one saved
+    (measured: 4.2 opens one whose header says 4.9, 5.2 one that says 9.7). What it says when
+    it does not is no help: 4.2 calls a file saved by 5.x "not a blend file", since the
+    header changed in 5.0."""
+    saved = blendfile.saved_by(blendfile.head_of(workfile))
+    ours = (bpy.app.version[0], bpy.app.version[1])
+    if saved is None or saved <= ours:
+        return None
+    return (
+        f"saved by Blender {saved[0]}.{saved[1]}, which is newer than this worker's "
+        f"Blender {ours[0]}.{ours[1]}"
+    )
 
 
 _KIND_OF = {
@@ -320,7 +346,7 @@ class BlenderWorker(SidecarWorker):
         except RuntimeError as error:
             raise RpcError(
                 ErrorCode.DCC_SCENE_ERROR, "WORKFILE_UNREADABLE", workfile=workfile,
-                reason=_reason(error),
+                reason=_saved_by_a_newer_blender(workfile) or _reason(error, file=workfile),
             ) from None
         # By the file, not by how the request spelt it.
         self._checkpoints.opened(str(path), reset=reset_checkpoints)

@@ -6,15 +6,17 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { AuditEntry, type DccKind, Sidecar } from "@vfx-harness/contracts";
+import { AuditEntry, type DccKind, type JsonObject, Sidecar } from "@vfx-harness/contracts";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
+  AUDIT_REASON_MAX,
   AuditLog,
   type CallOptions,
   type RpcCallError,
   SidecarSupervisor,
   type SupervisorOptions,
   attachReplacedScene,
+  auditReason,
   holdsLock,
   isAlive,
   killTree,
@@ -779,6 +781,46 @@ describe("the usd-worker under the supervisor", { timeout: 60_000 }, () => {
     });
     // The workfile was never written.
     expect(readFileSync(run.workfile, "utf8")).not.toContain('"a"');
+  });
+
+  test("a refused call's audit line says why, in the worker's words", async () => {
+    const run = setup();
+    mkdirSync(join(run.root, "shows"), { recursive: true });
+    writeFileSync(run.workfile, '#usda 1.0\ndef Xform "World"\n{\n}\n');
+    const garbage = join(run.root, "shows", "garbage.usda");
+    writeFileSync(garbage, "not a usd layer");
+    await run.supervisor.start({ dcc: "usd", command: USD, workfile: run.workfile });
+    const client = run.supervisor.client(own("usd"));
+
+    const refused = await client.call("scene.open", { workfile: garbage }, call("bad")).catch((error: unknown) => error);
+    expect(refused).toMatchObject({ code: -32001, data: { detail: "WORKFILE_UNREADABLE" } });
+    const said = (refused as RpcCallError).data?.reason;
+    expect(typeof said === "string" && said.length > 0).toBe(true);
+    const line = auditLines(run).find((entry) => entry.method === "scene.open" && entry.outcome === "error");
+    expect(line).toMatchObject({
+      level: "error",
+      error_code: -32001,
+      data: { error: "DCC_SCENE_ERROR", detail: "WORKFILE_UNREADABLE", reason: auditReason({ reason: said as string }) },
+    });
+    // A refusal with no reason has none in its line, and a call that went well has no data at all.
+    await client.call("scene.checkpoint", { action: "rollback", checkpoint_ref: "chk_usd_sh010_000099" }, call("rb")).catch(() => undefined);
+    const rollback = auditLines(run).find((entry) => entry.method === "scene.checkpoint" && entry.outcome === "error");
+    expect(rollback?.data).toEqual({ error: "ROLLBACK_FAILED", detail: "CHECKPOINT_NOT_FOUND" });
+  });
+});
+
+describe("auditReason", () => {
+  test("is the first line of the worker's reason, cut to what a log line should carry", () => {
+    expect(auditReason({ detail: "X", reason: "saved by Blender 5.1" })).toBe("saved by Blender 5.1");
+    expect(auditReason({ reason: "\n  first line  \nsecond line" })).toBe("first line");
+    expect(auditReason({ reason: "é".repeat(AUDIT_REASON_MAX + 50) })).toBe("é".repeat(AUDIT_REASON_MAX));
+    // Cut by character, not by half of one.
+    expect(auditReason({ reason: "😀".repeat(AUDIT_REASON_MAX + 1) })).toBe("😀".repeat(AUDIT_REASON_MAX));
+    expect(auditReason({ reason: "x".repeat(5_000_000) })).toBe("x".repeat(AUDIT_REASON_MAX));
+    const none: (JsonObject | undefined)[] = [undefined, {}, { reason: "" }, { reason: " \n " }, { reason: 5 }, { reason: ["a"] }, { reason: null }];
+    for (const data of none) {
+      expect(auditReason(data)).toBeUndefined();
+    }
   });
 });
 

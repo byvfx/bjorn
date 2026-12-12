@@ -205,7 +205,7 @@ left out when it does not apply. What is specific to one kind goes in an open `d
 | `kind` | Written by | Records |
 | :--- | :--- | :--- |
 | `event_received` | dispatcher | An event taken up, with its topic and attempt; again at `warn` when a turn fails and is retried. |
-| `rpc_call` | sidecar client | Every sidecar call: method, key, duration, outcome, and the error code and detail on failure. A replay is marked `replayed`. |
+| `rpc_call` | sidecar client | Every sidecar call: method, key, duration, outcome, and on failure the error code, the detail and the worker's reason. A replay is marked `replayed`. |
 | `checkpoint_rollback` | supervisor, host | A rollback after a sidecar start or respawn, or after a lease takeover. |
 | `llm_escalation` | model router | A turn moved to the escalation model, with the trigger. |
 | `cloud_escalation_blocked` | model router, host | A cloud model refused for a local-only event. See [Model routing and content flags](routing-and-content-flags.md). |
@@ -214,6 +214,11 @@ left out when it does not apply. What is specific to one kind goes in an open `d
 | `dlq_routed` | dispatcher | A dead letter, with its subject and reason. See [Event bus](event-bus.md). |
 
 An `rpc_call` line always has `trace_id`, `session_id`, `dcc`, `method`, `idempotency_key`,
-`duration_ms` and `outcome`. A line with an `error_code` always has `outcome: "error"`. The
+`duration_ms` and `outcome`. A line with an `error_code` always has `outcome: "error"`. A
+refused call's `data` has `error` (the code's name), `detail` (the token) and, when the worker
+gave one, `reason`: one line of what the DCC said or the worker's own sentence, such as
+"saved by Blender 5.1, which is newer than this worker's Blender 4.2". It is the first line
+only, cut to 300 characters, and redacted like the rest of the line; it can name a file or
+repeat a value an agent sent. The
 last lines a sidecar wrote to stderr are kept in memory for a TD and never written to the
 audit log. A restart asked for with `harness workers restart` writes no line of its own.
