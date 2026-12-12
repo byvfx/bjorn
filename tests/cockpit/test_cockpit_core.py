@@ -181,7 +181,9 @@ class TestActivity:
                 {"ts": "2026-12-12T03:54:46Z", "level": "info", "kind": "rpc_call", "session_id": "pi_sess_usd_OLD_SYNTH_s000_sh000", "dcc": "usd", "method": "scene.open", "outcome": "ok"},
                 {"ts": "2026-12-12T03:54:46Z", "level": "info", "kind": "rpc_call", "session_id": "other_SYNTH_s000_sh000", "dcc": "usd", "method": "scene.open", "outcome": "ok"},
                 {"ts": "2026-12-12T03:54:47Z", "level": "info", "kind": "approval_decision", "session_id": self.SESSION, "data": {"decision": "approved", "decision_by": "cockpit:maya", "action": "export"}},
-                {"ts": "2026-12-12T03:54:48Z", "level": "error", "kind": "dlq_routed", "trace_id": "trc_sweep_SYNTH_s000_sh000_2026_b8", "data": {"reason": "max_attempts"}},
+                {"ts": "2026-12-12T03:54:48Z", "level": "error", "kind": "dlq_routed", "trace_id": "trc_sweep_SYNTH_s000_sh000_2026_b8", "session_id": self.SESSION, "data": {"reason": "max_attempts"}},
+                # A line with no session is not put down to the shot by its trace: another show's trace reads the same.
+                {"ts": "2026-12-12T03:54:48Z", "level": "error", "kind": "dlq_routed", "trace_id": "trc_sweep_OLD_SYNTH_s000_sh000_2026_c1", "data": {"reason": "another show's"}},
                 {"ts": "bad", "level": "loud", "kind": "something_new", "session_id": self.SESSION},
             ],
         )

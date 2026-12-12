@@ -333,14 +333,14 @@ class ActivityLine:
 
 
 def _belongs(entry: dict, shot: Shot) -> bool:
-    """A line of one of the shot's own sessions (`pi_sess_<dcc>_<show>_<sequence>_<shot>`), or,
-    where a line names no session, of a trace that names the shot."""
+    """A line of one of the shot's own sessions (`pi_sess_<dcc>_<show>_<sequence>_<shot>`).
+
+    A line that names no session is nobody's here: a trace id holds the shot's names too, but
+    between other words, where show "SYNTH" cannot be told from the end of show "OLD_SYNTH".
+    Every line the orchestrator writes for an event names its session."""
     names = f"_{shot.show}_{shot.sequence}_{shot.shot}"
-    session = _text(entry.get("session_id"))
-    if session:
-        # A DCC's name has no underscore, so show "B" is not taken for the end of show "A_B".
-        return re.fullmatch(r"pi_sess_[a-z0-9]+" + re.escape(names), session) is not None
-    return f"{names}_" in _text(entry.get("trace_id"))
+    # A DCC's name has no underscore, so show "B" is not taken for the end of show "A_B".
+    return re.fullmatch(r"pi_sess_[a-z0-9]+" + re.escape(names), _text(entry.get("session_id"))) is not None
 
 
 def _clock(ts: str) -> str:
