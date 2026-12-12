@@ -118,11 +118,12 @@ requests from collaborators only, set 12-08). The spec,
       unsaved changes (save and send, send without saving, cancel). It talks to the harness
       by running the `harness` command and reading the audit log, not the bus (the user:
       "Yes, use harness"). Two pull requests. **The first, the command's additions, is
-      open:** `--json`, `harness where <file>`, `harness recipes`, and `--via <name>` (a
+      merged (12-12, on the user's word):** `--json`, `harness where <file>`, `harness recipes`, and `--via <name>` (a
       panel's run is `cockpit:<user>`'s, not `cli:<user>`'s); no schema changed
-      (https://github.com/byvfx/bjorn/pull/56). **The second, the add-on, is built on top
-      of it** (`packages/cockpit/blender`, branch `feat/cockpit-blender`, stacked on the
-      first): `core.py` without `bpy` (runs the command with Node directly, never a shell,
+      (https://github.com/byvfx/bjorn/pull/56). **The second, the add-on, is open
+      against main** (`packages/cockpit/blender`, branch `feat/cockpit-blender`,
+      https://github.com/byvfx/bjorn/pull/57; both reviews handled, CI green, waiting on the
+      user's look at the panel and their word): `core.py` without `bpy` (runs the command with Node directly, never a shell,
       and without the environment's secrets; reads `audit.jsonl`), `ui.py` the panel.
       Tested under plain Python and by installing its zip in Blender 4.2 and 5.2. **Not
       yet seen by a person:** the panel's drawing and the unsaved-changes question cannot
