@@ -218,7 +218,8 @@ An `rpc_call` line always has `trace_id`, `session_id`, `dcc`, `method`, `idempo
 refused call's `data` has `error` (the code's name), `detail` (the token) and, when the worker
 gave one, `reason`: one line of what the DCC said or the worker's own sentence, such as
 "saved by Blender 5.1, which is newer than this worker's Blender 4.2". It is the first line
-only, cut to 300 characters, and redacted like the rest of the line; it can name a file or
-repeat a value an agent sent. The
+only, cut to 300 characters, and redacted before the cut, so that no half of a secret is left
+by it; it can name a file or repeat a value an agent sent. A worker cuts its own reasons
+before the host sees them, and must put no secret in one. The
 last lines a sidecar wrote to stderr are kept in memory for a TD and never written to the
 audit log. A restart asked for with `harness workers restart` writes no line of its own.

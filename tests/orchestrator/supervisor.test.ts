@@ -12,6 +12,7 @@ import {
   AUDIT_REASON_MAX,
   AuditLog,
   type CallOptions,
+  Redactor,
   type RpcCallError,
   SidecarSupervisor,
   type SupervisorOptions,
@@ -817,9 +818,43 @@ describe("auditReason", () => {
     // Cut by character, not by half of one.
     expect(auditReason({ reason: "😀".repeat(AUDIT_REASON_MAX + 1) })).toBe("😀".repeat(AUDIT_REASON_MAX));
     expect(auditReason({ reason: "x".repeat(5_000_000) })).toBe("x".repeat(AUDIT_REASON_MAX));
+    expect(auditReason({ reason: "\n".repeat(5_000_000) + "late" })).toBe("late");
+    expect(auditReason({ reason: " ".repeat(5_000_000) })).toBeUndefined();
+    expect(auditReason({ reason: `${" ".repeat(5_000_000)}\r\n  late, after spaces  \r\nand more` })).toBe("late, after spaces");
+    expect(auditReason({ reason: "one\rtwo" })).toBe("one");
     const none: (JsonObject | undefined)[] = [undefined, {}, { reason: "" }, { reason: " \n " }, { reason: 5 }, { reason: ["a"] }, { reason: null }];
     for (const data of none) {
       expect(auditReason(data)).toBeUndefined();
+    }
+  });
+
+  test("has no part of a secret in it, wherever the cut falls", () => {
+    // Copilot on #54. The log redacts a line when it writes it, and knows a secret only whole.
+    const secret = "sk-or-v1-0123456789abcdef0123456789abcdef";
+    const redactor = new Redactor({ OPENROUTER_API_KEY: secret });
+    const redact = (text: string) => redactor.redact(text);
+    for (const before of [0, 1, AUDIT_REASON_MAX - secret.length, AUDIT_REASON_MAX - 20, AUDIT_REASON_MAX - 1, AUDIT_REASON_MAX]) {
+      const said = auditReason({ reason: `${"x".repeat(before)}${secret} and more` }, redact)!;
+      expect([...said].length).toBeLessThanOrEqual(AUDIT_REASON_MAX);
+      for (let length = 8; length <= secret.length; length += 1) expect(said, `${before}`).not.toContain(secret.slice(0, length));
+    }
+    // Whole, it is the marker that is there.
+    expect(auditReason({ reason: `the key ${secret} was refused` }, redact)).toBe("the key [REDACTED] was refused");
+    // A line that is nothing but a secret is still a line.
+    expect(auditReason({ reason: secret }, redact)).toBe("[REDACTED]");
+  });
+
+  test("is redacted before the cut in the line a refused call writes", async () => {
+    const root = mkdtempSync(join(tmpdir(), "vfx-reason-"));
+    try {
+      const secret = "sk-or-v1-0123456789abcdef0123456789abcdef";
+      const audit = new AuditLog({ dir: join(root, "logs"), redactor: new Redactor({ OPENROUTER_API_KEY: secret }) });
+      const said = auditReason({ reason: "x".repeat(AUDIT_REASON_MAX - 20) + secret }, (text) => audit.redactor.redact(text));
+      const entry = audit.write({ level: "error", kind: "rpc_call", trace_id: "t", session_id: "s", dcc: "usd", method: "scene.open", idempotency_key: "k", duration_ms: 1, outcome: "error", error_code: -32001, data: { error: "DCC_SCENE_ERROR", reason: said! } });
+      expect(JSON.stringify(entry)).not.toContain("sk-or");
+      expect(readFileSync(audit.path, "utf8")).not.toContain("sk-or");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });
