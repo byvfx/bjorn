@@ -249,6 +249,9 @@ class Status:
     message: str = "not checked yet"
     #: An orchestrator of the shot answered with an error (it is shutting down, say).
     refused: bool = False
+    #: The command answered, and no orchestrator did: known, where a timeout or a bus that
+    #: is not reachable leaves it unknown.
+    absent: bool = False
 
 
 def status_of(answer: Answer) -> Status:
@@ -274,7 +277,7 @@ def status_of(answer: Answer) -> Status:
             state = "halted" if halted else _text(sidecar.get("status")) or "unknown"
             workers.append(Worker(_text(worker.get("dcc")) or "?", state, not halted and state in ("warm", "busy")))
     if not replies:
-        return Status(message=answer.error or "no orchestrator serves this shot")
+        return Status(message=answer.error or "no orchestrator serves this shot", absent=True)
     if refusal and not workers:
         return Status(serving=True, message=refusal, refused=True)
     return Status(serving=True, workers=tuple(workers), message="" if workers else "an orchestrator serves this shot, with no sidecars yet")
@@ -404,6 +407,21 @@ def _clock(ts: str) -> str:
         return ""
 
 
+def _decision_text(data: dict) -> str:
+    """A decision, and what became of the held call (the host's words: held, expired, ran)."""
+    decision = _text(data.get("decision")) or "decision"
+    by = _text(data.get("decision_by"))
+    said = f"approval {decision}{' by ' + by if by else ''}"
+    if data.get("held") is False:
+        return f"{said}: nothing was waiting for it"
+    action = _text(data.get("action"))
+    if data.get("expired") is True:
+        return f"{said}, too late (it had expired), not run: {action}"
+    if decision == "approved" and data.get("ran") is False:
+        return f"{said}, but it failed: {action}"
+    return f"{said}: {action}"
+
+
 def _activity_text(entry: dict) -> str:
     kind = _text(entry.get("kind"))
     data = entry.get("data") if isinstance(entry.get("data"), dict) else {}
@@ -426,9 +444,7 @@ def _activity_text(entry: dict) -> str:
         why = " ".join(part for part in (_text(data.get("detail")), _text(data.get("reason"))) if part)
         return f"{who}{method} failed{': ' + why if why else ''}"
     if kind == "approval_decision":
-        decision = _text(data.get("decision")) or "decision"
-        by = _text(data.get("decision_by"))
-        return f"approval {decision}{' by ' + by if by else ''}: {_text(data.get('action'))}"
+        return _decision_text(data)
     if kind == "dlq_routed":
         return f"given up: {_text(data.get('reason')) or 'see the audit log'}"
     if kind == "sidecar_respawn":
@@ -618,7 +634,7 @@ class Cockpit:
         gate = ", an export in it will wait for approval" if answer.document.get("requires_approval") is True else ""
         # Sent is on the bus, not at work: with nobody serving the shot it waits there.
         now = self.snapshot
-        if now.shot == shot and now.status != Status() and not now.status.serving:
+        if now.shot == shot and now.status.absent:
             gate += ". No orchestrator serves this shot: it waits until one does"
         # The message names its shot: by now the panel may show another file's.
         self._set(message=f"sent {recipe.name} for {shot.target}{gate}", message_is_error=False)

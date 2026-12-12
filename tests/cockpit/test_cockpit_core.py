@@ -118,7 +118,9 @@ class TestReadingTheAnswers:
         assert core.recipes_of(core.Answer(2, None, "x")) == ()
 
     def test_status_no_orchestrator_a_refusal_and_workers(self) -> None:
-        assert core.status_of(core.Answer(1, {"replies": [], "malformed": 0}, "no orchestrator is running")) == core.Status(False, (), "no orchestrator is running")
+        assert core.status_of(core.Answer(1, {"replies": [], "malformed": 0}, "no orchestrator is running")) == core.Status(False, (), "no orchestrator is running", absent=True)
+        # No answer from the command is not an answer that nobody serves the shot.
+        assert not core.status_of(core.Answer(2, None, "the harness command did not answer in 20 s")).absent
         assert core.status_of(core.Answer(2, None, "NATS is not reachable")).message == "NATS is not reachable"
         workers = [
             {"dcc": "blender", "halted": False, "sidecar": {"status": "warm"}},
@@ -216,6 +218,27 @@ class TestActivity:
         assert lines[0].time == "" and len(lines[1].time) == 8
         assert [line.text for line in core.read_activity(logs, SHOT, limit=2)] == ["something new", "given up: max_attempts"]
 
+    def test_an_approval_line_says_what_became_of_the_held_call(self, tmp_path: Path) -> None:
+        line = {"ts": "2026-12-12T03:54:48Z", "session_id": self.SESSION, "kind": "approval_decision"}
+        said = {"decision": "approved", "decision_by": "cockpit:maya"}
+        logs = audit(
+            tmp_path,
+            [
+                {**line, "level": "info", "data": {**said, "action": "export", "ran": True}},
+                {**line, "level": "warn", "data": {**said, "action": "export", "ran": False, "expired": True}},
+                {**line, "level": "warn", "data": {**said, "action": "export", "ran": False}},
+                {**line, "level": "warn", "data": {**said, "held": False}},
+                {**line, "level": "info", "data": {"decision": "rejected", "decision_by": "cockpit:maya", "action": "export", "ran": False}},
+            ],
+        )
+        assert [entry.text for entry in reversed(core.read_activity(logs, SHOT))] == [
+            "approval approved by cockpit:maya: export",
+            "approval approved by cockpit:maya, too late (it had expired), not run: export",
+            "approval approved by cockpit:maya, but it failed: export",
+            "approval approved by cockpit:maya: nothing was waiting for it",
+            "approval rejected by cockpit:maya: export",
+        ]
+
     def test_a_line_says_what_happened_not_what_was_hoped(self, tmp_path: Path) -> None:
         line = {"ts": "2026-12-12T03:54:48Z", "session_id": self.SESSION, "dcc": "blender"}
         logs = audit(
@@ -271,6 +294,7 @@ class Harness:
         self.open = [REQUEST]
         self.matches = [MATCH]
         self.fail: set[str] = set()
+        self.nobody = False
 
     def __call__(self, settings: core.Settings, args, timeout: float) -> core.Answer:
         self.calls.append(list(args))
@@ -281,6 +305,8 @@ class Harness:
             return core.Answer(0 if self.matches else 1, {"file": args[1], "matches": self.matches})
         if word == "recipes":
             return core.Answer(0, {"recipes": [SWEEP, STAGE], "unreadable": []})
+        if word == "workers" and self.nobody:
+            return core.Answer(1, {"replies": [], "malformed": 0}, "no orchestrator is running")
         if word == "workers":
             return core.Answer(0, {"replies": [{"workers": [{"dcc": "blender", "halted": False, "sidecar": {"status": "warm"}}]}], "malformed": 0})
         if word == "run":
@@ -338,8 +364,14 @@ class TestTheCockpit:
         cockpit = core.Cockpit(harness)
         settings = core.Settings(repo="/b", logs=audit(tmp_path, []))
         sweep = core.recipes_of(core.Answer(0, {"recipes": [SWEEP]}))[0]
+        # A status that could not be read says nothing of who serves the shot.
         harness.fail.add("workers")
         assert not cockpit.refresh(settings, "/s/a.blend").status.serving
+        assert cockpit.send(settings, sweep, SHOT)
+        assert cockpit.snapshot.message == "sent sweep for SYNTH/s000/sh000, an export in it will wait for approval"
+        harness.fail.clear()
+        harness.nobody = True
+        assert cockpit.refresh(settings, "/s/a.blend").status.absent
         assert cockpit.send(settings, sweep, SHOT)
         assert cockpit.snapshot.message == (
             "sent sweep for SYNTH/s000/sh000, an export in it will wait for approval. No orchestrator serves this shot: it waits until one does"
