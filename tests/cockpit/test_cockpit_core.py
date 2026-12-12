@@ -339,6 +339,28 @@ class TestTheCockpit:
         partial.refresh(settings, "/s/a.blend")
         assert [call[0] for call in harness.calls] == ["workers", "approve"]
 
+    def test_approvals_that_could_not_be_read_are_not_taken_for_none(self, tmp_path: Path) -> None:
+        harness = Harness()
+        cockpit = core.Cockpit(harness)
+        settings = core.Settings(repo="/b", logs=audit(tmp_path, []))
+        assert len(cockpit.refresh(settings, "/s/a.blend").approvals) == 1
+        # The listing fails (a timeout, the bus away): what was shown stays, marked as not current.
+        harness.fail.add("approve")
+        shown = cockpit.refresh(settings, "/s/a.blend")
+        assert len(shown.approvals) == 1, "a listing that failed was read as no open requests"
+        assert shown.approvals_message == "the approvals could not be read: the bus refused it"
+        # It answers again, with none open: now there are none, and nothing to say.
+        harness.fail.clear()
+        harness.open = []
+        shown = cockpit.refresh(settings, "/s/a.blend")
+        assert shown.approvals == () and shown.approvals_message == ""
+        # Another file's failed listing shows nothing of the first file's requests.
+        harness.open = [REQUEST]
+        cockpit.refresh(settings, "/s/a.blend")
+        harness.fail.add("approve")
+        shown = cockpit.refresh(settings, "/s/b.blend")
+        assert shown.approvals == () and shown.approvals_message.startswith("the approvals could not be read")
+
     def test_a_decision_answers_the_named_request_and_takes_it_off_the_list(self, tmp_path: Path) -> None:
         harness = Harness()
         cockpit = core.Cockpit(harness)

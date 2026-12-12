@@ -427,6 +427,8 @@ class Snapshot:
     recipes_listed: bool = False
     status: Status = Status()
     approvals: tuple[Approval, ...] = ()
+    #: Why the approvals shown may not be the open ones: the last listing failed.
+    approvals_message: str = ""
     activity: tuple[ActivityLine, ...] = ()
     #: What the last send or decision came to.
     message: str = ""
@@ -481,10 +483,10 @@ class Cockpit:
         now = self.snapshot
         if file != now.file or now.shot is None or now.found_with != settings.discovery():
             if not file:
-                self._set(file="", shot=None, shot_message=Snapshot.shot_message, recipes=(), recipes_message="", recipes_listed=False, status=Status(), approvals=(), activity=(), found_with=settings.discovery())
+                self._set(file="", shot=None, shot_message=Snapshot.shot_message, recipes=(), recipes_message="", recipes_listed=False, status=Status(), approvals=(), approvals_message="", activity=(), found_with=settings.discovery())
             else:
                 shot, message = shot_of(self._run(settings, ["where", file], 20.0))
-                self._set(file=file, shot=shot, shot_message=message, recipes=(), recipes_message="", recipes_listed=False, status=Status(), approvals=(), activity=(), found_with=settings.discovery())
+                self._set(file=file, shot=shot, shot_message=message, recipes=(), recipes_message="", recipes_listed=False, status=Status(), approvals=(), approvals_message="", activity=(), found_with=settings.discovery())
         shot = self.snapshot.shot
         if shot is not None and not self.snapshot.recipes_listed:
             # A run that gave no list (a timeout, a folder it could not read) is not an empty
@@ -503,8 +505,20 @@ class Cockpit:
         if shot is None:
             return self._set(refreshed_at=time.time())
         status = status_of(self._run(settings, ["workers", "status", "--target", shot.target], 20.0))
-        approvals = approvals_of(self._run(settings, ["approve"], 30.0), shot)
-        return self._set(status=status, approvals=approvals, activity=read_activity(settings.logs_dir(), shot, limit), refreshed_at=time.time())
+        listing = self._run(settings, ["approve"], 30.0)
+        if isinstance((listing.document or {}).get("open"), list):
+            approvals, approvals_message = approvals_of(listing, shot), ""
+        else:
+            # No list is not an empty list: the requests last read stay, and the panel says so.
+            approvals = self.snapshot.approvals
+            approvals_message = f"the approvals could not be read: {listing.error or 'no answer'}"
+        return self._set(
+            status=status,
+            approvals=approvals,
+            approvals_message=approvals_message,
+            activity=read_activity(settings.logs_dir(), shot, limit),
+            refreshed_at=time.time(),
+        )
 
     def read_activity(self, settings: Settings, limit: int = 12) -> None:
         """The audit log alone, which costs no run of the command."""

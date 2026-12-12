@@ -348,7 +348,9 @@ def _draw_send(box, shown: core.Snapshot) -> None:
 
 
 def _draw_approvals(box, shown: core.Snapshot) -> None:
-    box.label(text=f"Approvals ({len(shown.approvals)})")
+    box.label(text=f"Approvals ({len(shown.approvals)})" if not shown.approvals_message else "Approvals")
+    if shown.approvals_message:
+        box.label(text=shown.approvals_message, icon="ERROR")
     for approval in shown.approvals:
         item = box.column(align=True)
         item.label(text=f"{approval.agent}: {approval.summary}", icon="LOCKED")
