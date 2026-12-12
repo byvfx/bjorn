@@ -98,13 +98,16 @@ requests from collaborators only, set 12-08). The spec,
       two runs, layout v003 has the camera alone, the model replaced v002 with v003, and
       stage v003 names v003 alone and has no ground (v001 and v002 still have it).** Next after it, the user's order
       (12-11): the unreadable-file message, then the cockpit. **The message is built
-      (12-11, branch `fix/newer-blender-reason`, in review):** a scene a newer Blender saved
+      and merged (12-11, https://github.com/byvfx/bjorn/pull/54, `e20bb2e`, on the user's word):** a scene a newer Blender saved
       is refused with the reason "saved by Blender 5.1, which is newer than this worker's
       Blender 4.2" (read from the file's first bytes, only once Blender has refused it),
       Blender's own message names the file by its name alone so the cut keeps the cause, and
       a refused call's audit line carries the worker's reason (ADR-039, the user: "Yes, log
-      the reason"). `C:\BjornLive\tools\live_run.ps1` prints it as a `why:` line. Not yet
-      seen in a live run. Then the cockpit.
+      the reason"), redacted whole before its first line is taken and cut (Copilot's two
+      findings). `C:\BjornLive\tools\live_run.ps1` prints it as a `why:` line. Seen
+      in a live run the same day (`2026-12-11_195413`, the agent on 4.2 for it, a scene
+      saved by 5.2; the agent is back on 5.2). Next: the cockpit, a design
+      first (ADR-037's second half).
       Left: no audit line says why a workfile was opened again (a kind for it is a contract
       change); only the workfile is watched, not what it links; an mtime that is not stable
       on a share would reopen with no save.
