@@ -20,7 +20,7 @@ TICK_S = 1.0
 
 _cockpit = core.Cockpit()
 # Nothing is asked until the panel is drawn once: an add-on nobody looks at runs no command.
-_state = {"drawn_at": -1.0, "asked_at": 0.0}
+_state = {"drawn_at": -1.0, "asked_at": 0.0, "chars": 30}
 
 
 def cockpit() -> core.Cockpit:
@@ -301,6 +301,7 @@ class BJORN_PT_cockpit(bpy.types.Panel):
 
     def draw(self, context):
         _state["drawn_at"] = time.monotonic()
+        _state["chars"] = _width(context)
         layout = self.layout
         shown = _cockpit.snapshot
         now = settings(context)
@@ -316,7 +317,7 @@ class BJORN_PT_cockpit(bpy.types.Panel):
         if _cockpit.busy:
             layout.label(text="Asking the harness…", icon="SORTTIME")
         if shown.shot is None:
-            layout.label(text=shown.shot_message if bpy.data.filepath else core.Snapshot.shot_message, icon="INFO")
+            _say(layout, shown.shot_message if bpy.data.filepath else core.Snapshot.shot_message, "INFO")
             return
         if bpy.data.filepath != shown.file:
             layout.label(text="Another file is open: reading…", icon="INFO")
@@ -331,11 +332,26 @@ class BJORN_PT_cockpit(bpy.types.Panel):
 ICONS = {"ok": "CHECKMARK", "error": "ERROR", "info": "INFO"}
 
 
+def _width(context) -> int:
+    """About how many characters fit on a line of the panel."""
+    region = getattr(context, "region", None)
+    scale = context.preferences.system.ui_scale or 1.0
+    return int((region.width if region else 300) / (8 * scale)) - 6
+
+
+def _say(layout, text: str, icon: str = "NONE") -> None:
+    """A label that keeps all its words: a long one goes over several lines."""
+    lines = core.wrapped(text, _state["chars"])
+    column = layout.column(align=True) if len(lines) > 1 else layout
+    for at, line in enumerate(lines):
+        column.label(text=line, icon=icon if at == 0 else ("BLANK1" if icon != "NONE" else "NONE"))
+
+
 def _draw_status(box, shown: core.Snapshot) -> None:
     box.label(text="Status")
     text, kind = core.status_note(shown.status)
     if text:
-        box.label(text=text, icon=ICONS[kind])
+        _say(box, text, ICONS[kind])
     for worker in shown.status.workers:
         box.label(text=f"{worker.dcc}: {worker.state}", icon="CHECKMARK" if worker.ok else "ERROR")
 
@@ -344,7 +360,7 @@ def _draw_send(box, shown: core.Snapshot) -> None:
     box.label(text="Send work")
     text, kind = core.recipes_note(shown)
     if text:
-        box.label(text=text, icon=ICONS[kind])
+        _say(box, text, ICONS[kind])
     for recipe in shown.recipes:
         row = box.row()
         if recipe.needs:
@@ -357,20 +373,20 @@ def _draw_send(box, shown: core.Snapshot) -> None:
         if recipe.requires_approval:
             row.label(text="", icon="LOCKED")
     if bpy.data.is_dirty:
-        box.label(text="Unsaved changes: the agent reads the saved file", icon="INFO")
+        _say(box, "Unsaved changes: the agent reads the saved file", "INFO")
     if shown.message:
-        box.label(text=shown.message, icon="ERROR" if shown.message_is_error else "CHECKMARK")
+        _say(box, shown.message, "ERROR" if shown.message_is_error else "CHECKMARK")
 
 
 def _draw_approvals(box, shown: core.Snapshot) -> None:
     box.label(text=f"Approvals ({len(shown.approvals)})" if not shown.approvals_message else "Approvals")
     if shown.approvals_message:
-        box.label(text=shown.approvals_message, icon="ERROR")
+        _say(box, shown.approvals_message, "ERROR")
     for approval in shown.approvals:
         item = box.column(align=True)
-        item.label(text=f"{approval.agent}: {approval.summary}", icon="LOCKED")
+        _say(item, f"{approval.agent}: {approval.summary}", "LOCKED")
         if approval.content_flags:
-            item.label(text=f"content: {', '.join(approval.content_flags)}")
+            _say(item, f"content: {', '.join(approval.content_flags)}")
         row = item.row(align=True)
         row.operator(BJORN_OT_cockpit_approve.bl_idname, text="Approve", icon="CHECKMARK").approval = approval.approval_id
         row.operator(BJORN_OT_cockpit_reject.bl_idname, text="Reject", icon="X").approval = approval.approval_id
@@ -382,7 +398,7 @@ def _draw_activity(box, shown: core.Snapshot) -> None:
         box.label(text="Nothing yet today")
     for line in shown.activity:
         icon = {"error": "ERROR", "warn": "INFO"}.get(line.level, "DOT")
-        box.label(text=f"{line.time}  {line.text}", icon=icon)
+        _say(box, f"{line.time}  {line.text}", icon)
 
 
 CLASSES = (

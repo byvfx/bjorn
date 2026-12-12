@@ -333,6 +333,26 @@ class TestTheCockpit:
         assert not cockpit.send(settings, sweep, SHOT)
         assert cockpit.snapshot.message == "sweep was not sent for SYNTH/s000/sh000: the bus refused it" and cockpit.snapshot.message_is_error
 
+    def test_a_send_with_nobody_serving_the_shot_says_that_it_waits(self, tmp_path: Path) -> None:
+        harness = Harness()
+        cockpit = core.Cockpit(harness)
+        settings = core.Settings(repo="/b", logs=audit(tmp_path, []))
+        sweep = core.recipes_of(core.Answer(0, {"recipes": [SWEEP]}))[0]
+        harness.fail.add("workers")
+        assert not cockpit.refresh(settings, "/s/a.blend").status.serving
+        assert cockpit.send(settings, sweep, SHOT)
+        assert cockpit.snapshot.message == (
+            "sent sweep for SYNTH/s000/sh000, an export in it will wait for approval. No orchestrator serves this shot: it waits until one does"
+        )
+
+    def test_a_long_line_is_wrapped_to_the_panel_not_cut(self) -> None:
+        line = "no orchestrator is running: start one with `pnpm orchestrator --target show/sequence/shot`"
+        lines = core.wrapped(line, 30)
+        assert len(lines) > 1 and all(len(part) <= 30 for part in lines) and " ".join(lines) == line
+        assert core.wrapped("short", 30) == ("short",) and core.wrapped("", 30) == ("",)
+        # A word longer than the panel is broken, and a panel too narrow to say is given 12.
+        assert all(len(part) <= 12 for part in core.wrapped("C:\\BjornLive\\shows\\SYNTH\\s000\\sh000", 3))
+
     def test_a_send_goes_to_the_shot_shown_at_the_click_whatever_a_refresh_brings_meanwhile(self, tmp_path: Path) -> None:
         harness = Harness()
         cockpit = core.Cockpit(harness)

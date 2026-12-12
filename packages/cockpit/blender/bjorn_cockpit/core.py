@@ -13,6 +13,7 @@ import json
 import os
 import re
 import subprocess
+import textwrap
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -68,6 +69,12 @@ def one_line(text: object, limit: int = TEXT_MAX) -> str:
     """Text from outside (a log, the command) as one line a label can show."""
     line = " ".join(str(text).split())
     return line if len(line) <= limit else line[: limit - 1] + "…"
+
+
+def wrapped(text: str, width: int) -> tuple[str, ...]:
+    """`text` as the lines of a panel `width` characters wide: Blender cuts a label that
+    does not fit out of its middle, which loses the words that say what went wrong."""
+    return tuple(textwrap.wrap(text, max(width, 12), break_long_words=True, break_on_hyphens=False)) or ("",)
 
 
 def child_env(environ: Mapping[str, str], settings: Settings) -> dict[str, str]:
@@ -609,6 +616,10 @@ class Cockpit:
             self._set(message=f"{recipe.name} was not sent for {shot.target}: {answer.error or 'no answer'}", message_is_error=True)
             return False
         gate = ", an export in it will wait for approval" if answer.document.get("requires_approval") is True else ""
+        # Sent is on the bus, not at work: with nobody serving the shot it waits there.
+        now = self.snapshot
+        if now.shot == shot and now.status != Status() and not now.status.serving:
+            gate += ". No orchestrator serves this shot: it waits until one does"
         # The message names its shot: by now the panel may show another file's.
         self._set(message=f"sent {recipe.name} for {shot.target}{gate}", message_is_error=False)
         return True
