@@ -70,7 +70,9 @@ def queue_refresh(context: bpy.types.Context | None = None) -> bool:
     """Queue a reading of everything the panel shows. The settings are read here, on Blender's thread."""
     now, file, limit = settings(context), bpy.data.filepath, _lines(context)
     _state["asked_at"] = time.monotonic()
-    return _cockpit.submit("refresh", lambda: _cockpit.refresh(now, file, limit) and None)
+    # The cockpit of now: a job outlives an add-on switched off and on, and is the old one's.
+    mine = _cockpit
+    return mine.submit("refresh", lambda: mine.refresh(now, file, limit) and None)
 
 
 def _redraw() -> None:
@@ -196,7 +198,8 @@ class BJORN_OT_cockpit_send(bpy.types.Operator):
 
     def execute(self, context):
         # One reading of the panel's state: what is checked here is what is sent.
-        shown = _cockpit.snapshot
+        mine = _cockpit
+        shown = mine.snapshot
         recipe = next((item for item in shown.recipes if item.path == self.recipe), None)
         if recipe is None:
             self.report({"ERROR"}, "That recipe is no longer listed: refresh the panel")
@@ -223,10 +226,10 @@ class BJORN_OT_cockpit_send(bpy.types.Operator):
 
         def job() -> None:
             # The shot read at the click: a refresh for another file may end before this runs.
-            _cockpit.send(now, recipe, shot)
-            _cockpit.refresh(now, file, limit)
+            mine.send(now, recipe, shot)
+            mine.refresh(now, file, limit)
 
-        if not _cockpit.submit(core.send_job(recipe, shot), job):
+        if not mine.submit(core.send_job(recipe, shot), job):
             # Not queued: say so, so a click that sent nothing is not taken for a send.
             self.report({"WARNING"}, f"{recipe.name} is already being sent for {shot.target}")
             return {"CANCELLED"}
@@ -276,10 +279,11 @@ def _decide(operator, context, decision: str, approval_id: str, reason: str):
     now, file, limit = settings(context), bpy.data.filepath, _lines(context)
 
     def job() -> None:
-        _cockpit.decide(now, decision, approval, reason)
-        _cockpit.refresh(now, file, limit)
+        mine.decide(now, decision, approval, reason)
+        mine.refresh(now, file, limit)
 
-    if not _cockpit.submit(f"decide:{approval.approval_id}", job):
+    mine = _cockpit
+    if not mine.submit(f"decide:{approval.approval_id}", job):
         operator.report({"WARNING"}, "That request is already being decided")
         return {"CANCELLED"}
     return {"FINISHED"}

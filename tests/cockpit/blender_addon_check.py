@@ -165,6 +165,34 @@ def main() -> None:  # noqa: C901 - one check, read from top to bottom
     addon_utils.disable("bjorn_cockpit", default_set=True)
     assert not hasattr(bpy.types, "BJORN_PT_cockpit") and not bpy.app.timers.is_registered(ui._tick)
     assert not cockpit.submit("refresh", lambda: None), "a closed cockpit took a job"
+    # A job still running when the add-on is switched off and on again belongs to the cockpit
+    # it was queued on: it must leave the new one's state alone.
+    import threading
+
+    addon_utils.enable("bjorn_cockpit", default_set=True)
+    old = ui.cockpit()
+    gate, started = threading.Event(), threading.Event()
+
+    def slow(settings, args, timeout):
+        # Held open while a recipe goes out: the job's next step is a reading of the panel.
+        if args[0] == "run":
+            started.set()
+            gate.wait(20)
+        return fake(settings, args, timeout)
+
+    old._run = slow
+    bpy.ops.bjorn.cockpit_refresh()
+    settle_of = lambda one: [__import__("time").sleep(0.02) for _ in range(1000) if one.busy]  # noqa: E731
+    settle_of(old)
+    assert bpy.ops.bjorn.cockpit_send(recipe=recipe["path"], mode="AS_IS") == {"FINISHED"} and started.wait(20)
+    addon_utils.disable("bjorn_cockpit", default_set=True)
+    addon_utils.enable("bjorn_cockpit", default_set=True)
+    new = ui.cockpit()
+    assert new is not old
+    gate.set()
+    old.join(20)
+    assert new.snapshot.file == "" and new.snapshot.shot is None, new.snapshot
+    addon_utils.disable("bjorn_cockpit", default_set=True)
     print("COCKPIT_OK", bpy.app.version_string)
 
 
