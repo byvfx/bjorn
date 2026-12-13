@@ -1,9 +1,8 @@
 """The rules ``scene.validate`` runs on the graph and the last run's outputs (spec 6.12).
 
-``dependencies`` asks ComfyUI's ``/object_info``; the others read the output files, which
-are the worker's own in the scratch dir. ``colour_metadata`` comes with the colour boundary
-(Phase 3's third pull request): until then it is a rule this worker does not have, and is
-refused as an unknown one is.
+``dependencies`` asks ComfyUI's ``/object_info``; ``colour_metadata`` reads the last run's
+record of the colour boundary; the others read the output files, which are the worker's own
+in the scratch dir.
 """
 
 from __future__ import annotations
@@ -23,7 +22,9 @@ from .graph import Graph, missing_dependencies
 
 __all__ = ["RULES", "RuleInput", "check"]
 
-RULES = ("dependencies", "output_resolution", "output_float", "not_blank", "vram_headroom")
+RULES = ("dependencies", "output_resolution", "output_float", "not_blank", "colour_metadata", "vram_headroom")
+COLOUR_FIELDS = ("ocio_config_hash", "input_colorspace", "output_colorspace")
+"""What ``colour_metadata`` wants in the run's record: the config and both sides' spaces."""
 BLANK_STD = 1e-4
 """A frame whose pixels vary by less than this is solid (ADR-017's black or censored frame)."""
 VRAM_HEADROOM_MB = 1024
@@ -37,6 +38,8 @@ class RuleInput:
     """The last run's files, or none when nothing ran."""
     vram_free_mb: int | None
     expected: dict[str, Any]
+    colour: dict[str, Any] | None = None
+    """The last run's colour record, ``None`` where nothing was converted."""
 
 
 def _issue(rule: str, code: str, target: str, detail: str, severity: str = "error") -> ValidationIssue:
@@ -151,6 +154,20 @@ def _scale(pixels: np.ndarray) -> float:
     return 1.0
 
 
+def _colour_metadata(given: RuleInput) -> list[ValidationIssue]:
+    issues = _need_outputs("colour_metadata", given)
+    if issues:
+        return issues
+    missing = [name for name in COLOUR_FIELDS if not (given.colour or {}).get(name)]
+    if missing:
+        return [_issue(
+            "colour_metadata", "COLOUR_METADATA_MISSING", "/",
+            f"the run's record has no {', '.join(missing)}: no plate was converted in, "
+            "or no output_colourspace converted the outputs back",
+        )]
+    return []
+
+
 def _vram_headroom(given: RuleInput) -> list[ValidationIssue]:
     if given.vram_free_mb is None or given.vram_free_mb >= VRAM_HEADROOM_MB:
         return []
@@ -166,6 +183,7 @@ _RUN = {
     "output_resolution": _output_resolution,
     "output_float": _output_float,
     "not_blank": _not_blank,
+    "colour_metadata": _colour_metadata,
     "vram_headroom": _vram_headroom,
 }
 

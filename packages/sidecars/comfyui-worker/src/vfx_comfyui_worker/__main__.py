@@ -59,6 +59,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="a custom node folder reviewed for the show; repeatable. Every other one stays "
         "unloaded",
     )
+    parser.add_argument(
+        "--ocio-config",
+        metavar="PATH",
+        help="the show's OCIO config, the colour authority of the boundary: a .ocio file, or "
+        "one built into OCIO (ocio://studio-config-latest) (default: $OCIO)",
+    )
     args = parser.parse_args(argv)
     if args.dcc != "comfyui":
         parser.error("--dcc must be comfyui")
@@ -83,7 +89,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         models_config=models_config.resolve() if models_config is not None else None,
         node_packs=tuple(args.comfyui_node_pack),
     )
-    return run(ComfyUiWorker(config, options), config)
+    return run(ComfyUiWorker(config, options, ocio_config=args.ocio_config), config)
 
 
 if __name__ == "__main__":

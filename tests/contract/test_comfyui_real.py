@@ -50,7 +50,8 @@ async def real(tmp_path: Path) -> AsyncIterator[tuple[RpcClient, ComfyUiWorker, 
         folder=tmp_path / "scratch" / "comfyui",
         models_config=Path(MODELS) if MODELS else None,
     )
-    worker = ComfyUiWorker(config, options)
+    # The ACES studio config built into OCIO, for the colour boundary's run.
+    worker = ComfyUiWorker(config, options, ocio_config="ocio://studio-config-latest")
     server = SidecarServer(worker)
     endpoint = await server.start(config)
     client = await RpcClient.connect(endpoint, config.auth_token)
@@ -112,6 +113,54 @@ async def test_a_float_plate_runs_and_publishes_clean(real: tuple[RpcClient, Com
     export = {"op": "export", "target": "/", "output_uri": target}
     await client.result("scene.mutate", {"ops": [export]}, key="export")
     assert Path(target).read_bytes() == out.read_bytes()
+
+
+async def test_a_multilayer_plate_goes_through_the_boundary_and_back(
+    real: tuple[RpcClient, ComfyUiWorker, Path],
+) -> None:
+    """A plate as Blender writes one (half-float layers, no plain R, G, B, which ComfyUI's
+    LoadImage cannot read), its Combined layer taken out and converted from ACEScg to linear
+    Rec.709, through ComfyUI unchanged, and converted back: the published file is the layer
+    again, HDR and negative values kept."""
+    client, _, shot = real
+    plate = shot / "plates" / "sh010_render.exr"
+    plate.parent.mkdir(parents=True)
+    rng = np.random.default_rng(5)
+    rgb = (rng.random((48, 64, 3), dtype=np.float32) * 4 - 0.5).astype(np.float16)
+    rgb[0, 0] = (16.0, -0.1, 0.5)
+    channels = {f"ViewLayer.Combined.{c}": rgb[:, :, i].copy() for i, c in enumerate("RGB")}
+    channels["ViewLayer.Depth.Z"] = np.full((48, 64), 3.0, np.float32)
+    with OpenEXR.File({"type": OpenEXR.scanlineimage}, channels) as exr:
+        exr.write(str(plate))
+    graph = {
+        "1": {"class_type": "LoadImage", "inputs": {"image": "placeholder.exr"}},
+        "2": {
+            "class_type": "SaveImageAdvanced",
+            "inputs": {
+                "images": ["1", 0], "filename_prefix": "bjorn/boundary", "format": "exr",
+                "format.bit_depth": "32-bit float", "format.input_color_space": "linear",
+            },
+        },
+    }
+    workfile = write(shot / "comfyui" / "boundary.json", graph)
+    write(shot / "comfyui" / "boundary.bjorn.json", {
+        "editable": ["1.image"],
+        "plates": {"1": {"layer": "ViewLayer.Combined", "workflow_colourspace": "Linear Rec.709 (sRGB)"}},
+        "output_colourspace": "Linear Rec.709 (sRGB)",
+    })
+    await client.result("scene.open", {"workfile": workfile}, key="open")
+    queue = {"op": "queue_workflow", "workflow_uri": workfile, "input_plates": {"1": plate.as_posix()}}
+    run = await slow(client, "scene.mutate", {"ops": [queue]}, "run")
+    out = Path(run["outputs"][0]["files"][0])
+    await client.result(
+        "scene.validate",
+        {"rules": ["output_float", "output_resolution", "not_blank", "colour_metadata"], "expected": {"resolution": [64, 48]}},
+        key="validate",
+    )
+    with OpenEXR.File(str(out), separate_channels=True) as exr:
+        back = np.stack([np.array(exr.channels()[c].pixels) for c in "RGB"], axis=-1)
+    assert back.dtype == np.float32
+    np.testing.assert_allclose(back, rgb.astype(np.float32), rtol=1e-4, atol=1e-5)
 
 
 @pytest.mark.skipif(not CHECKPOINT, reason="VFX_COMFYUI_CHECKPOINT names no checkpoint")

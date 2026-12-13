@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import aiohttp
+import numpy as np
 import pytest
 from conftest import CONTEXT_READ_BUDGET_S, RpcClient
 from test_mock_worker_cli import listening_endpoint, token_env
@@ -100,7 +101,7 @@ async def start(show: Show) -> AsyncIterator[Callable[..., Any]]:
     servers: list[SidecarServer] = []
     clients: list[RpcClient] = []
 
-    async def begin() -> tuple[RpcClient, ComfyUiWorker]:
+    async def begin(ocio_config: str | None = None) -> tuple[RpcClient, ComfyUiWorker]:
         config = SidecarConfig(
             dcc="comfyui",
             shot="sh010",
@@ -109,7 +110,7 @@ async def start(show: Show) -> AsyncIterator[Callable[..., Any]]:
             allowed_roots=(show.root,),
             auth_token=secrets.token_urlsafe(24),
         )
-        worker = ComfyUiWorker(config, options(show))
+        worker = ComfyUiWorker(config, options(show), ocio_config=ocio_config)
         server = SidecarServer(worker)
         endpoint = await server.start(config)
         servers.append(server)
@@ -555,16 +556,252 @@ async def test_a_plate_is_copied_in_under_a_name_of_the_workers(
     assert data["detail"] == "PATH_OUTSIDE_SANDBOX"
 
 
-async def test_a_plate_with_a_layer_waits_for_the_colour_boundary(start: Callable[..., Any], show: Show) -> None:
-    client, _ = await start()
-    template = {"editable": ["1.image"], "plates": {"1": {"layer": "ViewLayer.Combined"}}}
+# --- the colour boundary ---
+
+STUDIO = "ocio://studio-config-latest"
+"""The ACES studio config built into OCIO: its ``scene_linear`` role is ACEScg."""
+LIN_709 = "Linear Rec.709 (sRGB)"
+
+
+def multilayer_plate(show: Show, name: str = "sh010_render.exr", size: tuple[int, int] = (24, 32)) -> tuple[str, np.ndarray, np.ndarray]:
+    """A plate as Blender writes one: half-float layers, no plain R, G, B. Its Combined has
+    HDR and negative values, which the boundary must keep. ``(uri, rgb, alpha)``."""
+    import OpenEXR
+
+    height, width = size
+    rng = np.random.default_rng(3)
+    rgb = rng.random((height, width, 3), dtype=np.float32) * 4 - 0.5
+    rgb[0, 0] = (16.0, -0.1, 0.5)
+    alpha = rng.random((height, width), dtype=np.float32)
+    channels = {f"ViewLayer.Combined.{c}": rgb[:, :, i].astype(np.float16) for i, c in enumerate("RGB")}
+    channels["ViewLayer.Combined.A"] = alpha.astype(np.float16)
+    channels["ViewLayer.Depth.Z"] = np.full((height, width), 7.0, np.float32)
+    channels["ViewLayer.Normal.X"] = np.zeros((height, width), np.float16)
+    channels["ViewLayer.Normal.Y"] = np.ones((height, width), np.float16)
+    channels["ViewLayer.Normal.Z"] = np.zeros((height, width), np.float16)
+    path = show.shot / "plates" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with OpenEXR.File({"compression": OpenEXR.ZIP_COMPRESSION, "type": OpenEXR.scanlineimage}, channels) as out:
+        out.write(str(path))
+    # What the worker reads: the half floats, as float32.
+    return path.as_posix(), rgb.astype(np.float16).astype(np.float32), alpha.astype(np.float16).astype(np.float32)
+
+
+def read_exr(path: Path) -> dict[str, np.ndarray]:
+    import OpenEXR
+
+    with OpenEXR.File(str(path), separate_channels=True) as exr:
+        return {name: np.asarray(channel.pixels) for name, channel in exr.channels().items()}
+
+
+def converted(rgb: np.ndarray, source: str, target: str) -> np.ndarray:
+    import PyOpenColorIO as ocio
+
+    config = ocio.Config.CreateFromFile(STUDIO)
+    out = np.ascontiguousarray(rgb.astype(np.float32))
+    config.getProcessor(source, target).getDefaultCPUProcessor().applyRGB(out)
+    return out
+
+
+async def test_a_layer_is_taken_out_and_converted_to_the_workflows_space(
+    start: Callable[..., Any], show: Show
+) -> None:
+    client, worker = await start(ocio_config=STUDIO)
+    template = {
+        "editable": ["1.image"],
+        "plates": {"1": {"layer": "ViewLayer.Combined", "workflow_colourspace": "lin_rec709"}},
+    }
     workfile = show.workflow("layered", PLATE_GRAPH, template)
     await client.result("scene.open", {"workfile": workfile}, key="open", timeout_ms=30000)
-    plate = show.shot / "plates" / "sh010_plate.exr"
-    plate.parent.mkdir(parents=True)
-    plate.write_bytes(b"not read")
-    data = await refused(client, DCC_SCENE_ERROR, queue(workfile, input_plates={"1": plate.as_posix()}))
-    assert data["detail"] == "COLOUR_BOUNDARY_NOT_BUILT"
+    uri, rgb, alpha = multilayer_plate(show)
+    await mutate(client, queue(workfile, input_plates={"1": uri}), key="run")
+    name = (await fake(worker, "GET", "/fake/state"))["prompts"][-1]["1"]["inputs"]["image"]
+    assert name.startswith("bjorn_1_") and name.endswith(".exr")
+    sent = read_exr(show.scratch / "comfyui" / "input" / name)
+    assert sorted(sent) == ["A", "B", "G", "R"]
+    assert all(plane.dtype == np.float32 for plane in sent.values())
+    got = np.stack([sent[c] for c in "RGB"], axis=-1)
+    # From the shot's scene_linear (ACEScg in this config) to the workflow's, by OCIO: the
+    # HDR value and the negative one are kept, nothing clamped. Alpha is not converted.
+    np.testing.assert_allclose(got, converted(rgb, "ACEScg", LIN_709), atol=1e-6)
+    assert got.max() > 10 and got.min() < 0
+    np.testing.assert_array_equal(sent["A"], alpha)
+    run = worker._scene.state.run
+    assert name.endswith(f"_{run['plates'][0]['boundary']}.exr")
+    assert run["plates"][0] | {"sha256": "-", "boundary": "-"} == {
+        "node_id": "1", "uri": uri, "sha256": "-", "file": name, "boundary": "-",
+        "layer": "ViewLayer.Combined", "colourspace": "ACEScg", "workflow_colourspace": LIN_709,
+    }
+    assert run["colour"]["ocio_config_uri"] == STUDIO and len(run["colour"]["ocio_config_hash"]) == 64
+    assert run["colour"]["input_colorspace"] == "ACEScg"
+    assert run["colour"]["output_colorspace"] is None  # no output_colourspace: left as written
+    # Not converted back: the rule says the record lacks the outputs' space.
+    error = await client.error(VALIDATION_FAILED, "scene.validate", {"rules": ["colour_metadata"]}, key="v")
+    assert error["data"]["detail"] == "COLOUR_METADATA_MISSING"
+
+
+async def test_the_outputs_are_converted_back_into_the_plates_space(
+    start: Callable[..., Any], show: Show
+) -> None:
+    client, worker = await start(ocio_config=STUDIO)
+    template = {
+        "editable": ["1.image"],
+        "plates": {"1": {"layer": "ViewLayer.Combined", "workflow_colourspace": LIN_709, "plate_role": "scene_linear"}},
+        "output_colourspace": LIN_709,
+    }
+    workfile = show.workflow("roundtrip", PLATE_GRAPH, template)
+    await client.result("scene.open", {"workfile": workfile}, key="open", timeout_ms=30000)
+    uri, _, _ = multilayer_plate(show)
+    result = await mutate(client, queue(workfile, input_plates={"1": uri}), key="run")
+    output = Path(result["outputs"][0]["files"][0])
+    written = read_exr(output)
+    # The fake writes rng(0) pixels for a graph with no sampler; the worker has converted
+    # them from the workflow's space back into ACEScg, still float32.
+    fake_pixels = np.random.default_rng(0).random((24, 32, 3), dtype=np.float32)
+    got = np.stack([written[c] for c in "RGB"], axis=-1)
+    assert got.dtype == np.float32
+    np.testing.assert_allclose(got, converted(fake_pixels, LIN_709, "ACEScg"), atol=1e-6)
+    # Into a file of the worker's: ComfyUI's own is left as written, so a prompt it answers
+    # from its cache, naming that file again, is not converted twice.
+    assert output.parent.parent.name == "converted"
+    own = read_exr(show.scratch / "comfyui" / "output" / "bjorn" / "plate_00001_.exr")
+    np.testing.assert_array_equal(np.stack([own[c] for c in "RGB"], axis=-1), fake_pixels)
+    run = worker._scene.state.run
+    assert run["outputs"][0]["sha256"] == __import__("hashlib").sha256(output.read_bytes()).hexdigest()
+    assert run["colour"] | {"ocio_config_hash": "-"} == {
+        "ocio_config_uri": STUDIO, "ocio_config_hash": "-", "input_colorspace": "ACEScg",
+        "output_colorspace": "ACEScg", "workflow_output_colorspace": LIN_709,
+    }
+    await client.result("scene.validate", {"rules": ["colour_metadata", "output_float", "not_blank"]}, key="v")
+    shown = await context(client)
+    assert shown["ocio_config_uri"] == STUDIO and shown["input_colorspace"] == shown["output_colorspace"] == "ACEScg"
+    assert shown["ocio_config_hash"] == run["colour"]["ocio_config_hash"]
+    # The snapshot published beside the image carries the colour record.
+    exported = await mutate(client, {"op": "export", "target": "/", "output_uri": show.publish("plate.exr")}, key="pub")
+    snapshot = json.loads(Path(exported["outputs"][0]["snapshot_uri"]).read_text(encoding="utf-8"))
+    assert snapshot["run"]["colour"] == run["colour"]
+
+
+async def test_a_layer_alone_needs_no_config_and_data_is_sent_as_it_is(
+    start: Callable[..., Any], show: Show, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("OCIO", raising=False)
+    client, worker = await start()
+    template = {"editable": ["1.image"], "plates": {"1": {"layer": "ViewLayer.Normal"}}}
+    workfile = show.workflow("normals", PLATE_GRAPH, template)
+    await client.result("scene.open", {"workfile": workfile}, key="open", timeout_ms=30000)
+    uri, _, _ = multilayer_plate(show)
+    await mutate(client, queue(workfile, input_plates={"1": uri}), key="run")
+    name = (await fake(worker, "GET", "/fake/state"))["prompts"][-1]["1"]["inputs"]["image"]
+    sent = read_exr(show.scratch / "comfyui" / "input" / name)
+    assert sorted(sent) == ["B", "G", "R"]  # X, Y, Z as R, G, B
+    assert float(sent["G"].min()) == 1.0 and float(sent["R"].max()) == 0.0
+    assert worker._scene.state.run["colour"] is None
+
+
+async def test_what_the_boundary_refuses(
+    start: Callable[..., Any], show: Show, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("OCIO", raising=False)
+    asks = {"editable": ["1.image"], "plates": {"1": {"workflow_colourspace": LIN_709}}}
+    # At open: no config to convert by, and names the show's config has not.
+    client, _ = await start()
+    error = await client.error(DCC_SCENE_ERROR, "scene.open", {"workfile": show.workflow("a", PLATE_GRAPH, asks)}, key="o1", timeout_ms=30000)
+    assert error["data"]["detail"] == "OCIO_CONFIG_MISSING"
+    client, _ = await start(ocio_config=STUDIO)
+    for name, template, detail in [
+        ("b", {"plates": {"1": {"workflow_colourspace": "no such space"}}}, "COLOURSPACE_NOT_IN_CONFIG"),
+        ("c", {"plates": {"1": {"workflow_colourspace": LIN_709, "plate_role": "no_such_role"}}}, "ROLE_NOT_IN_CONFIG"),
+        ("d", {"plates": {"1": {"plate_role": "scene_linear"}}}, "PLATE_ROLE_WITHOUT_CONVERSION"),
+        ("e", {"output_colourspace": "no such space"}, "COLOURSPACE_NOT_IN_CONFIG"),
+        ("e2", {"plates": {"1": {}}}, "TEMPLATE_LIST_INVALID"),
+    ]:
+        error = await client.error(DCC_SCENE_ERROR, "scene.open", {"workfile": show.workflow(name, PLATE_GRAPH, template)}, key=f"o-{name}", timeout_ms=30000)
+        assert error["data"]["detail"] == detail, name
+    bad = show.root / "broken.ocio"
+    bad.parent.mkdir(parents=True, exist_ok=True)
+    bad.write_text("not a config", encoding="utf-8")
+    client, _ = await start(ocio_config=bad.as_posix())
+    error = await client.error(DCC_SCENE_ERROR, "scene.open", {"workfile": show.workflow("f", PLATE_GRAPH, asks)}, key="o-f", timeout_ms=30000)
+    assert error["data"]["detail"] == "OCIO_CONFIG_INVALID"
+    # At the run: the layer, and what it holds.
+    client, worker = await start(ocio_config=STUDIO)
+    uri, _, _ = multilayer_plate(show)
+    png = show.shot / "plates" / "plate.png"
+    __import__("PIL.Image").Image.new("RGB", (8, 8)).save(png)
+    for name, entry, plate, detail in [
+        ("g", {"layer": "ViewLayer.Nope"}, uri, "LAYER_NOT_FOUND"),
+        ("h", {"workflow_colourspace": LIN_709}, uri, "LAYER_REQUIRED"),
+        ("i", {"layer": "ViewLayer.Depth", "workflow_colourspace": LIN_709}, uri, "NOT_A_COLOUR_LAYER"),
+        ("j", {"layer": "ViewLayer.Combined"}, png.as_posix(), "PLATE_NOT_EXR"),
+    ]:
+        workfile = show.workflow(name, PLATE_GRAPH, {"editable": ["1.image"], "plates": {"1": entry}})
+        await client.result("scene.open", {"workfile": workfile}, key=f"open-{name}", timeout_ms=30000)
+        for dry_run in (True, False):
+            # A dry run reads the header and refuses as the run would, writing nothing.
+            error = await client.error(
+                DCC_SCENE_ERROR, "scene.mutate",
+                {"ops": [queue(workfile, input_plates={"1": plate})], "dry_run": dry_run},
+                key=f"run-{name}-{dry_run}",
+            )
+            assert error["data"]["detail"] == detail, (name, dry_run)
+            if detail == "LAYER_NOT_FOUND":
+                assert error["data"]["layers"] == ["ViewLayer.Combined", "ViewLayer.Depth", "ViewLayer.Normal"]
+    assert not list((show.scratch / "comfyui" / "input").glob("bjorn_*"))
+    # A node that converts and is given no plate would run the workfile's own image, never
+    # converted, under a record saying it was.
+    workfile = show.workflow("k", PLATE_GRAPH, {"editable": ["1.image"], "plates": {"1": {"workflow_colourspace": LIN_709}}})
+    await client.result("scene.open", {"workfile": workfile}, key="open-k", timeout_ms=30000)
+    data = await refused(client, DCC_SCENE_ERROR, queue(workfile), key="run-k")
+    assert data["detail"] == "PLATE_REQUIRED" and data["target"] == "nodes/1"
+
+
+async def test_a_plate_prepared_under_another_list_is_not_kept(start: Callable[..., Any], show: Show) -> None:
+    """A rollback past a reopen brings back a run whose plate was converted under the list
+    as it was then: it is not run again under the list as it is now."""
+    client, _ = await start(ocio_config=STUDIO)
+    entry = {"layer": "ViewLayer.Combined", "workflow_colourspace": LIN_709}
+    workfile = show.workflow("kept", PLATE_GRAPH, {"editable": ["1.image"], "plates": {"1": entry}})
+    await client.result("scene.open", {"workfile": workfile}, key="open", timeout_ms=30000)
+    uri, _, _ = multilayer_plate(show)
+    await mutate(client, queue(workfile, input_plates={"1": uri}), key="first")
+    # The same plate kept: no input_plates, and the list unchanged.
+    second = await mutate(client, queue(workfile), key="second")
+    show.workflow("kept", PLATE_GRAPH, {"editable": ["1.image"], "plates": {"1": entry | {"workflow_colourspace": "ACES2065-1"}}})
+    await client.result("scene.open", {"workfile": workfile}, key="reopen", timeout_ms=30000)
+    await client.result("scene.checkpoint", {"action": "rollback", "checkpoint_ref": second["checkpoint_ref"]}, key="rb")
+    data = await refused(client, DCC_SCENE_ERROR, queue(workfile), key="third")
+    assert data["detail"] == "PLATE_REQUIRED"
+    # Nor when the list now converts nothing for that node (Qwen's review of #63): the graph
+    # still names the converted copy, which would run unrecorded.
+    show.workflow("kept", PLATE_GRAPH, {"editable": ["1.image"], "plates": {"1": {"layer": "ViewLayer.Combined"}}})
+    await client.result("scene.open", {"workfile": workfile}, key="reopen2", timeout_ms=30000)
+    await client.result("scene.checkpoint", {"action": "rollback", "checkpoint_ref": second["checkpoint_ref"]}, key="rb2")
+    data = await refused(client, DCC_SCENE_ERROR, queue(workfile), key="fourth")
+    assert data["detail"] == "PLATE_REQUIRED"
+    # Sent again, it runs.
+    await mutate(client, queue(workfile, input_plates={"1": uri}), key="fifth")
+
+
+async def test_a_deleted_converting_node_needs_no_plate(start: Callable[..., Any], show: Show) -> None:
+    """Qwen's review of #63: a node the graph no longer has is no node to give a plate."""
+    client, _ = await start(ocio_config=STUDIO)
+    graph = {**PLATE_GRAPH, "9": {"class_type": "LoadImage", "inputs": {"image": "other.png"}}}
+    template = {
+        "editable": ["1.image"], "allow_graph_edits": True,
+        "plates": {"9": {"workflow_colourspace": LIN_709}},
+    }
+    workfile = show.workflow("deleted", graph, template)
+    await client.result("scene.open", {"workfile": workfile}, key="open", timeout_ms=30000)
+    plate = show.shot / "plates" / "p.png"
+    plate.parent.mkdir(parents=True, exist_ok=True)
+    __import__("PIL.Image").Image.new("RGB", (8, 8), (9, 90, 200)).save(plate)
+    data = await refused(client, DCC_SCENE_ERROR, queue(workfile, input_plates={"1": plate.as_posix()}), key="needs")
+    assert data["detail"] == "PLATE_REQUIRED" and data["target"] == "nodes/9"
+    await mutate(
+        client, {"op": "delete_node", "target": "nodes/9"},
+        queue(workfile, input_plates={"1": plate.as_posix()}), key="run",
+    )
 
 
 # --- validate ---
@@ -585,8 +822,8 @@ async def test_the_rules(comfy: tuple[RpcClient, ComfyUiWorker], show: Show) -> 
     assert [issue["code"] for issue in error["data"]["issues"]] == ["RESOLUTION_MISMATCH", "NOT_EXR"]
     missing = await client.error(DCC_SCENE_ERROR, "scene.validate", {"rules": ["output_resolution"]}, key="m")
     assert missing["data"]["detail"] == "EXPECTED_MISSING"
-    unknown = await client.error(DCC_SCENE_ERROR, "scene.validate", {"rules": ["colour_metadata"]}, key="u")
-    assert unknown["data"] == {"detail": "UNKNOWN_RULE", "rule": "colour_metadata"}
+    unknown = await client.error(DCC_SCENE_ERROR, "scene.validate", {"rules": ["no_such_rule"]}, key="u")
+    assert unknown["data"] == {"detail": "UNKNOWN_RULE", "rule": "no_such_rule"}
 
     await fake(worker, "POST", "/fake/faults", {"black": 1})
     await mutate(client, set_param("5", "seed", 3), queue(workfile_of(show)), key="black")

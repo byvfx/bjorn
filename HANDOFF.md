@@ -1,4 +1,4 @@
-# Bjorn handoff (current state, 2026-12-12)
+# Bjorn handoff (current state, 2026-12-13)
 
 This file is the **current state** between sessions: what is built, what the user decided, what
 is waiting on them, open work, gotchas. Keep it short: update the sections in place, don't append
@@ -44,9 +44,17 @@ requests from collaborators only, set 12-08). The spec,
   above, its model yaml, and `VFX_COMFYUI_CHECKPOINT` the SDXL turbo file). Reviews: mine (10
   findings), Copilot's first (8), Qwen's in place of Copilot's second, which never came (4);
   all in the log, 12-12. The shipped `agents.json` entry `uv run comfyui-worker` takes its
-  ComfyUI from `VFX_COMFYUI` and `VFX_COMFYUI_PYTHON` (and `VFX_COMFYUI_MODELS`). **Next is PR
-  3, the colour boundary:** a plate whose list names a layer or colour space answers
-  `COLOUR_BOUNDARY_NOT_BUILT` today; PR 4 is the recipe and the acceptance test. Gotchas
+  ComfyUI from `VFX_COMFYUI` and `VFX_COMFYUI_PYTHON` (and `VFX_COMFYUI_MODELS`). **PR 3, the
+  colour boundary, is open (13-12), https://github.com/byvfx/bjorn/pull/63** (branch
+  `phase-3/colour-boundary`; `colour.py`): a plate's layer out of a multilayer EXR into a
+  plain float32 EXR, converted with PyOpenColorIO, in and back. **Decided by the user
+  (12-13):** with no shot record yet, the show's config is the worker's `--ocio-config`
+  (`$OCIO` if left out; `ocio://studio-config-latest` works), the plate's space its
+  `plate_role` (`scene_linear` by default) in the template, and the outputs go back to the
+  plates' space when the template names `output_colourspace`. My review's 6 findings are
+  fixed; Copilot's asked for; waiting on it, CI and the user's word to merge. The shipped
+  `agents.json` entry passes no `--ocio-config`, so PR 4 sets `OCIO` or the flag. PR 4 is
+  the recipe and the acceptance test. Gotchas
   found building it: ComfyUI sends `execution_success` before it writes the history, so the
   worker waits for it; the worker chooses ComfyUI's `prompt_id` and listens before it posts;
   a killed worker takes its ComfyUI along (a job object on Windows, `PR_SET_PDEATHSIG` on

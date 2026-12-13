@@ -143,8 +143,9 @@ rolls back cleanly when a deliberately broken asset path fails validation.
 Decided before any code (ADR-041, spec section 6.12, from measurements of ComfyUI 0.44): each session's worker starts a ComfyUI of its own, pinned, headless, and never the artist's; a run's checkpoint is a whole JSON snapshot, published beside clean images; a file beside each workflow says what an agent may change; nodes that call outside services are refused, with a cloud-free copy written for a person to fix; seeds stay within 2^53 − 1, and a workflow holding a larger integer is refused.
 
 Built: [the worker](comfyui-worker.md), on a fake ComfyUI in CI and a real one on a
-workstation. Still to come: the colour boundary (EXR layers and OCIO), then the recipe and the
-acceptance test.
+workstation, and [its colour boundary](comfyui-worker.md#the-colour-boundary): a layer taken out
+of a multilayer EXR and converted with the show's OCIO config, in and back. Still to come: the
+recipe and the acceptance test.
 
 **Accepted when:** an agent patches a seed, prompt and plate on a test workflow, progress
 streams while it runs, the float EXR output and its colour metadata validate, VRAM is released,
