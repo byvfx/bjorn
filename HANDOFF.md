@@ -13,7 +13,16 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Where the build is
 
-- **Start here (12-12, later): the user picked Phase 3, the ComfyUI worker.** ComfyUI was
+- **Start here (12-13): Phase 3 is done.** Its four pull requests are merged (#61 decisions,
+  #62 the worker, #63 the colour boundary, #64 the recipe and acceptance, the user merging
+  #64 on green CI). Next is the user's call: Phase 4 (Nuke, Houdini; the Nuke question was
+  due before 12-21), the audit-log gaps, or the list "Next, after Phase 3's acceptance" in
+  spec 6.12 (plate sequences, resolution, a starved GPU, model licences, the machine in the
+  snapshot, scratch cleanup). For a live ComfyUI run on SYNTH, set `OCIO` to
+  `C:\BjornLive\shows\SYNTH\config.ocio` first (not set yet). Found on #64 and fixed in
+  `vfx_sidecar_common`: the Unix socket's umask was held across an await, so on Linux the
+  ComfyUI worker made its folders 0600 and ComfyUI never started under the orchestrator.
+- **Phase 3, as it was built (12-12 to 12-13): the ComfyUI worker.** ComfyUI was
   measured (0.44.0, the Comfy Desktop install's checkout and Python, started headless by
   hand on 127.0.0.1:8199 with its folders under `C:\BjornLive\scratch\comfy_probe`; the
   scripts are `C:\BjornLive\tools\comfy_probe1.py` to `3`; outputs `probe1.txt`,
@@ -45,7 +54,7 @@ requests from collaborators only, set 12-08). The spec,
   findings), Copilot's first (8), Qwen's in place of Copilot's second, which never came (4);
   all in the log, 12-12. The shipped `agents.json` entry `uv run comfyui-worker` takes its
   ComfyUI from `VFX_COMFYUI` and `VFX_COMFYUI_PYTHON` (and `VFX_COMFYUI_MODELS`). **PR 4, the
-  recipe and Phase 3's acceptance, is being opened (13-12)** (branch
+  recipe and Phase 3's acceptance, is merged (13-12), https://github.com/byvfx/bjorn/pull/64** (branch
   `phase-3/comfyui-recipe-acceptance`): `recipes/comfyui_plate_generate.yaml`, the stub
   `recipes/nuke_plate_comp.yaml` the handoff `comfyui.plate.ready` goes to, the template
   `recipes/comfyui/plate_img2img.json` + `.bjorn.json` (SDXL img2img), the agent's workfile
