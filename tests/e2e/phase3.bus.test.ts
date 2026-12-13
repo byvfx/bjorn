@@ -95,7 +95,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 3 acceptance on a li
     lines()
       .filter((line) => line.outcome === "error" || line.level === "error")
       .map((line) => `${line.kind} ${line.method ?? ""} ${JSON.stringify(line.data)}`)
-      .join("\n") + comfyLogs();
+      .join("\n") + comfyLogs() + `\n--- worker stderr\n${orchestrator.supervisor.get(comfy)?.stderrTail.join("\n") ?? "(no sidecar)"}`;
   /** ComfyUI's own logs, the worker's record of why it would not start. */
   const comfyLogs = () =>
     readdirSync(dir, { recursive: true, encoding: "utf8" })
