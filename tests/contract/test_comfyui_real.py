@@ -196,3 +196,39 @@ async def test_a_derived_seed_makes_the_same_image_again(real: tuple[RpcClient, 
     assert files[0] != files[1] and files[0].read_bytes() == files[1].read_bytes()
     await client.result("scene.validate", {"rules": ["not_blank"]}, key="validate")
     await client.result("scene.mutate", {"ops": [{"op": "free_vram"}]}, key="free")
+
+
+@pytest.mark.skipif(not CHECKPOINT, reason="VFX_COMFYUI_CHECKPOINT names no checkpoint")
+async def test_the_shipped_plate_template_makes_a_plate(real: tuple[RpcClient, ComfyUiWorker, Path]) -> None:
+    """The template PR 4 ships (``recipes/comfyui/plate_img2img.json``), its model this
+    machine's: a render's Combined layer, sRGB-encoded for the model, through SDXL img2img, and
+    back to scene-linear, passing the recipe's rules."""
+    client, _, shot = real
+    repo = Path(__file__).resolve().parents[2]
+    graph = json.loads((repo / "recipes" / "comfyui" / "plate_img2img.json").read_text(encoding="utf-8"))
+    graph["1"]["inputs"]["ckpt_name"] = CHECKPOINT
+    workfile = write(shot / "comfyui" / "sh010_plate.json", graph)
+    (shot / "comfyui" / "sh010_plate.bjorn.json").write_text(
+        (repo / "recipes" / "comfyui" / "plate_img2img.bjorn.json").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    plate = shot / "render" / "sh010_lighting.1001.exr"
+    plate.parent.mkdir(parents=True)
+    rng = np.random.default_rng(2)
+    rgb = (rng.random((384, 512, 3), dtype=np.float32) * 0.6).astype(np.float16)
+    channels = {f"ViewLayer.Combined.{c}": rgb[:, :, i].copy() for i, c in enumerate("RGB")}
+    channels["ViewLayer.Combined.A"] = np.ones((384, 512), np.float16)
+    with OpenEXR.File({"type": OpenEXR.scanlineimage}, channels) as exr:
+        exr.write(str(plate))
+    await client.result("scene.open", {"workfile": workfile}, key="open")
+    queue = {
+        "op": "queue_workflow", "workflow_uri": workfile, "input_plates": {"4": plate.as_posix()},
+        "patches": [{"node_id": "2", "input": "text", "value": "a misty forest clearing at dawn"}],
+    }
+    run = await slow(client, "scene.mutate", {"ops": [queue]}, "run")
+    assert run["outputs"][0]["derived_seeds"] == ["6.seed"]
+    await client.result(
+        "scene.validate",
+        {"rules": ["output_resolution", "output_float", "not_blank", "colour_metadata"], "expected": {"resolution": [512, 384]}},
+        key="validate",
+    )
+    await client.result("scene.mutate", {"ops": [{"op": "free_vram"}]}, key="free")

@@ -221,6 +221,42 @@ carry no graph, so this record is the one there is, and a publish carries its ow
 rollback restores the state with no ComfyUI call. The stack is kept in
 `comfyui-checkpoints.json` in the scratch dir, so a respawned worker has it back.
 
+## The recipe and the shipped template
+
+`recipes/comfyui_plate_generate.yaml` has the ComfyUI agent make a plate from a render: one run
+with the render on the plate node and the prompt patched, the rules `output_resolution`,
+`output_float`, `not_blank` and `colour_metadata`, a publish to
+`publish/plates/comfyui/<version>/<shot>_plate.exr` with its snapshot beside it, and `free_vram`
+last; when validation fails it publishes nothing. Its parameters are the shot, `plate_uri`,
+`prompt` and `resolution` (`"[width, height]"`). It is run by hand or on a schedule:
+
+```sh
+pnpm harness run --recipe recipes/comfyui_plate_generate.yaml \
+  --param show=SYNTH --param sequence=s000 --param shot=sh000 \
+  --param plate_uri=shows://SYNTH/s000/sh000/render/lighting/v001/sh000_lighting_v001.1001.exr \
+  --param "prompt=a misty forest clearing at dawn" --param "resolution=[640, 360]"
+```
+
+The agent's workfile is `shows://<show>/<sequence>/<shot>/comfyui/<shot>_plate.json`
+(`agents.json`). `recipes/comfyui/plate_img2img.json` and its `.bjorn.json` are the template a
+shot's copy starts from: SDXL img2img in four steps, the render's `ViewLayer.Combined` taken out
+and converted to sRGB-encoded Rec.709 (what such a model expects), the output converted back to
+the plate's space, the prompt, seed and denoise editable, the seed derived. Its model,
+`sd_xl_turbo_1.0_fp16.safetensors`, is an example: the show's copy names the file the show has,
+whose licence is the show's to check (many SDXL models are for non-commercial use only).
+
+The boundary keeps values past 1.0, but this workflow does not: ComfyUI's VAE decode clamps its
+image to 0..1, so the published plate's highlights stop at 1.0 in the plate's space.
+
+The shipped agent's command passes no `--ocio-config`, so the worker reads `OCIO`: set it to the
+show's config (as `VFX_COMFYUI` names ComfyUI), or every open of this workfile is refused with
+`OCIO_CONFIG_MISSING`, since its list converts colour.
+
+An export hands `comfyui.plate.ready` on to `recipes/nuke_plate_comp.yaml`, the Nuke agent's,
+which Phase 4 writes. Until then, on a machine where the Nuke agent's sidecar cannot start, the
+orchestrator takes the handoff, fails to start that sidecar, retries it with backoff and
+dead-letters it once its attempts are spent; it waits there for a replay once Nuke can take it.
+
 ## Not built yet
 
 <span class="bj-badge bj-badge-planned">Planned</span>
@@ -228,6 +264,4 @@ rollback restores the state with no ComfyUI call. The stack is kept in
 - **The shot's colour from the shot record** (ADR-036): today the show's config comes from
   the worker's flag and the plate's role from the list; once a shot record exists, both can
   come from it.
-- **The recipe and Phase 3's acceptance**: an agent in `agents.json`, a recipe, and the
-  end-to-end test.
 - **Remote mode**: attaching to a ComfyUI elsewhere. Not measured.

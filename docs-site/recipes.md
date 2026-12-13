@@ -17,7 +17,11 @@ with matching zod and pydantic models (see [Contracts](contracts.md)).
 
 ## The shipped recipes
 
-Three recipes ship today. `recipes/blender_layout_sweep.yaml` has the Blender agent check a
+Five recipes ship today. `recipes/comfyui_plate_generate.yaml` has the ComfyUI agent make a
+plate from a render's layer, and `recipes/nuke_plate_comp.yaml` is where its handoff,
+`comfyui.plate.ready`, goes (Phase 4's Nuke agent; see the
+[ComfyUI worker](comfyui-worker.md#the-recipe-and-the-shipped-template)).
+`recipes/blender_layout_sweep.yaml` has the Blender agent check a
 shot's layout scene and publish its layout collection as a USD layer, and
 `recipes/usd_stage_layout.yaml` is the [handoff](#running-one-as-a-handoff) that has the USD
 agent stage that layer, in the place of an older version of the layout when one is staged
@@ -195,5 +199,6 @@ session with neither has no scene open, and its scene calls are answered `NO_SCE
 !!! note "Planned"
     The two layout recipes are run by Phase 2's acceptance test, in Blender and OpenUSD, with
     a scripted model following them. A real model has run both by hand, to a published
-    layout layer and shot stage; no test has a real model in it. `nightly_slapcomp` waits
-    for the Nuke worker.
+    layout layer and shot stage; no test has a real model in it. `comfyui_plate_generate` is
+    run by Phase 3's acceptance test, on the fake ComfyUI, with a scripted model.
+    `nightly_slapcomp` and `nuke_plate_comp` wait for the Nuke worker.

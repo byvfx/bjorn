@@ -144,8 +144,9 @@ Decided before any code (ADR-041, spec section 6.12, from measurements of ComfyU
 
 Built: [the worker](comfyui-worker.md), on a fake ComfyUI in CI and a real one on a
 workstation, and [its colour boundary](comfyui-worker.md#the-colour-boundary): a layer taken out
-of a multilayer EXR and converted with the show's OCIO config, in and back. Still to come: the
-recipe and the acceptance test.
+of a multilayer EXR and converted with the show's OCIO config, in and back; and
+[the recipe](comfyui-worker.md#the-recipe-and-the-shipped-template), with the acceptance test on
+a live bus (`tests/e2e/phase3.bus.test.ts`, with the fake ComfyUI and a scripted model).
 
 **Accepted when:** an agent patches a seed, prompt and plate on a test workflow, progress
 streams while it runs, the float EXR output and its colour metadata validate, VRAM is released,

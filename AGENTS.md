@@ -108,6 +108,12 @@ first, agreed with the user, then the schema, then the code.
   (`phase2.bus.test.ts`, needs the bus and `VFX_BLENDER`) runs the cron bridge's tick, the
   orchestrator, the Blender worker and the USD worker with the shipped layout recipes
   (`recipes/blender_layout_sweep.yaml`, `recipes/usd_stage_layout.yaml`) and faux models.
+  Phase 3's (`phase3.bus.test.ts`, needs the bus) sends `harness run`'s envelope of
+  `recipes/comfyui_plate_generate.yaml` to the orchestrator and the ComfyUI worker on the fake
+  ComfyUI, with the shipped template (`recipes/comfyui/plate_img2img.json` and its
+  `.bjorn.json`) and a show OCIO config `comfyui_shot.py` writes beside a Blender-style
+  render; the handoff `comfyui.plate.ready` goes to `recipes/nuke_plate_comp.yaml`, whose
+  Nuke agent is the mock worker until Phase 4.
 - `infra/`: `docker-compose.yml` (NATS JetStream on 127.0.0.1 and a one-shot `nats-init`), and
   `infra/nats/` with the stream and consumer settings as JSON files in the JetStream API's own
   format (durations in nanoseconds). The tests read the same files.

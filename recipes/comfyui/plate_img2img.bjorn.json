@@ -1,0 +1,8 @@
+{
+  "editable": ["2.text", "6.seed", "6.denoise", "4.image"],
+  "seeds": ["6.seed"],
+  "plates": {
+    "4": {"layer": "ViewLayer.Combined", "workflow_colourspace": "sRGB Encoded Rec.709 (sRGB)"}
+  },
+  "output_colourspace": "sRGB Encoded Rec.709 (sRGB)"
+}
