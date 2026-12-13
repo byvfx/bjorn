@@ -685,7 +685,10 @@ class ComfyUiWorker(SidecarWorker):
             await self._set_checked(batch, patch.node_id, patch.input, patch.value, index)
         object_info = await self._object_info()
         plates = await self._plates(batch, op, index, object_info)
-        unplated = sorted(n for n, p in scene.plan.plates.items() if p.converts and n not in plates)
+        graph = batch.draft.graph
+        unplated = sorted(
+            n for n, p in scene.plan.plates.items() if p.converts and n in graph and n not in plates
+        )
         if unplated:
             # Its LoadImage would run the workfile's own image, never converted, and the
             # run's record would say it had been.
@@ -739,7 +742,7 @@ class ComfyUiWorker(SidecarWorker):
     ) -> dict[str, dict[str, Any]]:
         """Each plate copied into ComfyUI's input folder under a name of the worker's and
         set on its ``LoadImage``: ``{node_id: {uri, sha256, layer}}``."""
-        plates = self._kept_plates(batch)
+        plates, stale = self._kept_plates(batch)
         graph = batch.draft.graph
         for node_id, uri in sorted((op.input_plates or {}).items()):
             refused = {"target": f"nodes/{node_id}", "op_index": index}
@@ -777,26 +780,36 @@ class ComfyUiWorker(SidecarWorker):
             plates[node_id] = {"uri": uri, "sha256": sha256, "file": name}
             if boundary is not None:
                 plates[node_id].update(boundary.to_json(), boundary=batch.scene.plan.boundary_digest(node_id))
+        stale -= set(op.input_plates or {})
+        if stale:
+            # The graph still names a plate prepared under another list or config: run as it
+            # is, it would go unrecorded; it is sent again or not run.
+            raise RpcError(
+                ErrorCode.DCC_SCENE_ERROR, "PLATE_REQUIRED", target=f"nodes/{min(stale)}", op_index=index
+            )
         return plates
 
     @staticmethod
-    def _kept_plates(batch: _Batch) -> dict[str, dict[str, Any]]:
+    def _kept_plates(batch: _Batch) -> tuple[dict[str, dict[str, Any]], set[str]]:
         """The plates of the last run still set on their nodes: a run that sends no plate
         for a node still runs the one copied before, so its seed and snapshot name it. Only
         one prepared as the open list and config would prepare it now: a rollback past a
-        reopen can bring back a plate converted under another config or list."""
+        reopen can bring back a plate converted under another config or list. Such a one is
+        returned apart (``stale``): its node must be given its plate again."""
         run = batch.draft.run or {}
         graph = batch.draft.graph
         plan = batch.scene.plan
         kept = {}
+        stale = set()
         for plate in run.get("plates") or []:
             node_id = plate.get("node_id")
             if not (node_id in graph and plate.get("file") and graph[node_id]["inputs"].get("image") == plate["file"]):
                 continue
             if plate.get("boundary") != plan.boundary_digest(node_id):
+                stale.add(node_id)
                 continue
             kept[node_id] = {key: value for key, value in plate.items() if key != "node_id"}
-        return kept
+        return kept, stale
 
     def _seeds(
         self, batch: _Batch, plates: dict[str, dict[str, Any]], object_info: dict[str, Any]

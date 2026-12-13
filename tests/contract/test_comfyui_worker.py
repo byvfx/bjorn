@@ -772,6 +772,36 @@ async def test_a_plate_prepared_under_another_list_is_not_kept(start: Callable[.
     await client.result("scene.checkpoint", {"action": "rollback", "checkpoint_ref": second["checkpoint_ref"]}, key="rb")
     data = await refused(client, DCC_SCENE_ERROR, queue(workfile), key="third")
     assert data["detail"] == "PLATE_REQUIRED"
+    # Nor when the list now converts nothing for that node (Qwen's review of #63): the graph
+    # still names the converted copy, which would run unrecorded.
+    show.workflow("kept", PLATE_GRAPH, {"editable": ["1.image"], "plates": {"1": {"layer": "ViewLayer.Combined"}}})
+    await client.result("scene.open", {"workfile": workfile}, key="reopen2", timeout_ms=30000)
+    await client.result("scene.checkpoint", {"action": "rollback", "checkpoint_ref": second["checkpoint_ref"]}, key="rb2")
+    data = await refused(client, DCC_SCENE_ERROR, queue(workfile), key="fourth")
+    assert data["detail"] == "PLATE_REQUIRED"
+    # Sent again, it runs.
+    await mutate(client, queue(workfile, input_plates={"1": uri}), key="fifth")
+
+
+async def test_a_deleted_converting_node_needs_no_plate(start: Callable[..., Any], show: Show) -> None:
+    """Qwen's review of #63: a node the graph no longer has is no node to give a plate."""
+    client, _ = await start(ocio_config=STUDIO)
+    graph = {**PLATE_GRAPH, "9": {"class_type": "LoadImage", "inputs": {"image": "other.png"}}}
+    template = {
+        "editable": ["1.image"], "allow_graph_edits": True,
+        "plates": {"9": {"workflow_colourspace": LIN_709}},
+    }
+    workfile = show.workflow("deleted", graph, template)
+    await client.result("scene.open", {"workfile": workfile}, key="open", timeout_ms=30000)
+    plate = show.shot / "plates" / "p.png"
+    plate.parent.mkdir(parents=True, exist_ok=True)
+    __import__("PIL.Image").Image.new("RGB", (8, 8), (9, 90, 200)).save(plate)
+    data = await refused(client, DCC_SCENE_ERROR, queue(workfile, input_plates={"1": plate.as_posix()}), key="needs")
+    assert data["detail"] == "PLATE_REQUIRED" and data["target"] == "nodes/9"
+    await mutate(
+        client, {"op": "delete_node", "target": "nodes/9"},
+        queue(workfile, input_plates={"1": plate.as_posix()}), key="run",
+    )
 
 
 # --- validate ---
