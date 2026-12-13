@@ -140,6 +140,8 @@ rolls back cleanly when a deliberately broken asset path fails validation.
 - Out-of-memory and missing-dependency detection, and VRAM release after a job.
 - Colour transforms at the worker's boundary, so ACEScg plates round-trip without Nuke.
 
+Decided before any code (ADR-041, spec section 6.12, from measurements of ComfyUI 0.44): each session's worker starts a ComfyUI of its own, pinned, headless, and never the artist's; a run's checkpoint is a whole JSON snapshot, published beside clean images; a file beside each workflow says what an agent may change; nodes that call outside services are refused, with a cloud-free copy written for a person to fix; seeds stay within 2^53 − 1, and a workflow holding a larger integer is refused.
+
 **Accepted when:** an agent patches a seed, prompt and plate on a test workflow, progress
 streams while it runs, the float EXR output and its colour metadata validate, VRAM is released,
 and a solid-black or censored frame fails validation before anything is announced.
@@ -183,8 +185,6 @@ Two things are written down and not scheduled:
 Section 11 of the spec lists what is undecided. The ones most likely to matter to someone
 building on Bjorn:
 
-- **64-bit ComfyUI seeds.** Every integer in the contracts is capped at 2^53 − 1 so TypeScript
-  reads it exactly, and ComfyUI seeds are unsigned 64-bit. To be decided before Phase 3.
 - **A code for cancellation.** A cancelled call currently answers `-32001` with the detail
   `CANCELLED`. Whether it gets a code of its own is open.
 - **Wire details marked proposed.** ADR-019 and ADR-023 record the choices the contracts made
