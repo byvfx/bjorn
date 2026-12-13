@@ -111,25 +111,26 @@ requests from collaborators only, set 12-08). The spec,
       Left: no audit line says why a workfile was opened again (a kind for it is a contract
       change); only the workfile is watched, not what it links; an mtime that is not stable
       on a share would reopen with no save.
-    - **The cockpit, designed with the user (12-11, ADR-040) and in build.** A Blender
+    - **The cockpit is built and merged (ADR-040; 12-12, on the user's word).** A Blender
       add-on, a sidebar tab in the 3D viewport, with four parts: status, send work (a button
-      per recipe), live activity (from the audit log's file), approvals. It holds no API
-      key, never edits the artist's open scene, and asks each time when the scene has
-      unsaved changes (save and send, send without saving, cancel). It talks to the harness
-      by running the `harness` command and reading the audit log, not the bus (the user:
-      "Yes, use harness"). Two pull requests. **The first, the command's additions, is
-      merged (12-12, on the user's word):** `--json`, `harness where <file>`, `harness recipes`, and `--via <name>` (a
-      panel's run is `cockpit:<user>`'s, not `cli:<user>`'s); no schema changed
-      (https://github.com/byvfx/bjorn/pull/56). **The second, the add-on, is open
-      against main** (`packages/cockpit/blender`, branch `feat/cockpit-blender`,
-      https://github.com/byvfx/bjorn/pull/57; both reviews handled, CI green, waiting on the
-      user's look at the panel and their word): `core.py` without `bpy` (runs the command with Node directly, never a shell,
-      and without the environment's secrets; reads `audit.jsonl`), `ui.py` the panel.
-      Tested under plain Python and by installing its zip in Blender 4.2 and 5.2. **Not
-      yet seen by a person:** the panel's drawing and the unsaved-changes question cannot
-      be tested without a window (a background Blender's `is_dirty` is always set in 4.2
-      and never in 5.2, measured), so the first look is the user's, in their own Blender,
-      with the settings pointed at `C:\BjornLive` (agents.json, path_map.json, logs).
+      per recipe), activity (from the audit log's file), approvals. It holds no API key,
+      never edits the artist's open scene, and asks each time when the scene has unsaved
+      changes. It talks to the harness by running the `harness` command and reading the
+      audit log, not the bus. Two pull requests: the command's additions (`--json`,
+      `harness where <file>`, `harness recipes`, `--via <name>`;
+      https://github.com/byvfx/bjorn/pull/56) and the add-on (`packages/cockpit/blender`;
+      https://github.com/byvfx/bjorn/pull/57). **The user tried it in their own Blender 5.2
+      on `SYNTH/s000/sh000`:** the shot found, three sweeps sent from the button, the
+      unsaved-changes question and the wrapped lines seen working; a run stopped by a
+      failed validation, then a `v002` layer published with the object they added. The
+      zip they install is `C:\BjornLive\tools\bjorn_cockpit.zip` (pack it again after a
+      change to the add-on). **What the panel cannot say, from that test** (each needs the
+      orchestrator to write more to the audit log, so each is a change of its own, not
+      asked for yet): which objects failed a validation, that a call was an export, that
+      an event is done. It reads the current `audit.jsonl` only, which rolls over at
+      midnight UTC (16:00 for the user). A dry run that finds a version taken shows as a
+      red "scene.mutate failed" line though nothing is wrong. It is a legacy add-on
+      (`bl_info`), not an extension with a manifest.
     - **Ideas for later are in `docs/IDEAS.md` (the user, 12-12): "we stay the course ship
       Bjorn to a good production testing point then we can branch off from there to do all
       these ideas".** Code mode (measured on the live runs: the cost is the number of model
