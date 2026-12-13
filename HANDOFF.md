@@ -17,8 +17,8 @@ requests from collaborators only, set 12-08). The spec,
   measured (0.44.0, the Comfy Desktop install's checkout and Python, started headless by
   hand on 127.0.0.1:8199 with its folders under `C:\BjornLive\scratch\comfy_probe`; the
   scripts are `C:\BjornLive\tools\comfy_probe1.py` to `3`; outputs `probe1.txt`,
-  `probe2.txt` there). The draft is spec section 6.12, **ADR-041 (proposed)** and
-  **OQ-016**, on the local branch `phase-3/comfyui-decisions`, not pushed. **Decided by
+  `probe2.txt` there). The design is spec section 6.12, **ADR-041 (accepted, below)** and
+  **OQ-016**, in https://github.com/byvfx/bjorn/pull/61 (branch `phase-3/comfyui-decisions`). **Decided by
   the user (12-12):** OQ-005, keep the 2^53 − 1 bound and refuse a workfile with a larger
   integer ("let's limit the int"); OQ-016, each session its own ComfyUI, as Blender; the
   checkpoint a whole JSON snapshot ("a true snapshot with all the JSON needed"), the one
