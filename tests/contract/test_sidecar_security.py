@@ -3,8 +3,10 @@ and the write-once publish rule, against the mock worker."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
+import stat
 import sys
 import threading
 from collections.abc import Callable
@@ -682,3 +684,28 @@ def test_an_ordinary_folder_two_sidecars_make_at_once_fails_neither(
         later.commit()
     later.discard()
     assert sorted(path.name for path in shared.iterdir()) == ["v001", "v002"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Unix sockets: Linux and macOS (section 6.1)")
+async def test_no_other_task_runs_under_the_sockets_umask(tmp_path: Path) -> None:
+    """The socket is made 0600 under a umask of 0177, which is the process's: a task that runs
+    while the server starts (the ComfyUI worker making its folders) made folders of 0600 that
+    nothing could be made in, until the umask was held only around the bind."""
+    path = str(tmp_path / "w.sock")
+    config = SidecarConfig(dcc="mock", shot="sh010", scratch_dir=tmp_path, socket_path=path)
+    server = SidecarServer(MockWorker(config))
+    made: list[int] = []
+
+    async def make_a_folder() -> None:
+        folder = tmp_path / "made_while_starting"
+        folder.mkdir()
+        made.append(stat.S_IMODE(folder.stat().st_mode))
+
+    beside = asyncio.ensure_future(make_a_folder())
+    try:
+        await server.start(config)
+        await beside
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    finally:
+        await server.close()
+    assert made and made[0] & 0o700 == 0o700

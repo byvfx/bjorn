@@ -29,6 +29,7 @@ import hmac
 import json
 import logging
 import os
+import socket
 import stat
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
@@ -234,14 +235,21 @@ class SidecarServer:
         with contextlib.suppress(FileNotFoundError):
             if stat.S_ISSOCK(os.stat(path).st_mode):
                 os.unlink(path)  # a stale socket from a run that did not clean up
-        previous_umask = os.umask(0o177)  # 0600 from the moment it exists (section 6.1)
+        # 0600 from the moment it exists (section 6.1). The umask is the process's: it is
+        # held only around the bind, which does not await, so no other task (a worker making
+        # its folders) runs under it.
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
-            server = await asyncio.start_unix_server(
-                self._on_connection, path=path, limit=MAX_LINE_BYTES
-            )
-        finally:
-            os.umask(previous_umask)
-        os.chmod(path, 0o600)
+            previous_umask = os.umask(0o177)
+            try:
+                sock.bind(path)
+            finally:
+                os.umask(previous_umask)
+            os.chmod(path, 0o600)
+            server = await asyncio.start_unix_server(self._on_connection, sock=sock, limit=MAX_LINE_BYTES)
+        except BaseException:
+            sock.close()
+            raise
         self._socket_path = path
         return server
 
