@@ -15,6 +15,7 @@ members = [
     "packages/sidecars/common-py",
     "packages/sidecars/mock-worker",
     "packages/sidecars/usd-worker",
+    "packages/sidecars/comfyui-worker",
 ]
 
 [tool.uv.sources]
@@ -22,6 +23,7 @@ vfx-contracts = { workspace = true }
 vfx-sidecar-common = { workspace = true }
 vfx-mock-worker = { workspace = true }
 vfx-usd-worker = { workspace = true }
+vfx-comfyui-worker = { workspace = true }
 
 # Tests and lint (`uv sync` installs this group; CI runs both, .github/workflows/check.yml).
 [dependency-groups]
@@ -30,6 +32,7 @@ dev = [
     "vfx-sidecar-common",
     "vfx-mock-worker",
     "vfx-usd-worker",
+    "vfx-comfyui-worker",
     "pytest>=9.0",
     "pytest-asyncio>=1.3",
     "ruff==0.17.6",

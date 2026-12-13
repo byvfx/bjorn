@@ -60,6 +60,18 @@ first, agreed with the user, then the schema, then the code.
   check a behaviour with a script in Blender before writing code on it. Its tests
   (`tests/contract/test_blender_worker.py`, one in `tests/orchestrator/supervisor.test.ts`)
   build their `.blend` files with `tests/contract/blender_scene.py`.
+- `packages/sidecars/comfyui-worker` (`vfx_comfyui_worker`, Phase 3, spec 6.12, ADR-041): the
+  ComfyUI sidecar. It starts a ComfyUI of its own (`process.py`: a pinned checkout named by
+  `--comfyui-main` and `--comfyui-python`, headless, its folders in the scratch dir, watched
+  and restarted, and tied to the worker so a killed worker takes it along) and speaks to it
+  over HTTP and its WebSocket (`client.py`). `graph.py` has the API workflow, the
+  `<name>.bjorn.json` list of what an agent may change, the `/object_info` checks, cloud nodes
+  and derived seeds; `worker.py` the methods; `rules.py` the rules on the outputs; `models.py`
+  the model files' hashes. No `DccThread`: every ComfyUI call is awaited, and a cancel
+  interrupts the prompt. Its tests (`tests/contract/test_comfyui_worker.py`) run against a
+  fake ComfyUI (`tests/contract/comfyui/fake_comfyui.py`, started as ComfyUI is, with faults
+  set over HTTP); `test_comfyui_real.py` runs a real one where `VFX_COMFYUI` and
+  `VFX_COMFYUI_PYTHON` name it.
 - `packages/cockpit/blender` (ADR-040): the cockpit, an add-on that is a panel in the artist's
   own Blender (`bjorn_cockpit`, packed by `make_zip.py`). Not a uv workspace member. `core.py`
   has the logic and no `bpy`: it runs the `harness` command (Node on the source, never a
@@ -151,6 +163,13 @@ first, agreed with the user, then the schema, then the code.
   --dcc blender ...`. Its tests are skipped unless `VFX_BLENDER` names a Blender (pytest also
   takes `blender` from the PATH); `VFX_BLENDER_SMOKE` names a newer one for the smoke test.
   (On Windows Blender installs to `C:/Program Files/Blender Foundation/Blender <version>/blender.exe`.)
+- The ComfyUI worker: `uv run comfyui-worker ... --dcc comfyui --allowed-root <show root>
+  --comfyui-main <checkout>/main.py --comfyui-python <its venv's python>`, with
+  `--comfyui-models-config <extra_model_paths.yaml>` for models; a flag left out is read from
+  `VFX_COMFYUI`, `VFX_COMFYUI_PYTHON` and `VFX_COMFYUI_MODELS`, which is how `agents.json`'s
+  `uv run comfyui-worker` finds them. Its real-ComfyUI tests take
+  `VFX_COMFYUI` (that `main.py`), `VFX_COMFYUI_PYTHON`, and for the run that loads a model
+  `VFX_COMFYUI_MODELS` and `VFX_COMFYUI_CHECKPOINT`; CI has no GPU and skips them.
 - The orchestrator by hand: `pnpm orchestrator --target <show>/<sequence>/<shot>` starts what
   it can of `config/agents.json` (pass `--agents <path>` with a mock-worker `sidecar_cmd` where
   no DCC is installed); `pnpm harness workers status` then lists its sidecars. On Windows Ctrl+C

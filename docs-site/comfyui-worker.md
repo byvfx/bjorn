@@ -1,0 +1,185 @@
+# The ComfyUI worker
+
+<span class="bj-badge bj-badge-progress">Partly built</span>
+
+The ComfyUI worker (`packages/sidecars/comfyui-worker`) is the sidecar for ComfyUI, the node
+graph that runs image models. This page covers how it starts its own ComfyUI, the workflow and
+the list beside it, what each method and op does, its rules, its checkpoints, and what is not
+built yet. The design is section 6.12 of the spec and ADR-041; everything it says of ComfyUI
+was measured on ComfyUI 0.44.
+
+## What it is
+
+It is the [sidecar protocol](sidecar-protocol.md) on the same server as the other workers
+(`packages/sidecars/common-py`): the framing, the token check, the single-mutation lock, the
+idempotency cache, `timeout_ms`, `worker.ping`, `worker.cancel` and the path jail are shared.
+ComfyUI is a server spoken to over HTTP and a WebSocket, so nothing of the worker runs inside
+it.
+
+## Its own ComfyUI
+
+The worker starts a ComfyUI of its own for its session, headless, and never uses the artist's.
+The queue, `/interrupt`, `/free` and the node cache belong to the ComfyUI server and every
+client shares them, so a worker attached to the artist's ComfyUI would cancel and unload under
+their hands.
+
+- It runs a ComfyUI checkout pinned to one commit, in a Python environment of its own, named by
+  `--comfyui-main` and `--comfyui-python`. Not the checkout of an application that updates
+  itself: a seed's image repeats only on the same ComfyUI.
+- It listens on `127.0.0.1` on a free port, with its input, output, temp and user folders in the
+  session's scratch dir (`<scratch>/comfyui/`).
+- It writes no graph into the files it saves (`--disable-metadata`): unless told not to, ComfyUI
+  puts the whole graph, prompt text included, into every PNG and EXR.
+- It loads no custom node pack except those named with `--comfyui-node-pack`
+  (`--disable-all-custom-nodes`, then `--whitelist-custom-nodes`). A node pack is arbitrary
+  Python with the GPU and the show's files.
+- The show's models come from `--comfyui-models-config`, an `extra_model_paths.yaml`.
+
+The worker watches its ComfyUI. If it exits, or its WebSocket closes, the call under way fails
+with `-32001` detail `COMFYUI_EXITED` and the worker starts another ComfyUI. The agent can then
+run the workflow again. A ComfyUI start took 40 s cold and 10 s warm, so `worker.ping` answers
+as soon as the worker's own server is up, and a scene call waits for ComfyUI within its own
+`timeout_ms` (`-32003` if ComfyUI is not ready in time). A ComfyUI that exits before it answers three starts in a row, a wrong Python or a missing package, is answered `-32001` `COMFYUI_WONT_START` with its exit code at once; the worker keeps trying, and its output is in `<scratch>/comfyui/comfyui.log`. However the worker ends, even killed,
+its ComfyUI ends with it: on Windows the worker is in a job object that kills what is in it,
+and on Linux the ComfyUI process asks for a kill when its parent dies.
+
+## Starting it
+
+```sh
+export VFX_SIDECAR_AUTH_TOKEN="<any string you make up>"
+uv run comfyui-worker --tcp-port 9400 --dcc comfyui --shot sh010 --scratch-dir <dir> \
+  --allowed-root <show root> \
+  --comfyui-main <checkout>/main.py --comfyui-python <checkout's venv>/python \
+  --comfyui-models-config <extra_model_paths.yaml>
+```
+
+The [standard flags](mock-worker.md#starting-it) apply. `--dcc` must be `comfyui`. A ComfyUI
+flag left out is read from the environment: `--comfyui-main` from `VFX_COMFYUI`,
+`--comfyui-python` from `VFX_COMFYUI_PYTHON`, `--comfyui-models-config` from
+`VFX_COMFYUI_MODELS`. That is how the shipped `agents.json` entry, `uv run comfyui-worker`,
+finds them: the supervisor adds only the standard flags, and the paths are the machine's.
+
+## The workflow and the list beside it
+
+A workfile is a workflow in ComfyUI's API format: `{node_id: {class_type, inputs}}`, where an
+input is a value or a link `[node_id, output_index]`. It is the file ComfyUI's interface
+exports with "Export (API)". The worker reads it and never writes it. `scene.open` refuses:
+
+- a workflow in the interface's own format (`UI_FORMAT_WORKFLOW`), or anything else that is
+  not an API workflow (`NOT_API_FORMAT`), or a link to a node that is not there (`BROKEN_LINK`);
+- an integer past 2^53 − 1, the bound every number on the wire has (`INTEGER_OUT_OF_RANGE`).
+  ComfyUI takes seeds up to 2^64 − 1; a template with a larger one is fixed once by whoever made
+  it;
+- a node class or a model ComfyUI has not: `-32008` `DEPENDENCY_MISSING`, detail
+  `NODE_CLASS_MISSING` or `MODEL_MISSING`;
+- a node that sends work to an outside service (below).
+
+Beside a workfile `<name>.json` may sit `<name>.bjorn.json`, the template's list of what an
+agent may change:
+
+```json
+{
+  "editable": ["6.text", "3.seed", "3.steps", "1.image"],
+  "seeds": ["3.seed"],
+  "allow_graph_edits": false,
+  "plates": {"1": {"layer": "ViewLayer.Combined", "workflow_colourspace": "ACEScg"}}
+}
+```
+
+Every key is optional. An input is `<node id>.<input name>`; a dynamic input keeps ComfyUI's
+dotted name (`9.format.bit_depth`). A workfile without the list takes no edits at all. The list
+is a file of its own and not a key in the workflow: measured in ComfyUI's interface, a key that
+is not a node broke the loader, and a node's `_meta` lost it on the next export.
+
+## Methods
+
+| Method | What the worker does |
+| :--- | :--- |
+| `scene.open` | Reads the workflow and its list and checks them as above. Checkpoints are kept when the same file is opened again and dropped for another one or with `reset_checkpoints`. |
+| `scene.inspect` | At `/`, lists the nodes that have editable inputs (every node when graph edits are allowed); at `nodes/<id>`, that node. An item is `{path, class_type, title, editable}`, and `fields` adds `inputs`. `query` filters by class. |
+| `scene.mutate` | Applies a batch of ops atomically: a failed, cancelled or timed-out batch leaves the session's state as it was. `dry_run` checks the batch and runs nothing. |
+| `scene.validate` | Runs the rules asked for (below). |
+| `scene.checkpoint` | `create`, `rollback` and `list`. |
+| `worker.ping`, `worker.cancel` | Answered by the common server. The ping carries the GPU's free and total VRAM once ComfyUI has reported it. |
+
+An editable input is shown with its type, its bounds or choices (50 at most, then
+`choices_total`) and its value, from ComfyUI's `/object_info`. The 2.1 MB of `/object_info`
+never reaches the agent. A seed's bound is shown as 2^53 − 1, the most the wire carries.
+
+## Ops
+
+| Op | What it does |
+| :--- | :--- |
+| `set_param` | Sets one input of a node (`target` `nodes/<id>`, `param` the input). Only an input the list names (`NOT_EDITABLE` otherwise), and only a value its `/object_info` entry allows: `PARAM_TYPE_MISMATCH`, `PARAM_OUT_OF_RANGE`, or `-32008` for a model ComfyUI has not. |
+| `create_node`, `delete_node`, `connect` | Only where the list has `allow_graph_edits`. `create_node` takes `node_type` as the class and `name` as the node id, under `/`. `delete_node` leaves the inputs the node fed unset. `connect` checks the output's type against the input's. |
+| `queue_workflow` | Runs the open workflow (`workflow_uri` must be the workfile: `WORKFLOW_NOT_OPEN` otherwise). `patches` are applied first, judged as `set_param` is. `input_plates` (`{node_id: plate}`) copies each plate into ComfyUI's input folder under a name of the worker's and sets it on that `LoadImage`; its `<id>.image` must be in the list. Progress is streamed as `worker.progress`, one per sampler step. The result names the files (`files`), the seeds, and which seeds were derived. |
+| `export` | Publishes the last run's images to `output_uri`, unchanged, and beside them, in the same batch, the run's snapshot as `<name>.comfy.json`. Several images need `####` in the name, filled from `0001`. Write-once, as every publish. |
+| `free_vram` | `POST /free`, unloading the models and freeing memory unless told not to. |
+| `add_sublayer`, `replace_sublayer`, `cook_or_render` | `UNSUPPORTED_OP`. |
+
+ComfyUI's own refusals are answered by code: an unknown class or a model not in its list is
+`-32008`; a GPU out of memory (`torch.OutOfMemoryError`, or a CUDA error that says "out of
+memory") is `-32007` detail `OUT_OF_MEMORY`; any other refusal is `PROMPT_REFUSED` and a failed
+run `EXECUTION_ERROR`, both `-32001`. A run ComfyUI says succeeded but writes no history for
+within 10 s is `RUN_HISTORY_MISSING` (ComfyUI sends the success before it writes the history,
+so the worker waits for it). A cancel interrupts the prompt in ComfyUI and the worker stays up.
+
+## Seeds
+
+A run of the same content makes the same image: measured, the same graph and seed gave a
+byte-identical image, also after the models were unloaded and loaded again. For each input the
+list names in `seeds` that no agent set, the worker sets a seed derived from the run's content:
+the first 53 bits of the sha256 of the graph with the listed seeds left out, each plate's
+sha256, and the input's name. A redelivered or retried event then makes the same image again,
+whatever call it comes by. A seed an agent set is never replaced. The cost: two events with
+the same inputs make the same image, so variation is asked for by setting a seed.
+
+## Nodes that call outside services
+
+ComfyUI ships nodes for paid outside services (331 of 1,044 classes, measured). One in a
+workflow sends a plate or a prompt to that service. The worker refuses a workflow with one, at
+`scene.open` and before every run, with `-32001` detail `CLOUD_NODE_REFUSED` and the nodes in
+`data.removed`. With the refusal it writes `<name>.cloud_free.json` to the scratch dir, the
+workflow without those nodes and with the inputs they fed left unset, and names it in
+`data.cloud_free_uri`. A person opens that copy in their own ComfyUI, puts local nodes where
+the removed ones were, and saves it as the template. The harness never runs the copy itself.
+
+## Rules
+
+| Rule | Fails when |
+| :--- | :--- |
+| `dependencies` | A node class or a model of the graph is not in ComfyUI. |
+| `output_resolution` | An output is not `expected.resolution` (`[width, height]`). |
+| `output_float` | An output is not a 32-bit float EXR. |
+| `not_blank` | An output is one solid colour, judged per channel so a solid red frame counts (`SOLID_BLACK_OR_CENSORED_FRAME`), or has NaN or infinite pixels (`NON_FINITE_PIXELS`). |
+| `vram_headroom` | A warning, never a failure, below 1 GB free: ComfyUI offloads, so a run is slower, not failed. |
+
+The output rules fail with `NO_OUTPUTS` before any run. A rule the worker does not have, such
+as `colour_metadata` until the colour boundary is built, is refused, not passed.
+
+## Checkpoints
+
+A checkpoint is the session's whole state as JSON (kind `comfy_workflow_json`): the graph, the
+inputs the session set, and the last run. A run's record holds what a rerun needs: the graph as
+sent, every seed and whether it was derived, each model with its sha256 (taken once per file
+and kept with its size and time of change; `null` where the worker cannot tell which file it
+is: a name is unique only within a category, so a core loader's file is looked for in its own,
+`checkpoints` for `ckpt_name`, and any other in all of them only when one file has the name),
+each plate with its sha256 (a plate copied in by an earlier run and still set is the run's
+too), the outputs with
+theirs, and ComfyUI's version. ComfyUI's own history does not outlive a restart and its files
+carry no graph, so this record is the one there is, and a publish carries its own copy. A
+rollback restores the state with no ComfyUI call. The stack is kept in
+`comfyui-checkpoints.json` in the scratch dir, so a respawned worker has it back.
+
+## Not built yet
+
+<span class="bj-badge bj-badge-planned">Planned</span>
+
+- **The colour boundary** (Phase 3's next pull request): taking a layer out of a multilayer
+  EXR, which ComfyUI cannot read, and converting with the show's OCIO config. Until then a
+  plate whose list entry names a layer or a colour space is refused with
+  `COLOUR_BOUNDARY_NOT_BUILT`, and `colour_metadata` is not a rule.
+- **The recipe and Phase 3's acceptance**: an agent in `agents.json`, a recipe, and the
+  end-to-end test.
+- **Remote mode**: attaching to a ComfyUI elsewhere. Not measured.

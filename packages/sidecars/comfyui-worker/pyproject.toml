@@ -1,0 +1,29 @@
+[project]
+name = "vfx-comfyui-worker"
+version = "0.0.0"
+description = "ComfyUI sidecar: drives a ComfyUI of its own over HTTP and its WebSocket (spec section 6.12)"
+requires-python = ">=3.11"
+# aiohttp speaks to ComfyUI (and is the fake ComfyUI of the tests); numpy, Pillow and OpenEXR
+# read what a run wrote, for the validation rules. ComfyUI itself is not a dependency: the
+# worker runs a ComfyUI checkout named by its flags, in that checkout's own Python (6.12).
+dependencies = [
+    "vfx-sidecar-common",
+    "aiohttp>=3.11",
+    "numpy>=2.0",
+    "pillow>=11.0",
+    "openexr>=3.3",
+    "pyyaml>=6.0",
+]
+
+[project.scripts]
+comfyui-worker = "vfx_comfyui_worker.__main__:main"
+
+[tool.uv.sources]
+vfx-sidecar-common = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/vfx_comfyui_worker"]

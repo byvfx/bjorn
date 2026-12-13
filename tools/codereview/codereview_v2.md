@@ -6,7 +6,11 @@ JetStream. The repository is built one phase at a time. What exists so far: the 
 every sidecar is built on (`packages/sidecars/common-py`), an in-memory mock sidecar
 (`packages/sidecars/mock-worker`), the OpenUSD sidecar (`packages/sidecars/usd-worker`, on `pxr`
 from the `usd-core` wheel), the Blender sidecar (`packages/sidecars/blender-worker`, which runs
-inside `blender --background` on `bpy`), the orchestrator (`packages/orchestrator`, TypeScript:
+inside `blender --background` on `bpy`), the ComfyUI sidecar
+(`packages/sidecars/comfyui-worker`: it starts a ComfyUI of its own, watches and restarts it,
+and talks to it over HTTP and a WebSocket; every ComfyUI call is awaited on the server's loop,
+not on a `DccThread`, and a cancel interrupts the prompt; its tests run against a fake ComfyUI,
+`tests/contract/comfyui/fake_comfyui.py`), the orchestrator (`packages/orchestrator`, TypeScript:
 it supervises the sidecars, runs the agents' sessions and writes `logs/audit.jsonl`, every line
 through a redactor), the `harness` command (`packages/cli`), the cockpit
 (`packages/cockpit/blender`: an add-on that is a panel in the artist's own Blender), the local
@@ -39,7 +43,8 @@ Also check the project's own rules, where the change breaks one:
 - a contract is four things kept in step: the JSON Schema, the zod model, the pydantic model
   and fixtures (at least one valid and one invalid);
 - in a schema a string format is a `pattern`, never `format`; character classes are spelled
-  out (`[0-9]`, not `\d`); every integer is bounded by plus or minus 2^53 - 1, and so is
+  out (`[0-9]`, not `\d`); every integer is bounded by plus or minus 2^53 - 1 (an integral float, `5.0`, is an
+  integer), and so is
   every number inside an open JSON value (`JsonValue`, `JsonObject`); every object is closed;
   an optional field is left out, never null; a rule across fields exists in the schema
   (`if`/`then`), in zod (`superRefine`) and in pydantic (`model_validator`);
@@ -55,6 +60,8 @@ Also check the project's own rules, where the change breaks one:
   Its `ui.py` draws the snapshot `core.Cockpit` leaves and queues work on the cockpit's
   thread: the command never runs while Blender draws;
 - what `bpy` does is measured in Blender, not remembered: a claim about it is library behavior;
+  so is a claim about what ComfyUI does, which is measured in a running ComfyUI or read in its
+  source;
 - TypeScript runs without a build step: relative imports end in `.ts`, erasable syntax only;
   Python must run on 3.11;
 - a page of the docs site (`docs-site/`) says what the code does today and marks the rest
