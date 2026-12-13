@@ -242,10 +242,20 @@ The agent's workfile is `shows://<show>/<sequence>/<shot>/comfyui/<shot>_plate.j
 shot's copy starts from: SDXL img2img in four steps, the render's `ViewLayer.Combined` taken out
 and converted to sRGB-encoded Rec.709 (what such a model expects), the output converted back to
 the plate's space, the prompt, seed and denoise editable, the seed derived. Its model,
-`sd_xl_turbo_1.0_fp16.safetensors`, is a name the show's copy replaces with the file it has.
+`sd_xl_turbo_1.0_fp16.safetensors`, is an example: the show's copy names the file the show has,
+whose licence is the show's to check (many SDXL models are for non-commercial use only).
+
+The boundary keeps values past 1.0, but this workflow does not: ComfyUI's VAE decode clamps its
+image to 0..1, so the published plate's highlights stop at 1.0 in the plate's space.
+
+The shipped agent's command passes no `--ocio-config`, so the worker reads `OCIO`: set it to the
+show's config (as `VFX_COMFYUI` names ComfyUI), or every open of this workfile is refused with
+`OCIO_CONFIG_MISSING`, since its list converts colour.
 
 An export hands `comfyui.plate.ready` on to `recipes/nuke_plate_comp.yaml`, the Nuke agent's,
-which Phase 4 writes; until then the handoff is on the bus and nothing acts on it.
+which Phase 4 writes. Until then, on a machine where the Nuke agent's sidecar cannot start, the
+orchestrator takes the handoff, fails to start that sidecar, retries it with backoff and
+dead-letters it once its attempts are spent; it waits there for a replay once Nuke can take it.
 
 ## Not built yet
 

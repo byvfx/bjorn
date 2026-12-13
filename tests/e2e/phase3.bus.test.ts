@@ -340,7 +340,8 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 3 acceptance on a li
     const validations = comfyCalls(fire.trace.trace_id, "scene.validate");
     expect(validations.map((line) => line.outcome)).toEqual(["error"]);
     expect(validations[0]?.data).toMatchObject({ error: "VALIDATION_FAILED", detail: "SOLID_BLACK_OR_CENSORED_FRAME" }); // -32002
-    const told = JSON.stringify(seen.at(-1));
+    // What the model saw at its next step, right after the validation (its free_vram).
+    const told = JSON.stringify(seen[seen.length - 2]);
     expect(told).toContain("SOLID_BLACK_OR_CENSORED_FRAME");
     // Nothing published, nothing handed on.
     expect(existsSync(resolver.toHost(publish("v002")))).toBe(false);

@@ -44,17 +44,28 @@ requests from collaborators only, set 12-08). The spec,
   above, its model yaml, and `VFX_COMFYUI_CHECKPOINT` the SDXL turbo file). Reviews: mine (10
   findings), Copilot's first (8), Qwen's in place of Copilot's second, which never came (4);
   all in the log, 12-12. The shipped `agents.json` entry `uv run comfyui-worker` takes its
-  ComfyUI from `VFX_COMFYUI` and `VFX_COMFYUI_PYTHON` (and `VFX_COMFYUI_MODELS`). **PR 3, the
-  colour boundary, is open (13-12), https://github.com/byvfx/bjorn/pull/63** (branch
+  ComfyUI from `VFX_COMFYUI` and `VFX_COMFYUI_PYTHON` (and `VFX_COMFYUI_MODELS`). **PR 4, the
+  recipe and Phase 3's acceptance, is being opened (13-12)** (branch
+  `phase-3/comfyui-recipe-acceptance`): `recipes/comfyui_plate_generate.yaml`, the stub
+  `recipes/nuke_plate_comp.yaml` the handoff `comfyui.plate.ready` goes to, the template
+  `recipes/comfyui/plate_img2img.json` + `.bjorn.json` (SDXL img2img), the agent's workfile
+  `shows://.../comfyui/<shot>_plate.json`, and `tests/e2e/phase3.bus.test.ts` (live bus, fake
+  ComfyUI, scripted model: passes). **Decided by the user (12-13):** a recipe (harness run or
+  cron), a stub Nuke recipe for the handoff, and the SYNTH show's own OCIO config. Done on
+  this machine: `C:\BjornLive\shows\SYNTH\config.ocio` (studio config, `scene_linear` =
+  Linear Rec.709, written by `tests/e2e/comfyui_shot.py`) and SYNTH's workfile
+  `s000/sh000/comfyui/sh000_plate.json` (the template, model the local SDXL turbo file).
+  **Not done: `OCIO` is not set** in the user's environment (the shipped agent reads it);
+  a live run needs it. Measured: with no Nuke here, the handoff is retried and
+  dead-lettered (documented, kept); the VAE decode clamps highlights to 1.0. **PR 3, the
+  colour boundary, is merged (13-12), https://github.com/byvfx/bjorn/pull/63** (branch
   `phase-3/colour-boundary`; `colour.py`): a plate's layer out of a multilayer EXR into a
   plain float32 EXR, converted with PyOpenColorIO, in and back. **Decided by the user
   (12-13):** with no shot record yet, the show's config is the worker's `--ocio-config`
   (`$OCIO` if left out; `ocio://studio-config-latest` works), the plate's space its
   `plate_role` (`scene_linear` by default) in the template, and the outputs go back to the
   plates' space when the template names `output_colourspace`. My review's 6 findings are
-  fixed; Copilot's asked for; waiting on it, CI and the user's word to merge. The shipped
-  `agents.json` entry passes no `--ocio-config`, so PR 4 sets `OCIO` or the flag. PR 4 is
-  the recipe and the acceptance test. Gotchas
+  fixed; Qwen's 2 too (Copilot's never came). Gotchas
   found building it: ComfyUI sends `execution_success` before it writes the history, so the
   worker waits for it; the worker chooses ComfyUI's `prompt_id` and listens before it posts;
   a killed worker takes its ComfyUI along (a job object on Windows, `PR_SET_PDEATHSIG` on
