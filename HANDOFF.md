@@ -13,19 +13,25 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Where the build is
 
-- **Start here (12-12): the user's order of work of 12-11 is done** (`replace_sublayer`, the
-  unreadable-file message, the cockpit: all on main), and nothing is in flight: no open pull
-  request, no branch with unmerged work. **What comes next is the user's to pick; they have
-  not picked.** Put to them, my recommendation first:
-  1. Phase 3, the ComfyUI worker (the next phase of section 9; starts with the spec and
-     with measuring ComfyUI's API, no code before that).
-  2. The Nuke question before 2026-12-21, when the Nuke Indie build here says it expires
-     (see "Waiting on the user": is the Phase 4 worker built and tested on Indie).
-  3. The gaps the panel's test showed (the audit log has no line for an export, for an
-     event that is done, or for the objects of a failed validation: a change to what the
-     log holds, so a decision row first).
-  4. Smaller: the user's own test of an object outside the layout collection (not run
-     yet: their `Suzanne` was inside it), the USD worker's UDIM folder gap, OQ-013, issue 13.
+- **Start here (12-12, later): the user picked Phase 3, the ComfyUI worker.** ComfyUI was
+  measured (0.44.0, the Comfy Desktop install's checkout and Python, started headless by
+  hand on 127.0.0.1:8199 with its folders under `C:\BjornLive\scratch\comfy_probe`; the
+  scripts are `C:\BjornLive\tools\comfy_probe1.py` to `3`; outputs `probe1.txt`,
+  `probe2.txt` there). The draft is spec section 6.12, **ADR-041 (proposed)** and
+  **OQ-016**, on the local branch `phase-3/comfyui-decisions`, not pushed. **Waiting on
+  the user:** read 6.12 and decide ADR-041, OQ-005 (proposed: keep the 2^53 − 1 bound,
+  refuse a workfile with a larger integer) and OQ-016 (two ComfyUI sessions on one GPU;
+  proposed: each its own ComfyUI). No code before that. No contract change is needed for
+  the shape drafted (kind, `ComfyUiContext`, `queue_workflow`, `free_vram`, `-32007`,
+  `-32008`, `comfyui.>` are all there since Phase 0). Where ComfyUI is here: the source is
+  `C:\Users\brand\AppData\Local\Comfy-Desktop\ComfyUI-Installs\ComfyUI\ComfyUI`, its
+  Python `C:\Users\brand\Documents\ComfyUI\.venv\Scripts\python.exe` (no OpenEXR or OCIO
+  in it), the models through `--extra-model-paths-config` with
+  `%APPDATA%\Comfy Desktop\instance-model-paths\inst-1793942515955.yaml`; the one model
+  that fits the 12 GB GPU for a generation is the SDXL turbo checkpoint. The candidates not
+  picked, still open: the Nuke question before 2026-12-21 (Indie's expiry), the audit
+  log's gaps from the panel's test, and the smaller items (the user's test of an object
+  outside the layout collection, the USD worker's UDIM folder gap, OQ-013, issue 13).
 - **The vision, checked with the user (12-12), who said it "is aligned":** the phases left
   are the workers (3 and 4) and the five-worker chain (5). New recipes can be written and
   tried today for the Blender and USD agents, and the cockpit lists them. Typing a request
