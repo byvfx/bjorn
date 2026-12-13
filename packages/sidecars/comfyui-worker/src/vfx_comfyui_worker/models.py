@@ -13,6 +13,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -26,12 +27,36 @@ HASH_FILE = "model-hashes.json"
 CHUNK = 8 * 1024 * 1024
 
 
-def model_folders(checkout: Path, config: Path | None) -> list[Path]:
-    """Every folder ComfyUI looks for models in, the checkout's own first."""
-    folders: list[Path] = []
+ALIASES = {"unet": "diffusion_models", "clip": "text_encoders"}
+"""ComfyUI's old names of two categories (``folder_paths.map_legacy``)."""
+
+CATEGORIES_OF_INPUT = {
+    "ckpt_name": ("checkpoints",),
+    "vae_name": ("vae",),
+    "lora_name": ("loras",),
+    "unet_name": ("diffusion_models",),
+    "clip_name": ("text_encoders", "clip_vision"),
+    "control_net_name": ("controlnet",),
+    "model_name": ("upscale_models",),
+    "style_model_name": ("style_models",),
+    "gligen_name": ("gligen",),
+    "hypernetwork_name": ("hypernetworks",),
+}
+"""The model categories a core loader's input names its file in. ComfyUI's ``/object_info``
+does not say; a name is only unique within its category (``checkpoints/m.safetensors`` and
+``vae/m.safetensors`` are two files)."""
+
+
+def category(name: str) -> str:
+    return ALIASES.get(name, name)
+
+
+def model_folders(checkout: Path, config: Path | None) -> list[tuple[str, Path]]:
+    """Every folder ComfyUI looks for models in, with its category, the checkout's own first."""
+    folders: list[tuple[str, Path]] = []
     models = checkout / "models"
     if models.is_dir():
-        folders += sorted(entry for entry in models.iterdir() if entry.is_dir())
+        folders += sorted((category(entry.name), entry) for entry in models.iterdir() if entry.is_dir())
     if config is None:
         return folders
     try:
@@ -51,7 +76,7 @@ def model_folders(checkout: Path, config: Path | None) -> list[Path]:
             if key in ("base_path", "is_default") or not isinstance(value, str):
                 continue
             # One folder a line, as ComfyUI splits them (`controlnet: |- controlnet/ t2i/`).
-            folders += [base / line.strip() for line in value.splitlines() if line.strip()]
+            folders += [(category(key), base / line.strip()) for line in value.splitlines() if line.strip()]
     return folders
 
 
@@ -74,17 +99,25 @@ class ModelFiles:
         except (OSError, ValueError):
             pass
 
-    def find(self, name: str) -> Path | None:
-        """The file a model name is in ComfyUI's folders, or ``None``. A name with ``..`` or
-        a root is no model ComfyUI lists, and is not looked for."""
+    def find(self, name: str, input_name: str | None = None) -> Path | None:
+        """The file a model name is, or ``None`` where no folder has it or where it cannot be
+        told which of several it is. Looked for in the categories of ``input_name``
+        (``CATEGORIES_OF_INPUT``) first; in any other category only when one file has the
+        name, since a hash of the wrong file is worse than none. A name with ``..`` or a root
+        is no model ComfyUI lists, and is not looked for."""
         relative = Path(name)
         if relative.is_absolute() or ".." in relative.parts or not relative.parts:
             return None
-        for folder in self._folders:
-            candidate = folder / relative
-            if candidate.is_file():
-                return candidate
-        return None
+        found = [(kind, folder / relative) for kind, folder in self._folders if (folder / relative).is_file()]
+        wanted = CATEGORIES_OF_INPUT.get(re.sub(r"[0-9]+$", "", input_name or ""), ())
+        # In ComfyUI's order the first folder of a category wins. An input of two categories
+        # (``clip_name``: a text encoder or a CLIP vision model) with the name in both is
+        # one that cannot be told.
+        firsts = [next(path for found_kind, path in found if found_kind == kind) for kind in wanted
+                  if any(found_kind == kind for found_kind, _ in found)]
+        candidates = firsts or [path for _, path in found]
+        files = {os.path.normcase(str(path.resolve())): path for path in candidates}
+        return next(iter(files.values())) if len(files) == 1 else None
 
     def sha256(self, path: Path) -> str:
         """The file's sha256, from the kept hashes while its size and time of change are the

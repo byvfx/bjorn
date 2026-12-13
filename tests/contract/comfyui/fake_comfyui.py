@@ -12,7 +12,9 @@ Faults, set by a test with ``POST /fake/faults {"name": count}`` (count -1 is ev
 ``oom`` (an ``execution_error`` of ``torch.OutOfMemoryError``), ``error`` (another
 ``execution_error``), ``slow`` (each step takes 0.2 s), ``exit`` (the process ends in the
 middle of a run), ``black`` (the image is solid black), ``nan`` (a NaN pixel),
-``slow_prompt`` (``/prompt`` takes 1 s before it queues the prompt). ``POST /fake/models
+``slow_prompt`` (``/prompt`` takes 1 s before it queues the prompt), ``late_history`` (the
+history is written 0.5 s after ``execution_success``, as ComfyUI can), ``no_history`` (none
+is written). ``POST /fake/models
 {"name"}`` adds a checkpoint, as a file dropped into a model folder does. ``GET /fake/state`` says what it was
 sent. ``FAKE_COMFYUI_START_DELAY`` (seconds) holds its start, as a cold ComfyUI's 40 s does. It
 writes its process id to ``fake.pid`` in its user folder.
@@ -193,6 +195,11 @@ class Fake:
                 outputs[node_id] = {"images": [self._save(prompt, node, seed, black)]}
                 await say("executed", {"node": node_id, "output": outputs[node_id]}, keep=False)
         await say("execution_success", {})
+        # ComfyUI sends this from inside the run and writes the history after (task_done).
+        if self.fault("no_history"):
+            return
+        if self.fault("late_history"):
+            await asyncio.sleep(0.5)
         record("success", True, outputs)
         self.last = (key, copy.deepcopy(outputs))
 

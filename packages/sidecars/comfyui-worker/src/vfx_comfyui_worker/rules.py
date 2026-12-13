@@ -134,7 +134,9 @@ def _not_blank(given: RuleInput) -> list[ValidationIssue]:
                 "not_blank", "NON_FINITE_PIXELS", path.name, "the frame has NaN or infinite pixels",
             ))
             continue
-        if float(colour.std()) < BLANK_STD * _scale(pixels):
+        # Per channel, across the frame: a solid red frame varies between its channels, not
+        # across its pixels, and is as blank as a black one.
+        if float(colour.reshape(-1, 3).std(axis=0).max()) < BLANK_STD * _scale(pixels):
             issues.append(_issue(
                 "not_blank", "SOLID_BLACK_OR_CENSORED_FRAME", path.name,
                 "the frame is one solid colour or has no detail",

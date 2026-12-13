@@ -275,6 +275,32 @@ class ComfyProcess:
 
     async def _run_once(self) -> bool:
         """Start one ComfyUI and return once it has exited: whether it ever answered."""
+        try:
+            self._spawn()
+        except OSError as error:
+            # A Python that cannot run, a folder that cannot be made: a start that failed,
+            # counted as one, so calls are told (``ComfyWontStart``) and the watcher retries.
+            log.error("could not start ComfyUI: %s", error)
+            self._process = None
+            self.starts += 1
+            return False
+        self.starts += 1
+        client = ComfyClient(self.server_url)
+        became_ready = False
+        try:
+            while self._process.poll() is None:
+                if not self._ready.is_set() and await client.ready():
+                    became_ready = True
+                    self.client = client
+                    self._ready.set()
+                await asyncio.sleep(READY_POLL_S)
+        finally:
+            self._ready.clear()
+            self.client = None
+            await client.close()
+        return became_ready
+
+    def _spawn(self) -> None:
         for folder in ("input", "output", "temp", "user"):
             (self.options.folder / folder).mkdir(parents=True, exist_ok=True)
         self.port = free_port()
@@ -292,21 +318,6 @@ class ComfyProcess:
                 start_new_session=sys.platform != "win32",
                 preexec_fn=_DIE_WITH_PARENT,
             )
-        self.starts += 1
-        client = ComfyClient(self.server_url)
-        became_ready = False
-        try:
-            while self._process.poll() is None:
-                if not self._ready.is_set() and await client.ready():
-                    became_ready = True
-                    self.client = client
-                    self._ready.set()
-                await asyncio.sleep(READY_POLL_S)
-        finally:
-            self._ready.clear()
-            self.client = None
-            await client.close()
-        return became_ready
 
     def close_now(self) -> None:
         """From a hook that cannot await (``closed``): no restart, and the ComfyUI gone."""

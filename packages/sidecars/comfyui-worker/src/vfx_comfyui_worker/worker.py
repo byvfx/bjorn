@@ -61,7 +61,7 @@ from vfx_sidecar_common import (
 )
 
 from . import rules
-from .client import ComfyClient, ComfyGone, ExecutionFailed, PromptRefused, RunEnded
+from .client import ComfyClient, ComfyGone, ExecutionFailed, HistoryMissing, PromptRefused, RunEnded
 from .graph import (
     MAX_SAFE_INTEGER,
     Graph,
@@ -715,7 +715,7 @@ class ComfyUiWorker(SidecarWorker):
     ) -> dict[str, dict[str, Any]]:
         """Each plate copied into ComfyUI's input folder under a name of the worker's and
         set on its ``LoadImage``: ``{node_id: {uri, sha256, layer}}``."""
-        plates: dict[str, dict[str, Any]] = {}
+        plates = self._kept_plates(batch)
         graph = batch.draft.graph
         for node_id, uri in sorted((op.input_plates or {}).items()):
             refused = {"target": f"nodes/{node_id}", "op_index": index}
@@ -741,8 +741,21 @@ class ComfyUiWorker(SidecarWorker):
                 await asyncio.to_thread(_copy_in, source, self.options.input_dir / name)
             graph[node_id]["inputs"]["image"] = name
             batch.draft = replace(batch.draft, set_inputs=batch.draft.set_inputs | {f"{node_id}.image"})
-            plates[node_id] = {"uri": uri, "sha256": sha256}
+            plates[node_id] = {"uri": uri, "sha256": sha256, "file": name}
         return plates
+
+    @staticmethod
+    def _kept_plates(batch: _Batch) -> dict[str, dict[str, Any]]:
+        """The plates of the last run still set on their nodes: a run that sends no plate
+        for a node still runs the one copied before, so its seed and snapshot name it."""
+        run = batch.draft.run or {}
+        graph = batch.draft.graph
+        kept = {}
+        for plate in run.get("plates") or []:
+            node_id = plate.get("node_id")
+            if node_id in graph and plate.get("file") and graph[node_id]["inputs"].get("image") == plate["file"]:
+                kept[node_id] = {key: plate[key] for key in ("uri", "sha256", "file")}
+        return kept
 
     def _seeds(
         self, batch: _Batch, plates: dict[str, dict[str, Any]], object_info: dict[str, Any]
@@ -755,6 +768,10 @@ class ComfyUiWorker(SidecarWorker):
         seeds = []
         for name in template.seeds:
             node_id, input_name = split_input(name)
+            if node_id not in graph or input_name not in graph[node_id]["inputs"] or is_link(
+                graph[node_id]["inputs"][input_name]
+            ):
+                continue  # deleted or connected by a graph edit: no seed of the list's to set
             derived = name not in batch.draft.set_inputs
             if derived:
                 value = derive_seed(graph, template.seeds, shas, name)
@@ -771,7 +788,7 @@ class ComfyUiWorker(SidecarWorker):
     async def _model_record(self, graph: Graph, object_info: dict[str, Any]) -> list[dict[str, Any]]:
         record = []
         for model in models_of(graph, object_info):
-            path = self.models.find(model["name"])
+            path = self.models.find(model["name"], model["input"])
             # None where the file is in no folder the worker knows: ComfyUI found it, so it
             # is in one of its own the worker was not told of.
             sha256 = await asyncio.to_thread(self.models.sha256, path) if path else None
@@ -795,6 +812,11 @@ class ComfyUiWorker(SidecarWorker):
             raise _refused(error, index) from None
         except ExecutionFailed as error:
             raise _failed(error, index) from None
+        except HistoryMissing as error:
+            # Ran, but where its files are is unknown: nothing to record or to export.
+            raise RpcError(
+                ErrorCode.DCC_SCENE_ERROR, "RUN_HISTORY_MISSING", prompt_id=error.prompt_id, op_index=index
+            ) from None
         finally:
             self._active_prompt = None
         if ended.status != "success":

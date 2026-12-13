@@ -20,7 +20,7 @@ import aiohttp
 import pytest
 from conftest import CONTEXT_READ_BUDGET_S, RpcClient
 from test_mock_worker_cli import listening_endpoint, token_env
-from vfx_comfyui_worker import CHECKPOINT_FILE, ComfyOptions, ComfyUiWorker
+from vfx_comfyui_worker import CHECKPOINT_FILE, ComfyOptions, ComfyProcess, ComfyUiWorker
 from vfx_contracts.app_state import ComfyUiContext
 from vfx_sidecar_common import SidecarConfig, SidecarServer
 
@@ -242,13 +242,14 @@ async def test_open_refuses_what_is_no_api_workflow(start: Callable[..., Any], s
 async def test_open_refuses_an_integer_past_the_bound(start: Callable[..., Any], show: Show) -> None:
     client, _ = await start()
     graph = json.loads(json.dumps(TXT2IMG))
-    graph["5"]["inputs"]["seed"] = 2**53
-    workfile = show.workflow("big", graph)
-    error = await client.error(DCC_SCENE_ERROR, "scene.open", {"workfile": workfile}, key="big", timeout_ms=30000)
-    assert error["data"] == {
-        "detail": "INTEGER_OUT_OF_RANGE", "node": "5", "input": "seed",
-        "bound": 2**53 - 1, "workfile": workfile,
-    }
+    for slug, big in (("int", 2**53), ("float", 9007199254740992.0)):  # an integral float is an integer
+        graph["5"]["inputs"]["seed"] = big
+        workfile = show.workflow(f"big_{slug}", graph)
+        error = await client.error(DCC_SCENE_ERROR, "scene.open", {"workfile": workfile}, key=slug, timeout_ms=30000)
+        assert error["data"] == {
+            "detail": "INTEGER_OUT_OF_RANGE", "node": "5", "input": "seed",
+            "bound": 2**53 - 1, "workfile": workfile,
+        }
 
 
 async def test_open_answers_dependency_missing(start: Callable[..., Any], show: Show) -> None:
@@ -800,3 +801,107 @@ async def test_the_command_takes_relative_paths(tmp_path: Path, show: Show) -> N
     finally:
         process.kill()
         process.wait(30)
+
+
+
+# --- found in Copilot's review ---
+
+
+async def test_a_run_waits_for_its_history(comfy: tuple[RpcClient, ComfyUiWorker], show: Show) -> None:
+    """ComfyUI says a run succeeded before it writes the run's history."""
+    client, worker = comfy
+    await fake(worker, "POST", "/fake/faults", {"late_history": 1})
+    result = await mutate(client, queue(workfile_of(show)), key="late")
+    assert len(result["outputs"][0]["files"]) == 1
+
+
+async def test_a_run_with_no_history_is_said_so(
+    comfy: tuple[RpcClient, ComfyUiWorker], show: Show, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import vfx_comfyui_worker.client as client_module
+
+    monkeypatch.setattr(client_module, "HISTORY_WAIT_S", 0.5)
+    client, worker = comfy
+    await fake(worker, "POST", "/fake/faults", {"no_history": 1})
+    error = await refused(client, DCC_SCENE_ERROR, queue(workfile_of(show)), key="none")
+    assert error["detail"] == "RUN_HISTORY_MISSING" and error["op_index"] == 0
+
+
+async def test_a_python_that_cannot_run_is_a_failed_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import vfx_comfyui_worker.process as process
+
+    monkeypatch.setattr(process, "GIVE_UP_STARTS", 2)
+    monkeypatch.setattr(process, "RESTART_PAUSE_S", (0.05, 0.1))
+    not_a_program = tmp_path / "python.txt"
+    not_a_program.write_text("not a program\n", encoding="utf-8")
+    comfy = ComfyProcess(ComfyOptions(main=FAKE, python=not_a_program, folder=tmp_path / "comfyui"))
+    comfy.start()
+    try:
+        with pytest.raises(process.ComfyWontStart) as raised:
+            await asyncio.wait_for(comfy.ready(), 10)
+        assert raised.value.starts >= 2 and raised.value.exit_code is None
+    finally:
+        await comfy.stop()
+
+
+def test_a_solid_colour_is_blank_whatever_the_colour(tmp_path: Path) -> None:
+    from PIL import Image
+    from vfx_comfyui_worker.rules import RuleInput, check
+
+    red, noise = tmp_path / "red.png", tmp_path / "noise.png"
+    Image.new("RGB", (16, 16), (255, 0, 0)).save(red)
+    Image.effect_noise((16, 16), 64).convert("RGB").save(noise)
+    given = RuleInput(graph={}, object_info={}, outputs=[red, noise], vram_free_mb=None, expected={})
+    issues = check(["not_blank"], given)
+    assert [(issue.code, issue.target) for issue in issues] == [("SOLID_BLACK_OR_CENSORED_FRAME", "red.png")]
+
+
+def test_a_model_is_looked_for_in_its_loader_s_category(tmp_path: Path) -> None:
+    from vfx_comfyui_worker.models import ModelFiles
+
+    checkout = tmp_path / "comfy"
+    for kind, body in (("checkpoints", b"ckpt"), ("vae", b"vae"), ("clip", b"te"), ("clip_vision", b"cv")):
+        (checkout / "models" / kind).mkdir(parents=True)
+        (checkout / "models" / kind / "m.safetensors").write_bytes(body)
+    (checkout / "models" / "loras").mkdir()
+    (checkout / "models" / "loras" / "only.safetensors").write_bytes(b"lora")
+    files = ModelFiles(checkout, None, tmp_path)
+    assert files.find("m.safetensors", "ckpt_name").read_bytes() == b"ckpt"
+    assert files.find("m.safetensors", "vae_name").read_bytes() == b"vae"
+    assert files.find("m.safetensors", "clip_name") is None  # a text encoder or a CLIP vision model
+    assert files.find("m.safetensors", "some_custom_input") is None  # four files of that name
+    assert files.find("only.safetensors", "some_custom_input").read_bytes() == b"lora"
+
+
+async def test_a_plate_copied_before_is_still_the_run_s(start: Callable[..., Any], show: Show) -> None:
+    from PIL import Image
+
+    client, _ = await start()
+    workfile = show.workflow("plate", PLATE_GRAPH, {"editable": ["1.image"], "seeds": []})
+    await client.result("scene.open", {"workfile": workfile}, key="open", timeout_ms=30000)
+    plate = show.shot / "plates" / "sh010_plate.png"
+    plate.parent.mkdir(parents=True)
+    Image.new("RGB", (8, 8), (200, 30, 30)).save(plate)
+    await mutate(client, queue(workfile, input_plates={"1": plate.as_posix()}), key="first")
+    await mutate(client, queue(workfile), key="again")
+    result = await mutate(client, {"op": "export", "target": "/", "output_uri": show.publish("plate.exr")}, key="e")
+    snapshot = json.loads(Path(result["outputs"][0]["snapshot_uri"]).read_text(encoding="utf-8"))
+    assert [p["uri"] for p in snapshot["run"]["plates"]] == [plate.as_posix()]
+
+
+async def test_a_deleted_seed_node_is_no_seed_to_set(start: Callable[..., Any], show: Show) -> None:
+    client, _ = await start()
+    workfile = show.workflow("edits", TXT2IMG, {**LIST, "allow_graph_edits": True})
+    await client.result("scene.open", {"workfile": workfile}, key="open", timeout_ms=30000)
+    params = {"seed": 3, "steps": 4, "cfg": 1.0, "sampler_name": "euler", "scheduler": "normal", "denoise": 1.0}
+    links = [("1", 0, 0), ("2", 0, 6), ("3", 0, 7), ("4", 0, 8)]
+    await mutate(
+        client,
+        {"op": "delete_node", "target": "nodes/5"},
+        {"op": "create_node", "parent": "/", "node_type": "KSampler", "name": "9", "params": params},
+        *({"op": "connect", "from": f"nodes/{a}", "from_output": o, "to": "nodes/9", "to_input": i} for a, o, i in links),
+        {"op": "connect", "from": "nodes/9", "from_output": 0, "to": "nodes/6", "to_input": 0},
+        key="swap",
+    )
+    result = await mutate(client, queue(workfile), key="run")
+    assert result["outputs"][0]["seeds"] == {} and len(result["outputs"][0]["files"]) == 1

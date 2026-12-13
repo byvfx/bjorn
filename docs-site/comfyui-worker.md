@@ -116,8 +116,9 @@ never reaches the agent. A seed's bound is shown as 2^53 − 1, the most the wir
 ComfyUI's own refusals are answered by code: an unknown class or a model not in its list is
 `-32008`; a GPU out of memory (`torch.OutOfMemoryError`, or a CUDA error that says "out of
 memory") is `-32007` detail `OUT_OF_MEMORY`; any other refusal is `PROMPT_REFUSED` and a failed
-run `EXECUTION_ERROR`, both `-32001`. A cancel interrupts the prompt in ComfyUI and the worker
-stays up.
+run `EXECUTION_ERROR`, both `-32001`. A run ComfyUI says succeeded but writes no history for
+within 10 s is `RUN_HISTORY_MISSING` (ComfyUI sends the success before it writes the history,
+so the worker waits for it). A cancel interrupts the prompt in ComfyUI and the worker stays up.
 
 ## Seeds
 
@@ -146,7 +147,7 @@ the removed ones were, and saves it as the template. The harness never runs the 
 | `dependencies` | A node class or a model of the graph is not in ComfyUI. |
 | `output_resolution` | An output is not `expected.resolution` (`[width, height]`). |
 | `output_float` | An output is not a 32-bit float EXR. |
-| `not_blank` | An output is one solid colour (`SOLID_BLACK_OR_CENSORED_FRAME`), or has NaN or infinite pixels (`NON_FINITE_PIXELS`). |
+| `not_blank` | An output is one solid colour, judged per channel so a solid red frame counts (`SOLID_BLACK_OR_CENSORED_FRAME`), or has NaN or infinite pixels (`NON_FINITE_PIXELS`). |
 | `vram_headroom` | A warning, never a failure, below 1 GB free: ComfyUI offloads, so a run is slower, not failed. |
 
 The output rules fail with `NO_OUTPUTS` before any run. A rule the worker does not have, such
@@ -157,7 +158,11 @@ as `colour_metadata` until the colour boundary is built, is refused, not passed.
 A checkpoint is the session's whole state as JSON (kind `comfy_workflow_json`): the graph, the
 inputs the session set, and the last run. A run's record holds what a rerun needs: the graph as
 sent, every seed and whether it was derived, each model with its sha256 (taken once per file
-and kept with its size and time of change), each plate with its sha256, the outputs with
+and kept with its size and time of change; `null` where the worker cannot tell which file it
+is: a name is unique only within a category, so a core loader's file is looked for in its own,
+`checkpoints` for `ckpt_name`, and any other in all of them only when one file has the name),
+each plate with its sha256 (a plate copied in by an earlier run and still set is the run's
+too), the outputs with
 theirs, and ComfyUI's version. ComfyUI's own history does not outlive a restart and its files
 carry no graph, so this record is the one there is, and a publish carries its own copy. A
 rollback restores the state with no ComfyUI call. The stack is kept in

@@ -95,7 +95,7 @@ def parse_graph(document: Any, workfile: str) -> Graph:
                 raise RpcError(
                     ErrorCode.DCC_SCENE_ERROR, "BROKEN_LINK", node=node_id, input=name, **refused
                 )
-            if _has_big_integer(value):
+            if _has_big_number(value):
                 raise RpcError(
                     ErrorCode.DCC_SCENE_ERROR,
                     "INTEGER_OUT_OF_RANGE",
@@ -107,14 +107,15 @@ def parse_graph(document: Any, workfile: str) -> Graph:
     return document
 
 
-def _has_big_integer(value: Any) -> bool:
-    """Whether ``value`` holds an integer past the bound, anywhere inside it."""
-    if type(value) is int:
+def _has_big_number(value: Any) -> bool:
+    """Whether ``value`` holds a number past the bound, anywhere inside it. A float counts:
+    the wire bounds every number (``JsonValue``), and every float past 2^53 is integral."""
+    if isinstance(value, int | float) and not isinstance(value, bool):
         return abs(value) > MAX_SAFE_INTEGER
     if isinstance(value, list):
-        return any(_has_big_integer(item) for item in value)
+        return any(_has_big_number(item) for item in value)
     if isinstance(value, dict):
-        return any(_has_big_integer(item) for item in value.values())
+        return any(_has_big_number(item) for item in value.values())
     return False
 
 

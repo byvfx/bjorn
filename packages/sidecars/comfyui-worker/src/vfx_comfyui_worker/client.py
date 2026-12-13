@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -22,11 +23,15 @@ __all__ = [
     "ComfyClient",
     "ComfyGone",
     "ExecutionFailed",
+    "HistoryMissing",
     "PromptRefused",
     "RunEnded",
 ]
 
 HTTP_TIMEOUT_S = 30.0
+HISTORY_WAIT_S = 10.0
+"""How long a succeeded prompt's history may take to appear."""
+HISTORY_POLL_S = 0.05
 LATE_INTERRUPT_S = (0.5, 2.0)
 """After a cancel that came while a prompt was being sent: when to ask again that it stop."""
 
@@ -43,6 +48,15 @@ class PromptRefused(Exception):
         self.body = body
         error = body.get("error") if isinstance(body.get("error"), dict) else {}
         super().__init__(str(error.get("type") or "prompt refused"))
+
+
+class HistoryMissing(Exception):
+    """ComfyUI said a prompt succeeded and wrote no history for it in time: its outputs are
+    unknown."""
+
+    def __init__(self, prompt_id: str) -> None:
+        self.prompt_id = prompt_id
+        super().__init__(f"no history for {prompt_id}")
 
 
 class ExecutionFailed(Exception):
@@ -162,9 +176,10 @@ class ComfyClient:
             await self._json("POST", "/queue", json={"delete": [prompt_id]})
 
     async def history(self, prompt_id: str) -> dict[str, Any] | None:
+        """The prompt's history entry, or ``None`` while ComfyUI has written none."""
         status, body = await self._json("GET", f"/history/{prompt_id}")
         if status != 200 or not isinstance(body, dict):
-            return None
+            raise ComfyGone(f"/history answered {status}")
         entry = body.get(prompt_id)
         return entry if isinstance(entry, dict) else None
 
@@ -243,8 +258,7 @@ class ComfyClient:
                 elif kind == "execution_interrupted":
                     return RunEnded(prompt_id, "interrupted", cached_nodes=cached)
                 elif kind == "execution_success":
-                    entry = await self.history(prompt_id)
-                    return self._ended(prompt_id, entry or {}, cached)
+                    return self._ended(prompt_id, await self._finished(prompt_id), cached)
         except asyncio.CancelledError:
             await self.interrupt(prompt_id)
             if not posted:
@@ -254,6 +268,19 @@ class ComfyClient:
             raise
         finally:
             self._waiters.pop(prompt_id, None)
+
+    async def _finished(self, prompt_id: str) -> dict[str, Any]:
+        """The history of a prompt ComfyUI said succeeded. It sends ``execution_success`` from
+        inside the run and writes the history after it (``execution.py``, then ``task_done``
+        in ``main.py``), so the entry can be missing for a moment."""
+        deadline = time.monotonic() + HISTORY_WAIT_S
+        while True:
+            entry = await self.history(prompt_id)
+            if entry is not None:
+                return entry
+            if time.monotonic() > deadline:
+                raise HistoryMissing(prompt_id)
+            await asyncio.sleep(HISTORY_POLL_S)
 
     def _later(self, prompt_id: str) -> None:
         async def again() -> None:
