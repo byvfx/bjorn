@@ -41,6 +41,44 @@ request goes to `VFX_APPROVALS`; the decision comes back through the same dispat
 stored call runs or is dropped. Everything after the bus runs inside one orchestrator process
 per shot (see [the orchestrator process](#the-orchestrator-process) below).
 
+## What is built and what is planned
+
+The whole system as it stands. A box with a dashed, faded outline is designed and not built;
+the [roadmap](roadmap.md) has the phase each one belongs to.
+
+```mermaid
+flowchart TB
+  cockpit["Cockpit<br/>(panel in Blender)"] -->|"runs harness"| cli[harness CLI]
+  cron[Cron bridge] --> bus
+  cli --> bus[("Event bus, NATS JetStream<br/>events, approvals, dead letters")]
+
+  subgraph orch [Orchestrator, one process per shot]
+    direction LR
+    disp[Dispatcher] --> host["Pi Durable host<br/>agent sessions, approval gate"]
+    sup[Sidecar supervisor]
+  end
+  bus --> orch
+
+  subgraph workers [Sidecar workers, one per agent per shot]
+    direction LR
+    blender[Blender] ~~~ usd[USD] ~~~ mock[Mock] ~~~ houdini[Houdini]:::planned ~~~ nuke[Nuke]:::planned ~~~ comfy[ComfyUI]:::planned
+  end
+  orch -->|"JSON-RPC 2.0; spawn, ping, respawn"| workers
+
+  subgraph later [Planned beyond the workers]
+    direction LR
+    a2a[Agent-to-agent tasks]:::planned ~~~ seq[One process for a whole sequence]:::planned ~~~ chain[The five-worker nightly chain]:::planned
+  end
+  workers ~~~ later
+
+  classDef planned stroke-dasharray: 6 4,opacity:0.5
+```
+
+The cockpit holds no connection to the bus: it runs the `harness` command, which publishes
+for it, and reads the orchestrator's audit log (not drawn) for its activity. The host makes
+the JSON-RPC calls to a worker; the supervisor starts, pings and restarts it. The mock worker is the
+in-memory stand-in the tests run against.
+
 ## Two communication planes
 
 Vertical control of a DCC and horizontal coordination between agents are kept apart, so each
