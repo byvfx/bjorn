@@ -90,6 +90,12 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 3 acceptance on a li
       .trimEnd()
       .split("\n")
       .map((line) => AuditEntry.parse(JSON.parse(line)));
+  /** The audit log's errors, to say why an event did not complete. */
+  const failures = () =>
+    lines()
+      .filter((line) => line.outcome === "error" || line.level === "error")
+      .map((line) => `${line.kind} ${line.method ?? ""} ${JSON.stringify(line.data)}`)
+      .join("\n");
   const comfyCalls = (traceId: string, method: string) =>
     lines().filter((line) => line.kind === "rpc_call" && line.session_id === comfy && line.trace_id === traceId && line.method === method);
   /** The ComfyUI agent's run of the shipped recipe, as `harness run` sends it. */
@@ -258,7 +264,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 3 acceptance on a li
     expect(fire).toMatchObject({ topic: generateTopic, governance: { initiator: "cli:acceptance" } });
     expect(fire.payload).toMatchObject({ recipe: "comfyui_plate_generate", validation_rules: RULES });
 
-    await vi.waitFor(async () => expect((await processed(fire))?.status).toBe("completed"), { timeout: 120_000, interval: 250 });
+    await vi.waitFor(async () => expect((await processed(fire))?.status, failures()).toBe("completed"), { timeout: 120_000, interval: 250 });
 
     // The agent was told the render, the prompt and where to publish, by the recipe's words.
     const asked = JSON.stringify(seen[0]);
@@ -335,7 +341,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 3 acceptance on a li
     ]);
     const before = (await readyEvents()).count;
     const fire = await generate();
-    await vi.waitFor(async () => expect((await processed(fire))?.status).toBe("completed"), { timeout: 120_000, interval: 250 });
+    await vi.waitFor(async () => expect((await processed(fire))?.status, failures()).toBe("completed"), { timeout: 120_000, interval: 250 });
 
     const validations = comfyCalls(fire.trace.trace_id, "scene.validate");
     expect(validations.map((line) => line.outcome)).toEqual(["error"]);
