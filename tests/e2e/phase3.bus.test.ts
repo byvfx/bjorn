@@ -97,11 +97,16 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 3 acceptance on a li
       .map((line) => `${line.kind} ${line.method ?? ""} ${JSON.stringify(line.data)}`)
       .join("\n") + comfyLogs() + `\n--- worker stderr\n${orchestrator.supervisor.get(comfy)?.stderrTail.join("\n") ?? "(no sidecar)"}`;
   /** ComfyUI's own logs, the worker's record of why it would not start. */
-  const comfyLogs = () =>
-    readdirSync(dir, { recursive: true, encoding: "utf8" })
-      .filter((name) => name.endsWith("comfyui.log"))
-      .map((name) => `\n--- ${name}\n${readFileSync(join(dir, name), "utf8").slice(-3000)}`)
-      .join("");
+  const comfyLogs = () => {
+    try {
+      return readdirSync(join(dir, "scratch"), { recursive: true, encoding: "utf8" })
+        .filter((name) => name.endsWith("comfyui.log"))
+        .map((name) => `\n--- ${name}\n${readFileSync(join(dir, "scratch", name), "utf8").slice(-3000)}`)
+        .join("");
+    } catch (error) {
+      return `\n(ComfyUI's logs could not be read: ${(error as Error).message})`;
+    }
+  };
   const comfyCalls = (traceId: string, method: string) =>
     lines().filter((line) => line.kind === "rpc_call" && line.session_id === comfy && line.trace_id === traceId && line.method === method);
   /** The ComfyUI agent's run of the shipped recipe, as `harness run` sends it. */
@@ -121,6 +126,11 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 3 acceptance on a li
   };
   const processed = async (envelope: EventEnvelope) =>
     (await orchestrator.host.state(comfy))?.processed_keys[envelope.durability.idempotency_key];
+  /** The event's status; once it failed, with why, read only then. */
+  const settledWhy = async (envelope: EventEnvelope) => {
+    const status = (await processed(envelope))?.status;
+    return status === "failed" ? `failed:\n${failures()}` : status;
+  };
   /** How many handoffs are on the bus, and the newest. */
   const readyEvents = async (): Promise<{ count: number; last: EventEnvelope | undefined }> => {
     const info = await jsm.streams.info("VFX_EVENTS", { subjects_filter: readyTopic });
@@ -270,7 +280,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 3 acceptance on a li
     expect(fire).toMatchObject({ topic: generateTopic, governance: { initiator: "cli:acceptance" } });
     expect(fire.payload).toMatchObject({ recipe: "comfyui_plate_generate", validation_rules: RULES });
 
-    await vi.waitFor(async () => expect((await processed(fire))?.status, failures()).toBe("completed"), { timeout: 120_000, interval: 250 });
+    await vi.waitFor(async () => expect(await settledWhy(fire)).toBe("completed"), { timeout: 120_000, interval: 250 });
 
     // The agent was told the render, the prompt and where to publish, by the recipe's words.
     const asked = JSON.stringify(seen[0]);
@@ -347,7 +357,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 3 acceptance on a li
     ]);
     const before = (await readyEvents()).count;
     const fire = await generate();
-    await vi.waitFor(async () => expect((await processed(fire))?.status, failures()).toBe("completed"), { timeout: 120_000, interval: 250 });
+    await vi.waitFor(async () => expect(await settledWhy(fire)).toBe("completed"), { timeout: 120_000, interval: 250 });
 
     const validations = comfyCalls(fire.trace.trace_id, "scene.validate");
     expect(validations.map((line) => line.outcome)).toEqual(["error"]);

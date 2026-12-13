@@ -707,5 +707,6 @@ async def test_no_other_task_runs_under_the_sockets_umask(tmp_path: Path) -> Non
         await beside
         assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
     finally:
+        beside.cancel()
         await server.close()
     assert made and made[0] & 0o700 == 0o700
