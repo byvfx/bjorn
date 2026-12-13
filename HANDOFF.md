@@ -34,7 +34,8 @@ requests from collaborators only, set 12-08). The spec,
   cloud nodes refused (`CLOUD_NODE_REFUSED`: 331 classes with `api_node`, plus the
   `partner/` and `comfy cloud` categories) with a cloud-free copy written for the user
   to open and fix (never run by the harness); a seed the agent did not set comes from the
-  call's idempotency key. Items 6 to 11 (sequences, resolution, starved GPU, model
+  run's content (graph without seeds, plate hashes; not the call's key, which a retry
+  changes), and a workflow with no `.bjorn.json` beside it takes no edits. Items 6 to 11 (sequences, resolution, starved GPU, model
   licences, the machine in the snapshot, scratch cleanup) are a "Next" list in 6.12, not
   decided. The decisions PR is https://github.com/byvfx/bjorn/pull/61 (no CI checks run on
   it; Copilot asked). Then the worker (no code yet). The PRs of Phase 3, agreed by the
