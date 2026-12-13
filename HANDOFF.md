@@ -38,17 +38,21 @@ requests from collaborators only, set 12-08). The spec,
   changes), and a workflow with no `.bjorn.json` beside it takes no edits. Items 6 to 11 (sequences, resolution, starved GPU, model
   licences, the machine in the snapshot, scratch cleanup) are a "Next" list in 6.12, not
   decided. The decisions PR, https://github.com/byvfx/bjorn/pull/61, is merged. **PR 2, the worker,
-  is built** on branch `phase-3/comfyui-worker` (`packages/sidecars/comfyui-worker`, docs
-  page `docs-site/comfyui-worker.md`): 36 tests on a fake ComfyUI, and 2 on the real one
-  here (`test_comfyui_real.py`, env vars in AGENTS.md: the Comfy Desktop checkout and
-  Python above, its model yaml, and `VFX_COMFYUI_CHECKPOINT` the SDXL turbo file), both
-  passing; the high-effort review's 10 findings handled (log, 12-12). What it does not do
-  yet: a plate with a `plates` entry in its list answers `COLOUR_BOUNDARY_NOT_BUILT` (PR 3),
-  and there is no recipe or `agents.json` entry (PR 4). Gotchas found building it: the
-  worker chooses ComfyUI's `prompt_id` and listens before it posts (a fast run ended
-  before its listener existed); a killed worker takes its ComfyUI along (a job object on
-  Windows, `PR_SET_PDEATHSIG` on Linux, nothing on macOS); `inspect` clips ComfyUI's
-  2^64 − 1 seed bound to 2^53 − 1, the wire's. The PRs of Phase 3, agreed by the
+  is merged** (https://github.com/byvfx/bjorn/pull/62; `packages/sidecars/comfyui-worker`,
+  docs page `docs-site/comfyui-worker.md`): 47 tests on a fake ComfyUI, and 2 on the real one
+  here (`test_comfyui_real.py`, env vars in AGENTS.md: the Comfy Desktop checkout and Python
+  above, its model yaml, and `VFX_COMFYUI_CHECKPOINT` the SDXL turbo file). Reviews: mine (10
+  findings), Copilot's first (8), Qwen's in place of Copilot's second, which never came (4);
+  all in the log, 12-12. The shipped `agents.json` entry `uv run comfyui-worker` takes its
+  ComfyUI from `VFX_COMFYUI` and `VFX_COMFYUI_PYTHON` (and `VFX_COMFYUI_MODELS`). **Next is PR
+  3, the colour boundary:** a plate whose list names a layer or colour space answers
+  `COLOUR_BOUNDARY_NOT_BUILT` today; PR 4 is the recipe and the acceptance test. Gotchas
+  found building it: ComfyUI sends `execution_success` before it writes the history, so the
+  worker waits for it; the worker chooses ComfyUI's `prompt_id` and listens before it posts;
+  a killed worker takes its ComfyUI along (a job object on Windows, `PR_SET_PDEATHSIG` on
+  Linux, nothing on macOS); `inspect` clips ComfyUI's 2^64 − 1 seed bound to 2^53 − 1, the
+  wire's; a model name is unique only within its category; asking Copilot for a second
+  review left no request on #62 by any of three routes. The PRs of Phase 3, agreed by the
   user (12-12): (1) decisions (this branch), (2) `comfyui-worker` with a fake ComfyUI for
   CI, (3) the boundary (layer extraction and OCIO), (4) the recipe and the acceptance
   test. No contract change is needed for
