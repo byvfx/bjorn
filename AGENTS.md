@@ -67,7 +67,8 @@ first, agreed with the user, then the schema, then the code.
   over HTTP and its WebSocket (`client.py`). `graph.py` has the API workflow, the
   `<name>.bjorn.json` list of what an agent may change, the `/object_info` checks, cloud nodes
   and derived seeds; `worker.py` the methods; `rules.py` the rules on the outputs; `models.py`
-  the model files' hashes. No `DccThread`: every ComfyUI call is awaited, and a cancel
+  the model files' hashes; `colour.py` the colour boundary (a layer out of a multilayer EXR,
+  and PyOpenColorIO conversions in and back by the show's config, `--ocio-config` or `$OCIO`). No `DccThread`: every ComfyUI call is awaited, and a cancel
   interrupts the prompt. Its tests (`tests/contract/test_comfyui_worker.py`) run against a
   fake ComfyUI (`tests/contract/comfyui/fake_comfyui.py`, started as ComfyUI is, with faults
   set over HTTP); `test_comfyui_real.py` runs a real one where `VFX_COMFYUI` and

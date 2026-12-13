@@ -60,7 +60,7 @@ from vfx_sidecar_common import (
     utc_now,
 )
 
-from . import rules
+from . import colour, rules
 from .client import ComfyClient, ComfyGone, ExecutionFailed, HistoryMissing, PromptRefused, RunEnded
 from .graph import (
     MAX_SAFE_INTEGER,
@@ -97,6 +97,8 @@ CONTEXT_STATS_TIMEOUT_S = 1.0
 of the context must stay cheap (ADR-034)."""
 ITEM_FIELDS = ("class_type", "title", "editable", "inputs")
 DEFAULT_FIELDS = ("class_type", "title", "editable")
+COLOUR_CONTEXT_FIELDS = ("ocio_config_uri", "ocio_config_hash", "input_colorspace", "output_colorspace")
+"""What of a run's colour record ``ComfyUiContext`` carries (section 4)."""
 FRAME_PADDING = "####"
 
 
@@ -149,6 +151,8 @@ class _Scene:
     read_only: bool
     opened: State
     state: State
+    plan: colour.ColourPlan
+    """What the colour boundary does for this workflow, its spaces checked at open."""
 
 
 @dataclass
@@ -185,9 +189,12 @@ class ComfyUiWorker(SidecarWorker):
         config: SidecarConfig,
         options: ComfyOptions,
         *,
+        ocio_config: str | None = None,
         clock: Callable[[], str] = utc_now,
     ) -> None:
         super().__init__(config)
+        self.ocio_config = colour.config_uri(ocio_config)
+        """The show's OCIO config (``--ocio-config``, else ``$OCIO``): a file or ``ocio://``."""
         try:
             self.version = metadata.version("vfx-comfyui-worker")
         except metadata.PackageNotFoundError:
@@ -311,10 +318,15 @@ class ComfyUiWorker(SidecarWorker):
         object_info = await self._known(graph, object_info)
         self._refuse_missing(graph, object_info)
         self._check_template(template, graph, object_info, workfile, path)
+        plan = await asyncio.to_thread(colour.plan, template, self._load_ocio, workfile=workfile)
         # By the file, not by how the request spelt it.
         self._checkpoints.opened(str(path), reset=reset)
         state = State(graph)
-        self._scene = _Scene(workfile, path, template, read_only, opened=state, state=state)
+        self._scene = _Scene(workfile, path, template, read_only, opened=state, state=state, plan=plan)
+
+    def _load_ocio(self) -> colour.OcioConfig | None:
+        """Read again at every open: a show's config edited since is the one a run uses."""
+        return colour.OcioConfig.load(self.ocio_config) if self.ocio_config else None
 
     def _refuse_cloud(self, graph: Graph, object_info: dict[str, Any], workfile: Path) -> None:
         """No node that sends work off the machine (6.12): refused, and a copy without them
@@ -464,6 +476,9 @@ class ComfyUiWorker(SidecarWorker):
         seeds = [s["value"] for s in run.get("seeds", []) if type(s.get("value")) is int]
         if seeds:
             context["last_seed"] = seeds[0]
+        for key, value in (run.get("colour") or {}).items():
+            if key in COLOUR_CONTEXT_FIELDS and value is not None:
+                context[key] = value
         return context
 
     # --- scene.mutate ---
@@ -680,7 +695,7 @@ class ComfyUiWorker(SidecarWorker):
             return None
         models = await self._model_record(graph, object_info)
         ended = await self._run(graph, batch.ctx, index)
-        outputs = await self._outputs(ended, index)
+        outputs = await self._outputs(ended, index, scene.plan)
         stats = await self._stats() or {}
         system = stats.get("system") or {}
         run = {
@@ -691,6 +706,7 @@ class ComfyUiWorker(SidecarWorker):
             "models": models,
             "plates": [{"node_id": n, **plate} for n, plate in sorted(plates.items())],
             "outputs": outputs,
+            "colour": scene.plan.record(),
             "cached_nodes": ended.cached_nodes,
             "comfyui": {
                 "version": str(system.get("comfyui_version", "")),
@@ -728,21 +744,32 @@ class ComfyUiWorker(SidecarWorker):
                 raise RpcError(ErrorCode.DCC_SCENE_ERROR, "NOT_A_PLATE_INPUT", **refused)
             if not batch.scene.template.may_set(node_id, "image"):
                 raise RpcError(ErrorCode.DCC_SCENE_ERROR, "NOT_EDITABLE", param="image", **refused)
-            if batch.scene.template.plates.get(node_id):
-                # A layer to take or a colour space to convert to: the colour boundary,
-                # which is Phase 3's next pull request. Sent as it is, the plate would be
-                # wrong without a word.
-                raise RpcError(ErrorCode.DCC_SCENE_ERROR, "COLOUR_BOUNDARY_NOT_BUILT", **refused)
             source = self.jail.check_read(uri, op_index=index)
             if not source.is_file():
                 raise RpcError(ErrorCode.DCC_SCENE_ERROR, "PLATE_NOT_FOUND", path=uri, op_index=index)
             sha256 = await asyncio.to_thread(file_sha256, source)
-            name = f"bjorn_{node_id}_{sha256[:16]}{source.suffix.lower()}"
-            if not batch.dry_run:
-                await asyncio.to_thread(_copy_in, source, self.options.input_dir / name)
+            boundary = batch.scene.plan.plates.get(node_id)
+            if boundary is None:
+                name = f"bjorn_{node_id}_{sha256[:16]}{source.suffix.lower()}"
+                if not batch.dry_run:
+                    await asyncio.to_thread(_copy_in, source, self.options.input_dir / name)
+            else:
+                # The colour boundary (6.12): the layer taken out, converted where the list
+                # asks, into a plain float EXR named for all it depends on.
+                config = batch.scene.plan.config
+                digest = boundary.digest(config.sha256 if config else None)
+                name = f"bjorn_{node_id}_{sha256[:16]}_{digest}.exr"
+                if batch.dry_run:
+                    await asyncio.to_thread(colour.check_plate, source, boundary, **refused)
+                else:
+                    await asyncio.to_thread(
+                        colour.prepare_plate, source, self.options.input_dir / name, boundary, config, **refused
+                    )
             graph[node_id]["inputs"]["image"] = name
             batch.draft = replace(batch.draft, set_inputs=batch.draft.set_inputs | {f"{node_id}.image"})
             plates[node_id] = {"uri": uri, "sha256": sha256, "file": name}
+            if boundary is not None:
+                plates[node_id].update(boundary.to_json())
         return plates
 
     @staticmethod
@@ -755,7 +782,7 @@ class ComfyUiWorker(SidecarWorker):
         for plate in run.get("plates") or []:
             node_id = plate.get("node_id")
             if node_id in graph and plate.get("file") and graph[node_id]["inputs"].get("image") == plate["file"]:
-                kept[node_id] = {key: plate[key] for key in ("uri", "sha256", "file")}
+                kept[node_id] = {key: value for key, value in plate.items() if key != "node_id"}
         return kept
 
     def _seeds(
@@ -826,8 +853,9 @@ class ComfyUiWorker(SidecarWorker):
             )
         return ended
 
-    async def _outputs(self, ended: RunEnded, index: int) -> list[dict[str, Any]]:
-        """What the run's history names, as files in the worker's output folder."""
+    async def _outputs(self, ended: RunEnded, index: int, plan: colour.ColourPlan) -> list[dict[str, Any]]:
+        """What the run's history names, as files in the worker's output folder, converted
+        back into the plates' space where the list asks before they are hashed."""
         folder = self.options.output_dir.resolve()
         outputs = []
         for item in ended.outputs:
@@ -837,6 +865,11 @@ class ComfyUiWorker(SidecarWorker):
             if folder not in path.parents or not path.is_file():
                 raise RpcError(
                     ErrorCode.DCC_SCENE_ERROR, "OUTPUT_MISSING", filename=item["filename"], op_index=index
+                )
+            if plan.output is not None:
+                assert plan.config is not None
+                await asyncio.to_thread(
+                    colour.convert_output, path, *plan.output, plan.config, op_index=index
                 )
             sha256 = await asyncio.to_thread(file_sha256, path)
             outputs.append({"node_id": item["node_id"], "uri": path.as_posix(), "sha256": sha256})
@@ -947,6 +980,7 @@ class ComfyUiWorker(SidecarWorker):
             outputs=[Path(output["uri"]) for output in run.get("outputs", [])],
             vram_free_mb=self._vram[0] if self._vram else None,
             expected=dict(params.expected or {}),
+            colour=run.get("colour"),
         )
         try:
             issues = await asyncio.to_thread(rules.check, params.rules, given)

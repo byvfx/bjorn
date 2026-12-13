@@ -50,7 +50,8 @@ export VFX_SIDECAR_AUTH_TOKEN="<any string you make up>"
 uv run comfyui-worker --tcp-port 9400 --dcc comfyui --shot sh010 --scratch-dir <dir> \
   --allowed-root <show root> \
   --comfyui-main <checkout>/main.py --comfyui-python <checkout's venv>/python \
-  --comfyui-models-config <extra_model_paths.yaml>
+  --comfyui-models-config <extra_model_paths.yaml> \
+  --ocio-config <show's config.ocio, or ocio://studio-config-latest>
 ```
 
 The [standard flags](mock-worker.md#starting-it) apply. `--dcc` must be `comfyui`. A ComfyUI
@@ -58,6 +59,8 @@ flag left out is read from the environment: `--comfyui-main` from `VFX_COMFYUI`,
 `--comfyui-python` from `VFX_COMFYUI_PYTHON`, `--comfyui-models-config` from
 `VFX_COMFYUI_MODELS`. That is how the shipped `agents.json` entry, `uv run comfyui-worker`,
 finds them: the supervisor adds only the standard flags, and the paths are the machine's.
+`--ocio-config` left out is read from `OCIO`, the variable OCIO itself uses; it is needed only
+by a workflow whose list converts colour (below).
 
 ## The workflow and the list beside it
 
@@ -82,14 +85,54 @@ agent may change:
   "editable": ["6.text", "3.seed", "3.steps", "1.image"],
   "seeds": ["3.seed"],
   "allow_graph_edits": false,
-  "plates": {"1": {"layer": "ViewLayer.Combined", "workflow_colourspace": "ACEScg"}}
+  "plates": {"1": {"layer": "ViewLayer.Combined", "workflow_colourspace": "Linear Rec.709 (sRGB)"}},
+  "output_colourspace": "Linear Rec.709 (sRGB)"
 }
 ```
 
 Every key is optional. An input is `<node id>.<input name>`; a dynamic input keeps ComfyUI's
 dotted name (`9.format.bit_depth`). A workfile without the list takes no edits at all. The list
 is a file of its own and not a key in the workflow: measured in ComfyUI's interface, a key that
-is not a node broke the loader, and a node's `_meta` lost it on the next export.
+is not a node broke the loader, and a node's `_meta` lost it on the next export. `plates` and
+`output_colourspace` are the colour boundary's, below.
+
+## The colour boundary
+
+ComfyUI reads and writes a float EXR exactly, but it cannot read a multilayer one (a Blender
+render has `ViewLayer.Combined.R` and no plain `R`), and its own colour conversions are fixed
+matrices. So the worker does both, with PyOpenColorIO and the show's OCIO config as the
+authority:
+
+- **A layer out of a multilayer EXR.** A plate's entry under `plates` names the `layer`. The
+  worker writes it into ComfyUI's input folder as a plain float32 EXR: `R`, `G`, `B` and `A`
+  of a colour layer; `X`, `Y`, `Z` of a data layer such as normals as `R`, `G`, `B`; a
+  one-channel layer such as depth in all three. Without `layer`, the file's own `R`, `G`, `B`
+  are used.
+- **Into the workflow's colour space.** With `workflow_colourspace` the layer is converted from
+  the plate's own space to that one. The plate's own space is never an agent's to say, nor the
+  list's: the list names the plate's OCIO role (`plate_role`, `scene_linear` when left out) and
+  the show's config says what space the role is. A depth or normal layer is not converted.
+  Alpha is carried as it is.
+- **Back out.** With `output_colourspace` (what the workflow writes), every output is converted
+  back into the plates' space (the config's `scene_linear` when no plate is converted) before
+  it is hashed, in the type the workflow wrote it in. HDR and negative values are kept: nothing
+  is clamped. A workflow with converted plates of different spaces cannot say which to go back
+  to, and is refused.
+
+Every space and role is checked against the config at `scene.open`, so a wrong name is refused
+before anything runs: `OCIO_CONFIG_MISSING` (the list converts and the worker has no config),
+`OCIO_CONFIG_INVALID`, `COLOURSPACE_NOT_IN_CONFIG`, `ROLE_NOT_IN_CONFIG`,
+`PLATE_ROLE_WITHOUT_CONVERSION`, and `OUTPUT_COLOURSPACE_AMBIGUOUS`. At the run, and in a dry
+run from the plate's header alone: `PLATE_NOT_EXR`, `PLATE_UNREADABLE`, `LAYER_NOT_FOUND` (with
+the file's layers in `data.layers`), `LAYER_REQUIRED` (a converted plate with no plain `R`,
+`G`, `B` and no layer named), `NOT_A_COLOUR_LAYER` (a converted layer that is data) and
+`LAYER_NOT_AN_IMAGE`; after it, `OUTPUT_NOT_EXR` where an output is to be converted back and is
+not an EXR.
+
+The run's record keeps the config's URI and the sha256 of its file (of its text, for a config
+built into OCIO), the plates' space (`input_colorspace`), the outputs' space as kept and
+published (`output_colorspace`), and each plate's layer and both spaces. The context
+(`ComfyUiContext`) carries the first four, and `colour_metadata` checks them.
 
 ## Methods
 
@@ -152,10 +195,11 @@ the removed ones were, and saves it as the template. The harness never runs the 
 | `output_resolution` | An output is not `expected.resolution` (`[width, height]`). |
 | `output_float` | An output is not a 32-bit float EXR. |
 | `not_blank` | An output is one solid colour, judged per channel so a solid red frame counts (`SOLID_BLACK_OR_CENSORED_FRAME`), or has NaN or infinite pixels (`NON_FINITE_PIXELS`). |
+| `colour_metadata` | The last run's record lacks the OCIO config's hash, the plates' space or the outputs' (`COLOUR_METADATA_MISSING`): no plate was converted in, or the outputs were not converted back. |
 | `vram_headroom` | A warning, never a failure, below 1 GB free: ComfyUI offloads, so a run is slower, not failed. |
 
-The output rules fail with `NO_OUTPUTS` before any run. A rule the worker does not have, such
-as `colour_metadata` until the colour boundary is built, is refused, not passed.
+The output rules and `colour_metadata` fail with `NO_OUTPUTS` before any run. A rule the worker
+does not have is refused (`UNKNOWN_RULE`), not passed.
 
 ## Checkpoints
 
@@ -165,8 +209,9 @@ sent, every seed and whether it was derived, each model with its sha256 (taken o
 and kept with its size and time of change; `null` where the worker cannot tell which file it
 is: a name is unique only within a category, so a core loader's file is looked for in its own,
 `checkpoints` for `ckpt_name`, and any other in all of them only when one file has the name),
-each plate with its sha256 (a plate copied in by an earlier run and still set is the run's
-too), the outputs with
+each plate with its sha256 and the layer and colour spaces of the boundary (a plate copied in
+by an earlier run and still set is the run's too), the OCIO config and the colour spaces
+(above), the outputs with
 theirs, and ComfyUI's version. ComfyUI's own history does not outlive a restart and its files
 carry no graph, so this record is the one there is, and a publish carries its own copy. A
 rollback restores the state with no ComfyUI call. The stack is kept in
@@ -176,10 +221,9 @@ rollback restores the state with no ComfyUI call. The stack is kept in
 
 <span class="bj-badge bj-badge-planned">Planned</span>
 
-- **The colour boundary** (Phase 3's next pull request): taking a layer out of a multilayer
-  EXR, which ComfyUI cannot read, and converting with the show's OCIO config. Until then a
-  plate whose list entry names a layer or a colour space is refused with
-  `COLOUR_BOUNDARY_NOT_BUILT`, and `colour_metadata` is not a rule.
+- **The shot's colour from the shot record** (ADR-036): today the show's config comes from
+  the worker's flag and the plate's role from the list; once a shot record exists, both can
+  come from it.
 - **The recipe and Phase 3's acceptance**: an agent in `agents.json`, a recipe, and the
   end-to-end test.
 - **Remote mode**: attaching to a ComfyUI elsewhere. Not measured.

@@ -36,8 +36,8 @@ MAX_SAFE_INTEGER = 2**53 - 1
 """The bound every integer of the contracts has (OQ-005): a workfile with a larger one is
 refused, so no seed of a session ever needs more than the wire carries."""
 MODEL_SUFFIXES = (".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".gguf", ".sft", ".onnx")
-TEMPLATE_KEYS = {"editable", "seeds", "allow_graph_edits", "plates"}
-PLATE_KEYS = {"layer", "workflow_colourspace"}
+TEMPLATE_KEYS = {"editable", "seeds", "allow_graph_edits", "plates", "output_colourspace"}
+PLATE_KEYS = {"layer", "workflow_colourspace", "plate_role"}
 
 Graph = dict[str, dict[str, Any]]
 
@@ -134,6 +134,9 @@ class Template:
     seeds: tuple[str, ...] = ()
     allow_graph_edits: bool = False
     plates: dict[str, dict[str, str]] = field(default_factory=dict)
+    output_colourspace: str | None = None
+    """The colour space the workflow writes its outputs in: given, they are converted back
+    into the plates' space (the colour boundary, ``colour.py``)."""
     present: bool = False
     """Whether the file was there: the snapshot says which list a run was made under."""
 
@@ -159,18 +162,22 @@ class Template:
             seeds=tuple(document.get("seeds", [])),
             allow_graph_edits=document.get("allow_graph_edits", False),
             plates={node: dict(entry) for node, entry in document.get("plates", {}).items()},
+            output_colourspace=document.get("output_colourspace"),
             present=True,
         )
 
     def to_json(self) -> dict[str, Any] | None:
         if not self.present:
             return None
-        return {
+        listed: dict[str, Any] = {
             "editable": sorted(self.editable),
             "seeds": list(self.seeds),
             "allow_graph_edits": self.allow_graph_edits,
             "plates": self.plates,
         }
+        if self.output_colourspace is not None:
+            listed["output_colourspace"] = self.output_colourspace
+        return listed
 
     def may_set(self, node_id: str, input_name: str) -> bool:
         return f"{node_id}.{input_name}" in self.editable
@@ -190,6 +197,10 @@ def _template_problem(document: Any, graph: Graph) -> str | None:
                 return f"{key} names {name!r}, which is no input of a node of the workflow"
     if not isinstance(document.get("allow_graph_edits", False), bool):
         return "allow_graph_edits is not true or false"
+    if "output_colourspace" in document and not (
+        isinstance(document["output_colourspace"], str) and document["output_colourspace"]
+    ):
+        return "output_colourspace is not the name of a colour space"
     plates = document.get("plates", {})
     if not isinstance(plates, dict):
         return "plates is not an object of node ids"
