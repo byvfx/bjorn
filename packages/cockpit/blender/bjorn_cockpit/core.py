@@ -491,19 +491,18 @@ def _routine(entry: dict) -> bool:
     return entry.get("kind") == "rpc_call" and entry.get("method") in ROUTINE and entry.get("outcome") != "error"
 
 
-def activity_note(logs_dir: str) -> str:
-    """Why there may be no activity to show: a folder with no audit log is not a quiet day."""
-    if os.path.isfile(os.path.join(logs_dir, AUDIT_FILE)):
-        return ""
-    return f"No audit log in {logs_dir}: nothing ran today, or the Logs folder setting names another folder"
-
-
 def read_activity(logs_dir: str, shot: Shot, limit: int = 12, max_bytes: int = AUDIT_TAIL_BYTES) -> tuple[ActivityLine, ...]:
+    """The lines of `read_audit`, or none where the log could not be read."""
+    return read_audit(logs_dir, shot, limit, max_bytes)[0] or ()
+
+
+def read_audit(logs_dir: str, shot: Shot, limit: int = 12, max_bytes: int = AUDIT_TAIL_BYTES) -> tuple[tuple[ActivityLine, ...] | None, str]:
     """The shot's latest audit lines, newest first: events, the calls that change or check a
     scene, and whatever failed. The routine calls that went well are left out.
 
-    Reads the end of today's file only; a line it cannot read is passed over, and a missing
-    file is no activity.
+    Reads the end of today's file only; a line it cannot read is passed over. With the
+    lines comes why there may be none: a folder with no audit log is not a quiet day, and a
+    log that could not be read gives no lines at all (None), where a quiet day gives ().
     """
     path = os.path.join(logs_dir, AUDIT_FILE)
     try:
@@ -512,8 +511,10 @@ def read_activity(logs_dir: str, shot: Shot, limit: int = 12, max_bytes: int = A
             start = max(0, size - max_bytes)
             file.seek(start)
             raw = file.read()
-    except OSError:
-        return ()
+    except FileNotFoundError:
+        return (), f"No audit log in {logs_dir}: nothing ran today, or the Logs folder setting names another folder"
+    except OSError as error:
+        return None, one_line(f"The audit log in {logs_dir} could not be read: {error.strerror or error}")
     lines = raw.split(b"\n")
     if start > 0:
         lines = lines[1:]  # the first is the end of a line
@@ -529,7 +530,7 @@ def read_activity(logs_dir: str, shot: Shot, limit: int = 12, max_bytes: int = A
             continue
         level = _text(entry.get("level"))
         found.append(ActivityLine(_clock(_text(entry.get("ts"))), one_line(_activity_text(entry)), level if level in ("warn", "error") else "info"))
-    return tuple(found)
+    return tuple(found), ""
 
 
 @dataclass(frozen=True)
@@ -632,12 +633,14 @@ class Cockpit:
             # No list is not an empty list: the requests last read stay, and the panel says so.
             approvals = self.snapshot.approvals
             approvals_message = f"the approvals could not be read: {listing.error or 'no answer'}"
+        # A log that could not be read is not an empty one: the lines last read stay.
+        activity, note = read_audit(settings.logs_dir(), shot, limit)
         return self._set(
             status=status,
             approvals=approvals,
             approvals_message=approvals_message,
-            activity=read_activity(settings.logs_dir(), shot, limit),
-            activity_message=activity_note(settings.logs_dir()),
+            activity=self.snapshot.activity if activity is None else activity,
+            activity_message=note,
             refreshed_at=time.time(),
         )
 
@@ -646,7 +649,9 @@ class Cockpit:
         shot = self.snapshot.shot
         if shot is None:
             return
-        activity, note = read_activity(settings.logs_dir(), shot, limit), activity_note(settings.logs_dir())
+        activity, note = read_audit(settings.logs_dir(), shot, limit)
+        if activity is None:
+            activity = self.snapshot.activity
         if activity != self.snapshot.activity or note != self.snapshot.activity_message:
             self._set(activity=activity, activity_message=note)
 

@@ -270,6 +270,19 @@ class TestActivity:
         cockpit.read_activity(wrong)
         assert cockpit.snapshot.activity_message.startswith("No audit log in")
 
+    def test_a_log_that_cannot_be_read_keeps_the_lines_last_read_and_says_so(self, tmp_path: Path) -> None:
+        line = {"ts": "2026-12-12T23:29:13Z", "level": "info", "session_id": self.SESSION, "dcc": "blender", "kind": "rpc_call", "outcome": "ok", "method": "scene.open"}
+        settings = core.Settings(repo="/b", logs=audit(tmp_path, [line]))
+        cockpit = core.Cockpit(Harness())
+        read = cockpit.refresh(settings, "/s/a.blend").activity
+        assert [entry.text for entry in read] == ["blender: scene.open ok"]
+        # A folder where the file should be: it is there, and it cannot be opened.
+        os.remove(os.path.join(settings.logs_dir(), core.AUDIT_FILE))
+        os.mkdir(os.path.join(settings.logs_dir(), core.AUDIT_FILE))
+        for shown in (cockpit.refresh(settings, "/s/a.blend"), (cockpit.read_activity(settings), cockpit.snapshot)[1]):
+            assert shown.activity == read and shown.activity_message.startswith(f"The audit log in {settings.logs_dir()} could not be read")
+        assert core.read_activity(settings.logs_dir(), SHOT) == ()
+
     def test_an_approval_line_says_what_became_of_the_held_call(self, tmp_path: Path) -> None:
         line = {"ts": "2026-12-12T03:54:48Z", "session_id": self.SESSION, "kind": "approval_decision"}
         said = {"decision": "approved", "decision_by": "cockpit:maya"}
