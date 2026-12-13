@@ -905,3 +905,63 @@ async def test_a_deleted_seed_node_is_no_seed_to_set(start: Callable[..., Any], 
     )
     result = await mutate(client, queue(workfile), key="run")
     assert result["outputs"][0]["seeds"] == {} and len(result["outputs"][0]["files"]) == 1
+
+
+# --- found in Qwen's review ---
+
+
+async def test_a_number_for_a_model_name_is_a_type_mismatch(comfy: tuple[RpcClient, ComfyUiWorker]) -> None:
+    """Not -32008: a missing model halts the event's retries for a TD, a wrong type is the
+    agent's to fix."""
+    client, _ = comfy
+    for slug, value in (("int", 5), ("bool", True), ("list", ["model_a.safetensors"])):
+        error = await refused(client, DCC_SCENE_ERROR, set_param("1", "ckpt_name", value), key=slug)
+        assert error["detail"] == "PARAM_TYPE_MISMATCH"
+
+
+def test_a_loader_s_setting_is_no_model() -> None:
+    from vfx_comfyui_worker.graph import check_value, models_of
+
+    info = {
+        "category": "model/loaders",
+        "input": {"required": {
+            "unet_name": [["flux.safetensors"], {}],
+            "weight_dtype": [["default", "fp8_e4m3fn"], {"advanced": True}],
+        }},
+        "input_order": {"required": ["unet_name", "weight_dtype"]},
+    }
+    graph = {"1": {"class_type": "UNETLoader", "inputs": {"unet_name": "flux.safetensors", "weight_dtype": "default"}}}
+    assert models_of(graph, {"UNETLoader": info}) == [{"node_id": "1", "input": "unet_name", "name": "flux.safetensors"}]
+    spec = info["input"]["required"]["weight_dtype"]
+    assert check_value(info, spec, "fp16", "weight_dtype")[1] == "PARAM_OUT_OF_RANGE"
+    empty = [[], {}]  # no model installed: a loader's *_name is still a model
+    assert check_value(info, empty, "flux.safetensors", "unet_name")[1] == "DEPENDENCY_MISSING"
+
+
+async def test_a_node_id_that_is_a_digit_but_no_number_is_listed(start: Callable[..., Any], show: Show) -> None:
+    client, _ = await start()
+    graph = json.loads(json.dumps(TXT2IMG))
+    graph["²"] = graph.pop("7")
+    workfile = show.workflow("superscript", graph, {**LIST, "allow_graph_edits": True})
+    await client.result("scene.open", {"workfile": workfile}, key="open", timeout_ms=30000)
+    nodes = await client.result("scene.inspect", {"target": "/"}, key="i")
+    assert [item["path"] for item in nodes["items"]][-1] == "nodes/²"
+
+
+def test_the_comfyui_paths_come_from_the_environment(tmp_path: Path, show: Show) -> None:
+    """agents.json's sidecar_cmd is `uv run comfyui-worker`: the supervisor adds only the 6.1
+    flags, so the machine's paths come from the environment."""
+    base = [
+        sys.executable, "-m", "vfx_comfyui_worker", "--tcp-port", "0", "--dcc", "comfyui", "--shot", "sh010",
+        "--scratch-dir", str(tmp_path / "scratch"), "--allowed-root", str(show.root),
+    ]
+    env = {k: v for k, v in token_env("t").items() if not k.startswith("VFX_COMFYUI")}
+    missing = subprocess.run(base, env=env, capture_output=True, text=True, timeout=60)
+    assert missing.returncode == 2 and "$VFX_COMFYUI" in missing.stderr
+    env |= {"VFX_COMFYUI": str(FAKE), "VFX_COMFYUI_PYTHON": sys.executable}
+    process = subprocess.Popen(base, env=env, stderr=subprocess.PIPE)
+    try:
+        assert listening_endpoint(process)
+    finally:
+        process.kill()
+        process.wait(30)

@@ -248,19 +248,24 @@ def choices(spec: list[Any]) -> list[Any] | None:
     return None
 
 
-def is_model_input(info: dict[str, Any], spec: list[Any], value: Any) -> bool:
-    """A combo that names a model file: a loader's (``model/loaders``, measured), or a value
-    with a model file's suffix. A file a plate is (``image_upload``) is not one."""
+def is_model_input(info: dict[str, Any], spec: list[Any], value: Any, name: str = "") -> bool:
+    """A combo that names a model file: a value or a choice with a model file's suffix, or a
+    loader's (``model/loaders``, all 17 of ComfyUI 0.44's) input named ``*_name``
+    (``ckpt_name``, ``unet_name``), which holds a file even when no file is installed. A
+    loader's other combos are settings (``UNETLoader``'s ``weight_dtype``, ``default``), and a
+    file a plate is (``image_upload``) is no model."""
     options = spec[1] if len(spec) > 1 and isinstance(spec[1], dict) else {}
-    if options.get("image_upload"):
+    if options.get("image_upload") or not isinstance(value, str):
         return False
-    category = str(info.get("category") or "")
-    if "loaders" in category.split("/"):
+    if value.lower().endswith(MODEL_SUFFIXES):
         return True
-    return isinstance(value, str) and value.lower().endswith(MODEL_SUFFIXES)
+    if any(isinstance(choice, str) and choice.lower().endswith(MODEL_SUFFIXES) for choice in choices(spec) or []):
+        return True
+    category = str(info.get("category") or "")
+    return "loaders" in category.split("/") and name.endswith("_name")
 
 
-def check_value(info: dict[str, Any], spec: list[Any], value: Any) -> tuple[Any, str | None, str]:
+def check_value(info: dict[str, Any], spec: list[Any], value: Any, name: str = "") -> tuple[Any, str | None, str]:
     """``(value, detail, reason)``: the value as ComfyUI takes it, and a refusal's detail
     (``PARAM_TYPE_MISMATCH``, ``PARAM_OUT_OF_RANGE``, ``DEPENDENCY_MISSING``) or ``None``."""
     kind = spec[0]
@@ -269,7 +274,13 @@ def check_value(info: dict[str, Any], spec: list[Any], value: Any) -> tuple[Any,
     if listed is not None:
         if value in listed and not isinstance(value, bool | list | dict):
             return value, None, ""
-        if is_model_input(info, spec, value):
+        if isinstance(value, bool | list | dict) or (
+            not isinstance(value, str) and all(isinstance(choice, str) for choice in listed)
+        ):
+            # A number where a name belongs is the agent's to fix: not a missing model,
+            # which halts the event's retries for a TD (6.5).
+            return value, "PARAM_TYPE_MISMATCH", "one of its choices, a string"
+        if is_model_input(info, spec, value, name):
             return value, "DEPENDENCY_MISSING", "not a model ComfyUI has"
         return value, "PARAM_OUT_OF_RANGE", f"not one of its {len(listed)} choices"
     if kind == "INT":
@@ -354,7 +365,7 @@ def missing_dependencies(graph: Graph, object_info: dict[str, Any]) -> list[dict
             if spec is None:
                 continue
             listed = choices(spec)
-            if listed is not None and value not in listed and is_model_input(info, spec, value):
+            if listed is not None and value not in listed and is_model_input(info, spec, value, name):
                 missing.append({
                     "node_id": node_id,
                     "class_type": node["class_type"],
@@ -373,7 +384,7 @@ def models_of(graph: Graph, object_info: dict[str, Any]) -> list[dict[str, Any]]
             continue
         for name, value in sorted(node["inputs"].items()):
             spec = None if is_link(value) else input_spec(info, name, node["inputs"])
-            if spec is not None and choices(spec) is not None and is_model_input(info, spec, value):
+            if spec is not None and choices(spec) is not None and is_model_input(info, spec, value, name):
                 found.append({"node_id": node_id, "input": name, "name": value})
     return found
 

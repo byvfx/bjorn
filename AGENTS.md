@@ -165,7 +165,9 @@ first, agreed with the user, then the schema, then the code.
   (On Windows Blender installs to `C:/Program Files/Blender Foundation/Blender <version>/blender.exe`.)
 - The ComfyUI worker: `uv run comfyui-worker ... --dcc comfyui --allowed-root <show root>
   --comfyui-main <checkout>/main.py --comfyui-python <its venv's python>`, with
-  `--comfyui-models-config <extra_model_paths.yaml>` for models. Its real-ComfyUI tests take
+  `--comfyui-models-config <extra_model_paths.yaml>` for models; a flag left out is read from
+  `VFX_COMFYUI`, `VFX_COMFYUI_PYTHON` and `VFX_COMFYUI_MODELS`, which is how `agents.json`'s
+  `uv run comfyui-worker` finds them. Its real-ComfyUI tests take
   `VFX_COMFYUI` (that `main.py`), `VFX_COMFYUI_PYTHON`, and for the run that loads a model
   `VFX_COMFYUI_MODELS` and `VFX_COMFYUI_CHECKPOINT`; CI has no GPU and skips them.
 - The orchestrator by hand: `pnpm orchestrator --target <show>/<sequence>/<shot>` starts what

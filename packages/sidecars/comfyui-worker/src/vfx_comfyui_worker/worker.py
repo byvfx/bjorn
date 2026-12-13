@@ -175,7 +175,8 @@ def _first_line(text: str, limit: int = 300) -> str:
 
 
 def _sort_key(node_id: str) -> tuple[int, int, str]:
-    return (0, int(node_id), "") if node_id.isdigit() else (1, 0, node_id)
+    # isdecimal, not isdigit: "²" is a digit that int() refuses.
+    return (0, int(node_id), "") if node_id.isdecimal() else (1, 0, node_id)
 
 
 class ComfyUiWorker(SidecarWorker):
@@ -578,7 +579,7 @@ class ComfyUiWorker(SidecarWorker):
         spec = input_spec(info, name, node["inputs"])
         if spec is None:
             raise RpcError(ErrorCode.DCC_SCENE_ERROR, "UNKNOWN_INPUT", **refused)
-        converted, detail, reason = check_value(info, spec, value)
+        converted, detail, reason = check_value(info, spec, value, name)
         if detail == "DEPENDENCY_MISSING":
             raise RpcError(ErrorCode.DEPENDENCY_MISSING, "MODEL_MISSING", reason=reason, **refused)
         if detail is not None:

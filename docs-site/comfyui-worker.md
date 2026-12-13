@@ -53,7 +53,11 @@ uv run comfyui-worker --tcp-port 9400 --dcc comfyui --shot sh010 --scratch-dir <
   --comfyui-models-config <extra_model_paths.yaml>
 ```
 
-The [standard flags](mock-worker.md#starting-it) apply. `--dcc` must be `comfyui`.
+The [standard flags](mock-worker.md#starting-it) apply. `--dcc` must be `comfyui`. A ComfyUI
+flag left out is read from the environment: `--comfyui-main` from `VFX_COMFYUI`,
+`--comfyui-python` from `VFX_COMFYUI_PYTHON`, `--comfyui-models-config` from
+`VFX_COMFYUI_MODELS`. That is how the shipped `agents.json` entry, `uv run comfyui-worker`,
+finds them: the supervisor adds only the standard flags, and the paths are the machine's.
 
 ## The workflow and the list beside it
 
