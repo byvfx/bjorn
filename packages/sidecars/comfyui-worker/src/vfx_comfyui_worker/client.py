@@ -27,7 +27,8 @@ __all__ = [
 ]
 
 HTTP_TIMEOUT_S = 30.0
-END_TYPES = ("execution_success", "execution_error", "execution_interrupted")
+LATE_INTERRUPT_S = (0.5, 2.0)
+"""After a cancel that came while a prompt was being sent: when to ask again that it stop."""
 
 
 class ComfyGone(Exception):
@@ -77,8 +78,11 @@ class ComfyClient:
         self._reader: asyncio.Task[None] | None = None
         self._waiters: dict[str, asyncio.Queue[dict[str, Any] | None]] = {}
         self._object_info: dict[str, Any] | None = None
+        self._late: set[asyncio.Task[None]] = set()
 
     async def close(self) -> None:
+        for task in list(self._late):
+            task.cancel()
         if self._reader is not None:
             self._reader.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -92,7 +96,7 @@ class ComfyClient:
             self._session = None
 
     def forget(self) -> None:
-        """ComfyUI restarted: what it said of its nodes may have changed with it."""
+        """What ComfyUI said of its nodes may have changed: a model added to its folders."""
         self._object_info = None
 
     # --- HTTP ---
@@ -211,6 +215,7 @@ class ComfyClient:
         queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
         self._waiters[prompt_id] = queue
         cached: list[str] = []
+        posted = False
         try:
             status, body = await self._json(
                 "POST",
@@ -221,6 +226,7 @@ class ComfyClient:
                 raise PromptRefused(body)
             if status != 200 or not isinstance(body, dict) or body.get("prompt_id") != prompt_id:
                 raise ComfyGone(f"/prompt answered {status}")
+            posted = True
             if queued is not None:
                 queued(prompt_id)
             while True:
@@ -241,9 +247,23 @@ class ComfyClient:
                     return self._ended(prompt_id, entry or {}, cached)
         except asyncio.CancelledError:
             await self.interrupt(prompt_id)
+            if not posted:
+                # Cancelled while the prompt was being sent: ComfyUI may queue it after the
+                # interrupt went, and then run it with nobody watching. Asked again shortly.
+                self._later(prompt_id)
             raise
         finally:
             self._waiters.pop(prompt_id, None)
+
+    def _later(self, prompt_id: str) -> None:
+        async def again() -> None:
+            for pause in LATE_INTERRUPT_S:
+                await asyncio.sleep(pause)
+                await self.interrupt(prompt_id)
+
+        task = asyncio.create_task(again())
+        self._late.add(task)
+        task.add_done_callback(self._late.discard)
 
     @staticmethod
     def _ended(prompt_id: str, entry: dict[str, Any], cached: list[str]) -> RunEnded:

@@ -20,6 +20,7 @@ import asyncio
 import contextlib
 import copy
 import json
+import math
 import os
 import re
 import shutil
@@ -60,7 +61,7 @@ from vfx_sidecar_common import (
 )
 
 from . import rules
-from .client import ComfyGone, ExecutionFailed, PromptRefused, RunEnded
+from .client import ComfyClient, ComfyGone, ExecutionFailed, PromptRefused, RunEnded
 from .graph import (
     MAX_SAFE_INTEGER,
     Graph,
@@ -80,7 +81,7 @@ from .graph import (
     without_nodes,
 )
 from .models import ModelFiles, file_sha256
-from .process import ComfyOptions, ComfyProcess
+from .process import ComfyOptions, ComfyProcess, ComfyWontStart
 
 __all__ = ["CHECKPOINT_FILE", "ComfyUiWorker", "State"]
 
@@ -233,14 +234,30 @@ class ComfyUiWorker(SidecarWorker):
         and the watcher starts another (6.12)."""
         try:
             yield
+        except ComfyWontStart as error:
+            raise RpcError(
+                ErrorCode.DCC_SCENE_ERROR,
+                "COMFYUI_WONT_START",
+                starts=error.starts,
+                **({"exit_code": error.exit_code} if error.exit_code is not None else {}),
+                **data,
+            ) from None
         except ComfyGone as error:
             self.comfy.gone()
             raise RpcError(
                 ErrorCode.DCC_SCENE_ERROR, "COMFYUI_EXITED", reason=str(error), **data
             ) from None
 
-    async def _object_info(self) -> dict[str, Any]:
-        client = await self.comfy.ready()
+    async def _client(self, **data: Any) -> ComfyClient:
+        async with self._comfy(**data):
+            return await self.comfy.ready()
+
+    async def _object_info(self, *, fresh: bool = False) -> dict[str, Any]:
+        """``/object_info``, kept per ComfyUI process. ``fresh`` reads it again: ComfyUI lists
+        its model folders again for each prompt, so a model added since is in a fresh one."""
+        client = await self._client()
+        if fresh:
+            client.forget()
         async with self._comfy():
             return await client.object_info()
 
@@ -290,6 +307,7 @@ class ComfyUiWorker(SidecarWorker):
         template = Template.beside(path, graph, workfile)
         object_info = await self._object_info()
         self._refuse_cloud(graph, object_info, path)
+        object_info = await self._known(graph, object_info)
         self._refuse_missing(graph, object_info)
         self._check_template(template, graph, object_info, workfile, path)
         # By the file, not by how the request spelt it.
@@ -315,6 +333,13 @@ class ComfyUiWorker(SidecarWorker):
             removed=found,
             cloud_free_uri=copy_path.as_posix(),
         )
+
+    async def _known(self, graph: Graph, object_info: dict[str, Any]) -> dict[str, Any]:
+        """``object_info``, read again once if it lacks something ``graph`` needs, before
+        anything is refused for it."""
+        if missing_dependencies(graph, object_info):
+            return await self._object_info(fresh=True)
+        return object_info
 
     @staticmethod
     def _refuse_missing(graph: Graph, object_info: dict[str, Any], **data: Any) -> None:
@@ -497,8 +522,7 @@ class ComfyUiWorker(SidecarWorker):
         """Apply one op to the batch's draft: an output for the result, or ``None``."""
         if isinstance(op, SetParamOp):
             node_id = _node_id(op.target, op_index=index)
-            object_info = await self._object_info()
-            self._set_input(batch, node_id, op.param, op.value, index, object_info)
+            await self._set_checked(batch, node_id, op.param, op.value, index)
             batch.notes.append(f"set {node_id}.{op.param}")
             return None
         if isinstance(op, CreateNodeOp | DeleteNodeOp | ConnectOp):
@@ -520,6 +544,15 @@ class ComfyUiWorker(SidecarWorker):
             return await self._free(batch, op, index)
         # add_sublayer, replace_sublayer, cook_or_render: a workflow has no meaning for them.
         raise RpcError(ErrorCode.DCC_SCENE_ERROR, "UNSUPPORTED_OP", op=op.op, op_index=index)
+
+    async def _set_checked(self, batch: _Batch, node_id: str, name: str, value: Any, index: int) -> None:
+        """``_set_input``, with ``/object_info`` read again once before a model is refused."""
+        try:
+            self._set_input(batch, node_id, name, value, index, await self._object_info())
+        except RpcError as error:
+            if error.code != ErrorCode.DEPENDENCY_MISSING:
+                raise
+            self._set_input(batch, node_id, name, value, index, await self._object_info(fresh=True))
 
     def _set_input(
         self,
@@ -633,10 +666,12 @@ class ComfyUiWorker(SidecarWorker):
             )
         object_info = await self._object_info()
         for patch in op.patches or []:
-            self._set_input(batch, patch.node_id, patch.input, patch.value, index, object_info)
+            await self._set_checked(batch, patch.node_id, patch.input, patch.value, index)
+        object_info = await self._object_info()
         plates = await self._plates(batch, op, index, object_info)
         graph = batch.draft.graph
         self._refuse_cloud(graph, object_info, scene.path)
+        object_info = await self._known(graph, object_info)
         self._refuse_missing(graph, object_info, op_index=index)
         seeds = self._seeds(batch, plates, object_info)
         batch.notes.append("queue_workflow" + (f" ({len(plates)} plates)" if plates else ""))
@@ -744,7 +779,7 @@ class ComfyUiWorker(SidecarWorker):
         return record
 
     async def _run(self, graph: Graph, ctx: CallContext, index: int) -> RunEnded:
-        client = await self.comfy.ready()
+        client = await self._client(op_index=index)
 
         async def progress(value: int, maximum: int, node: str) -> None:
             percent = 100.0 * value / maximum if maximum > 0 else 0.0
@@ -790,7 +825,7 @@ class ComfyUiWorker(SidecarWorker):
         batch.notes.append("free_vram")
         if batch.dry_run:
             return None
-        client = await self.comfy.ready()
+        client = await self._client(op_index=index)
         async with self._comfy(op_index=index):
             await client.free(unload_models=unload, free_memory=free)
         if unload:
@@ -822,7 +857,7 @@ class ComfyUiWorker(SidecarWorker):
             op.output_uri.replace(FRAME_PADDING, f"{number:04d}") if padded else op.output_uri
             for number in range(1, len(files) + 1)
         ]
-        stem = re.sub(r"[._]?" + re.escape(FRAME_PADDING), "", sent.stem) or sent.stem
+        stem = re.sub(r"[._]?" + re.escape(FRAME_PADDING), "", sent.stem) or "snapshot"
         snapshot_uri = sent.with_name(f"{stem}.comfy.json").as_posix()
         # The images and the snapshot are one publish, into one version folder: each is
         # judged against what was written before this op, and all are counted as written
@@ -879,7 +914,7 @@ class ComfyUiWorker(SidecarWorker):
         for rule in params.rules:
             if rule not in rules.RULES:
                 raise RpcError(ErrorCode.DCC_SCENE_ERROR, "UNKNOWN_RULE", rule=rule)
-        object_info = await self._object_info() if "dependencies" in params.rules else {}
+        object_info = await self._object_info(fresh=True) if "dependencies" in params.rules else {}
         if "vram_headroom" in params.rules:
             await self._stats(CONTEXT_STATS_TIMEOUT_S)
         run = scene.state.run or {}
@@ -892,7 +927,8 @@ class ComfyUiWorker(SidecarWorker):
         )
         try:
             issues = await asyncio.to_thread(rules.check, params.rules, given)
-        except OSError as error:
+        except (OSError, RuntimeError, ValueError) as error:
+            # A file gone or cut short: PIL raises an OSError, the OpenEXR binding others.
             raise RpcError(
                 ErrorCode.DCC_SCENE_ERROR, "OUTPUT_UNREADABLE", reason=type(error).__name__
             ) from None
@@ -941,21 +977,35 @@ def _describe(spec: list[Any] | None, value: Any) -> dict[str, Any]:
     options = spec[1] if len(spec) > 1 and isinstance(spec[1], dict) else {}
     listed = choices(spec)
     if listed is not None:
+        # A choice the wire cannot carry is one no call could send: it is not shown.
+        sendable = [choice for choice in listed if _on_the_wire(choice)]
         described["type"] = "COMBO"
-        described["choices"] = listed[:MAX_CHOICES]
-        if len(listed) > MAX_CHOICES:
-            described["choices_total"] = len(listed)
+        described["choices"] = sendable[:MAX_CHOICES]
+        if len(sendable) > MAX_CHOICES:
+            described["choices_total"] = len(sendable)
         return described
     described["type"] = str(spec[0])
-    for key in ("min", "max", "step", "multiline"):
+    for key in ("min", "max", "step"):
         value = options.get(key)
-        if isinstance(value, int) and not isinstance(value, bool):
-            # A seed's max is 2^64 - 1 (measured); no value past the wire's bound can be set
-            # (OQ-005), so that bound is the one shown.
-            value = max(-MAX_SAFE_INTEGER, min(value, MAX_SAFE_INTEGER))
-        if isinstance(value, int | float | bool):
-            described[key] = value
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            continue
+        if not math.isfinite(value):
+            continue  # ComfyUI's JSON may say Infinity: no bound the wire can carry
+        # A seed's max is 2^64 - 1 (measured); no value past the wire's bound can be set
+        # (OQ-005), so that bound is the one shown.
+        described[key] = max(-MAX_SAFE_INTEGER, min(value, MAX_SAFE_INTEGER))
+    if isinstance(options.get("multiline"), bool):
+        described["multiline"] = options["multiline"]
     return described
+
+
+def _on_the_wire(value: Any) -> bool:
+    """A value the contracts carry: a string, a bool, or a finite number within the bound."""
+    if isinstance(value, str | bool):
+        return True
+    if isinstance(value, int | float):
+        return math.isfinite(value) and abs(value) <= MAX_SAFE_INTEGER
+    return False
 
 
 def _copy_in(source: Path, destination: Path) -> None:

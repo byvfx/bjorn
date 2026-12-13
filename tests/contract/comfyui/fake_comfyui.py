@@ -11,7 +11,9 @@ nothing and its history names the earlier file, as measured.
 Faults, set by a test with ``POST /fake/faults {"name": count}`` (count -1 is every run):
 ``oom`` (an ``execution_error`` of ``torch.OutOfMemoryError``), ``error`` (another
 ``execution_error``), ``slow`` (each step takes 0.2 s), ``exit`` (the process ends in the
-middle of a run), ``black`` (the image is solid black). ``GET /fake/state`` says what it was
+middle of a run), ``black`` (the image is solid black), ``nan`` (a NaN pixel),
+``slow_prompt`` (``/prompt`` takes 1 s before it queues the prompt). ``POST /fake/models
+{"name"}`` adds a checkpoint, as a file dropped into a model folder does. ``GET /fake/state`` says what it was
 sent. ``FAKE_COMFYUI_START_DELAY`` (seconds) holds its start, as a cold ComfyUI's 40 s does. It
 writes its process id to ``fake.pid`` in its user folder.
 """
@@ -56,6 +58,8 @@ class Fake:
         self.prompts: list[dict[str, Any]] = []
         self.frees: list[dict[str, Any]] = []
         self.interrupted: set[str] = set()
+        self.known: set[str] = set()
+        """Queued or running: what /interrupt can stop, as in ComfyUI."""
         self.last: tuple[str, dict[str, Any]] | None = None
         """The last graph run, and its outputs: ComfyUI's cache."""
         self.counters: dict[str, int] = {}
@@ -226,6 +230,8 @@ class Fake:
         height, width = self._size(prompt)
         rng = np.random.default_rng(seed)
         pixels = np.zeros((height, width, 3), np.float32) if black else rng.random((height, width, 3), dtype=np.float32)
+        if self.fault("nan"):
+            pixels[0, 0, 0] = np.nan
         if exr:
             half = node["inputs"].get("format.bit_depth") == "16-bit float"
             planes = pixels.astype(np.float16 if half else np.float32)
@@ -235,6 +241,25 @@ class Fake:
         else:
             Image.fromarray((pixels * 255).astype(np.uint8)).save(folder / name)
         return {"filename": name, "subfolder": subfolder, "type": "output", "metadata": {"kind": "image", "width": width, "height": height}}
+
+
+def control_routes(routes: web.RouteTableDef, fake: Fake) -> None:
+    """The fake's own endpoints, which a test calls and ComfyUI has not."""
+
+    @routes.post("/fake/faults")
+    async def faults(request: web.Request) -> web.Response:
+        fake.faults.update({str(k): int(v) for k, v in (await request.json()).items()})
+        return web.Response()
+
+    @routes.post("/fake/models")
+    async def models(request: web.Request) -> web.Response:
+        name = (await request.json())["name"]
+        OBJECT_INFO["CheckpointLoaderSimple"]["input"]["required"]["ckpt_name"][0].append(name)
+        return web.Response()
+
+    @routes.get("/fake/state")
+    async def state(request: web.Request) -> web.Response:
+        return web.json_response({"prompts": fake.prompts, "frees": fake.frees, "interrupted": sorted(fake.interrupted)})
 
 
 def build_app(fake: Fake) -> web.Application:
@@ -260,6 +285,9 @@ def build_app(fake: Fake) -> web.Application:
         if refusal is not None:
             return web.json_response(refusal, status=400)
         prompt_id = str(body.get("prompt_id") or uuid.uuid4())
+        if fake.fault("slow_prompt"):
+            await asyncio.sleep(1.0)
+        fake.known.add(prompt_id)
         fake.queue.put_nowait((prompt_id, graph, str(body.get("client_id", ""))))
         return web.json_response({"prompt_id": prompt_id, "number": len(fake.prompts), "node_errors": {}})
 
@@ -272,7 +300,7 @@ def build_app(fake: Fake) -> web.Application:
     @routes.post("/interrupt")
     async def interrupt(request: web.Request) -> web.Response:
         body = await request.json()
-        if body.get("prompt_id"):
+        if body.get("prompt_id") in fake.known:  # one it has not been sent yet stops nothing
             fake.interrupted.add(str(body["prompt_id"]))
         return web.Response()
 
@@ -297,15 +325,7 @@ def build_app(fake: Fake) -> web.Application:
                 break
         return socket
 
-    @routes.post("/fake/faults")
-    async def faults(request: web.Request) -> web.Response:
-        fake.faults.update({str(k): int(v) for k, v in (await request.json()).items()})
-        return web.Response()
-
-    @routes.get("/fake/state")
-    async def state(request: web.Request) -> web.Response:
-        return web.json_response({"prompts": fake.prompts, "frees": fake.frees, "interrupted": sorted(fake.interrupted)})
-
+    control_routes(routes, fake)
     app = web.Application()
     app.add_routes(routes)
     return app

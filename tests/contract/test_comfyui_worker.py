@@ -695,3 +695,108 @@ def test_a_killed_worker_takes_its_comfyui_with_it(tmp_path: Path) -> None:
     while alive(comfyui) and time.monotonic() < deadline:
         time.sleep(0.1)
     assert not alive(comfyui)
+
+
+# --- found in review ---
+
+
+async def test_a_cancel_while_the_prompt_is_sent_still_stops_it(
+    comfy: tuple[RpcClient, ComfyUiWorker], show: Show
+) -> None:
+    """Cancelled before ComfyUI queued the prompt: the first interrupt stops nothing, and the
+    prompt must not then run with nobody watching."""
+    client, worker = comfy
+    await client.result("scene.mutate", {"ops": [set_param("5", "steps", 60)]}, key="steps")
+    await fake(worker, "POST", "/fake/faults", {"slow_prompt": 1, "slow": 1})
+    await client.error(COOK_TIMEOUT, "scene.mutate", {"ops": [queue(workfile_of(show))]}, key="t", timeout_ms=300)
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        state = await fake(worker, "GET", "/fake/state")
+        if state["interrupted"]:
+            break
+        await asyncio.sleep(0.2)
+    assert len(state["interrupted"]) == 1
+
+
+async def test_a_comfyui_that_never_starts_is_said_so(
+    start: Callable[..., Any], show: Show, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import vfx_comfyui_worker.process as process
+
+    monkeypatch.setattr(process, "GIVE_UP_STARTS", 1)
+    broken = tmp_path / "broken_main.py"
+    broken.write_text("raise SystemExit(3)\n", encoding="utf-8")
+    monkeypatch.setattr(sys.modules[__name__], "FAKE", broken)
+    client, _ = await start()
+    workfile = show.workflow("txt2img", TXT2IMG, LIST)
+    error = await client.error(DCC_SCENE_ERROR, "scene.open", {"workfile": workfile}, key="o", timeout_ms=9000)
+    assert error["data"] == {"detail": "COMFYUI_WONT_START", "starts": 1, "exit_code": 3}
+
+
+async def test_a_model_added_since_comfyui_started_is_found(comfy: tuple[RpcClient, ComfyUiWorker]) -> None:
+    client, worker = comfy
+    await client.result("scene.inspect", {"target": "/"}, key="read")  # /object_info is kept now
+    await fake(worker, "POST", "/fake/models", {"name": "added.safetensors"})
+    await mutate(client, set_param("1", "ckpt_name", "added.safetensors"), key="added")
+
+
+async def test_a_frame_with_nan_is_not_called_black(start: Callable[..., Any], show: Show) -> None:
+    from PIL import Image
+
+    client, worker = await start()
+    workfile = show.workflow("plate", PLATE_GRAPH, {"editable": ["1.image"]})
+    await client.result("scene.open", {"workfile": workfile}, key="open", timeout_ms=30000)
+    plate = show.shot / "plates" / "sh010_plate.png"
+    plate.parent.mkdir(parents=True)
+    Image.new("RGB", (8, 8), (200, 30, 30)).save(plate)
+    await fake(worker, "POST", "/fake/faults", {"nan": 1})
+    result = await mutate(client, queue(workfile, input_plates={"1": plate.as_posix()}), key="run")
+    error = await client.error(VALIDATION_FAILED, "scene.validate", {"rules": ["not_blank"]}, key="nan")
+    assert error["data"]["detail"] == "NON_FINITE_PIXELS"
+    Path(result["outputs"][0]["files"][0]).write_bytes(b"not an exr")
+    error = await client.error(DCC_SCENE_ERROR, "scene.validate", {"rules": ["output_float"]}, key="cut")
+    assert error["data"]["detail"] == "OUTPUT_UNREADABLE"
+
+
+async def test_a_padding_only_name_gets_a_snapshot_name(comfy: tuple[RpcClient, ComfyUiWorker], show: Show) -> None:
+    client, _ = comfy
+    await mutate(client, queue(workfile_of(show)), key="run")
+    result = await mutate(client, {"op": "export", "target": "/", "output_uri": show.publish("####.png")}, key="e")
+    assert result["outputs"][0]["artifact_uri"] == show.publish("0001.png")
+    assert result["outputs"][0]["snapshot_uri"] == show.publish("snapshot.comfy.json")
+
+
+def test_a_bound_or_choice_the_wire_cannot_carry_is_not_shown() -> None:
+    from vfx_comfyui_worker.worker import _describe
+
+    floats = _describe(["FLOAT", {"min": -float("inf"), "max": 1e20, "step": 0.5}], 1.0)
+    assert floats == {"value": 1.0, "type": "FLOAT", "max": 2**53 - 1, "step": 0.5}
+    combo = _describe([[1, 2**60, "a", float("nan")], {}], "a")
+    assert combo == {"value": "a", "type": "COMBO", "choices": [1, "a"]}
+
+
+async def test_the_command_takes_relative_paths(tmp_path: Path, show: Show) -> None:
+    """ComfyUI runs in its checkout's folder, so a relative scratch dir must still name the
+    worker's own."""
+    command = [
+        sys.executable, "-m", "vfx_comfyui_worker", "--tcp-port", "0", "--dcc", "comfyui", "--shot", "sh010",
+        "--scratch-dir", "scratch", "--allowed-root", str(show.root),
+        "--comfyui-main", str(FAKE), "--comfyui-python", sys.executable,
+    ]
+    process = subprocess.Popen(command, env=token_env("t"), stderr=subprocess.PIPE, cwd=tmp_path)
+    try:
+        client = await RpcClient.connect(await asyncio.to_thread(listening_endpoint, process), "t")
+        workfile = show.workflow("txt2img", TXT2IMG, LIST)
+        deadline = time.monotonic() + 30
+        while True:  # the client waits 10 s a call; ComfyUI's start is the worker's to wait for
+            response = await client.call("scene.open", {"workfile": workfile}, key="open", timeout_ms=5000)
+            if "result" in response or time.monotonic() > deadline:
+                break
+        assert "result" in response, response
+        result = await client.result("scene.mutate", {"ops": [queue(workfile)]}, key="run", timeout_ms=9000)
+        file = Path(result["outputs"][0]["files"][0])
+        assert file.is_file() and (tmp_path / "scratch" / "comfyui" / "output") in file.parents
+        await client.close()
+    finally:
+        process.kill()
+        process.wait(30)

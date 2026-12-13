@@ -129,7 +129,12 @@ def _not_blank(given: RuleInput) -> list[ValidationIssue]:
     for path in given.outputs:
         pixels, _ = read_image(path)
         colour = pixels[:, :, :3].astype(np.float64)
-        if not np.isfinite(colour).all() or float(colour.std()) < BLANK_STD * _scale(pixels):
+        if not np.isfinite(colour).all():
+            issues.append(_issue(
+                "not_blank", "NON_FINITE_PIXELS", path.name, "the frame has NaN or infinite pixels",
+            ))
+            continue
+        if float(colour.std()) < BLANK_STD * _scale(pixels):
             issues.append(_issue(
                 "not_blank", "SOLID_BLACK_OR_CENSORED_FRAME", path.name,
                 "the frame is one solid colour or has no detail",

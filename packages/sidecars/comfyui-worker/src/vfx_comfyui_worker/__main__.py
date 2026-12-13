@@ -52,11 +52,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not path.is_file():
             parser.error(f"{flag} names no file")
     config = config_from_args(parser, args)
+    # Absolute, every one: ComfyUI runs in its checkout's folder, where a relative path would
+    # name another place than the worker's (and its --user-directory must be absolute).
+    models_config = args.comfyui_models_config
     options = ComfyOptions(
         main=args.comfyui_main.resolve(),
-        python=args.comfyui_python,
-        folder=Path(config.scratch_dir) / "comfyui",
-        models_config=args.comfyui_models_config,
+        python=args.comfyui_python.absolute(),
+        folder=Path(config.scratch_dir).resolve() / "comfyui",
+        models_config=models_config.resolve() if models_config is not None else None,
         node_packs=tuple(args.comfyui_node_pack),
     )
     return run(ComfyUiWorker(config, options), config)

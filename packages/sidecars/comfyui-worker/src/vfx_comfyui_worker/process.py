@@ -17,12 +17,13 @@ import socket
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .client import ComfyClient
+from .client import ComfyClient, ComfyGone
 
-__all__ = ["ComfyOptions", "ComfyProcess"]
+__all__ = ["ComfyOptions", "ComfyProcess", "ComfyWontStart"]
 
 log = logging.getLogger("vfx_sidecar")
 
@@ -31,6 +32,17 @@ RESTART_PAUSE_S = (1.0, 30.0)
 """The pause before a restart, doubled after each start that never became ready, up to the
 second number."""
 STOP_GRACE_S = 5.0
+GIVE_UP_STARTS = 3
+"""After this many starts in a row that never answered, a call waiting for ComfyUI is told so
+instead of waiting out its timeout. The watcher keeps trying."""
+
+
+class ComfyWontStart(ComfyGone):
+    """ComfyUI exited before it answered, several times in a row."""
+
+    def __init__(self, starts: int, exit_code: int | None) -> None:
+        self.starts, self.exit_code = starts, exit_code
+        super().__init__(f"ComfyUI exited {starts} times before it answered")
 
 
 @dataclass(frozen=True)
@@ -160,12 +172,24 @@ def tie_children_to_this_process() -> None:
     _tied = True  # the handle is left open on purpose: its closing at exit is the kill
 
 
-def _die_with_parent() -> None:
-    """In the child, before ComfyUI runs (Linux): SIGKILL when the worker dies."""
+def _parent_death_signal() -> Callable[[], None] | None:
+    """What the child runs before ComfyUI (Linux): ``SIGKILL`` when the worker dies. Looked
+    up here, in the parent: a forked child of a process with threads must import nothing and
+    load nothing, or it can hang on a lock another thread held at the fork."""
+    if sys.platform != "linux":
+        return None
     import ctypes
 
-    libc = ctypes.CDLL(None, use_errno=True)
-    libc.prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
+    prctl = ctypes.CDLL(None, use_errno=True).prctl
+    kill = int(signal.SIGKILL)
+
+    def die_with_parent() -> None:
+        prctl(1, kill)  # PR_SET_PDEATHSIG
+
+    return die_with_parent
+
+
+_DIE_WITH_PARENT = _parent_death_signal()
 
 
 def _child_environment() -> dict[str, str]:
@@ -184,6 +208,9 @@ class ComfyProcess:
         self.starts = 0
         """How many ComfyUI processes this worker has started."""
         self.exits = 0
+        self.failed_starts = 0
+        """Starts in a row that exited before ComfyUI answered."""
+        self.last_exit_code: int | None = None
         self._process: subprocess.Popen[bytes] | None = None
         self._ready = asyncio.Event()
         self._stopping = False
@@ -203,10 +230,14 @@ class ComfyProcess:
         self._task = asyncio.create_task(self._keep_alive())
 
     async def ready(self) -> ComfyClient:
-        """The client of a ComfyUI that answers, once there is one."""
+        """The client of a ComfyUI that answers, once there is one. Raises ``ComfyWontStart``
+        while ComfyUI keeps exiting before it answers (a wrong Python, a missing package)."""
         while True:
-            await self._ready.wait()
-            if self.client is not None:
+            if not self._ready.is_set() and self.failed_starts >= GIVE_UP_STARTS:
+                raise ComfyWontStart(self.failed_starts, self.last_exit_code)
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._ready.wait(), READY_POLL_S * 4)
+            if self._ready.is_set() and self.client is not None:
                 return self.client
 
     def gone(self) -> None:
@@ -232,7 +263,13 @@ class ComfyProcess:
             if self._stopping:
                 return
             self.exits += 1
-            log.error("ComfyUI exited after %.1f s; starting it again", time.monotonic() - began)
+            self.failed_starts = 0 if became_ready else self.failed_starts + 1
+            self.last_exit_code = self._process.returncode if self._process is not None else None
+            log.error(
+                "ComfyUI exited (code %s) after %.1f s; starting it again",
+                self.last_exit_code,
+                time.monotonic() - began,
+            )
             pause = RESTART_PAUSE_S[0] if became_ready else min(pause * 2, RESTART_PAUSE_S[1])
             await asyncio.sleep(pause)
 
@@ -253,7 +290,7 @@ class ComfyProcess:
                 env=_child_environment(),
                 creationflags=flags,
                 start_new_session=sys.platform != "win32",
-                preexec_fn=_die_with_parent if sys.platform == "linux" else None,
+                preexec_fn=_DIE_WITH_PARENT,
             )
         self.starts += 1
         client = ComfyClient(self.server_url)

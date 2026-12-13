@@ -39,7 +39,7 @@ The worker watches its ComfyUI. If it exits, or its WebSocket closes, the call u
 with `-32001` detail `COMFYUI_EXITED` and the worker starts another ComfyUI. The agent can then
 run the workflow again. A ComfyUI start took 40 s cold and 10 s warm, so `worker.ping` answers
 as soon as the worker's own server is up, and a scene call waits for ComfyUI within its own
-`timeout_ms` (`-32003` if ComfyUI is not ready in time). However the worker ends, even killed,
+`timeout_ms` (`-32003` if ComfyUI is not ready in time). A ComfyUI that exits before it answers three starts in a row, a wrong Python or a missing package, is answered `-32001` `COMFYUI_WONT_START` with its exit code at once; the worker keeps trying, and its output is in `<scratch>/comfyui/comfyui.log`. However the worker ends, even killed,
 its ComfyUI ends with it: on Windows the worker is in a job object that kills what is in it,
 and on Linux the ComfyUI process asks for a kill when its parent dies.
 
@@ -109,7 +109,7 @@ never reaches the agent. A seed's bound is shown as 2^53 − 1, the most the wir
 | `set_param` | Sets one input of a node (`target` `nodes/<id>`, `param` the input). Only an input the list names (`NOT_EDITABLE` otherwise), and only a value its `/object_info` entry allows: `PARAM_TYPE_MISMATCH`, `PARAM_OUT_OF_RANGE`, or `-32008` for a model ComfyUI has not. |
 | `create_node`, `delete_node`, `connect` | Only where the list has `allow_graph_edits`. `create_node` takes `node_type` as the class and `name` as the node id, under `/`. `delete_node` leaves the inputs the node fed unset. `connect` checks the output's type against the input's. |
 | `queue_workflow` | Runs the open workflow (`workflow_uri` must be the workfile: `WORKFLOW_NOT_OPEN` otherwise). `patches` are applied first, judged as `set_param` is. `input_plates` (`{node_id: plate}`) copies each plate into ComfyUI's input folder under a name of the worker's and sets it on that `LoadImage`; its `<id>.image` must be in the list. Progress is streamed as `worker.progress`, one per sampler step. The result names the files (`files`), the seeds, and which seeds were derived. |
-| `export` | Publishes the last run's images to `output_uri`, unchanged, and beside them, in the same batch, the run's snapshot as `<name>.comfy.json`. Several images need `####` in the name. Write-once, as every publish. |
+| `export` | Publishes the last run's images to `output_uri`, unchanged, and beside them, in the same batch, the run's snapshot as `<name>.comfy.json`. Several images need `####` in the name, filled from `0001`. Write-once, as every publish. |
 | `free_vram` | `POST /free`, unloading the models and freeing memory unless told not to. |
 | `add_sublayer`, `replace_sublayer`, `cook_or_render` | `UNSUPPORTED_OP`. |
 
@@ -146,7 +146,7 @@ the removed ones were, and saves it as the template. The harness never runs the 
 | `dependencies` | A node class or a model of the graph is not in ComfyUI. |
 | `output_resolution` | An output is not `expected.resolution` (`[width, height]`). |
 | `output_float` | An output is not a 32-bit float EXR. |
-| `not_blank` | An output is one solid colour: `SOLID_BLACK_OR_CENSORED_FRAME`. |
+| `not_blank` | An output is one solid colour (`SOLID_BLACK_OR_CENSORED_FRAME`), or has NaN or infinite pixels (`NON_FINITE_PIXELS`). |
 | `vram_headroom` | A warning, never a failure, below 1 GB free: ComfyUI offloads, so a run is slower, not failed. |
 
 The output rules fail with `NO_OUTPUTS` before any run. A rule the worker does not have, such
