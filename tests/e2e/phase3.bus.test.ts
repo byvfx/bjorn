@@ -14,7 +14,7 @@
 // Needs `pnpm bus:up`; skipped with SKIP_NATS_TESTS=1.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { Message } from "@earendil-works/pi-ai";
@@ -95,7 +95,13 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 3 acceptance on a li
     lines()
       .filter((line) => line.outcome === "error" || line.level === "error")
       .map((line) => `${line.kind} ${line.method ?? ""} ${JSON.stringify(line.data)}`)
-      .join("\n");
+      .join("\n") + comfyLogs();
+  /** ComfyUI's own logs, the worker's record of why it would not start. */
+  const comfyLogs = () =>
+    readdirSync(dir, { recursive: true, encoding: "utf8" })
+      .filter((name) => name.endsWith("comfyui.log"))
+      .map((name) => `\n--- ${name}\n${readFileSync(join(dir, name), "utf8").slice(-3000)}`)
+      .join("");
   const comfyCalls = (traceId: string, method: string) =>
     lines().filter((line) => line.kind === "rpc_call" && line.session_id === comfy && line.trace_id === traceId && line.method === method);
   /** The ComfyUI agent's run of the shipped recipe, as `harness run` sends it. */
