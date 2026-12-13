@@ -1,0 +1,149 @@
+"""The ComfyUI worker on a real ComfyUI (spec 6.12): skipped unless ``VFX_COMFYUI`` names a
+ComfyUI checkout's ``main.py`` and ``VFX_COMFYUI_PYTHON`` its Python. CI has no GPU and no
+models, so these run on a workstation only. ``VFX_COMFYUI_MODELS`` names an
+``extra_model_paths.yaml`` and ``VFX_COMFYUI_CHECKPOINT`` a checkpoint in it, for the run that
+loads a model (an SDXL turbo one: 4 steps)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import secrets
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import OpenEXR
+import pytest
+from conftest import RpcClient
+from vfx_comfyui_worker import ComfyOptions, ComfyUiWorker
+from vfx_sidecar_common import SidecarConfig, SidecarServer
+
+MAIN = os.environ.get("VFX_COMFYUI")
+PYTHON = os.environ.get("VFX_COMFYUI_PYTHON")
+MODELS = os.environ.get("VFX_COMFYUI_MODELS")
+CHECKPOINT = os.environ.get("VFX_COMFYUI_CHECKPOINT")
+START_S = 180
+
+pytestmark = pytest.mark.skipif(
+    not (MAIN and PYTHON), reason="VFX_COMFYUI and VFX_COMFYUI_PYTHON name no ComfyUI"
+)
+
+
+@pytest.fixture
+async def real(tmp_path: Path) -> AsyncIterator[tuple[RpcClient, ComfyUiWorker, Path]]:
+    assert MAIN and PYTHON
+    shows = tmp_path / "shows"
+    config = SidecarConfig(
+        dcc="comfyui",
+        shot="sh010",
+        scratch_dir=tmp_path / "scratch",
+        tcp_port=0,
+        allowed_roots=(shows,),
+        auth_token=secrets.token_urlsafe(24),
+    )
+    options = ComfyOptions(
+        main=Path(MAIN),
+        python=Path(PYTHON),
+        folder=tmp_path / "scratch" / "comfyui",
+        models_config=Path(MODELS) if MODELS else None,
+    )
+    worker = ComfyUiWorker(config, options)
+    server = SidecarServer(worker)
+    endpoint = await server.start(config)
+    client = await RpcClient.connect(endpoint, config.auth_token)
+    await asyncio.wait_for(worker.comfy.ready(), START_S)  # 40 s cold, measured
+    yield client, worker, shows / "TEST_SHOW" / "sq010" / "sh010"
+    await client.close()
+    await server.close()
+    assert not client.contract_violations, client.contract_violations
+
+
+async def slow(client: RpcClient, method: str, params: dict[str, Any], key: str) -> dict[str, Any]:
+    """A call that may take longer than the test client's 10 s: a cold model load took 9 s
+    and the first hash of a 6.6 GB checkpoint 5.4 s, measured."""
+    response = await asyncio.wait_for(client.send(method, params, key=key, timeout_ms=170000), 180)
+    assert "error" not in response, response
+    return response["result"]
+
+
+def write(path: Path, document: Any) -> str:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(document), encoding="utf-8")
+    return path.as_posix()
+
+
+async def test_a_float_plate_runs_and_publishes_clean(real: tuple[RpcClient, ComfyUiWorker, Path]) -> None:
+    client, _, shot = real
+    plate = shot / "plates" / "sh010_plate.exr"
+    plate.parent.mkdir(parents=True)
+    pixels = np.full((48, 64), 0.25, np.float32)
+    pixels[0, 0], pixels[0, 1] = 16.0, -0.1  # past 0 to 1: a float boundary keeps them
+    with OpenEXR.File({"type": OpenEXR.scanlineimage}, {c: pixels.copy() for c in "RGB"}) as exr:
+        exr.write(str(plate))
+    graph = {
+        "1": {"class_type": "LoadImage", "inputs": {"image": "placeholder.exr"}},
+        "2": {
+            "class_type": "SaveImageAdvanced",
+            "inputs": {
+                "images": ["1", 0], "filename_prefix": "bjorn/plate", "format": "exr",
+                "format.bit_depth": "32-bit float", "format.input_color_space": "linear",
+            },
+        },
+    }
+    workfile = write(shot / "comfyui" / "plate.json", graph)
+    write(shot / "comfyui" / "plate.bjorn.json", {"editable": ["1.image"]})
+    await client.result("scene.open", {"workfile": workfile}, key="open")
+    queue = {"op": "queue_workflow", "workflow_uri": workfile, "input_plates": {"1": plate.as_posix()}}
+    run = await slow(client, "scene.mutate", {"ops": [queue]}, "run")
+    out = Path(run["outputs"][0]["files"][0])
+    await client.result(
+        "scene.validate",
+        {"rules": ["dependencies", "output_float", "output_resolution", "not_blank"], "expected": {"resolution": [64, 48]}},
+        key="validate",
+    )
+    with OpenEXR.File(str(out)) as exr:
+        assert "prompt" not in exr.header()  # --disable-metadata: no graph in the file
+        red = exr.parts[0].channels["RGB"].pixels[:, :, 0]  # read back as one RGB channel
+    assert red[0, 0] == 16.0 and red[0, 1] == np.float32(-0.1)
+    target = (shot / "comfyui" / "publish" / "v001" / "sh010_plate_v001.exr").as_posix()
+    export = {"op": "export", "target": "/", "output_uri": target}
+    await client.result("scene.mutate", {"ops": [export]}, key="export")
+    assert Path(target).read_bytes() == out.read_bytes()
+
+
+@pytest.mark.skipif(not CHECKPOINT, reason="VFX_COMFYUI_CHECKPOINT names no checkpoint")
+async def test_a_derived_seed_makes_the_same_image_again(real: tuple[RpcClient, ComfyUiWorker, Path]) -> None:
+    client, _, shot = real
+    graph = {
+        "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": CHECKPOINT}},
+        "2": {"class_type": "CLIPTextEncode", "inputs": {"text": "a red chair in an empty room", "clip": ["1", 1]}},
+        "3": {"class_type": "CLIPTextEncode", "inputs": {"text": "", "clip": ["1", 1]}},
+        "4": {"class_type": "EmptyLatentImage", "inputs": {"width": 512, "height": 512, "batch_size": 1}},
+        "5": {
+            "class_type": "KSampler",
+            "inputs": {
+                "model": ["1", 0], "seed": 0, "steps": 4, "cfg": 1.0, "sampler_name": "euler",
+                "scheduler": "normal", "positive": ["2", 0], "negative": ["3", 0],
+                "latent_image": ["4", 0], "denoise": 1.0,
+            },
+        },
+        "6": {"class_type": "VAEDecode", "inputs": {"samples": ["5", 0], "vae": ["1", 2]}},
+        "7": {"class_type": "SaveImage", "inputs": {"images": ["6", 0], "filename_prefix": "bjorn/sdxl"}},
+    }
+    workfile = write(shot / "comfyui" / "sdxl.json", graph)
+    write(shot / "comfyui" / "sdxl.bjorn.json", {"editable": ["2.text"], "seeds": ["5.seed"]})
+    await client.result("scene.open", {"workfile": workfile}, key="open")
+    queue = {"op": "queue_workflow", "workflow_uri": workfile}
+    first = await slow(client, "scene.mutate", {"ops": [queue]}, "first")
+    # The same graph again: freed first, so ComfyUI runs it rather than answer from its cache
+    # (measured: nothing cached after /free). Its seed is derived from the same content.
+    second = await slow(client, "scene.mutate", {"ops": [{"op": "free_vram"}, queue]}, "second")
+    runs = [first["outputs"][0], second["outputs"][0]]
+    assert runs[0]["derived_seeds"] == ["5.seed"] and runs[0]["seeds"] == runs[1]["seeds"]
+    files = [Path(run["files"][0]) for run in runs]
+    assert files[0] != files[1] and files[0].read_bytes() == files[1].read_bytes()
+    await client.result("scene.validate", {"rules": ["not_blank"]}, key="validate")
+    await client.result("scene.mutate", {"ops": [{"op": "free_vram"}]}, key="free")
