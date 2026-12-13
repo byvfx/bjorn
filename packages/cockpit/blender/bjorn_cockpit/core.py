@@ -247,7 +247,8 @@ class Status:
     serving: bool = False
     workers: tuple[Worker, ...] = ()
     message: str = "not checked yet"
-    #: An orchestrator of the shot answered with an error (it is shutting down, say).
+    #: An orchestrator of the shot answered with an error (it is shutting down, say), or
+    #: with something that could not be read.
     refused: bool = False
     #: The command answered, and no orchestrator did: known, where a timeout or a bus that
     #: is not reachable leaves it unknown.
@@ -276,10 +277,14 @@ def status_of(answer: Answer) -> Status:
             halted = worker.get("halted") is True
             state = "halted" if halted else _text(sidecar.get("status")) or "unknown"
             workers.append(Worker(_text(worker.get("dcc")) or "?", state, not halted and state in ("warm", "busy")))
+    # An answer that could not be read came from someone: that is not nobody, and beside
+    # answers that were read it means the workers listed may not be all of them.
+    unread = (answer.document or {}).get("malformed")
+    garbled = isinstance(unread, int) and not isinstance(unread, bool) and unread > 0
+    if replies and garbled:
+        note = f"{unread} answer{'' if unread == 1 else 's'} could not be read: this may not be every worker"
+        refusal = f"{refusal}; {note}" if refusal else note
     if not replies:
-        # An answer that could not be read came from someone: that is not nobody.
-        unread = (answer.document or {}).get("malformed")
-        garbled = isinstance(unread, int) and not isinstance(unread, bool) and unread > 0
         if garbled:
             return Status(message=answer.error or "an orchestrator answered, and its answer could not be read")
         return Status(message=answer.error or "no orchestrator serves this shot", absent=True)

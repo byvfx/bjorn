@@ -122,6 +122,10 @@ class TestReadingTheAnswers:
         # An answer nobody could read came from someone.
         garbled = core.status_of(core.Answer(1, {"replies": [], "malformed": 1}))
         assert not garbled.absent and not garbled.serving and "could not be read" in garbled.message
+        # Beside answers that were read, it is said: the workers shown may not be all of them.
+        part = core.status_of(core.Answer(0, {"replies": [{"workers": [{"dcc": "blender", "halted": False, "sidecar": {"status": "warm"}}]}], "malformed": 2}))
+        assert part.workers == (core.Worker("blender", "warm", True),) and part.refused
+        assert part.message == "2 answers could not be read: this may not be every worker" and core.status_note(part)[1] == "error"
         # No answer from the command is not an answer that nobody serves the shot.
         assert not core.status_of(core.Answer(2, None, "the harness command did not answer in 20 s")).absent
         assert core.status_of(core.Answer(2, None, "NATS is not reachable")).message == "NATS is not reachable"
