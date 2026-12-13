@@ -29,15 +29,18 @@ requests from collaborators only, set 12-08). The spec,
   word the same day ("add 1-5 to the PR and list 6-11 as next"): a pinned ComfyUI of the
   harness's own with a reviewed list of node packs (not Comfy Desktop's checkout, which
   the app moves); the worker watches its ComfyUI (`COMFYUI_EXITED`, ping says when it is
-  ready); a template's `_bjorn` key lists what an agent may change (`NOT_EDITABLE`);
+  ready); a file beside the template (`<name>.bjorn.json`, not a key in it: ComfyUI's
+  interface breaks on one) lists what an agent may change (`NOT_EDITABLE`);
   cloud nodes refused (`CLOUD_NODE_REFUSED`: 331 classes with `api_node`, plus the
-  `partner/` and `comfy cloud` categories); a seed the agent did not set comes from the
+  `partner/` and `comfy cloud` categories) with a cloud-free copy written for the user
+  to open and fix (never run by the harness); a seed the agent did not set comes from the
   call's idempotency key. Items 6 to 11 (sequences, resolution, starved GPU, model
   licences, the machine in the snapshot, scratch cleanup) are a "Next" list in 6.12, not
   decided. The decisions PR is https://github.com/byvfx/bjorn/pull/61 (no CI checks run on
-  it; Copilot asked). Then the worker (no code yet). The PRs proposed for Phase 3, not yet agreed
-  with the user: (1) decisions (this branch), (2) `comfyui-worker` with a fake ComfyUI for
-  CI, (3) the boundary (layer extraction and OCIO), (4) the recipe and the acceptance test. No contract change is needed for
+  it; Copilot asked). Then the worker (no code yet). The PRs of Phase 3, agreed by the
+  user (12-12): (1) decisions (this branch), (2) `comfyui-worker` with a fake ComfyUI for
+  CI, (3) the boundary (layer extraction and OCIO), (4) the recipe and the acceptance
+  test. No contract change is needed for
   the shape drafted (kind, `ComfyUiContext`, `queue_workflow`, `free_vram`, `-32007`,
   `-32008`, `comfyui.>` are all there since Phase 0). Where ComfyUI is here: the source is
   `C:\Users\brand\AppData\Local\Comfy-Desktop\ComfyUI-Installs\ComfyUI\ComfyUI`, its
