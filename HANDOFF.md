@@ -1,4 +1,4 @@
-# Bjorn handoff (current state, 2026-12-11)
+# Bjorn handoff (current state, 2026-12-12)
 
 This file is the **current state** between sessions: what is built, what the user decided, what
 is waiting on them, open work, gotchas. Keep it short: update the sections in place, don't append
@@ -12,6 +12,37 @@ requests from collaborators only, set 12-08). The spec,
 `docs/ARCHITECTURE_SPEC.md`, is the single source of truth; AGENTS.md has the conventions.
 
 ## Where the build is
+
+- **Start here (12-12): the user's order of work of 12-11 is done** (`replace_sublayer`, the
+  unreadable-file message, the cockpit: all on main), and nothing is in flight: no open pull
+  request, no branch with unmerged work. **What comes next is the user's to pick; they have
+  not picked.** Put to them, my recommendation first:
+  1. Phase 3, the ComfyUI worker (the next phase of section 9; starts with the spec and
+     with measuring ComfyUI's API, no code before that).
+  2. The Nuke question before 2026-12-21, when the Nuke Indie build here says it expires
+     (see "Waiting on the user": is the Phase 4 worker built and tested on Indie).
+  3. The gaps the panel's test showed (the audit log has no line for an export, for an
+     event that is done, or for the objects of a failed validation: a change to what the
+     log holds, so a decision row first).
+  4. Smaller: the user's own test of an object outside the layout collection (not run
+     yet: their `Suzanne` was inside it), the USD worker's UDIM folder gap, OQ-013, issue 13.
+- **The vision, checked with the user (12-12), who said it "is aligned":** the phases left
+  are the workers (3 and 4) and the five-worker chain (5). New recipes can be written and
+  tried today for the Blender and USD agents, and the cockpit lists them. Typing a request
+  and an agent driving the artist's open application are in no phase: the first is an idea
+  in `docs/IDEAS.md`, the second is written nowhere and goes against the rule that an agent
+  never edits the artist's open scene. Bringing either forward is a spec change agreed
+  first. Asked how Bjorn differs from "an MCP": an MCP is one person letting a model use
+  one app while they watch; Bjorn is the part around the call (unattended runs, checkpoints
+  and rollback, rules the worker enforces, approvals, respawn, the audit log, many shots).
+  The workers behind an MCP server would be one way to a chat front end later; not designed.
+- **The Architecture page has a diagram of the whole system with the planned parts dashed
+  and faded** ("What is built and what is planned", https://github.com/byvfx/bjorn/pull/59,
+  merged 12-12). Keep it in step when a worker or one of the three later features is built.
+  The home page's status line (`overrides/home.html`) names the phase: it says Phase 2 now.
+- **GitHub Actions stopped for a few hours on 12-12 (the account was locked for billing;
+  the user settled it).** A job that fails in a second or two with no steps is that, not
+  the code: its annotation says so.
 
 - **Two live runs happened (the user's, 12-10, `deepseek/deepseek-v4-pro` on
   `SYNTH/s000/sh000`). The first found that the model was never told an op's fields, fixed in
