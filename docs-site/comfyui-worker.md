@@ -115,7 +115,9 @@ authority:
   Alpha is carried as it is.
 - **Back out.** With `output_colourspace` (what the workflow writes), every output is converted
   back into the plates' space (the config's `scene_linear` when no plate is converted) before
-  it is hashed, in the type the workflow wrote it in. HDR and negative values are kept: nothing
+  it is hashed, in the type the workflow wrote it in. The converted file is the worker's own,
+  in `comfyui/converted` of the scratch dir; ComfyUI's file is left as written, because a
+  prompt ComfyUI answers from its cache names the same files again. HDR and negative values are kept: nothing
   is clamped. A workflow with converted plates of different spaces cannot say which to go back
   to, and is refused.
 
@@ -125,13 +127,15 @@ before anything runs: `OCIO_CONFIG_MISSING` (the list converts and the worker ha
 `PLATE_ROLE_WITHOUT_CONVERSION`, and `OUTPUT_COLOURSPACE_AMBIGUOUS`. At the run, and in a dry
 run from the plate's header alone: `PLATE_NOT_EXR`, `PLATE_UNREADABLE`, `LAYER_NOT_FOUND` (with
 the file's layers in `data.layers`), `LAYER_REQUIRED` (a converted plate with no plain `R`,
-`G`, `B` and no layer named), `NOT_A_COLOUR_LAYER` (a converted layer that is data) and
-`LAYER_NOT_AN_IMAGE`; after it, `OUTPUT_NOT_EXR` where an output is to be converted back and is
+`G`, `B` and no layer named), `NOT_A_COLOUR_LAYER` (a converted layer that is data),
+`LAYER_NOT_AN_IMAGE`, and `PLATE_REQUIRED` (a node that converts given no plate, whose
+`LoadImage` would otherwise run the workfile's own image unconverted); after it, `OUTPUT_NOT_EXR` where an output is to be converted back and is
 not an EXR.
 
 The run's record keeps the config's URI and the sha256 of its file (of its text, for a config
 built into OCIO), the plates' space (`input_colorspace`), the outputs' space as kept and
-published (`output_colorspace`), and each plate's layer and both spaces. The context
+published (`output_colorspace`), and each plate's layer and both spaces. A plate an earlier run
+copied in is run again only if it was prepared as the open list and config would prepare it. The context
 (`ComfyUiContext`) carries the first four, and `colour_metadata` checks them.
 
 ## Methods

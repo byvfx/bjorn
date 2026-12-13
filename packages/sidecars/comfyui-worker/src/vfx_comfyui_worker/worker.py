@@ -685,6 +685,13 @@ class ComfyUiWorker(SidecarWorker):
             await self._set_checked(batch, patch.node_id, patch.input, patch.value, index)
         object_info = await self._object_info()
         plates = await self._plates(batch, op, index, object_info)
+        unplated = sorted(n for n, p in scene.plan.plates.items() if p.converts and n not in plates)
+        if unplated:
+            # Its LoadImage would run the workfile's own image, never converted, and the
+            # run's record would say it had been.
+            raise RpcError(
+                ErrorCode.DCC_SCENE_ERROR, "PLATE_REQUIRED", target=f"nodes/{unplated[0]}", op_index=index
+            )
         graph = batch.draft.graph
         self._refuse_cloud(graph, object_info, scene.path)
         object_info = await self._known(graph, object_info)
@@ -706,7 +713,7 @@ class ComfyUiWorker(SidecarWorker):
             "models": models,
             "plates": [{"node_id": n, **plate} for n, plate in sorted(plates.items())],
             "outputs": outputs,
-            "colour": scene.plan.record(),
+            "colour": scene.plan.record(plates.values()),
             "cached_nodes": ended.cached_nodes,
             "comfyui": {
                 "version": str(system.get("comfyui_version", "")),
@@ -756,33 +763,39 @@ class ComfyUiWorker(SidecarWorker):
             else:
                 # The colour boundary (6.12): the layer taken out, converted where the list
                 # asks, into a plain float EXR named for all it depends on.
-                config = batch.scene.plan.config
-                digest = boundary.digest(config.sha256 if config else None)
+                digest = batch.scene.plan.boundary_digest(node_id)
                 name = f"bjorn_{node_id}_{sha256[:16]}_{digest}.exr"
                 if batch.dry_run:
                     await asyncio.to_thread(colour.check_plate, source, boundary, **refused)
                 else:
                     await asyncio.to_thread(
-                        colour.prepare_plate, source, self.options.input_dir / name, boundary, config, **refused
+                        colour.prepare_plate, source, self.options.input_dir / name, boundary,
+                        batch.scene.plan.config, **refused,
                     )
             graph[node_id]["inputs"]["image"] = name
             batch.draft = replace(batch.draft, set_inputs=batch.draft.set_inputs | {f"{node_id}.image"})
             plates[node_id] = {"uri": uri, "sha256": sha256, "file": name}
             if boundary is not None:
-                plates[node_id].update(boundary.to_json())
+                plates[node_id].update(boundary.to_json(), boundary=batch.scene.plan.boundary_digest(node_id))
         return plates
 
     @staticmethod
     def _kept_plates(batch: _Batch) -> dict[str, dict[str, Any]]:
         """The plates of the last run still set on their nodes: a run that sends no plate
-        for a node still runs the one copied before, so its seed and snapshot name it."""
+        for a node still runs the one copied before, so its seed and snapshot name it. Only
+        one prepared as the open list and config would prepare it now: a rollback past a
+        reopen can bring back a plate converted under another config or list."""
         run = batch.draft.run or {}
         graph = batch.draft.graph
+        plan = batch.scene.plan
         kept = {}
         for plate in run.get("plates") or []:
             node_id = plate.get("node_id")
-            if node_id in graph and plate.get("file") and graph[node_id]["inputs"].get("image") == plate["file"]:
-                kept[node_id] = {key: value for key, value in plate.items() if key != "node_id"}
+            if not (node_id in graph and plate.get("file") and graph[node_id]["inputs"].get("image") == plate["file"]):
+                continue
+            if plate.get("boundary") != plan.boundary_digest(node_id):
+                continue
+            kept[node_id] = {key: value for key, value in plate.items() if key != "node_id"}
         return kept
 
     def _seeds(
@@ -857,7 +870,7 @@ class ComfyUiWorker(SidecarWorker):
         """What the run's history names, as files in the worker's output folder, converted
         back into the plates' space where the list asks before they are hashed."""
         folder = self.options.output_dir.resolve()
-        outputs = []
+        found = []
         for item in ended.outputs:
             if item["type"] != "output":
                 continue  # previews in the temp folder are not what a run produced
@@ -866,11 +879,25 @@ class ComfyUiWorker(SidecarWorker):
                 raise RpcError(
                     ErrorCode.DCC_SCENE_ERROR, "OUTPUT_MISSING", filename=item["filename"], op_index=index
                 )
+            if plan.output is not None and path.suffix.lower() != ".exr":
+                # Before any file is converted: none is left half done by a refusal.
+                raise RpcError(ErrorCode.DCC_SCENE_ERROR, "OUTPUT_NOT_EXR", file=path.name, op_index=index)
+            found.append((item, path))
+        outputs = []
+        for item, path in found:
             if plan.output is not None:
+                # Into a file of the worker's, never ComfyUI's own: a prompt ComfyUI answers
+                # from its cache names the same files again, which must still be unconverted.
                 assert plan.config is not None
-                await asyncio.to_thread(
-                    colour.convert_output, path, *plan.output, plan.config, op_index=index
+                written = await asyncio.to_thread(file_sha256, path)
+                converted = (
+                    self.options.folder / "converted" / item["subfolder"]
+                    / f"{path.stem}_{written[:16]}_{plan.output_digest()}.exr"
                 )
+                await asyncio.to_thread(
+                    colour.convert_output, path, converted, *plan.output, plan.config, op_index=index
+                )
+                path = converted.resolve()
             sha256 = await asyncio.to_thread(file_sha256, path)
             outputs.append({"node_id": item["node_id"], "uri": path.as_posix(), "sha256": sha256})
         return outputs

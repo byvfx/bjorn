@@ -209,10 +209,11 @@ def _template_problem(document: Any, graph: Graph) -> str | None:
             return f"plates names node {node_id!r}, which the workflow has not"
         if not (
             isinstance(entry, dict)
+            and entry
             and set(entry) <= PLATE_KEYS
             and all(isinstance(value, str) and value for value in entry.values())
         ):
-            return f"plates.{node_id} is not an object of {', '.join(sorted(PLATE_KEYS))}"
+            return f"plates.{node_id} is not a non-empty object of {', '.join(sorted(PLATE_KEYS))}"
     return None
 
 

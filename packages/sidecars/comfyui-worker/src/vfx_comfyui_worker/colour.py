@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -142,13 +142,27 @@ class ColourPlan:
     output: tuple[str, str] | None
     """``(what the workflow writes, what it is converted to)``, where the list asks."""
 
-    def record(self) -> dict[str, Any] | None:
+    def boundary_digest(self, node_id: str) -> str | None:
+        """What a plate copied in for ``node_id`` depends on beside the plate itself, or
+        ``None`` for a node the boundary does not touch."""
+        plate = self.plates.get(node_id)
+        if plate is None:
+            return None
+        return plate.digest(self.config.sha256 if self.config else None)
+
+    def output_digest(self) -> str:
+        assert self.output is not None and self.config is not None
+        text = "\0".join([*self.output, self.config.sha256])
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()[:8]
+
+    def record(self, plates: Iterable[dict[str, Any]]) -> dict[str, Any] | None:
         """The run's ``colour`` in the snapshot, or ``None`` where nothing was converted.
-        ``input_colorspace`` is the plates' own space and ``output_colorspace`` the outputs'
-        as they are kept and published: the shot's side of the boundary, both."""
+        ``input_colorspace`` is the space of the plates this run converted in (``plates``,
+        the run's own records) and ``output_colorspace`` the outputs' as they are kept and
+        published: the shot's side of the boundary, both."""
         if self.config is None:
             return None
-        inputs = {plate.colourspace for plate in self.plates.values() if plate.converts}
+        inputs = {plate["colourspace"] for plate in plates if plate.get("colourspace")}
         return {
             "ocio_config_uri": self.config.uri,
             "ocio_config_hash": self.config.sha256,
@@ -251,7 +265,8 @@ def prepare_plate(
 ) -> None:
     """``source``'s layer as a plain float32 EXR at ``destination``, converted to the
     workflow's space where the plan says. Alpha is carried as it is, never converted."""
-    check_plate(source, plate, **data)
+    if source.suffix.lower() != ".exr":
+        raise _refuse("PLATE_NOT_EXR", path=source.name, **data)
     picked = _choose(_layers_or_refuse(source, **data), plate.layer, plate.converts, **data)
     try:
         channels, header = _read(source)
@@ -268,9 +283,12 @@ def prepare_plate(
     _write(destination, out, header)
 
 
-def convert_output(path: Path, source: str, target: str, config: OcioConfig, **data: Any) -> None:
-    """An output EXR converted in place from the workflow's space to ``target``, its
-    channels kept in the type the workflow wrote them in (``output_float`` judges that)."""
+def convert_output(
+    path: Path, destination: Path, source: str, target: str, config: OcioConfig, **data: Any
+) -> None:
+    """An output EXR converted from the workflow's space to ``target`` into
+    ``destination``, its channels kept in the type the workflow wrote them in
+    (``output_float`` judges that). ``path`` is left as it is."""
     if path.suffix.lower() != ".exr":
         raise _refuse("OUTPUT_NOT_EXR", file=path.name, **data)
     try:
@@ -284,7 +302,7 @@ def convert_output(path: Path, source: str, target: str, config: OcioConfig, **d
     config.processor(source, target).applyRGB(rgb)
     for index, name in enumerate(COLOUR):
         channels[name] = rgb[:, :, index].astype(kinds[name])
-    _write(path, channels, header)
+    _write(destination, channels, header)
 
 
 # The binding's File holds its file open for as long as the object lives, whatever its

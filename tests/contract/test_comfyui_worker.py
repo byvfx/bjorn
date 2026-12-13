@@ -627,8 +627,9 @@ async def test_a_layer_is_taken_out_and_converted_to_the_workflows_space(
     assert got.max() > 10 and got.min() < 0
     np.testing.assert_array_equal(sent["A"], alpha)
     run = worker._scene.state.run
-    assert run["plates"][0] | {"sha256": "-"} == {
-        "node_id": "1", "uri": uri, "sha256": "-", "file": name,
+    assert name.endswith(f"_{run['plates'][0]['boundary']}.exr")
+    assert run["plates"][0] | {"sha256": "-", "boundary": "-"} == {
+        "node_id": "1", "uri": uri, "sha256": "-", "file": name, "boundary": "-",
         "layer": "ViewLayer.Combined", "colourspace": "ACEScg", "workflow_colourspace": LIN_709,
     }
     assert run["colour"]["ocio_config_uri"] == STUDIO and len(run["colour"]["ocio_config_hash"]) == 64
@@ -660,6 +661,11 @@ async def test_the_outputs_are_converted_back_into_the_plates_space(
     got = np.stack([written[c] for c in "RGB"], axis=-1)
     assert got.dtype == np.float32
     np.testing.assert_allclose(got, converted(fake_pixels, LIN_709, "ACEScg"), atol=1e-6)
+    # Into a file of the worker's: ComfyUI's own is left as written, so a prompt it answers
+    # from its cache, naming that file again, is not converted twice.
+    assert output.parent.parent.name == "converted"
+    own = read_exr(show.scratch / "comfyui" / "output" / "bjorn" / "plate_00001_.exr")
+    np.testing.assert_array_equal(np.stack([own[c] for c in "RGB"], axis=-1), fake_pixels)
     run = worker._scene.state.run
     assert run["outputs"][0]["sha256"] == __import__("hashlib").sha256(output.read_bytes()).hexdigest()
     assert run["colour"] | {"ocio_config_hash": "-"} == {
@@ -708,6 +714,7 @@ async def test_what_the_boundary_refuses(
         ("c", {"plates": {"1": {"workflow_colourspace": LIN_709, "plate_role": "no_such_role"}}}, "ROLE_NOT_IN_CONFIG"),
         ("d", {"plates": {"1": {"plate_role": "scene_linear"}}}, "PLATE_ROLE_WITHOUT_CONVERSION"),
         ("e", {"output_colourspace": "no such space"}, "COLOURSPACE_NOT_IN_CONFIG"),
+        ("e2", {"plates": {"1": {}}}, "TEMPLATE_LIST_INVALID"),
     ]:
         error = await client.error(DCC_SCENE_ERROR, "scene.open", {"workfile": show.workflow(name, PLATE_GRAPH, template)}, key=f"o-{name}", timeout_ms=30000)
         assert error["data"]["detail"] == detail, name
@@ -741,6 +748,30 @@ async def test_what_the_boundary_refuses(
             if detail == "LAYER_NOT_FOUND":
                 assert error["data"]["layers"] == ["ViewLayer.Combined", "ViewLayer.Depth", "ViewLayer.Normal"]
     assert not list((show.scratch / "comfyui" / "input").glob("bjorn_*"))
+    # A node that converts and is given no plate would run the workfile's own image, never
+    # converted, under a record saying it was.
+    workfile = show.workflow("k", PLATE_GRAPH, {"editable": ["1.image"], "plates": {"1": {"workflow_colourspace": LIN_709}}})
+    await client.result("scene.open", {"workfile": workfile}, key="open-k", timeout_ms=30000)
+    data = await refused(client, DCC_SCENE_ERROR, queue(workfile), key="run-k")
+    assert data["detail"] == "PLATE_REQUIRED" and data["target"] == "nodes/1"
+
+
+async def test_a_plate_prepared_under_another_list_is_not_kept(start: Callable[..., Any], show: Show) -> None:
+    """A rollback past a reopen brings back a run whose plate was converted under the list
+    as it was then: it is not run again under the list as it is now."""
+    client, _ = await start(ocio_config=STUDIO)
+    entry = {"layer": "ViewLayer.Combined", "workflow_colourspace": LIN_709}
+    workfile = show.workflow("kept", PLATE_GRAPH, {"editable": ["1.image"], "plates": {"1": entry}})
+    await client.result("scene.open", {"workfile": workfile}, key="open", timeout_ms=30000)
+    uri, _, _ = multilayer_plate(show)
+    await mutate(client, queue(workfile, input_plates={"1": uri}), key="first")
+    # The same plate kept: no input_plates, and the list unchanged.
+    second = await mutate(client, queue(workfile), key="second")
+    show.workflow("kept", PLATE_GRAPH, {"editable": ["1.image"], "plates": {"1": entry | {"workflow_colourspace": "ACES2065-1"}}})
+    await client.result("scene.open", {"workfile": workfile}, key="reopen", timeout_ms=30000)
+    await client.result("scene.checkpoint", {"action": "rollback", "checkpoint_ref": second["checkpoint_ref"]}, key="rb")
+    data = await refused(client, DCC_SCENE_ERROR, queue(workfile), key="third")
+    assert data["detail"] == "PLATE_REQUIRED"
 
 
 # --- validate ---
