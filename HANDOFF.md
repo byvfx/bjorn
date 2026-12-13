@@ -18,10 +18,15 @@ requests from collaborators only, set 12-08). The spec,
   hand on 127.0.0.1:8199 with its folders under `C:\BjornLive\scratch\comfy_probe`; the
   scripts are `C:\BjornLive\tools\comfy_probe1.py` to `3`; outputs `probe1.txt`,
   `probe2.txt` there). The draft is spec section 6.12, **ADR-041 (proposed)** and
-  **OQ-016**, on the local branch `phase-3/comfyui-decisions`, not pushed. **Waiting on
-  the user:** read 6.12 and decide ADR-041, OQ-005 (proposed: keep the 2^53 − 1 bound,
-  refuse a workfile with a larger integer) and OQ-016 (two ComfyUI sessions on one GPU;
-  proposed: each its own ComfyUI). No code before that. No contract change is needed for
+  **OQ-016**, on the local branch `phase-3/comfyui-decisions`, not pushed. **Decided by
+  the user (12-12):** OQ-005, keep the 2^53 − 1 bound and refuse a workfile with a larger
+  integer ("let's limit the int"); OQ-016, each session its own ComfyUI, as Blender; the
+  checkpoint a whole JSON snapshot ("a true snapshot with all the JSON needed"), with the
+  user's idea that the graph ComfyUI embeds in each output is a backup of it: so the worker
+  no longer passes `--disable-metadata`, scratch outputs keep the graph, and `export`
+  strips it from the published copy and writes `bjorn:checkpoint_ref` instead (measured,
+  `comfy_probe4.py`). **Waiting on the user:** ADR-041 as a whole is not yet accepted. No
+  code before that. No contract change is needed for
   the shape drafted (kind, `ComfyUiContext`, `queue_workflow`, `free_vram`, `-32007`,
   `-32008`, `comfyui.>` are all there since Phase 0). Where ComfyUI is here: the source is
   `C:\Users\brand\AppData\Local\Comfy-Desktop\ComfyUI-Installs\ComfyUI\ComfyUI`, its
