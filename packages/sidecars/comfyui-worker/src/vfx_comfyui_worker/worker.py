@@ -168,9 +168,14 @@ class _Batch:
 
 
 def _node_id(target: str, **data: Any) -> str:
-    if not target.startswith("nodes/") or not target[len("nodes/"):]:
-        raise RpcError(ErrorCode.DCC_SCENE_ERROR, "INVALID_PATH", target=target, **data)
-    return target[len("nodes/"):]
+    """``nodes/<id>``, or ``/nodes/<id>``: the other workers' paths start at ``/``, and a model
+    on the first live run (12-14) wrote this one so too, refused three times."""
+    path = target[1:] if target.startswith("/nodes/") else target
+    if not path.startswith("nodes/") or not path[len("nodes/"):]:
+        raise RpcError(
+            ErrorCode.DCC_SCENE_ERROR, "INVALID_PATH", target=target, expected="/ or nodes/<id>", **data
+        )
+    return path[len("nodes/"):]
 
 
 def _first_line(text: str, limit: int = 300) -> str:
