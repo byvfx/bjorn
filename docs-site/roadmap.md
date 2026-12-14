@@ -156,8 +156,8 @@ and a solid-black or censored frame fails validation before anything is announce
 
 <span class="bj-badge bj-badge-planned">Planned</span>
 
-The phase has started with its decisions: the three DCCs were measured and the workers' shape
-is written down (spec section 6.13). No worker is built.
+Its decisions are written: the three DCCs were measured and the workers' shape is in spec
+sections 6.10 and 6.13. No worker is built.
 
 - A `houdini-worker` on `hython`: undo groups, temporary `.hip` checkpoints, Karma AOV
   inspection, cache export.
@@ -169,7 +169,8 @@ is written down (spec section 6.13). No worker is built.
   compositions and the render queue (spec section 6.10).
 
 **Accepted when:** the Nuke agent finds a missing AOV, opens a task to the Houdini agent for
-it, and stops at the approval gate before the final publish.
+it, and stops at the approval gate before the final publish. The Resolve worker gets a
+criterion of its own, which is not agreed yet.
 
 ## Phase 5: the full chain
 

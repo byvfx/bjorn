@@ -1,4 +1,4 @@
-# Bjorn handoff (current state, 2026-12-13)
+# Bjorn handoff (current state, 2026-12-14)
 
 This file is the **current state** between sessions: what is built, what the user decided, what
 is waiting on them, open work, gotchas. Keep it short: update the sections in place, don't append
@@ -13,7 +13,7 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Where the build is
 
-- **Phase 4 has started (12-14), with its decisions; no worker is built.** The user: "build
+- **Start here (12-14): Phase 4 has started, with its decisions; no worker is built.** The user: "build
   on indie, leave sidecars to TD we cna put in some good defaults, resolve put into phase
   4". So: the Nuke worker is built and tested on Nuke Indie; OQ-011 is the TD's, with
   defaults shipped; the Resolve worker (ADR-035) is in Phase 4. **ADR-042 has those three,
@@ -28,11 +28,13 @@ requests from collaborators only, set 12-08). The spec,
   criterion of its own: section 9 has none for it). Houdini here is 21.0.671 and 21.0.440,
   a commercial licence, `hython` at
   `C:\Program Files\Side Effects Software\Houdini 21.0.671\bin\hython.exe`; measured with
-  `C:\BjornLive\tools\houdini_probe1.py` to `4` (outputs in
-  `C:\BjornLive\scratch\houdini_probe\probe1.txt` to `4`), and Nuke's threads with
-  `nuke_probe5.py`. What to remember when building (6.13 has the rest): a `hou` read from
+  `C:\BjornLive\tools\houdini_probe1.py` to `5` (outputs in
+  `C:\BjornLive\scratch\houdini_probe\probe1.txt` to `5`), and Nuke's threads with
+  `nuke_probe5.py` and `6`. What to remember when building (6.13 has the rest): a `hou` read from
   another thread waits for a cook; a save moves the session's name and `setName` moves it
-  back; a junk `.hip` empties the scene; a killed `hython` leaves `husk.exe` rendering; a
+  back; a junk `.hip` empties the scene; `performUndo()` after a batch that recorded nothing
+  takes back the batch before it (check the label first); `hasUnsavedChanges()` is always
+  true in `hython`; a killed `hython` leaves `husk.exe` rendering; a
   Karma render with no camera reports nothing and writes a file; a render var's prim name
   is not the EXR layer's name (`hitN` is `N`); Nuke's TCL is `Class {name x knob value}`,
   and a node made on a second thread could not be found by name. Not measured: which
@@ -40,10 +42,10 @@ requests from collaborators only, set 12-08). The spec,
   Nuke's render on the main thread. This checkout's main folder was on `docs/faq` with
   another session's changes, so the branch lives in the worktree
   `.claude/worktrees/phase-4-decisions`.
-- **Start here (12-13): Phase 3 is done.** Its four pull requests are merged (#61 decisions,
+- **Phase 3 is done (12-13).** Its four pull requests are merged (#61 decisions,
   #62 the worker, #63 the colour boundary, #64 the recipe and acceptance, the user merging
-  #64 on green CI). Next is the user's call: Phase 4 (Nuke, Houdini; the Nuke question was
-  due before 12-21), the audit-log gaps, or the list "Next, after Phase 3's acceptance" in
+  #64 on green CI). Phase 4 is what the user chose next (above). Still candidates:
+  the audit-log gaps, and the list "Next, after Phase 3's acceptance" in
   spec 6.12 (plate sequences, resolution, a starved GPU, model licences, the machine in the
   snapshot, scratch cleanup). For a live ComfyUI run on SYNTH, set `OCIO` to
   `C:\BjornLive\shows\SYNTH\config.ocio` first (not set yet). Found on #64 and fixed in
