@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{# Material links the SVG favicon alone. A browser that takes no SVG favicon gets these. #}
+{% block extrahead %}
+  <link rel="icon" type="image/png" sizes="32x32" href="{{ 'assets/bjorn-favicon-32.png' | url }}">
+  <link rel="apple-touch-icon" href="{{ 'assets/bjorn-touch-icon.png' | url }}">
+{% endblock %}
