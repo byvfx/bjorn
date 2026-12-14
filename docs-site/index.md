@@ -48,6 +48,7 @@ flowchart LR
 - [Overview](overview.md)
 - [Getting started](getting-started.md)
 - [Concepts](concepts.md)
+- [FAQ](faq.md)
 - [Roadmap](roadmap.md)
 
 </div>
