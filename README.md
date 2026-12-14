@@ -1,6 +1,9 @@
 <p align="center">
   <a href="https://byvfx.github.io/bjorn/">
-    <img src="docs-site/assets/bjorn-mark.svg" width="72" height="72" alt="">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs-site/assets/bjorn-mark.svg">
+      <img src="docs-site/assets/bjorn-mark-light.svg" width="72" height="72" alt="">
+    </picture>
   </a>
 </p>
 

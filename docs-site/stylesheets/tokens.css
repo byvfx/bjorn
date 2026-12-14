@@ -1,5 +1,6 @@
-/* Provisional. Bjorn's brand is not designed yet: replace the values in this file,
-   and assets/bjorn-mark.svg, when it is.
+/* Provisional. Bjorn's brand is not designed yet: replace the values in this file
+   when it is. The mark (assets/bjorn-mark.svg, its -light twin and bjorn-favicon.svg)
+   is the one in use for now, and has inks of its own that are not set here.
 
    Every colour and font family the site uses is set here. extra.css only refers to
    these names, and javascripts/extra.js reads them for Mermaid (it keeps a copy of
