@@ -30,3 +30,6 @@ secrets/
 
 # What install_deps.py installs for Blender's Python, beside the blender-worker
 .deps/
+
+# Brand mockups: kept on the machine, not published (user, 2026-12-14).
+/brand/
