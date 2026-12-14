@@ -1,4 +1,4 @@
-# Bjorn handoff (current state, 2026-12-13)
+# Bjorn handoff (current state, 2026-12-14)
 
 This file is the **current state** between sessions: what is built, what the user decided, what
 is waiting on them, open work, gotchas. Keep it short: update the sections in place, don't append
@@ -28,8 +28,20 @@ requests from collaborators only, set 12-08). The spec,
   three `VFX_COMFYUI*` vars set (the user set them for the session only; the log entry has
   the values). It wasted 5 requests on guesses and hit the turn limit by one; the fixes
   (worker takes `/nodes/<id>`, recipe names the shapes, turn limit 12) are a pull request
-  from `phase-3/comfyui-live-run-fixes`. Next: run it again from that branch and count the
-  requests (about 6 expected).
+  from `phase-3/comfyui-live-run-fixes` (https://github.com/byvfx/bjorn/pull/66, open).
+- **Run again from that branch, on eight models (12-14): the fixes hold.** Haiku 5.5 and
+  Grok 4.7 took the 6 requests expected, GPT-6 Luna, Qwen 4 Max and Astra 6.3 took 7, and no
+  model guessed a path or a shape; all published the same plate (one seed, one EXR hash).
+  `deepseek/deepseek-v4-pro` (the live config's model; 21 requests, and a second run given
+  up) and `qwen/qwen4-35b-a3b` (14) lose part of their own tool call: `patches` written
+  after `input_plates` does not arrive. The cause is not known (a guess: the upstream
+  provider's handling of the open `input_plates` object). The log's last 12-14 entry has
+  the table. `C:\BjornLive\tools\model_sweep.ps1` runs the same event once per model.
+  **Open, for the user:** the live config's model (Haiku 5.5 and GPT-6 Luna did the run
+  right for under a cent); measuring the lost field; and what a `queue_workflow` result
+  says of its run (it names files and seeds, not the prompt or plates in effect, so a model
+  that doubts its call runs the workflow again). Local models were looked at and held off
+  (the log has what is installed).
 - **Phase 3, as it was built (12-12 to 12-13): the ComfyUI worker.** ComfyUI was
   measured (0.44.0, the Comfy Desktop install's checkout and Python, started headless by
   hand on 127.0.0.1:8199 with its folders under `C:\BjornLive\scratch\comfy_probe`; the
@@ -731,7 +743,7 @@ requests from collaborators only, set 12-08). The spec,
 - #18 (on main): `harness_control.v1`, `WorkerControl` (`control.ts`),
   `startOrchestrator` and `main.ts` (`pnpm orchestrator --target ...`), `harness workers`.
 - The docs site (#20, merged 12-09): 21 pages in `docs-site/`, MkDocs Material with a
-  provisional look (`tokens.css`; the user is doing the brand), `docs.yml` builds it strictly
+  provisional look (`tokens.css`; the user is doing the brand: the mark is the 9G paw "for now", its sources in the untracked `brand/current`), `docs.yml` builds it strictly
   and publishes to <https://byvfx.github.io/bjorn/> from main (Pages is set to "GitHub
   Actions" since 12-08). The README was rewritten with it. Not decided: a LICENSE (the repo
   has none).
