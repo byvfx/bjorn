@@ -61,7 +61,7 @@ flowchart TB
 
   subgraph workers [Sidecar workers, one per agent per shot]
     direction LR
-    blender[Blender] ~~~ usd[USD] ~~~ mock[Mock] ~~~ houdini[Houdini]:::planned ~~~ nuke[Nuke]:::planned ~~~ comfy[ComfyUI]:::planned
+    blender[Blender] ~~~ usd[USD] ~~~ mock[Mock] ~~~ nuke[Nuke] ~~~ houdini[Houdini]:::planned ~~~ comfy[ComfyUI]:::planned
   end
   orch -->|"JSON-RPC 2.0; spawn, ping, respawn"| workers
 
@@ -120,7 +120,8 @@ endpoint, and the host only ever uses the endpoint of the DCC a session belongs 
 | USD worker | `packages/sidecars/usd-worker` | Python | <span class="bj-badge bj-badge-built">Built</span> |
 | Blender worker | `packages/sidecars/blender-worker` | Python, inside Blender | <span class="bj-badge bj-badge-built">Built</span> |
 | Cockpit (the panel in Blender) | `packages/cockpit/blender` | Python, inside Blender | <span class="bj-badge bj-badge-built">Built</span> |
-| Houdini, Nuke, ComfyUI workers | `packages/sidecars/` | Python | <span class="bj-badge bj-badge-planned">Planned</span> |
+| Nuke worker | `packages/sidecars/nuke-worker` | Python, inside Nuke | <span class="bj-badge bj-badge-built">Built</span> |
+| Houdini, ComfyUI workers | `packages/sidecars/` | Python | <span class="bj-badge bj-badge-planned">Planned</span> |
 
 The control plane is TypeScript because Pi Durable is, and it shares `packages/contracts` with
 the cron bridge and the CLI. The sidecars are Python because Houdini, Blender and Nuke embed
@@ -151,7 +152,8 @@ process serves one shot. It holds the layers from the dispatcher down:
     what is here run against the [mock worker](mock-worker.md), the end-to-end acceptance
     tests of Phase 1 included. The [USD worker](usd-worker.md) and the
     [Blender worker](blender-worker.md) are the real ones so far, and Phase 2's acceptance
-    test runs both in one chain; the other DCC workers come in Phases 3 and 4.
+    test runs both in one chain. The [Nuke worker](nuke-worker.md) is built and has no
+    acceptance test yet; the other DCC workers come in Phases 3 and 4.
 
 ## Core invariants
 

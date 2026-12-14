@@ -13,7 +13,24 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Where the build is
 
-- **Start here (12-14): Phase 4 has started, with its decisions; no worker is built.** The user: "build
+- **Start here (12-14): Phase 4's second pull request, the Nuke worker, is open and waits
+  for the user** (branch `phase-4/nuke-worker`, cut from `phase-4/decisions`, in the worktree
+  `.claude/worktrees/elastic-morse-df17a9`; its link is in the log's entry). Built as 6.13
+  and ADR-044 say, with no change to the wire: `packages/sidecars/nuke-worker`, everything
+  by name, Nuke on the main thread, a script copy for the batch and the checkpoint, Write
+  renders through `FileBatch`. Its tests pass on Nuke Indie 17.0v3 here
+  (`VFX_NUKE="C:/Program Files/Nuke17.0v3/Nuke17.0.exe"`, `VFX_NUKE_ARGS=--indie`; once,
+  `install_deps.py`), and are skipped in CI and after the build's expiry on 2026-12-21.
+  What to know: `scriptOpen` without `scriptClear` first starts a second, GUI Nuke with a
+  frame server (after an interrupted run, look for `Nuke17.0.exe` left over);
+  `nuke.cancel()` does not stop a main-thread render, so a cancel ends the worker; a
+  knob takes any text by name, so `set_param` is strict and reads back; opening a script
+  runs its Python. The shipped `agents.json` entry is unchanged: a TD adds `--indie` and
+  a `workfile` template. Not done: the Nuke agent's recipes on the worker (the
+  acceptance pull request), a full licence, nodes inside groups. Probes:
+  `C:\BjornLive\tools\nuke_probe7.py` to `11`, outputs in
+  `C:\BjornLive\scratch\nuke_probe`. Next in the order: `houdini-worker`.
+- **Phase 4 started 12-14 with its decisions.** The user: "build
   on indie, leave sidecars to TD we cna put in some good defaults, resolve put into phase
   4". So: the Nuke worker is built and tested on Nuke Indie; OQ-011 is the TD's, with
   defaults shipped; the Resolve worker (ADR-035) is in Phase 4. **ADR-042 has those three,
@@ -46,8 +63,7 @@ requests from collaborators only, set 12-08). The spec,
   Karma render with no camera reports nothing and writes a file; a render var's prim name
   is not the EXR layer's name (`hitN` is `N`); Nuke's TCL is `Class {name x knob value}`,
   and a node made on a second thread could not be found by name. Not measured: which
-  licence `hython` holds, `pydantic` inside Houdini's or Nuke's Python, a cancel with
-  Nuke's render on the main thread. This checkout's main folder was on `docs/faq` with
+  licence `hython` holds, `pydantic` inside Houdini's Python. This checkout's main folder was on `docs/faq` with
   another session's changes, so the branch lives in the worktree
   `.claude/worktrees/phase-4-decisions`.
 - **Phase 3 is done (12-13).** Its four pull requests are merged (#61 decisions,

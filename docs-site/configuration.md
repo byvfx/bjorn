@@ -77,17 +77,20 @@ values, a string or a pair of integers each. It may not set `show`, `sequence`, 
 `artifact_uri`, which come from the event that finished.
 
 !!! note "Planned"
-    The shipped file is the design's example. Of its `sidecar_cmd` values three name a worker
+    The shipped file is the design's example. Of its `sidecar_cmd` values four name a worker
     that is built: the USD agent's (`uv run usd-worker`, the [USD worker](usd-worker.md)), the
     Blender agent's (`blender --background --python ...`, the
     [Blender worker](blender-worker.md), which needs a Blender on the `PATH` and
     [its dependencies installed](blender-worker.md#installing-what-it-needs)), and the ComfyUI
     agent's (`uv run comfyui-worker`, the [ComfyUI worker](comfyui-worker.md)), which starts
     where `VFX_COMFYUI` and `VFX_COMFYUI_PYTHON` name a ComfyUI checkout and its Python and
-    exits at once where they don't; it has no recipe yet. The `houdini-worker` and
-    `nuke-worker` are not built. So `pnpm orchestrator` with the shipped file starts the USD
-    and Blender sidecars, the ComfyUI one where it can, and reports the others as not
-    started. To drive another agent, give it an agents file whose
+    exits at once where they don't; it has no recipe yet. The Nuke agent's (`nuke -t ...`,
+    the [Nuke worker](nuke-worker.md)) is built too: it needs `nuke` on the `PATH`,
+    [its dependencies installed](nuke-worker.md#installing-what-it-needs), `"--indie"`
+    before `"-t"` on an Indie licence, and a `workfile` template or an event that names
+    the script. The `houdini-worker` is not built. So `pnpm orchestrator` with the shipped
+    file starts the USD and Blender sidecars, the ComfyUI and Nuke ones where it can, and
+    reports the others as not started. To drive another agent, give it an agents file whose
     `sidecar_cmd` starts the mock worker, as in
     [Getting started](getting-started.md#start-the-orchestrator-for-one-shot).
 

@@ -83,7 +83,8 @@ Around those two planes:
 | Blender worker | <span class="bj-badge bj-badge-built">Built</span> |
 | End-to-end acceptance test for Phase 2, in Blender and OpenUSD | <span class="bj-badge bj-badge-built">Built</span> |
 | ComfyUI worker | <span class="bj-badge bj-badge-planned">Planned</span> |
-| Houdini and Nuke workers | <span class="bj-badge bj-badge-planned">Planned</span> |
+| Nuke worker | <span class="bj-badge bj-badge-built">Built</span> |
+| Houdini worker | <span class="bj-badge bj-badge-planned">Planned</span> |
 | The full five-worker nightly chain | <span class="bj-badge bj-badge-planned">Planned</span> |
 
 Everything marked built is exercised by tests. Where a test needs a sidecar it is mostly the

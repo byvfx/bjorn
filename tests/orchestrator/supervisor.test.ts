@@ -1,7 +1,7 @@
 // SidecarSupervisor against the real mock worker (spec 5.5, 5.11): handshake, respawn with the
 // checkpoint reloaded, the watchdog, the circuit breaker, a sidecar per session, and reaping on
-// shutdown. At the end, the real OpenUSD worker under the same supervisor, and the real Blender
-// worker where VFX_BLENDER names a Blender.
+// shutdown. At the end, the real OpenUSD worker under the same supervisor, the real Blender
+// worker where VFX_BLENDER names a Blender, and the real Nuke worker where VFX_NUKE names a Nuke.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -927,6 +927,70 @@ describe.skipIf(!BLENDER)("the blender-worker under the supervisor", { timeout: 
     });
     // Neither the export nor the workfile was written.
     expect(existsSync(join(shows, "long.usdc"))).toBe(false);
+    expect(readFileSync(workfile).equals(before)).toBe(true);
+  });
+});
+
+// The real Nuke worker (6.13, ADR-044) under the same supervisor, inside a real Nuke: VFX_NUKE
+// names it and VFX_NUKE_ARGS has the flags it needs to start (--indie), and its dependencies
+// must be installed (packages/sidecars/nuke-worker/install_deps.py). What only a supervisor
+// shows is here: a render nothing can stop ends the worker (ADR-032; nuke.cancel() does not
+// stop one, measured), and the respawn that follows restores the newest checkpoint.
+const NUKE = process.env.VFX_NUKE;
+const NUKE_ARGS = (process.env.VFX_NUKE_ARGS ?? "").split(/\s+/).filter(Boolean);
+describe.skipIf(!NUKE)("the nuke-worker under the supervisor", { timeout: 180_000 }, () => {
+  const WORKER = [NUKE!, ...NUKE_ARGS, "-t", resolve("packages/sidecars/nuke-worker/worker.py")];
+  const noop = (name: string) => ({ op: "create_node", parent: "/", node_type: "NoOp", name }) as const;
+
+  test("a render that outlives its timeout ends the worker, and the respawn restores its newest checkpoint", async (context) => {
+    const run = setup();
+    const shows = join(run.root, "shows");
+    const written = spawnSync(NUKE!, [...NUKE_ARGS, "-t", resolve("tests/contract/nuke_scene.py"), shows], {
+      encoding: "utf8",
+      windowsHide: true,
+    });
+    // An Indie licence saves .nkind and opens nothing else: the script says which it wrote.
+    const extension = /NUKE_SCENE_WRITTEN (\.[a-z]+)/.exec(written.stdout ?? "")?.[1];
+    // A Nuke that runs no script (no licence, a build past its date) has nothing of the
+    // worker's to fail.
+    if (extension === undefined) return context.skip();
+    const workfile = join(shows, `heavy${extension}`);
+    const before = readFileSync(workfile);
+
+    const sidecar = await run.supervisor.start({ dcc: "nuke", command: WORKER, workfile });
+    expect(sidecar.status).toBe("warm");
+    const client = run.supervisor.client(own("nuke"));
+    await client.call("scene.mutate", { ops: [noop("a")] }, call("a"));
+    await client.call("scene.mutate", { ops: [noop("b")] }, call("b"));
+    const oldPid = sidecar.workerPid!;
+
+    // Each frame of this script is a good part of a second: 90,000 of them in a call given
+    // half of one.
+    const output = join(shows, "long.%04d.exr").replaceAll("\\", "/");
+    const exported = { op: "export" as const, target: "slow", output_uri: output, frame_range: [1, 90_000] as [number, number] };
+    const slow = client.call("scene.mutate", { ops: [noop("c"), exported] }, { ...call("c"), timeoutMs: 500 });
+    await expect(slow).rejects.toMatchObject({ code: -32003 });
+    await vi.waitFor(
+      () => {
+        expect(sidecar.status).toBe("warm");
+        expect(sidecar.workerPid).not.toBe(oldPid);
+      },
+      { timeout: 60_000, interval: 100 },
+    );
+    expect(run.states.some((state) => state.status === "crashed")).toBe(true);
+
+    // The newest checkpoint is the script before "b": "a" is in it, "b" and "c" are not.
+    const made = (await nodes(run, "nuke")).filter((path) => /^[abc]$/.test(path));
+    expect(made).toEqual(["a"]);
+    const again = run.supervisor.client(own("nuke"));
+    expect((await again.request("scene.mutate", { ops: [noop("a")] }, call("a"))).replayed).toBe(true);
+    expect((await again.request("scene.mutate", { ops: [noop("b")] }, call("b"))).replayed).toBe(false);
+    expect(auditLines(run).find((line) => line.kind === "checkpoint_rollback")).toMatchObject({
+      outcome: "ok",
+      data: { reason: "sidecar_respawn" },
+    });
+    // No frame reached its name, and the workfile was not written.
+    expect(existsSync(join(shows, "long.0001.exr"))).toBe(false);
     expect(readFileSync(workfile).equals(before)).toBe(true);
   });
 });
