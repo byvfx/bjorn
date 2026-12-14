@@ -125,7 +125,8 @@ first, agreed with the user, then the schema, then the code.
   <https://byvfx.github.io/bjorn/> by `.github/workflows/docs.yml`. A page says what the code
   does today and marks the rest "Planned": a change that makes a page wrong edits the page in
   the same pull request. The look is provisional until the brand exists: every colour and font
-  is in `docs-site/stylesheets/tokens.css`.
+  is in `docs-site/stylesheets/tokens.css`, but for the mark's own inks (`assets/bjorn-mark.svg`, its
+  `-light` twin and the favicon files: the paw in use for now, user, 2026-12-14).
 
 ## Rules
 

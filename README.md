@@ -2,7 +2,7 @@
   <a href="https://byvfx.github.io/bjorn/">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs-site/assets/bjorn-mark.svg">
-      <img src="docs-site/assets/bjorn-mark-light.svg" width="72" height="72" alt="">
+      <img src="docs-site/assets/bjorn-mark-light.svg" width="72" height="72" alt="Bjorn docs">
     </picture>
   </a>
 </p>

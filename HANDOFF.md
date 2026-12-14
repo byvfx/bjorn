@@ -723,7 +723,7 @@ requests from collaborators only, set 12-08). The spec,
 - #18 (on main): `harness_control.v1`, `WorkerControl` (`control.ts`),
   `startOrchestrator` and `main.ts` (`pnpm orchestrator --target ...`), `harness workers`.
 - The docs site (#20, merged 12-09): 21 pages in `docs-site/`, MkDocs Material with a
-  provisional look (`tokens.css`; the user is doing the brand), `docs.yml` builds it strictly
+  provisional look (`tokens.css`; the user is doing the brand: the mark is the 9G paw "for now", its sources in the untracked `brand/current`), `docs.yml` builds it strictly
   and publishes to <https://byvfx.github.io/bjorn/> from main (Pages is set to "GitHub
   Actions" since 12-08). The README was rewritten with it. Not decided: a LICENSE (the repo
   has none).
