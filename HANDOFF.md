@@ -17,19 +17,27 @@ requests from collaborators only, set 12-08). The spec,
   on indie, leave sidecars to TD we cna put in some good defaults, resolve put into phase
   4". So: the Nuke worker is built and tested on Nuke Indie; OQ-011 is the TD's, with
   defaults shipped; the Resolve worker (ADR-035) is in Phase 4. **ADR-042 has those three,
-  accepted.** Proposed, for the user to read and accept or change, in spec section 6.13
-  and the pull request from `phase-4/decisions`: **ADR-043** (the Houdini worker),
+  accepted.** Accepted too (user, 12-14: "adrs are good"), in spec section 6.13 and the
+  pull request from `phase-4/decisions` (https://github.com/byvfx/bjorn/pull/68, open,
+  to merge on the user's word): **ADR-043** (the Houdini worker),
   **ADR-044** (the Nuke worker, by name with no `Node` objects, Nuke on the main thread, a
   copy for the batch), **ADR-045** (`idle_stop_sec` and `max_sessions` on an agent's
   `agents.json` entry, defaults 900 s and 2 for Houdini and Nuke, 1 for Resolve: the
-  numbers are a first guess). The order proposed: decisions, `nuke-worker` (first: the
+  numbers are a first guess). **The user's worry: huge scenes under the `hython`
+  worker ("will have to really test some stuff").** Measured so far
+  (`houdini_probe6.py`): the weight of a `.hip` is geometry held in it (5M points in a
+  Stash and a locked SOP: 328 MB, 1.6 s a save, 1.6 s a load), so each mutation's copy is
+  seconds and the scratch dir is what grows. Owed in the Houdini worker's pull request,
+  listed in 6.13: a real production scene of the user's, a simulation (its caches are not
+  in the `.hip`), a bound on a session's checkpoints in scratch, a cook that meets the
+  timeout. Ask the user for a heavy scene when that pull request starts. The order: decisions, `nuke-worker` (first: the
   Indie build here expires 2026-12-21 and its tests are skipped after), `houdini-worker`,
   ADR-045's keys, the acceptance test, then Resolve (OQ-013 first, and an acceptance
   criterion of its own: section 9 has none for it). Houdini here is 21.0.671 and 21.0.440,
   a commercial licence, `hython` at
   `C:\Program Files\Side Effects Software\Houdini 21.0.671\bin\hython.exe`; measured with
-  `C:\BjornLive\tools\houdini_probe1.py` to `5` (outputs in
-  `C:\BjornLive\scratch\houdini_probe\probe1.txt` to `5`), and Nuke's threads with
+  `C:\BjornLive\tools\houdini_probe1.py` to `6` (outputs in
+  `C:\BjornLive\scratch\houdini_probe\probe1.txt` to `6`), and Nuke's threads with
   `nuke_probe5.py` and `6`. What to remember when building (6.13 has the rest): a `hou` read from
   another thread waits for a cook; a save moves the session's name and `setName` moves it
   back; a junk `.hip` empties the scene; `performUndo()` after a batch that recorded nothing
@@ -660,7 +668,7 @@ requests from collaborators only, set 12-08). The spec,
   first is then dead-lettered early. The fix is the stream sequence on `BusMessage`.
 - **OQ-011, opened by ADR-027:** every session named by `harness run --session` keeps a DCC
   process (and a licence) until the orchestrator stops. Decided (user, 12-14): left to the
-  TD, with good defaults shipped. The keys and the defaults are ADR-045, proposed, not built.
+  TD, with good defaults shipped. The keys and the defaults are ADR-045, accepted the same day, not built.
 - **Left open by ADR-028:** a message whose last delivery (the 250th) ends with the host dying
   or with the dead-letter stream out of reach is still dropped by the bus; events are not
   expired by `ttl_sec`.
