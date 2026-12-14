@@ -146,6 +146,43 @@ Taken from these, none decided:
 - **Pictures early:** a ComfyUI preview beside a proposal, which is also what the desktop
   app is for.
 
+### An optional MCP layer on top (the user, 2026-12-14)
+
+The user, asking as a production artist how they would work with Bjorn at all: "to really
+make this a complete package we will need a mcp contoller layer on top could be optional.
+user can bring in thier own mcps etc like pi or we can come up with some thing more
+effiecient". What was said back, none of it decided:
+
+- **Two things under one name.** Bjorn offered *as* an MCP server (the front, above), and
+  a user's own MCP servers plugged *into* Bjorn. The first is safe as it stands; the
+  second depends on where it plugs in.
+- **The front, optional by construction.** A handful of tools over the commands that
+  exist (`recipes`, `run`, `where`, `workers status`, the activity from the audit log).
+  The command line and the cockpit work without it, and it sends work through the same
+  door, so nothing new is needed for approvals, the audit log or the workers' rules.
+- **Where a user's own MCP may plug in:**
+  - *Into the front agent: yes.* A tracker, an asset search, a studio wiki: what helps it
+    pick a recipe and fill its parameters. It reads shot names and paths, so it follows
+    the local-only lock (spec 5.6) with those tools too: a tool that sends data out is a
+    way past it.
+  - *Behind a worker: yes.* A vendor's MCP server (Houdini 22's, Blender's) wrapped
+    behind the sidecar protocol, the worker still holding the lock, the checkpoint and
+    the jail. `docs-site/how-it-compares.md` says as much already.
+  - *Into a DCC agent's own tools: no.* An agent has four tools and every guarantee
+    hangs on that. A fifth from outside changes a scene with no checkpoint, writes
+    outside the jail, leaves no audit line and has no idempotency key.
+- **"Something more efficient" is mostly there:** the `harness` command with `--json`,
+  which the cockpit drives. An agent with a shell uses it with no tool schemas in every
+  request. So one core, the command, and MCP a thin adapter over it; not a third
+  protocol. That pi's coding agent leaves MCP out for this reason is from memory: check
+  it at the version pinned, as above.
+- **To measure before a design:** what tool definitions add to each request of a chat
+  with the adapter, and with a user's servers beside it. On the live runs an event's cost
+  was its number of requests, not its tool results; the chat's own requests come on top.
+- **Unchanged:** no tool to approve, the stages above, what is needed first (the audit
+  log's gaps, something that starts a shot's orchestrator), and after Phase 4. The
+  smallest slice is stages 1 and 2 (ask, send), which fit the wire as it is.
+
 ## A box in the panel to type what you want
 
 Would be replaced by the chat above, if that is built.
