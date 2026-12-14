@@ -22,6 +22,14 @@ requests from collaborators only, set 12-08). The spec,
   `C:\BjornLive\shows\SYNTH\config.ocio` first (not set yet). Found on #64 and fixed in
   `vfx_sidecar_common`: the Unix socket's umask was held across an await, so on Linux the
   ComfyUI worker made its folders 0600 and ComfyUI never started under the orchestrator.
+- **The first live ComfyUI run (12-14) published SYNTH's plate v001** with a real model
+  and real ComfyUI (`C:\BjornLive\runs\2026-12-14_112614_live-run`; 11 requests, $0.038).
+  The run is `live_run.ps1 -ComfyUI [-Param 'prompt=...']` in a window with `OCIO` and the
+  three `VFX_COMFYUI*` vars set (the user set them for the session only; the log entry has
+  the values). It wasted 5 requests on guesses and hit the turn limit by one; the fixes
+  (worker takes `/nodes/<id>`, recipe names the shapes, turn limit 12) are a pull request
+  from `phase-3/comfyui-live-run-fixes`. Next: run it again from that branch and count the
+  requests (about 6 expected).
 - **Phase 3, as it was built (12-12 to 12-13): the ComfyUI worker.** ComfyUI was
   measured (0.44.0, the Comfy Desktop install's checkout and Python, started headless by
   hand on 127.0.0.1:8199 with its folders under `C:\BjornLive\scratch\comfy_probe`; the

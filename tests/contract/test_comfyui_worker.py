@@ -378,6 +378,9 @@ async def test_a_node_path_may_start_at_the_root(comfy: tuple[RpcClient, ComfyUi
         assert error["data"] == {"detail": "INVALID_PATH", "target": target, "expected": "/ or nodes/<id>"}, target
     missing = await client.error(DCC_SCENE_ERROR, "scene.inspect", {"target": "/nodes/99"}, key="missing")
     assert missing["data"]["detail"] == "NODE_NOT_FOUND"
+    # Where / is no target, the refusal does not offer it.
+    root = await refused(client, DCC_SCENE_ERROR, {"op": "set_param", "target": "/", "param": "seed", "value": 1}, key="root")
+    assert root["detail"] == "INVALID_PATH" and root["expected"] == "nodes/<id>"
 
 
 async def test_set_param_is_checked_against_the_list_and_object_info(
@@ -880,7 +883,7 @@ async def test_export_publishes_the_images_and_the_snapshot_once(
         key="dry", timeout_ms=30000,
     )
     assert dry["data"]["detail"] == "PUBLISH_IMMUTABLE"
-    wrong =await refused(client, DCC_SCENE_ERROR, {"op": "export", "target": "/", "output_uri": show.publish("x.exr", "v002")}, key="w")
+    wrong = await refused(client, DCC_SCENE_ERROR, {"op": "export", "target": "/", "output_uri": show.publish("x.exr", "v002")}, key="w")
     assert wrong["detail"] == "UNSUPPORTED_EXPORT_FORMAT"
 
 

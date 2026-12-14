@@ -143,7 +143,7 @@ copied in is run again only if it was prepared as the open list and config would
 | Method | What the worker does |
 | :--- | :--- |
 | `scene.open` | Reads the workflow and its list and checks them as above. Checkpoints are kept when the same file is opened again and dropped for another one or with `reset_checkpoints`. |
-| `scene.inspect` | At `/`, lists the nodes that have editable inputs (every node when graph edits are allowed); at `nodes/<id>` (or `/nodes/<id>`), that node; any other path answers `INVALID_PATH` with `expected` naming the two. An item is `{path, class_type, title, editable}`, and `fields` adds `inputs`. `query` filters by class. |
+| `scene.inspect` | At `/`, lists the nodes that have editable inputs (every node when graph edits are allowed); at `nodes/<id>`, that node. A node path may start with `/` (`/nodes/<id>`) wherever one is taken; a path that is not one answers `INVALID_PATH`, its `expected` naming what is. An item is `{path, class_type, title, editable}`, and `fields` adds `inputs`. `query` filters by class. |
 | `scene.mutate` | Applies a batch of ops atomically: a failed, cancelled or timed-out batch leaves the session's state as it was. `dry_run` checks the batch and runs nothing. |
 | `scene.validate` | Runs the rules asked for (below). |
 | `scene.checkpoint` | `create`, `rollback` and `list`. |
