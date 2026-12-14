@@ -97,6 +97,55 @@ model, chat with it and give it instructions, and a desktop app later.
   model picker, sessions, tools of our own, a mode another program can embed), against
   writing the loop on `pi-ai`.
 
+### What else exists (searched 2026-12-14)
+
+Four web searches, one product page and two talk abstracts read; the two GitHub READMEs
+and both ACM texts were not (ACM's pages sit behind a bot check). Vendors' own words, none
+tried. Search again before a design: this moves fast.
+
+- **Talking to a DCC is common.** Blender ships an MCP server, Houdini 22 adds MCP, and
+  open-source gateways put many DCCs behind one (`dcc-mcp/dcc-mcp-core`, by its title
+  routing to "live host instances"; `sideshowroberto/vfx-agent-toolkit`, Claude Code
+  plugins for Nuke, Houdini, Blender, ComfyUI, Maya, Unreal). Not where Bjorn competes.
+- **Foundry Griptape** (<https://www.foundry.com/insights/pipeline-workflows/what-griptape-ai-orchestration-vfx>):
+  shipping and paid, AI models and agents in VFX workflows, a node graph, workflows as
+  Nuke Gizmos, Mari and Katana hooks. Its page says nothing of unattended runs, rollback,
+  approval gates or enforced rules. The one to try by hand before a front end is designed.
+- **Autodesk**: an Autodesk University 2026 class on a natural-language layer over Flow
+  Production Tracking, Maya and Flame. Not read.
+- **Symbiote, DigiPro 2026** (<https://digiproconf.org/program/program-8/>,
+  doi 10.1145/3819990.3820032): agents check that a shot is ready to go from Layout to
+  Animation (task state, versions, scene integrity, renders, the storyboard) in about 27 s
+  and ten cents, where a shots team takes 30 minutes. Studio conventions by retrieval, DCC
+  operations on the artist's workstation through a proxy that keeps credentials and
+  footage local, a pass/fail report with cited evidence; the same architecture did client
+  turnover ingest and asset finding. From a search summary only, not the abstract: about
+  70% of production-acceptable out of the box, and writes gated by role.
+- **Ubisoft, DigiPro 2026** (<https://digiproconf.org/program/program-4/>,
+  doi 10.1145/3819990.3820033): briefs and meeting transcripts become an asset casting
+  list with previz images (N8N and ComfyUI); a search over 30k indexed USD assets, each
+  embedded from six viewpoints, answers in under a second; an agent on Blender over MCP
+  fills a scene by direction. For prototyping and placeholders. By 3DVF's account, they
+  say it stands on asset indexing, metadata and the USD infrastructure under it.
+- **Not found:** hidden per-shot DCCs run unattended with checkpoints and rollback, rules
+  the worker enforces, write-once publishing and handoffs between agents, behind one
+  front. That part is still Bjorn's.
+
+Taken from these, none decided:
+
+- **MCP as the front weighs more than it did:** with the vendors on it, the `harness`
+  commands as an MCP server let a studio use the client it has, before any chat of ours.
+- **A readiness check as a recipe:** between two agents, ending in a report and not a
+  publish. Bjorn's handoff fires only on an export today.
+- **Cited evidence:** an answer of the chat names the audit line or the file it rests on.
+- **A show's conventions as something agents read:** today they are a recipe's text and
+  the workers' rules.
+- **Finding assets:** a read tool over an index of the show's published files. Bjorn has
+  no notion of an asset library; it meets the shot record of ADR-036.
+- **A brief into a proposed list a person approves:** the shape ADR-036 gives ingest.
+- **Pictures early:** a ComfyUI preview beside a proposal, which is also what the desktop
+  app is for.
+
 ## A box in the panel to type what you want
 
 Would be replaced by the chat above, if that is built.
