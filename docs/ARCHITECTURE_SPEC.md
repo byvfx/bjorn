@@ -459,7 +459,7 @@ Define per-department model routing, cost/turn ceilings, and worker launch comma
       "escalation_llm": { "provider": "openrouter", "model": "anthropic/claude-sonnet-4" },
       "escalate_on": ["vram_oom", "dependency_missing"],
       "max_tokens_per_turn": 8192,
-      "max_turns_per_event": 10,
+      "max_turns_per_event": 12,
       "sidecar_cmd": ["uv", "run", "comfyui-worker"],
       "workfile": "shows://{{show}}/{{sequence}}/{{shot}}/comfyui/{{shot}}_plate.json",
       "handoffs": [{ "recipe": { "path": "../../../recipes/nuke_plate_comp.yaml" } }]

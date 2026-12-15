@@ -167,10 +167,18 @@ class _Batch:
     notes: list[str] = field(default_factory=list)
 
 
-def _node_id(target: str, **data: Any) -> str:
-    if not target.startswith("nodes/") or not target[len("nodes/"):]:
-        raise RpcError(ErrorCode.DCC_SCENE_ERROR, "INVALID_PATH", target=target, **data)
-    return target[len("nodes/"):]
+ROOT_OR_NODE = "/ or nodes/<id>"
+"""What a refused path names where ``/`` is a target too."""
+
+
+def _node_id(target: str, expected: str = "nodes/<id>", **data: Any) -> str:
+    """``nodes/<id>``, or ``/nodes/<id>``: the other workers' paths start at ``/``, and a model
+    on the first live run (12-14) wrote this one so too, refused three times. ``expected`` is
+    what a refusal names: ``/`` too where the caller takes it (inspect, export)."""
+    path = target[1:] if target.startswith("/nodes/") else target
+    if not path.startswith("nodes/") or not path[len("nodes/"):]:
+        raise RpcError(ErrorCode.DCC_SCENE_ERROR, "INVALID_PATH", target=target, expected=expected, **data)
+    return path[len("nodes/"):]
 
 
 def _first_line(text: str, limit: int = 300) -> str:
@@ -409,7 +417,7 @@ class ComfyUiWorker(SidecarWorker):
                 # The inputs an agent may set, not the graph's every node (6.12).
                 listed = [n for n in listed if any(split_input(e)[0] == n for e in scene.template.editable)]
         else:
-            node_id = _node_id(params.target)
+            node_id = _node_id(params.target, ROOT_OR_NODE)
             if node_id not in graph:
                 raise RpcError(ErrorCode.DCC_SCENE_ERROR, "NODE_NOT_FOUND", target=params.target)
             listed = [node_id]
@@ -937,7 +945,7 @@ class ComfyUiWorker(SidecarWorker):
         refused = {"path": op.output_uri, "op_index": index}
         files = list((run or {}).get("outputs", []))
         if op.target != "/":
-            node_id = _node_id(op.target, op_index=index)
+            node_id = _node_id(op.target, ROOT_OR_NODE, op_index=index)
             files = [f for f in files if f.get("node_id") == node_id]
         if not files:
             raise RpcError(ErrorCode.DCC_SCENE_ERROR, "NOTHING_TO_EXPORT", target=op.target, op_index=index)

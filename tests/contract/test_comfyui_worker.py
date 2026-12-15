@@ -363,6 +363,26 @@ async def test_inspect_shows_the_editable_inputs_with_their_bounds(
     assert "inputs" not in sampler  # not the graph's every input
 
 
+async def test_a_node_path_may_start_at_the_root(comfy: tuple[RpcClient, ComfyUiWorker]) -> None:
+    """``/nodes/<id>`` is ``nodes/<id>``, as the other workers' paths start at ``/`` (a model on
+    the first live run wrote it so, three times); a path that is neither says what is."""
+    client, _ = comfy
+    slashed = await client.result("scene.inspect", {"target": "/nodes/5"}, key="slashed")
+    plain = await client.result("scene.inspect", {"target": "nodes/5"}, key="plain")
+    assert slashed["items"] == plain["items"] and plain["items"][0]["path"] == "nodes/5"
+    await mutate(client, {"op": "set_param", "target": "/nodes/5", "param": "seed", "value": 3}, key="set")
+    after = await client.result("scene.inspect", {"target": "nodes/5"}, key="after")
+    assert after["items"][0]["editable"]["seed"]["value"] == 3
+    for index, target in enumerate(["/workflow", "/nodes", "/nodes/", "nodes"]):
+        error = await client.error(DCC_SCENE_ERROR, "scene.inspect", {"target": target}, key=f"bad{index}")
+        assert error["data"] == {"detail": "INVALID_PATH", "target": target, "expected": "/ or nodes/<id>"}, target
+    missing = await client.error(DCC_SCENE_ERROR, "scene.inspect", {"target": "/nodes/99"}, key="missing")
+    assert missing["data"]["detail"] == "NODE_NOT_FOUND"
+    # Where / is no target, the refusal does not offer it.
+    root = await refused(client, DCC_SCENE_ERROR, {"op": "set_param", "target": "/", "param": "seed", "value": 1}, key="root")
+    assert root["detail"] == "INVALID_PATH" and root["expected"] == "nodes/<id>"
+
+
 async def test_set_param_is_checked_against_the_list_and_object_info(
     comfy: tuple[RpcClient, ComfyUiWorker],
 ) -> None:
@@ -856,6 +876,15 @@ async def test_export_publishes_the_images_and_the_snapshot_once(
     assert snapshot["published"][0]["uri"] == target
     again = await refused(client, DCC_SCENE_ERROR, {"op": "export", "target": "/", "output_uri": target}, key="again")
     assert again["detail"] == "PUBLISH_IMMUTABLE"
+    # What the recipe tells the agent: a dry run is refused for a version that is taken.
+    # Under another name, so that it is the folder that refuses it and not the file.
+    another = show.publish("another.png")
+    dry = await client.error(
+        DCC_SCENE_ERROR, "scene.mutate",
+        {"ops": [{"op": "export", "target": "/", "output_uri": another}], "dry_run": True},
+        key="dry", timeout_ms=30000,
+    )
+    assert dry["data"]["detail"] == "PUBLISH_IMMUTABLE"
     wrong = await refused(client, DCC_SCENE_ERROR, {"op": "export", "target": "/", "output_uri": show.publish("x.exr", "v002")}, key="w")
     assert wrong["detail"] == "UNSUPPORTED_EXPORT_FORMAT"
 
