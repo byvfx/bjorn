@@ -1,4 +1,4 @@
-# Bjorn handoff (current state, 2026-12-13)
+# Bjorn handoff (current state, 2026-12-14)
 
 This file is the **current state** between sessions: what is built, what the user decided, what
 is waiting on them, open work, gotchas. Keep it short: update the sections in place, don't append
@@ -13,10 +13,47 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Where the build is
 
-- **Start here (12-13): Phase 3 is done.** Its four pull requests are merged (#61 decisions,
+- **Start here (12-14): Phase 4 has started, with its decisions; no worker is built.** The user: "build
+  on indie, leave sidecars to TD we cna put in some good defaults, resolve put into phase
+  4". So: the Nuke worker is built and tested on Nuke Indie; OQ-011 is the TD's, with
+  defaults shipped; the Resolve worker (ADR-035) is in Phase 4. **ADR-042 has those three,
+  accepted.** Accepted too (user, 12-14: "adrs are good"), in spec section 6.13 and the
+  pull request from `phase-4/decisions` (https://github.com/byvfx/bjorn/pull/68, open,
+  to merge on the user's word): **ADR-043** (the Houdini worker),
+  **ADR-044** (the Nuke worker, by name with no `Node` objects, Nuke on the main thread, a
+  copy for the batch), **ADR-045** (`idle_stop_sec` and `max_sessions` on an agent's
+  `agents.json` entry, defaults 900 s and 2 for Houdini and Nuke, 1 for Resolve: the
+  numbers are a first guess). **The user's worry: huge scenes under the `hython`
+  worker ("will have to really test some stuff").** Measured so far
+  (`houdini_probe6.py`): the weight of a `.hip` is geometry held in it (5M points in a
+  Stash and a locked SOP: 328 MB, 1.6 s a save, 1.6 s a load), so each mutation's copy is
+  seconds and the scratch dir is what grows. Owed in the Houdini worker's pull request,
+  listed in 6.13: a real production scene of the user's, a simulation (its caches are not
+  in the `.hip`), a bound on a session's checkpoints in scratch, a cook that meets the
+  timeout. Ask the user for a heavy scene when that pull request starts. The order: decisions, `nuke-worker` (first: the
+  Indie build here expires 2026-12-21 and its tests are skipped after), `houdini-worker`,
+  ADR-045's keys, the acceptance test, then Resolve (OQ-013 first, and an acceptance
+  criterion of its own: section 9 has none for it). Houdini here is 21.0.671 and 21.0.440,
+  a commercial licence, `hython` at
+  `C:\Program Files\Side Effects Software\Houdini 21.0.671\bin\hython.exe`; measured with
+  `C:\BjornLive\tools\houdini_probe1.py` to `6` (outputs in
+  `C:\BjornLive\scratch\houdini_probe\probe1.txt` to `6`), and Nuke's threads with
+  `nuke_probe5.py` and `6`. What to remember when building (6.13 has the rest): a `hou` read from
+  another thread waits for a cook; a save moves the session's name and `setName` moves it
+  back; a junk `.hip` empties the scene; `performUndo()` after a batch that recorded nothing
+  takes back the batch before it (check the label first); `hasUnsavedChanges()` is always
+  true in `hython`; a killed `hython` leaves `husk.exe` rendering; a
+  Karma render with no camera reports nothing and writes a file; a render var's prim name
+  is not the EXR layer's name (`hitN` is `N`); Nuke's TCL is `Class {name x knob value}`,
+  and a node made on a second thread could not be found by name. Not measured: which
+  licence `hython` holds, `pydantic` inside Houdini's or Nuke's Python, a cancel with
+  Nuke's render on the main thread. This checkout's main folder was on `docs/faq` with
+  another session's changes, so the branch lives in the worktree
+  `.claude/worktrees/phase-4-decisions`.
+- **Phase 3 is done (12-13).** Its four pull requests are merged (#61 decisions,
   #62 the worker, #63 the colour boundary, #64 the recipe and acceptance, the user merging
-  #64 on green CI). Next is the user's call: Phase 4 (Nuke, Houdini; the Nuke question was
-  due before 12-21), the audit-log gaps, or the list "Next, after Phase 3's acceptance" in
+  #64 on green CI). Phase 4 is what the user chose next (above). Still candidates:
+  the audit-log gaps, and the list "Next, after Phase 3's acceptance" in
   spec 6.12 (plate sequences, resolution, a starved GPU, model licences, the machine in the
   snapshot, scratch cleanup). For a live ComfyUI run on SYNTH, set `OCIO` to
   `C:\BjornLive\shows\SYNTH\config.ocio` first (not set yet). Found on #64 and fixed in
@@ -509,8 +546,9 @@ requests from collaborators only, set 12-08). The spec,
   workfile stays a named reason).
 
 - **ADR-035 is accepted (user, 12-10: "adr is good, resolve only"): DaVinci Resolve as a
-  worker kind, `resolve`, and no kind for Fusion Studio (OQ-012 resolved). Still the
-  user's: OQ-013 and its place in section 9 (below). Nothing is built.** The user
+  worker kind, `resolve`, and no kind for Fusion Studio (OQ-012 resolved). It is built in
+  Phase 4 (user, 12-14, ADR-042), after Nuke and Houdini. Still the user's: OQ-013, and
+  what its acceptance criterion is. Nothing is built.** The user
   asked for Resolve in the stack (a Studio licence is on this machine) and for the probes
   and a draft. Spec section 6.10 has the shape and every measurement (Resolve Studio
   21.2.0.6): it runs with `-nogui` and an outside Python 3.12 attaches 27 s after the
@@ -526,8 +564,8 @@ requests from collaborators only, set 12-08). The spec,
   deleted from the user's local database and Resolve was quit.
 - **Nuke on this machine is Nuke Indie 17.0v3; the user reactivated its licence on 12-10
   and it was probed in terminal mode (`Nuke17.0.exe --indie -t script.py`, Python 3.11.11,
-  about 3 s a start). To decide before Phase 4: is the Nuke worker built and tested on
-  Indie, given the limit below?** The build says it expires on 2026-12-21. Measured, with
+  about 3 s a start). Decided (user, 12-14: "build on indie"): the Nuke worker is built
+  and tested on Indie, given the limit below.** The build says it expires on 2026-12-21. Measured, with
   the scripts in `C:\BjornLive\tools` (`nuke_probe.py` and `nuke_probe2` to `4`):
   - **Indie hands Python 10 `Node` objects, then `None`** ("The Indie mode 10-node limit
     for Node objects accessible in Python has been reached. Returning None." on stderr,
@@ -629,8 +667,8 @@ requests from collaborators only, set 12-08). The spec,
   first is in its turn is handed back and dropped without a dead letter, and a failure of the
   first is then dead-lettered early. The fix is the stream sequence on `BusMessage`.
 - **OQ-011, opened by ADR-027:** every session named by `harness run --session` keeps a DCC
-  process (and a licence) until the orchestrator stops. Stop idle ones, cap them, or leave it
-  to the TD: to decide before a licensed DCC (Phase 4).
+  process (and a licence) until the orchestrator stops. Decided (user, 12-14): left to the
+  TD, with good defaults shipped. The keys and the defaults are ADR-045, accepted the same day, not built.
 - **Left open by ADR-028:** a message whose last delivery (the 250th) ends with the host dying
   or with the dead-letter stream out of reach is still dropped by the bus; events are not
   expired by `ttl_sec`.
