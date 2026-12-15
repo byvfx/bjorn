@@ -15,7 +15,7 @@ requests from collaborators only, set 12-08). The spec,
 
 - **Start here (12-14): Phase 4's second pull request, the Nuke worker, is open and waits
   for the user** (branch `phase-4/nuke-worker`, cut from `phase-4/decisions`, in the worktree
-  `.claude/worktrees/elastic-morse-df17a9`; its link is in the log's entry). Built as 6.13
+  `.claude/worktrees/elastic-morse-df17a9`; https://github.com/byvfx/bjorn/pull/70). Built as 6.13
   and ADR-044 say, with no change to the wire: `packages/sidecars/nuke-worker`, everything
   by name, Nuke on the main thread, a script copy for the batch and the checkpoint, Write
   renders through `FileBatch`. Its tests pass on Nuke Indie 17.0v3 here
