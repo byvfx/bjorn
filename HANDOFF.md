@@ -13,9 +13,12 @@ requests from collaborators only, set 12-08). The spec,
 
 ## Where the build is
 
-- **Start here (12-14): Phase 4's second pull request, the Nuke worker, is open and waits
-  for the user** (branch `phase-4/nuke-worker`, against `main` since #68 merged, in the worktree
-  `.claude/worktrees/elastic-morse-df17a9`; https://github.com/byvfx/bjorn/pull/70). Built as 6.13
+- **Start here (12-14): the Nuke worker is merged, and `houdini-worker` is next.** Phase 4's
+  first two pull requests are in `main` on the user's word: the decisions (#68) and the Nuke
+  worker (https://github.com/byvfx/bjorn/pull/70, reviewed by me and by Grok 4.7; Copilot's
+  review never registered). The branches `phase-4/decisions` and `phase-4/nuke-worker` are
+  still on the remote. Before the Houdini worker's pull request, ask the user for a heavy
+  scene (below). The Nuke worker is built as 6.13
   and ADR-044 say, with no change to the wire: `packages/sidecars/nuke-worker`, everything
   by name, Nuke on the main thread, a script copy for the batch and the checkpoint, Write
   renders through `FileBatch`. Its tests pass on Nuke Indie 17.0v3 here
