@@ -42,6 +42,7 @@ nav:
       - Overview: overview.md
       - Getting started: getting-started.md
       - Concepts: concepts.md
+      - FAQ: faq.md
   - How it works:
       - Architecture: architecture.md
       - Sidecar protocol: sidecar-protocol.md
