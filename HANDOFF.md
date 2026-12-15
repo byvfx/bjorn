@@ -14,7 +14,7 @@ requests from collaborators only, set 12-08). The spec,
 ## Where the build is
 
 - **Start here (12-14): Phase 4's second pull request, the Nuke worker, is open and waits
-  for the user** (branch `phase-4/nuke-worker`, cut from `phase-4/decisions`, in the worktree
+  for the user** (branch `phase-4/nuke-worker`, against `main` since #68 merged, in the worktree
   `.claude/worktrees/elastic-morse-df17a9`; https://github.com/byvfx/bjorn/pull/70). Built as 6.13
   and ADR-044 say, with no change to the wire: `packages/sidecars/nuke-worker`, everything
   by name, Nuke on the main thread, a script copy for the batch and the checkpoint, Write
@@ -35,7 +35,7 @@ requests from collaborators only, set 12-08). The spec,
   4". So: the Nuke worker is built and tested on Nuke Indie; OQ-011 is the TD's, with
   defaults shipped; the Resolve worker (ADR-035) is in Phase 4. **ADR-042 has those three,
   accepted.** Accepted too (user, 12-14: "adrs are good"), in spec section 6.13 and the
-  pull request from `phase-4/decisions` (https://github.com/byvfx/bjorn/pull/68, open,
+  pull request from `phase-4/decisions` (https://github.com/byvfx/bjorn/pull/68, merged 12-14,
   to merge on the user's word): **ADR-043** (the Houdini worker),
   **ADR-044** (the Nuke worker, by name with no `Node` objects, Nuke on the main thread, a
   copy for the batch), **ADR-045** (`idle_stop_sec` and `max_sessions` on an agent's
