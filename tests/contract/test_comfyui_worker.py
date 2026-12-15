@@ -877,9 +877,11 @@ async def test_export_publishes_the_images_and_the_snapshot_once(
     again = await refused(client, DCC_SCENE_ERROR, {"op": "export", "target": "/", "output_uri": target}, key="again")
     assert again["detail"] == "PUBLISH_IMMUTABLE"
     # What the recipe tells the agent: a dry run is refused for a version that is taken.
+    # Under another name, so that it is the folder that refuses it and not the file.
+    another = show.publish("another.png")
     dry = await client.error(
         DCC_SCENE_ERROR, "scene.mutate",
-        {"ops": [{"op": "export", "target": "/", "output_uri": target}], "dry_run": True},
+        {"ops": [{"op": "export", "target": "/", "output_uri": another}], "dry_run": True},
         key="dry", timeout_ms=30000,
     )
     assert dry["data"]["detail"] == "PUBLISH_IMMUTABLE"
