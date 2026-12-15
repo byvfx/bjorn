@@ -21,7 +21,8 @@ for final waits for a person to approve it.
     for OpenUSD and for Blender, and Phase 2's acceptance test runs them in one chain over
     the bus with a scripted model. A real model has driven them too, in runs by hand: the
     layout sweep in Blender through to the shot's stage in OpenUSD. No test has a real model
-    in it. Houdini, Nuke and ComfyUI have no worker. The
+    in it. The [Nuke worker](nuke-worker.md) is built and tested on Nuke Indie, with no
+    acceptance test yet. Houdini and ComfyUI have no worker. The
     [roadmap](roadmap.md) says what is built, what is in progress and what is planned.
 
 ```mermaid
@@ -77,6 +78,7 @@ flowchart LR
 - [The mock worker](mock-worker.md)
 - [The USD worker](usd-worker.md)
 - [The Blender worker](blender-worker.md)
+- [The Nuke worker](nuke-worker.md)
 
 </div>
 

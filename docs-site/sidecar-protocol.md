@@ -207,7 +207,8 @@ answers its own caller with `-32001` and detail `CANCELLED`. A handler that is c
 A call into `pxr` or `bpy` blocks until it returns, and nothing can stop it part-way. The
 [USD worker](usd-worker.md) and the [Blender worker](blender-worker.md) therefore run their DCC
 calls on one thread beside the server's loop (`DccThread` in the common library), one call at
-a time:
+a time (the [Nuke worker](nuke-worker.md#while-nuke-works) the other way round: Nuke on the
+main thread and the server beside it):
 
 - The loop goes on answering `worker.ping` and `worker.cancel`, and sends `worker.progress`
   every five seconds while a DCC call runs.

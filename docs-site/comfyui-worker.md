@@ -253,7 +253,7 @@ show's config (as `VFX_COMFYUI` names ComfyUI), or every open of this workfile i
 `OCIO_CONFIG_MISSING`, since its list converts colour.
 
 An export hands `comfyui.plate.ready` on to `recipes/nuke_plate_comp.yaml`, the Nuke agent's,
-which Phase 4 writes. Until then, on a machine where the Nuke agent's sidecar cannot start, the
+which Phase 4 writes. Until then, and on a machine where the Nuke agent's sidecar cannot start, the
 orchestrator takes the handoff, fails to start that sidecar, retries it with backoff and
 dead-letters it once its attempts are spent; it waits there for a replay once Nuke can take it.
 

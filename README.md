@@ -17,6 +17,7 @@
 <p align="center">
   <a href="https://github.com/byvfx/bjorn/actions/workflows/check.yml"><img src="https://github.com/byvfx/bjorn/actions/workflows/check.yml/badge.svg?branch=main" alt="check"></a>
   <a href="https://github.com/byvfx/bjorn/actions/workflows/docs.yml"><img src="https://github.com/byvfx/bjorn/actions/workflows/docs.yml/badge.svg?branch=main" alt="docs"></a>
+  <a href="https://ko-fi.com/byvfx"><img src="https://img.shields.io/badge/Ko--fi-Support%20Bjorn-ff5e5b?logo=ko-fi&logoColor=white" alt="Ko-fi"></a>
 </p>
 
 **Bjorn** is designed to run one specialist AI agent per DCC: Houdini, Blender, Nuke, OpenUSD and

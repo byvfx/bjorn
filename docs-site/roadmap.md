@@ -17,7 +17,7 @@ before that. There are no dates: a phase is done when its criteria pass.
 | 1 | Host, dispatcher, cron bridge, CLI, security | <span class="bj-badge bj-badge-built">Built</span> |
 | 2 | OpenUSD and Blender workers | <span class="bj-badge bj-badge-built">Built</span> |
 | 3 | ComfyUI worker | <span class="bj-badge bj-badge-progress">In progress</span> |
-| 4 | Houdini and Nuke workers | <span class="bj-badge bj-badge-planned">Planned</span> |
+| 4 | Houdini, Nuke and Resolve workers | <span class="bj-badge bj-badge-progress">In progress</span> |
 | 5 | The five-worker nightly chain, end to end | <span class="bj-badge bj-badge-planned">Planned</span> |
 
 ## Phase 0: contracts, mock sidecar, local bus
@@ -152,17 +152,26 @@ a live bus (`tests/e2e/phase3.bus.test.ts`, with the fake ComfyUI and a scripted
 streams while it runs, the float EXR output and its colour metadata validate, VRAM is released,
 and a solid-black or censored frame fails validation before anything is announced.
 
-## Phase 4: Houdini and Nuke workers
+## Phase 4: Houdini, Nuke and Resolve workers
 
-<span class="bj-badge bj-badge-planned">Planned</span>
+<span class="bj-badge bj-badge-progress">In progress</span>
+
+Its decisions are written: the three DCCs were measured and the workers' shape is in spec
+sections 6.10 and 6.13. The [Nuke worker](nuke-worker.md) is built, on Nuke Indie 17: a
+script's nodes by name, script copies as checkpoints, Read patching, the files and layers
+its Reads carry, a slapcomp preview and a Write's export. The rest is planned:
 
 - A `houdini-worker` on `hython`: undo groups, temporary `.hip` checkpoints, Karma AOV
   inspection, cache export.
-- A `nuke-worker` on `nuke -t`: temporary `.nk` checkpoints, Read node version patching, EXR
-  channel validation, a slapcomp preview render.
+- The Nuke agent's recipes run on its worker, and the worker on a full licence.
+- Two settings for a TD to bound licensed sidecars: stop one that sits idle, and cap how many
+  run at a time.
+- A `resolve-worker` for DaVinci Resolve Studio: the project, its timelines, Fusion
+  compositions and the render queue (spec section 6.10).
 
 **Accepted when:** the Nuke agent finds a missing AOV, opens a task to the Houdini agent for
-it, and stops at the approval gate before the final publish.
+it, and stops at the approval gate before the final publish. The Resolve worker gets a
+criterion of its own, which is not agreed yet.
 
 ## Phase 5: the full chain
 
