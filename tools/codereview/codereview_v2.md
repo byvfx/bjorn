@@ -10,7 +10,13 @@ inside `blender --background` on `bpy`), the ComfyUI sidecar
 (`packages/sidecars/comfyui-worker`: it starts a ComfyUI of its own, watches and restarts it,
 and talks to it over HTTP and a WebSocket; every ComfyUI call is awaited on the server's loop,
 not on a `DccThread`, and a cancel interrupts the prompt; its tests run against a fake ComfyUI,
-`tests/contract/comfyui/fake_comfyui.py`), the orchestrator (`packages/orchestrator`, TypeScript:
+`tests/contract/comfyui/fake_comfyui.py`), the Nuke sidecar
+(`packages/sidecars/nuke-worker`, which runs inside `nuke -t`, built and tested on Nuke Indie:
+Indie hands Python ten `Node` objects, so the worker asks for none and does everything by name
+through `nuke.tcl`, `nuke.knob` and `nuke.execute`; Nuke's calls stay on the main thread with the
+server beside it; a copy of the script saved before each batch is the failed batch's way back
+and the checkpoint; a render cannot be stopped, so a cancelled one ends the worker; its tests
+run inside a real Nuke and CI skips them), the orchestrator (`packages/orchestrator`, TypeScript:
 it supervises the sidecars, runs the agents' sessions and writes `logs/audit.jsonl`, every line
 through a redactor), the `harness` command (`packages/cli`), the cockpit
 (`packages/cockpit/blender`: an add-on that is a panel in the artist's own Blender), the local
@@ -60,6 +66,7 @@ Also check the project's own rules, where the change breaks one:
   Its `ui.py` draws the snapshot `core.Cockpit` leaves and queues work on the cockpit's
   thread: the command never runs while Blender draws;
 - what `bpy` does is measured in Blender, not remembered: a claim about it is library behavior;
+  so is a claim about what Nuke does, which the worker's comments say was measured in Nuke Indie;
   so is a claim about what ComfyUI does, which is measured in a running ComfyUI or read in its
   source;
 - TypeScript runs without a build step: relative imports end in `.ts`, erasable syntax only;

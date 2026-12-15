@@ -344,7 +344,7 @@ pipeline facts from the conversation.
 | `checkpoints` | The rollback stack as the sidecar reports it, newest last, capped at 10. |
 | `in_flight` | Long work under way: a cook, an export, a generation, or a call `awaiting_approval`. |
 | `processed_keys` | The replay ledger: each key's status (`completed`, `failed`, `skipped`) and time, capped at 200, oldest out first. |
-| `dcc_context` | A per-DCC block: the worker's own account of its scene. It starts empty. The host asks a real worker for it after it opens the workfile and after each mutation or rollback (the [USD worker's](usd-worker.md#inspect) and the [Blender worker's](blender-worker.md#inspect) pages say what theirs holds); the mock worker gives none, so its sessions keep the empty one. A read that fails leaves the block as it was; see [A context read that fails](#a-context-read-that-fails). |
+| `dcc_context` | A per-DCC block: the worker's own account of its scene. It starts empty. The host asks a real worker for it after it opens the workfile and after each mutation or rollback (the [USD worker's](usd-worker.md#inspect), the [Blender worker's](blender-worker.md#inspect) and the [Nuke worker's](nuke-worker.md#inspect) pages say what theirs holds); the mock worker gives none, so its sessions keep the empty one. A read that fails leaves the block as it was; see [A context read that fails](#a-context-read-that-fails). |
 
 The full shape is in [Contracts](contracts.md). `harness sessions inspect` reads the store
 read-only and prints a summary of it, without disturbing a running host; see

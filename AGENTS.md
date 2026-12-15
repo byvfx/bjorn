@@ -60,6 +60,25 @@ first, agreed with the user, then the schema, then the code.
   check a behaviour with a script in Blender before writing code on it. Its tests
   (`tests/contract/test_blender_worker.py`, one in `tests/orchestrator/supervisor.test.ts`)
   build their `.blend` files with `tests/contract/blender_scene.py`.
+- `packages/sidecars/nuke-worker` (Phase 4, spec 6.13, ADR-044): the sidecar that runs inside
+  Nuke's terminal mode (`nuke -t worker.py <flags>`, `--indie` before `-t` on an Indie
+  licence), built and tested on Nuke Indie 17. Not a uv workspace member, and laid out as
+  the Blender worker is: `worker.py` the bootstrap, `install_deps.py` for `.deps/py<XY>`.
+  In `vfx_nuke_worker/`, `script.py` is the only module that calls Nuke, and it does
+  everything by name (`nuke.tcl`, `nuke.knob`, `nuke.execute`): Indie hands out ten `Node`
+  objects, so the worker asks for none, and a test scans the source for a call that
+  returns one. `knobs.py` is the strict JSON-to-knob text (Nuke takes almost any text, so
+  `set_param` checks the JSON type against the knob's class, refuses `[` and `$`, and
+  reads the knob back), `frames.py` the frame tokens, `rules.py` the three rules,
+  `worker.py` the methods. Nuke's calls stay on the main thread (`run_beside`). Every
+  mutation saves a copy of the script to `--scratch-dir` first, the failed batch's way
+  back and the checkpoint; always `scriptClear` before `scriptOpen` (without it Nuke
+  starts a second, GUI Nuke). A render cannot be stopped, so a cancelled one ends the
+  worker. Nuke is measured, not remembered: check a behaviour with a script before writing
+  code on it. Its tests (`tests/contract/test_nuke_worker.py`, `test_nuke_values.py` with
+  no Nuke in it, one in `tests/orchestrator/supervisor.test.ts`) build their scripts with
+  `tests/contract/nuke_scene.py`, in the Nuke they run on (`.nkind` on Indie, `.nk`
+  otherwise).
 - `packages/sidecars/comfyui-worker` (`vfx_comfyui_worker`, Phase 3, spec 6.12, ADR-041): the
   ComfyUI sidecar. It starts a ComfyUI of its own (`process.py`: a pinned checkout named by
   `--comfyui-main` and `--comfyui-python`, headless, its folders in the scratch dir, watched
@@ -113,7 +132,7 @@ first, agreed with the user, then the schema, then the code.
   ComfyUI, with the shipped template (`recipes/comfyui/plate_img2img.json` and its
   `.bjorn.json`) and a show OCIO config `comfyui_shot.py` writes beside a Blender-style
   render; the handoff `comfyui.plate.ready` goes to `recipes/nuke_plate_comp.yaml`, whose
-  Nuke agent is the mock worker until Phase 4.
+  Nuke agent is the mock worker until Phase 4's acceptance.
 - `infra/`: `docker-compose.yml` (NATS JetStream on 127.0.0.1 and a one-shot `nats-init`), and
   `infra/nats/` with the stream and consumer settings as JSON files in the JetStream API's own
   format (durations in nanoseconds). The tests read the same files.
@@ -171,6 +190,13 @@ first, agreed with the user, then the schema, then the code.
   --dcc blender ...`. Its tests are skipped unless `VFX_BLENDER` names a Blender (pytest also
   takes `blender` from the PATH); `VFX_BLENDER_SMOKE` names a newer one for the smoke test.
   (On Windows Blender installs to `C:/Program Files/Blender Foundation/Blender <version>/blender.exe`.)
+- The Nuke worker: once per Nuke version,
+  `uv run python packages/sidecars/nuke-worker/install_deps.py --nuke <path> --nuke-arg=--indie`;
+  then `nuke --indie -t packages/sidecars/nuke-worker/worker.py --tcp-port 9400 --dcc nuke
+  ...` (no `--`, and no `--indie` on a full licence). Its tests are skipped unless
+  `VFX_NUKE` names a Nuke that runs a script, with `VFX_NUKE_ARGS=--indie` here
+  (`C:/Program Files/Nuke17.0v3/Nuke17.0.exe`; the Indie build expires 2026-12-21). After a
+  run that was interrupted, check that no `Nuke17.0.exe` is left.
 - The ComfyUI worker: `uv run comfyui-worker ... --dcc comfyui --allowed-root <show root>
   --comfyui-main <checkout>/main.py --comfyui-python <its venv's python>`, with
   `--comfyui-models-config <extra_model_paths.yaml>` for models; a flag left out is read from
@@ -200,6 +226,8 @@ first, agreed with the user, then the schema, then the code.
   - with `VFX_BLENDER` and `VFX_BLENDER_SMOKE` set for the last two, or the Blender worker's
     tests are skipped: Ubuntu CI downloads Blender 4.2 LTS and 5.2 for them, Windows CI skips
     them, so on Windows they only ever run here
+  - with `VFX_NUKE` and `VFX_NUKE_ARGS` set for the last two, or the Nuke worker's tests are
+    skipped: CI has no Nuke, so they only ever run here
   - when a docs page, `mkdocs.yml` or `overrides/` changed (CI: `docs.yml`):
     `uv run --no-project --python 3.12 --with-requirements requirements-docs.txt mkdocs build --strict`
 - Code changes go through a pull request, never straight to main. Every push gets two reviews
