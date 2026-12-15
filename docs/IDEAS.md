@@ -183,6 +183,109 @@ effiecient". What was said back, none of it decided:
   log's gaps, something that starts a shot's orchestrator), and after Phase 4. The
   smallest slice is stages 1 and 2 (ask, send), which fit the wire as it is.
 
+## AI ingest for editorial
+
+The user, 2026-12-14: "i want to get down an ai ingestion for editorial as well, that is
+always a headache". A case of the ingest of ADR-036 (spec 6.11), which names an edit as one
+of the things that arrive and leaves open how it is read. The rest of this section is a
+first shape to argue with, not the user's and not decided.
+
+- **The biggest issue, in the user's words (2026-12-14):** "Client sends files to vendor, the
+  name is very different and could be messy, vendor ingests the plates / assets. The vendor
+  has to rename for their pipe line then send it back with their deliverables. The issue
+  here is that is really hard to programming inconsistent things."
+- **So the names are the first slice, both ways** (a suggestion, not decided). *In:* a model
+  reads the client's names and the email that came with them, and proposes for each file a
+  shot, a kind and a version, or a question; a person approves; code copies and renames. The
+  record keeps the client's own name and the file's hash beside ours. *Out:* with that
+  record the way back is a lookup and a naming template, so it is code. A model is needed at
+  most once per client, to turn their delivery spec into the template, which a person checks.
+- **The costly mistake is a wrong answer given as sure**, not a question too many: score that
+  apart. Code can catch part of it: a file nobody accounted for, two files on one name, a
+  frame count, rate or resolution that does not fit the shot.
+- **What:** a turnover arrives from editorial (an edit list, a reference movie, plates,
+  sometimes a count sheet or notes) and an agent works out what it says of the show: which
+  shots are new, which changed, which went, and what is missing. The second turnover is the
+  harder one: the same shots with other handles, a retime, a new order.
+- **What is code and what is a model's.** Reading the edit list, the timecode arithmetic and
+  the difference between two cuts are exact, so they are code. A model gets what has no rule:
+  which plate a badly named clip is, what a note in a comment or a count sheet asks for,
+  which of two readings is the likely one. It says which file or line each answer rests on,
+  and says when it does not know.
+- **What comes out:** the manifest of ADR-036, per shot: the plate, the source and record
+  ranges, handles, frame rate, retimes and repositions, what changed since the last
+  turnover, and a list of questions to send back to editorial. A person approves it, and a
+  step with no model applies it.
+- **Where the headaches are likely to be** (to be corrected by the user from real
+  turnovers): clip and reel names that match no plate; frame rates that do not agree;
+  handles missing or short; retimes and speed ramps an edit list only half describes;
+  stacked clips and temp comps; a reference movie that disagrees with the list; a new cut
+  that says nothing of what changed.
+- **Local by default.** Spec 6.11 already runs an ingest on local models unless the person
+  starting it says the delivery is clear, so it depends on a local model that can do this.
+  See the trial of 2026-12-14 below.
+- **Needed first:** shot creation and the shot record, which ADR-036 puts before ingest; a
+  session whose target is a show.
+- **To check, not remembered:** what OpenTimelineIO reads of EDL, FCP XML and AAF at its
+  current version and what it drops (retimes, effects, markers); what the `resolve` worker's
+  conform (spec 6.10) gives already.
+- **To measure before a design:** two or three real turnovers the user is free to use, with
+  the right answer written down by hand. How much does code alone get right? Only what is
+  left is the model's job.
+
+**BjornIO** (user, 2026-12-14: "Let's take what prism is doing make our own"; the name is
+the user's): a first trial of the names, both ways, outside this repository in
+`C:\BjornLive\bjornio`. Its features follow Prism's IO Tools' public documentation, none of its
+code: that plugin is part of Prism's paid plan. Beyond it: the client's names and each file's
+hash in a record, the count sheet, a check of the delivery as a whole, and a model for what
+code leaves open. It is no part of Bjorn until ADR-036's order says so; the user expects it to
+become one (2026-12-14).
+
+**Tried on real names (2026-12-15).** Tears of Steel's published file lists (CC BY 3.0, Blender
+Foundation, mango.blender.org): 177,504 files, and 79 shots whose full-size frames still hold
+the camera clip they came from, which is an answer key. The count sheets and emails of the
+test are invented. Scripts in `C:\BjornLive\open_data\tears_of_steel`. What it showed:
+
+- **Invented names had flattered both the code and Gemma.** The code made 11,883 rows of the
+  delivery (frames named by a number alone); it is 624 now. Gemma, sure of itself, placed 33
+  of 73 camera rolls that nothing said the shot of (reel `C012` became shot `0120`), and read
+  a neighbour's line of the count sheet for 11.
+- **So a model's answer needs something to stand on,** checked by code: the file's own name,
+  its own line on the sheet, or a sentence of the notes that speaks of it and does not name
+  another shot. With that: 0 wrong in both. From five emails that each told of 20 rolls in
+  passing, Gemma placed 52 of 100, asked about the other 48, and got none wrong. The rules
+  were written on this data, so another show is the real test.
+- **One roll can feed two shots** (six do here): a question, never a pick.
+
+### How it is done today (searched 2026-12-14 by an agent)
+
+Pages were read through a fetch tool that summarises, and Netflix's only as search snippets:
+check the wording before quoting. What it changes in the shape above:
+
+- **Evidence before the model.** Reel or tape name plus source timecode finds the *footage*;
+  a cut list or count sheet says which *shot*. EXR and MOV can carry both
+  (<https://openexr.com/en/latest/StandardAttributes.html>), but they go missing in practice.
+  So code reads headers, edit list and sheet first, and the model gets what is left and what
+  disagrees.
+- **Not read once.** Plates are pulled again, shots renumbered, cuts changed. Each delivery
+  is compared with the last, and a shot keeps its other names with dates.
+- **The way back is more than a lookup.** The shot's name comes from the record; the client's
+  task, vendor code, own version count, manifest and resubmit rule come from their spec.
+- **Check the set, not only each file:** two files claiming one shot, the count sheet's
+  total, frame ranges, handles. One producer's account of a feature with five vendors: the
+  first automatic match had 99 new shots claiming 42 listed ones
+  (<https://thevfxsupervisor.com/projects/feature-vfx-shot-pipeline/>, a single source).
+- **A plate's version and its number differ:** in Netflix's rules a longer tail raises the
+  version, a new foreground element the plate number (snippet only).
+- **What exists:** Prism's IO Tools is closest (extraction by pattern, an editable table, the
+  client's templates, a delivery sheet:
+  <https://prism-pipeline.com/docs/latest/plugins/io-tools/>); Flow's Import Cut labels shots
+  new, omitted, changed or needing a rescan. Try both by hand before a design. No product was
+  found that reads a messy delivery with a model, from a few searches only.
+- **OpenTimelineIO** (its feature matrix): EDL gives one video track; FCP 7 XML loses linear
+  retimes; none of EDL, XML and AAF gives variable retimes or effects. Whether a loss is
+  reported is to be tested.
+
 ## A box in the panel to type what you want
 
 Would be replaced by the chat above, if that is built.
@@ -191,9 +294,45 @@ Would be replaced by the chat above, if that is built.
   recipe and fills its parameters. Candidate: Cactus Compute's Needle (single-shot
   function calling, tens of megabytes, `cactus-needle` on pip). Not fit to be an agent's
   model: one request in, one set of calls out.
-- **Open:** whether it picks Bjorn's recipes right (a trial outside the repo); which
-  version and licence (the sources read on 2026-12-12 disagree); how Blender's Python
-  gets the package.
+- **Measured (2026-12-14, `C:\BjornLive\needle`): not Needle as it comes.** Needle 3
+  (`cactus-compute` 4.3.1 on pip, Apache 2.0) on 12 sentences over 7 stand-in tools, one try
+  each: 3 exactly right, 2 more with the shot's name lowercased, 7 wrong, and it fills in a
+  shot that was not given. The same sentences on Ollama: `qwen3.5:4b` 11, `qwen3.5:9b` 12,
+  `gemma4:12b` 12 (reasoning on; off, 11 each, one of the 4B's misses a capital letter).
+  The tools were not Bjorn's real recipes.
+- **Open:** whether a small model picks Bjorn's recipes right; whether a sentence is worth a
+  model at all beside the cockpit's buttons.
+
+## Local models as the agents' models
+
+- **Measured (2026-12-14, `C:\BjornLive\screen`).** Four decisions of a recorded ComfyUI
+  plate run replayed, three tries each, with the real prompt and tool schemas and nothing
+  executed. `gemma4:12b` led: with reasoning off 12 of 12, on 10 of 12. `qwen3.5:9b` never got
+  the `queue_workflow` call right and `qwen3.5:4b` once in six tries.
+- **The recipe's wording mattered more than reasoning.** Gemma's usual fault was `nodes/4`
+  for the id `4`. With one worked example of an id ("the node listed as nodes/12 has the id
+  "12""), that call had no wrong answers in 20 tries with reasoning on and none in 20 with it
+  off (2 and 4 of them asked for a dry run first); as the recipe is worded today, 10 and 2
+  were wrong. The recipe is not changed yet.
+- **Memory on the 12 GB laptop GPU:** Gemma with a 16k context holds about 9.4 GB; the SDXL
+  run took 6.8 GB. They do not fit together, and a whole real run
+  still went through: 7 requests, nothing refused, 112 s with the start-up, the same file as
+  Haiku's, peak 11.5 GB.
+- **The batteries of 2026-12-14 and 15** (invented data; scripts and raw results in
+  `C:\BjornLive\screen`). Real plate runs published: Gemma 9 of 9, Qwen 9B 4 of 4, Qwen 4B 2
+  of 4. Files of four messy deliveries read right, reasoning off, of 140 (wrong but sure):
+  Gemma 131 (9), Haiku 5.5 130 (5), DeepSeek V4.1 Flash 130 (6), Qwen 9B 86 (29), Qwen 4B 57
+  (59). Comparing two cuts, of 5: Haiku 5, DeepSeek 2, the local ones 0. Reasoning on made the
+  local ones worse at reading deliveries, often with no answer inside the 4,096-token limit.
+- **Plain rules work on Gemma:** 18 messages as an artist types them, three times each, went
+  from 45 of 54 right with 9 unsafe acts to 54 of 54 with seven rules in the prompt.
+- **Two prompt boxes with one title** (a positive and a negative prompt): Gemma wrote the
+  prompt into the negative one in 13 of 16 simulated runs. The fix belongs in the worker or
+  the workflow's `.bjorn.json` (say which box is which, or refuse), not in a better model.
+- **The simulator is stricter than the real run:** with reasoning on, Gemma left out freeing
+  the GPU in 33 of 40 simulated runs and in none of 9 real ones. Why is not known.
+- **Open:** whether the new wording suits the cloud models; real plate runs with reasoning off;
+  a way to turn reasoning off per model (the host sends no such setting today).
 
 ## Elsewhere
 

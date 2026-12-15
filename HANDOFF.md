@@ -8,7 +8,8 @@ at the end of the log.
 
 The VFX AI Agent Harness: one specialist agent per DCC, each driving a persistent sidecar over
 JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (public; pull
-requests from collaborators only, set 12-08). The spec,
+requests from collaborators only, set 12-08; "not open to collaboration at this point", the
+user, 12-14, and the docs' FAQ says so). The spec,
 `docs/ARCHITECTURE_SPEC.md`, is the single source of truth; AGENTS.md has the conventions.
 
 ## Where the build is
@@ -66,9 +67,8 @@ requests from collaborators only, set 12-08). The spec,
   Karma render with no camera reports nothing and writes a file; a render var's prim name
   is not the EXR layer's name (`hitN` is `N`); Nuke's TCL is `Class {name x knob value}`,
   and a node made on a second thread could not be found by name. Not measured: which
-  licence `hython` holds, `pydantic` inside Houdini's Python. This checkout's main folder was on `docs/faq` with
-  another session's changes, so the branch lives in the worktree
-  `.claude/worktrees/phase-4-decisions`.
+  licence `hython` holds, `pydantic` inside Houdini's Python. The merged branch still has its
+  worktree, `.claude/worktrees/phase-4-decisions`; the main folder is back on `main`.
 - **Phase 3 is done (12-13).** Its four pull requests are merged (#61 decisions,
   #62 the worker, #63 the colour boundary, #64 the recipe and acceptance, the user merging
   #64 on green CI). Phase 4 is what the user chose next (above). Still candidates:
@@ -84,7 +84,7 @@ requests from collaborators only, set 12-08). The spec,
   three `VFX_COMFYUI*` vars set (the user set them for the session only; the log entry has
   the values). It wasted 5 requests on guesses and hit the turn limit by one; the fixes
   (worker takes `/nodes/<id>`, recipe names the shapes, turn limit 12) are a pull request
-  from `phase-3/comfyui-live-run-fixes` (https://github.com/byvfx/bjorn/pull/66, open).
+  from `phase-3/comfyui-live-run-fixes` (https://github.com/byvfx/bjorn/pull/66, merged 12-14).
 - **Run again from that branch, on eight models (12-14): the fixes hold.** Haiku 5.5 and
   Grok 4.7 took the 6 requests expected, GPT-6 Luna, Qwen 4 Max and Astra 6.3 took 7, and no
   model guessed a path or a shape; all published the same plate (one seed, one EXR hash).
@@ -184,6 +184,13 @@ requests from collaborators only, set 12-08). The spec,
   and faded** ("What is built and what is planned", https://github.com/byvfx/bjorn/pull/59,
   merged 12-12). Keep it in step when a worker or one of the three later features is built.
   The home page's status line (`overrides/home.html`) names the phase: it says Phase 2 now.
+- **The docs site has a FAQ** (`docs-site/faq.md`, https://github.com/byvfx/bjorn/pull/69,
+  merged 12-14). **Docs pages that are behind the code, found 12-14 and not fixed:** the FAQ
+  has the Nuke worker as not built (four places: the applications table, "production
+  ready", "licensed DCC", "what comes next"); ComfyUI is planned or in progress in
+  `overview.md`, `getting-started.md`, `how-it-compares.md`, `architecture.md` (the diagram and
+  the table) and the roadmap's phase table; `overrides/home.html` says Houdini, Nuke and
+  ComfyUI are not wired up. One docs pull request for all of them.
 - **GitHub Actions stopped for a few hours on 12-12 (the account was locked for billing;
   the user settled it).** A job that fails in a second or two with no steps is that, not
   the code: its annotation says so.
@@ -311,6 +318,9 @@ requests from collaborators only, set 12-08). The spec,
       these ideas".** Code mode (measured on the live runs: the cost is the number of model
       requests, 6.2 an event), a session's history growing with every event, a strong
       model to plan and a local one to execute, a box in the panel to type what you want.
+      Since 12-14 also a chat over the `harness` command (for after Phase 4), and the user's
+      optional MCP layer on top: a user's own MCP servers fit the front agent or behind a
+      worker, not a DCC agent's own four tools.
       None is decided or started; do not build one before the user says so.
     - **For later, the user's question (12-11): "later can we change the name to bjorn? or
       like pi is pi?"** The `harness` command named after the product. Not decided, not
@@ -799,7 +809,7 @@ requests from collaborators only, set 12-08). The spec,
   runs the bridge.
 - #18 (on main): `harness_control.v1`, `WorkerControl` (`control.ts`),
   `startOrchestrator` and `main.ts` (`pnpm orchestrator --target ...`), `harness workers`.
-- The docs site (#20, merged 12-09): 21 pages in `docs-site/`, MkDocs Material with a
+- The docs site (#20, merged 12-09): 27 pages in `docs-site/`, MkDocs Material with a
   provisional look (`tokens.css`; the user is doing the brand: the mark is the 9G paw "for now", its sources in the untracked `brand/current`), `docs.yml` builds it strictly
   and publishes to <https://byvfx.github.io/bjorn/> from main (Pages is set to "GitHub
   Actions" since 12-08). The README was rewritten with it. Not decided: a LICENSE (the repo
