@@ -36,7 +36,7 @@ requests from collaborators only, set 12-08). The spec,
   defaults shipped; the Resolve worker (ADR-035) is in Phase 4. **ADR-042 has those three,
   accepted.** Accepted too (user, 12-14: "adrs are good"), in spec section 6.13 and the
   pull request from `phase-4/decisions` (https://github.com/byvfx/bjorn/pull/68, merged 12-14,
-  to merge on the user's word): **ADR-043** (the Houdini worker),
+  on the user's word): **ADR-043** (the Houdini worker),
   **ADR-044** (the Nuke worker, by name with no `Node` objects, Nuke on the main thread, a
   copy for the batch), **ADR-045** (`idle_stop_sec` and `max_sessions` on an agent's
   `agents.json` entry, defaults 900 s and 2 for Houdini and Nuke, 1 for Resolve: the
