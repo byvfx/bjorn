@@ -9,13 +9,13 @@ implements, its scene model, its checkpoints, and fault injection.
 It stands in for a real DCC wherever the protocol has to be exercised without one: in the
 contract tests, in the orchestrator's tests, by hand, and under `pnpm orchestrator` when an
 agents file names it as a `sidecar_cmd`. It is built on the same server every
-real sidecar will use (`packages/sidecars/common-py`), so the framing, the token check, the
+real sidecar uses (`packages/sidecars/common-py`), so the framing, the token check, the
 single-mutation lock, the idempotency cache, `timeout_ms`, `worker.ping` and `worker.cancel`
 are the real ones. Only the scene is fake.
 
 The real workers built so far are the [USD worker](usd-worker.md), the
-[Blender worker](blender-worker.md), and the [Nuke worker](nuke-worker.md). No Houdini or
-ComfyUI worker is built yet.
+[Blender worker](blender-worker.md), the [ComfyUI worker](comfyui-worker.md) and the
+[Nuke worker](nuke-worker.md). No Houdini worker is built yet.
 
 ## Starting it
 

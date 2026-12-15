@@ -16,7 +16,7 @@ before that. There are no dates: a phase is done when its criteria pass.
 | 0 | Contracts, mock sidecar, local bus | <span class="bj-badge bj-badge-built">Built</span> |
 | 1 | Host, dispatcher, cron bridge, CLI, security | <span class="bj-badge bj-badge-built">Built</span> |
 | 2 | OpenUSD and Blender workers | <span class="bj-badge bj-badge-built">Built</span> |
-| 3 | ComfyUI worker | <span class="bj-badge bj-badge-progress">In progress</span> |
+| 3 | ComfyUI worker | <span class="bj-badge bj-badge-built">Built</span> |
 | 4 | Houdini, Nuke and Resolve workers | <span class="bj-badge bj-badge-progress">In progress</span> |
 | 5 | The five-worker nightly chain, end to end | <span class="bj-badge bj-badge-planned">Planned</span> |
 
@@ -132,7 +132,7 @@ rolls back cleanly when a deliberately broken asset path fails validation.
 
 ## Phase 3: ComfyUI worker
 
-<span class="bj-badge bj-badge-progress">In progress</span>
+<span class="bj-badge bj-badge-built">Built</span>
 
 - A `comfyui-worker` wrapping ComfyUI's HTTP and WebSocket API behind the same protocol.
 - Deterministic workflow checkpoints: the graph, the seed, model hashes, input plates and the
@@ -146,7 +146,12 @@ Built: [the worker](comfyui-worker.md), on a fake ComfyUI in CI and a real one o
 workstation, and [its colour boundary](comfyui-worker.md#the-colour-boundary): a layer taken out
 of a multilayer EXR and converted with the show's OCIO config, in and back; and
 [the recipe](comfyui-worker.md#the-recipe-and-the-shipped-template), with the acceptance test on
-a live bus (`tests/e2e/phase3.bus.test.ts`, with the fake ComfyUI and a scripted model).
+a live bus (`tests/e2e/phase3.bus.test.ts`, with the fake ComfyUI and a scripted model). The
+Phase 3 items in section 9 of the spec are checked off.
+
+Real models have run the recipe by hand on a real ComfyUI, on a synthetic shot, and published
+its plate. No test has a real model in it, and CI has no GPU. The plate's handoff,
+`comfyui.plate.ready`, goes to a Nuke recipe that Phase 4 is still to write.
 
 **Accepted when:** an agent patches a seed, prompt and plate on a test workflow, progress
 streams while it runs, the float EXR output and its colour metadata validate, VRAM is released,

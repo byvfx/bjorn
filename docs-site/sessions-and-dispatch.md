@@ -16,7 +16,8 @@ and
     Everything on this page is built. Most of its tests run against the
     [mock worker](mock-worker.md), the end-to-end acceptance tests of Phase 1 included.
     Phase 2's acceptance test runs it with the [Blender worker](blender-worker.md) and the
-    [USD worker](usd-worker.md), with a scripted model.
+    [USD worker](usd-worker.md), and Phase 3's with the [ComfyUI worker](comfyui-worker.md) on
+    a fake ComfyUI, both with a scripted model.
 
 ## The orchestrator process
 

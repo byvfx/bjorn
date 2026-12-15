@@ -13,6 +13,7 @@ requests and reviews. The last section covers editing these docs.
 | `packages/sidecars/mock-worker` | `vfx_mock_worker`, the in-memory sidecar. See [The mock worker](mock-worker.md). |
 | `packages/sidecars/usd-worker` | `vfx_usd_worker`, the OpenUSD sidecar, on the `usd-core` wheel. See [The USD worker](usd-worker.md). |
 | `packages/sidecars/blender-worker` | `vfx_blender_worker`, the sidecar that runs inside Blender, and `install_deps.py` for what Blender's Python lacks. See [The Blender worker](blender-worker.md). |
+| `packages/sidecars/comfyui-worker` | `vfx_comfyui_worker`, the ComfyUI sidecar, which starts a ComfyUI of its own. See [The ComfyUI worker](comfyui-worker.md). |
 | `packages/sidecars/nuke-worker` | `vfx_nuke_worker`, the sidecar that runs inside Nuke, and `install_deps.py` for what Nuke's Python lacks. See [The Nuke worker](nuke-worker.md). |
 | `packages/cockpit/blender` | `bjorn_cockpit`, the panel in Blender, and `make_zip.py` that packs it. See [The cockpit](cockpit.md). |
 | `packages/orchestrator` | The control plane: supervisor, sidecar client, path map, audit log, redactor, dispatcher, Pi host, model routing, the `harness workers` responder, and the per-shot entry point `src/main.ts` that `pnpm orchestrator` runs. Its config is in `config/`. |
@@ -66,6 +67,8 @@ uv run pytest -q
   `VFX_BLENDER` names one (pytest also takes `blender` from the `PATH`), and
   `VFX_BLENDER_SMOKE` a newer one for the smoke test. See
   [The Blender worker](blender-worker.md#testing-it).
+- The ComfyUI worker's tests run against a fake ComfyUI, in CI too. The few on a real one are
+  skipped unless `VFX_COMFYUI` and `VFX_COMFYUI_PYTHON` name it; CI has no GPU and skips them.
 - The Nuke worker's tests run inside a real Nuke and are skipped unless `VFX_NUKE` names
   one that runs a script, with `VFX_NUKE_ARGS` for the flags it needs (`--indie`). CI has
   no Nuke and skips them. See [The Nuke worker](nuke-worker.md#testing-it).

@@ -61,7 +61,7 @@ flowchart TB
 
   subgraph workers [Sidecar workers, one per agent per shot]
     direction LR
-    blender[Blender] ~~~ usd[USD] ~~~ mock[Mock] ~~~ nuke[Nuke] ~~~ houdini[Houdini]:::planned ~~~ comfy[ComfyUI]:::planned
+    blender[Blender] ~~~ usd[USD] ~~~ mock[Mock] ~~~ comfy[ComfyUI] ~~~ nuke[Nuke] ~~~ houdini[Houdini]:::planned
   end
   orch -->|"JSON-RPC 2.0; spawn, ping, respawn"| workers
 
@@ -120,8 +120,9 @@ endpoint, and the host only ever uses the endpoint of the DCC a session belongs 
 | USD worker | `packages/sidecars/usd-worker` | Python | <span class="bj-badge bj-badge-built">Built</span> |
 | Blender worker | `packages/sidecars/blender-worker` | Python, inside Blender | <span class="bj-badge bj-badge-built">Built</span> |
 | Cockpit (the panel in Blender) | `packages/cockpit/blender` | Python, inside Blender | <span class="bj-badge bj-badge-built">Built</span> |
+| ComfyUI worker | `packages/sidecars/comfyui-worker` | Python, beside a ComfyUI it starts | <span class="bj-badge bj-badge-built">Built</span> |
 | Nuke worker | `packages/sidecars/nuke-worker` | Python, inside Nuke | <span class="bj-badge bj-badge-built">Built</span> |
-| Houdini, ComfyUI workers | `packages/sidecars/` | Python | <span class="bj-badge bj-badge-planned">Planned</span> |
+| Houdini worker | `packages/sidecars/` | Python | <span class="bj-badge bj-badge-planned">Planned</span> |
 
 The control plane is TypeScript because Pi Durable is, and it shares `packages/contracts` with
 the cron bridge and the CLI. The sidecars are Python because Houdini, Blender and Nuke embed
@@ -150,10 +151,11 @@ process serves one shot. It holds the layers from the dispatcher down:
 !!! note "Planned"
     One process for a whole sequence is recorded as later work (ADR-026). Most tests of
     what is here run against the [mock worker](mock-worker.md), the end-to-end acceptance
-    tests of Phase 1 included. The [USD worker](usd-worker.md) and the
-    [Blender worker](blender-worker.md) are the real ones so far, and Phase 2's acceptance
-    test runs both in one chain. The [Nuke worker](nuke-worker.md) is built and has no
-    acceptance test yet; the other DCC workers come in Phases 3 and 4.
+    tests of Phase 1 included. Phase 2's acceptance test runs the [USD worker](usd-worker.md)
+    and the [Blender worker](blender-worker.md) in one chain, and Phase 3's the
+    [ComfyUI worker](comfyui-worker.md) on a fake ComfyUI. The [Nuke worker](nuke-worker.md)
+    is built and has no acceptance test yet. The Houdini worker, also Phase 4's, is not
+    built.
 
 ## Core invariants
 
