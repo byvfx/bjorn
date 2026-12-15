@@ -28,7 +28,7 @@ requests from collaborators only, set 12-08). The spec,
   runs its Python. The shipped `agents.json` entry is unchanged: a TD adds `--indie` and
   a `workfile` template. Not done: the Nuke agent's recipes on the worker (the
   acceptance pull request), a full licence, nodes inside groups. Probes:
-  `C:\BjornLive\tools\nuke_probe7.py` to `14`, outputs in
+  `C:\BjornLive\tools\nuke_probe7.py` to `15`, outputs in
   `C:\BjornLive\scratch\nuke_probe`. Next in the order: `houdini-worker`.
 - **Phase 4 started 12-14 with its decisions.** The user: "build
   on indie, leave sidecars to TD we cna put in some good defaults, resolve put into phase

@@ -131,7 +131,7 @@ An item is `{ "path", "type" }`.
     | `read_node_versions` | Each Read at the script's top and the file its `file` knob names, the first hundred by name |
     | `write_node` | The first Write at the top by name, empty where there is none |
     | `expected_aovs` | The layers the last `expected_aovs` rule was asked for |
-    | `slapcomp_uri` | The newest preview a `cook_or_render` wrote, once there is one |
+    | `slapcomp_uri` | The newest preview a `cook_or_render` wrote, once there is one. A rollback takes it out: the preview may show the script it undid |
 
   The host asks for it after it opens the workfile and after each mutation or rollback. It
   reads names and knobs' text, opens no file and renders nothing: well under a second on a

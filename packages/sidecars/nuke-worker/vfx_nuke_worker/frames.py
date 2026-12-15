@@ -2,7 +2,9 @@
 
 Nuke takes both spellings in a Read's or a Write's ``file``. A run of ``#`` is a frame number
 padded to that many digits; ``%04d`` and ``%d`` are C's. The token is looked for in the file's
-name only: one in a folder's name is left alone, and such a path has no token here.
+name only: one in a folder's name is left alone, and such a path has no token here. A ``%d``
+at the start of a word is a token to Nuke too: it wrote ``plate_%depth.exr`` as
+``plate_7epth.exr`` for frame 7 (measured).
 """
 
 from __future__ import annotations

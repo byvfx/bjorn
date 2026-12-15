@@ -31,6 +31,8 @@ def test_a_frame_token_is_a_run_of_hashes_or_a_printf_one_in_the_files_name() ->
     assert frames.expand("/shot/plate.##.exr", 1001) == "/shot/plate.1001.exr"
     assert frames.expand("/shot/plate.####.exr", -5) == "/shot/plate.-005.exr"  # as C pads it
     assert frames.expand("/shot/still.exr", 9) == "/shot/still.exr"
+    # As Nuke reads it (measured): a %d that starts a word is a token.
+    assert frames.expand("/shot/plate_%depth.exr", 7) == "/shot/plate_7epth.exr"
     assert frames.suffix("/shot/plate.%04d.EXR") == "exr"
     assert frames.suffix("/shot.v1/plate") == ""
 

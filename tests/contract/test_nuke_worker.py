@@ -766,6 +766,9 @@ async def test_a_preview_goes_by_the_writes_file_type_and_a_batch_keeps_its_newe
     # The Write keeps its newest preview, of the same batch too.
     assert not first.parent.exists() and tree(second.parent) == ["out.1001.exr"]
     assert (await context(client))["slapcomp_uri"] == second.as_posix()
+    # A rollback undoes the script that preview shows: the context names none.
+    await client.result("scene.checkpoint", {"action": "rollback"}, key="rb")
+    assert "slapcomp_uri" not in await context(client)
 
 
 async def test_a_frame_range_nuke_does_not_count_to_is_refused_at_once(

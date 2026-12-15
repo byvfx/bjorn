@@ -926,6 +926,9 @@ class NukeWorker(SidecarWorker):
             with contextlib.suppress(OSError):
                 (self._scratch / now).unlink(missing_ok=True)
         self._dirty = checkpoint.snapshot["dirty"]
+        # A preview is a picture of the script it was rendered from, which may be one this
+        # rollback has just undone: the context names none until the next is rendered.
+        self._slapcomp = None
         self._checkpoints.drop_after(checkpoint)
         ctx.restore_results(checkpoint.results)
         return SceneCheckpointResult(checkpoint_ref=checkpoint.ref, restored=True, workfile=workfile)
