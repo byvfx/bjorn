@@ -61,6 +61,13 @@ def nodes(group: str | None = None) -> list[tuple[str, str]]:
     return sorted((name, kind) for name, kind in found)
 
 
+def taken(path: str) -> bool:
+    """Whether Nuke already answers for this name: a node, or a knob. A node made at the top
+    with the name of a knob of the script (``fps``, ``format``) cannot be found by name
+    afterwards: ``fps`` goes on meaning the knob (measured)."""
+    return bool(nuke.exists(path))
+
+
 def exists(path: str) -> bool:
     """Whether ``path`` names a node. ``nuke.exists`` is true of a knob too (``Blur1.size``):
     only a node has a knob called ``name``."""
@@ -131,8 +138,19 @@ def channels(path: str) -> list[str]:
     return tcl(f"channels {path}").split()
 
 
+def whole(path: str, knob: str) -> int:
+    """A knob's value as a whole number, an expression in it worked out: the knob's text is
+    ``{1000+1}`` for one, and TCL's ``value`` answers ``1001`` (measured). ``ValueError``
+    where there is no number to give."""
+    try:
+        return int(float(tcl(f"value {path}.{knob}")))
+    except (RuntimeError, OverflowError) as error:
+        raise ValueError(str(error)) from None
+
+
 def frame_range() -> tuple[int, int]:
-    return int(float(get(ROOT, "first_frame"))), int(float(get(ROOT, "last_frame")))
+    """The script's own range. ``ValueError`` where it cannot be read."""
+    return whole(ROOT, "first_frame"), whole(ROOT, "last_frame")
 
 
 def clear() -> None:

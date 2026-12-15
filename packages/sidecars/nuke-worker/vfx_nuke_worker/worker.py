@@ -75,7 +75,14 @@ group leaves every node made after it inside the group (measured); a Precomp rea
 script, with the code in it; the last two make no node."""
 MOVIES = frozenset({"mov", "mp4", "mxf"})
 """File types that are one file for the whole range."""
-TYPE_ALIASES = {"jpg": "jpeg", "tif": "tiff", "tiff16": "tiff", "ftif": "tiff", "ftiff": "tiff"}
+TYPE_ALIASES = {
+    "jpg": "jpeg", "tif": "tiff", "tiff16": "tiff", "ftif": "tiff", "ftiff": "tiff",
+    "tga": "targa", "mp4": "mov",
+}  # fmt: skip
+"""A file name's extension as the Write's ``file_type`` names the type (measured: the knob
+set to ``tga`` reads back ``targa``, ``mp4`` reads back ``mov``)."""
+FRAME_LIMIT = 2**31
+"""Past it ``nuke.execute`` raises ``OverflowError``: its frames are C integers (measured)."""
 ROOT_PROPERTIES = ("first_frame", "last_frame", "fps", "format")
 PANEL_STATE = "_panelDropped"
 """The end of a knob Nuke keeps beside each colour knob for its panel: not listed."""
@@ -471,7 +478,7 @@ class NukeWorker(SidecarWorker):
         batch = FileBatch(dry_run=dry_run, jail=self.jail)
         notes: list[str] = []
         outputs: list[dict[str, Any]] = []
-        previews: dict[str, Path] = {}
+        previews: list[tuple[str, Path]] = []
         self._changed = False
         try:
             try:
@@ -492,7 +499,7 @@ class NukeWorker(SidecarWorker):
                         ) from None
             except BaseException:
                 batch.discard()
-                for folder in previews.values():
+                for _, folder in previews:
                     shutil.rmtree(folder, ignore_errors=True)
                 self._put_back(before, ctx)
                 raise
@@ -527,9 +534,12 @@ class NukeWorker(SidecarWorker):
                 with contextlib.suppress(OSError):
                     (self._scratch / before["file"]).unlink(missing_ok=True)
 
-    def _keep_previews(self, previews: dict[str, Path], outputs: list[dict[str, Any]]) -> None:
-        """The batch's previews are now each Write's newest: the one it had before goes."""
-        for name, folder in previews.items():
+    def _keep_previews(
+        self, previews: list[tuple[str, Path]], outputs: list[dict[str, Any]]
+    ) -> None:
+        """The batch's previews are now each Write's newest: the one it had before goes,
+        an earlier one of this batch among them."""
+        for name, folder in previews:
             older = self._previews.get(name)
             if older is not None and older != folder:
                 shutil.rmtree(older, ignore_errors=True)
@@ -553,7 +563,7 @@ class NukeWorker(SidecarWorker):
         self._changed = False
 
     def _apply(
-        self, batch: FileBatch, previews: dict[str, Path], op: Any, index: int
+        self, batch: FileBatch, previews: list[tuple[str, Path]], op: Any, index: int
     ) -> tuple[str, dict[str, Any] | None]:
         if isinstance(op, SetParamOp):
             name = self._node(op.target, op_index=index)
@@ -601,7 +611,7 @@ class NukeWorker(SidecarWorker):
                     expected="a name of letters, digits and _ that starts with no digit", **refused,
                 )  # fmt: skip
             renamed = ".".join([*name.split(".")[:-1], text])
-            if renamed != name and (script.exists(renamed) or renamed == ROOT):
+            if renamed != name and (script.taken(renamed) or renamed == ROOT):
                 raise RpcError(ErrorCode.DCC_SCENE_ERROR, "NODE_EXISTS", **refused)
         if kind == knobs.FILE and text:
             # A file the script is told to read or write: an absolute host path in the jail
@@ -636,8 +646,9 @@ class NukeWorker(SidecarWorker):
             raise RpcError(ErrorCode.DCC_SCENE_ERROR, "UNSUPPORTED_NODE_TYPE", **unsupported)
         if not script.NAME.fullmatch(op.name) or op.name == ROOT:
             raise RpcError(ErrorCode.DCC_SCENE_ERROR, "INVALID_PATH", **refused)
-        if script.exists(op.name):
-            # Nuke would number the name (Blur1 for a second Blur) without a word.
+        if script.taken(op.name):
+            # Nuke would number the name (Blur1 for a second Blur) without a word, and a
+            # node named as a knob of the script is (fps) could not be found by name.
             raise RpcError(ErrorCode.DCC_SCENE_ERROR, "NODE_EXISTS", **refused)
         self._changed = True
         try:
@@ -653,8 +664,11 @@ class NukeWorker(SidecarWorker):
                 ErrorCode.DCC_SCENE_ERROR, "UNSUPPORTED_NODE_TYPE",
                 reason="Nuke made no node of that name", **unsupported,
             )  # fmt: skip
+        name = op.name
         for param, value in (op.params or {}).items():
-            self._set(op.name, op.name, param, value, index)
+            self._set(name, name, param, value, index)
+            if param == "name":  # the params after it are the renamed node's
+                name = value
         return f"create {op.node_type} {op.name}"
 
     def _delete(self, op: DeleteNodeOp, index: int) -> str:
@@ -699,8 +713,16 @@ class NukeWorker(SidecarWorker):
         """The frames to render: the op's, else the script's own range."""
         try:
             first, last = frame_range if frame_range is not None else script.frame_range()
-        except ValueError:  # the script's range is an expression
-            first, last = 1, 0
+        except ValueError:  # an expression in the script's range that gives no number
+            raise RpcError(
+                ErrorCode.DCC_SCENE_ERROR, detail,
+                reason="the script's frame range cannot be read: give a frame_range", **refused,
+            ) from None  # fmt: skip
+        if not (-FRAME_LIMIT <= first < FRAME_LIMIT and -FRAME_LIMIT <= last < FRAME_LIMIT):
+            raise RpcError(
+                ErrorCode.DCC_SCENE_ERROR, detail,
+                reason="a frame number Nuke does not count to", **refused,
+            )  # fmt: skip
         if first > last:
             raise RpcError(
                 ErrorCode.DCC_SCENE_ERROR, detail,
@@ -722,7 +744,7 @@ class NukeWorker(SidecarWorker):
         try:
             script.put(name, "file", file)
             script.execute(name, *span)
-        except (RuntimeError, ValueError) as error:
+        except (RuntimeError, ValueError, OverflowError) as error:
             # Nuke's own sentence: no channels to write, a Read's file that is not there, a
             # format Indie does not render.
             raise RpcError(
@@ -732,7 +754,7 @@ class NukeWorker(SidecarWorker):
             script.put(name, "file", kept)
 
     def _preview(
-        self, batch: FileBatch, previews: dict[str, Path], op: CookOrRenderOp, index: int
+        self, batch: FileBatch, previews: list[tuple[str, Path]], op: CookOrRenderOp, index: int
     ) -> tuple[str, dict[str, Any] | None]:
         """The slapcomp preview: a Write rendered into the scratch dir, never to the path its
         own ``file`` names. It is no export: the answer has a ``preview_uri`` and no
@@ -740,7 +762,8 @@ class NukeWorker(SidecarWorker):
         refused = {"target": op.target, "op_index": index}
         name = self._write(op.target, index)
         span = self._span(op.frame_range, "RENDER_FAILED", refused)
-        kind = frames.suffix(script.get(name, "file")) or script.get(name, "file_type").strip()
+        # Nuke goes by the Write's file_type where it is set, whatever its file is called.
+        kind = script.get(name, "file_type").strip() or frames.suffix(script.get(name, "file"))
         if not _FILE_TYPE.fullmatch(kind):
             kind = "exr"
         note = f"render {op.target} {span[0]}-{span[1]} (preview)"
@@ -755,7 +778,7 @@ class NukeWorker(SidecarWorker):
             raise RpcError(
                 ErrorCode.DCC_SCENE_ERROR, "RENDER_FAILED", reason=type(error).__name__, **refused
             ) from None
-        previews[name] = folder
+        previews.append((name, folder))
         self._execute(name, file.as_posix(), span, "RENDER_FAILED", refused)
         if not os.path.isfile(frames.expand(file.as_posix(), span[0])):
             raise RpcError(
@@ -793,8 +816,12 @@ class NukeWorker(SidecarWorker):
                 ErrorCode.DCC_SCENE_ERROR, "EXPORT_FAILED",
                 reason=f"more than {MAX_EXPORT_FRAMES} frames in one export", **refused,
             )  # fmt: skip
-        finals = [frames.expand(sent, frame) for frame in range(span[0], span[1] + 1)]
-        finals = finals if many else [sent]
+        # One name a frame only where the name has a token: the cap above bounds this list.
+        finals = (
+            [frames.expand(sent, frame) for frame in range(span[0], span[1] + 1)]
+            if many
+            else [sent]
+        )
         # Each frame against what was written before this op: the frames of one export share
         # a version folder, and are no reason to refuse each other.
         earlier = self._written | batch.written

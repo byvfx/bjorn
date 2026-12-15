@@ -511,6 +511,39 @@ async def test_nodes_are_made_connected_and_deleted_by_name(nuke: tuple[RpcClien
     assert len(await paths(client, query="NoOp")) == 30
 
 
+async def test_a_name_nuke_already_answers_for_is_taken(nuke: tuple[RpcClient, Shot]) -> None:
+    client, _ = nuke
+    for op in [
+        create("grade"),
+        # A knob of the script: a node of that name could not be found by it (measured).
+        create("fps"),
+        set_param("loose", "name", "format"),
+        set_param("grp.inner", "name", "disable"),  # a knob of the group
+    ]:
+        assert (await refused(client, op))["detail"] == "NODE_EXISTS", op
+    assert await paths(client) == ALL_PATHS
+    # A name among a new node's params renames it, and the params after it are its own.
+    made = {**create("b", "Blur"), "params": {"name": "b2", "size": 3}}
+    await mutate(client, made, key="b2")
+    assert await knob(client, "b2", "size") == 3
+    assert "b" not in await paths(client)
+
+
+async def test_a_text_nuke_would_read_a_variable_in_is_not_set(
+    nuke: tuple[RpcClient, Shot],
+) -> None:
+    client, _ = nuke
+    # A Text node's message is evaluated when it renders: $env(NAME) would draw the worker's
+    # environment, its token with it, into a frame (measured).
+    data = await refused(
+        client, create("burn", "Text2"), set_param("burn", "message", "$env(VFX_SIDECAR_AUTH_TOKEN)")
+    )
+    assert data["detail"] == "PARAM_TYPE_MISMATCH" and data["op_index"] == 1
+    assert "$name" in data["expected"]
+    await mutate(client, create("burn", "Text2", message="100 $"), key="burn")
+    assert await knob(client, "burn", "message") == "100 $"
+
+
 @pytest.mark.parametrize(
     ("op", "detail"),
     [
@@ -712,6 +745,82 @@ async def test_export_refuses_what_it_cannot_write_and_leaves_nothing(
     assert tree(shot.folder) == [shot.workfile.name]
     # The version was not taken by the attempt.
     assert (await mutate(client, export(output, frame_range=[1001, 1001]), key="ok"))["applied_ops"]
+
+
+async def test_a_preview_goes_by_the_writes_file_type_and_a_batch_keeps_its_newest(
+    nuke: tuple[RpcClient, Shot],
+) -> None:
+    client, shot = nuke
+    # The Write's file says .mov and its file_type says exr: Nuke writes exr (measured), and
+    # one .mov name would be refused for two frames.
+    await mutate(client, set_param("out", "file", (shot.folder / "final.mov").as_posix()), key="mov")
+    result = await mutate(
+        client,
+        render(frame_range=[1001, 1002]),
+        set_param("grade", "white", 3),
+        render(frame_range=[1001, 1001]),
+        key="twice",
+    )
+    first, second = (Path(output["preview_uri"]) for output in result["outputs"])
+    assert first.name == second.name == "out.%04d.exr"
+    # The Write keeps its newest preview, of the same batch too.
+    assert not first.parent.exists() and tree(second.parent) == ["out.1001.exr"]
+    assert (await context(client))["slapcomp_uri"] == second.as_posix()
+
+
+async def test_a_frame_range_nuke_does_not_count_to_is_refused_at_once(
+    nuke: tuple[RpcClient, Shot],
+) -> None:
+    client, shot = nuke
+    still = (shot.folder / "still.exr").as_posix()
+    frames = (shot.folder / "f.####.exr").as_posix()
+    started = time.monotonic()
+    for op, detail in [
+        (render(frame_range=[1, 2**40]), "RENDER_FAILED"),
+        (render(frame_range=[2**40, 2**40]), "RENDER_FAILED"),
+        # One file: no list of a name a frame is made for it.
+        (export(still, frame_range=[1, 2**53 - 1]), "EXPORT_FAILED"),
+        (export(still, frame_range=[1, 2**30]), "EXPORT_FAILED"),
+        (export(frames, frame_range=[2**40, 2**40]), "EXPORT_FAILED"),
+        (export(frames, frame_range=[1, 2**30]), "EXPORT_FAILED"),  # more than one export writes
+    ]:
+        assert (await refused(client, op))["detail"] == detail, op
+    assert time.monotonic() - started < 30
+    assert tree(shot.folder) == [shot.workfile.name]
+
+
+async def test_an_export_takes_the_extension_nuke_gives_a_file_type(
+    nuke: tuple[RpcClient, Shot],
+) -> None:
+    client, shot = nuke
+    output = (shot.folder / "t.####.tga").as_posix()
+    # The knob's name for the type is targa, the file's is tga (measured).
+    await mutate(
+        client,
+        set_param("out", "file_type", "targa"),
+        export(output, frame_range=[1001, 1001]),
+        key="tga",
+    )
+    assert (shot.folder / "t.1001.tga").stat().st_size > 0
+
+
+async def test_a_range_written_as_an_expression_is_worked_out(
+    spawn: Callable[..., Any], scenes: tuple[Path, str], tmp_path: Path
+) -> None:
+    shot = Shot(tmp_path, scenes, "ranged")
+    _, client = await spawn()
+    await client.result("scene.open", {"workfile": shot.workfile.as_posix()}, key="open")
+    # The knobs' text is {1000+1} and {1000+5}: what they give is 1001 and 1005.
+    expected = {"expected_aovs": LAYERS, "frame_range": [1001, 1005]}
+    result = await client.result(
+        "scene.validate",
+        {"rules": ["read_files", "expected_aovs", "frame_range"], "expected": expected},
+        key="v",
+    )
+    assert result == {"passed": True, "issues": []}
+    made = (await mutate(client, render(), key="p"))["outputs"][0]
+    assert made["frame_range"] == [1001, 1005]
+    assert len(list(Path(made["preview_uri"]).parent.iterdir())) == 5
 
 
 # --- scene.validate ---

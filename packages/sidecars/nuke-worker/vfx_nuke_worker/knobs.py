@@ -12,6 +12,7 @@ knob back after setting it (``same``) and refuses what Nuke changed on the way.
 from __future__ import annotations
 
 import math
+import re
 from typing import Any
 
 __all__ = ["BadValue", "Unsupported", "from_text", "same", "to_text"]
@@ -33,6 +34,9 @@ CODE = frozenset({"PythonKnob", "PyScript_Knob", "Script_Knob"})
 """Python or TCL Nuke runs by itself (``beforeRender``, ``onScriptLoad``): never set."""
 
 REL_TOLERANCE = 1e-6
+_VARIABLE = re.compile(r"\$[A-Za-z0-9_{:]")
+"""``$name``, ``${name}``, ``$::name``: what TCL reads as a variable. A ``$`` before
+anything else (``100 $``) is a dollar sign to it."""
 
 
 class BadValue(ValueError):
@@ -64,6 +68,11 @@ def _plain(value: Any, what: str) -> str:
     if "[" in value:
         # Nuke would run what is between the brackets as TCL, which reaches Python.
         raise BadValue(f"{what} without a [ (Nuke would run it as TCL)")
+    if _VARIABLE.search(value):
+        # A knob Nuke evaluates (a Text node's message) reads it as a TCL variable when
+        # the node renders: $env(NAME) would draw the worker's environment into a frame
+        # (measured).
+        raise BadValue(f"{what} without a $name (Nuke would read it as a TCL variable)")
     return value
 
 

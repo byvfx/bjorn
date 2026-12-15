@@ -11,6 +11,8 @@ licence writes ``.nkind`` and opens nothing else. In ``<folder>``:
   ``loose`` connected to nothing, and the group ``grp`` with the Blur ``inner`` in it; the
   script's range is 1001 to 1005;
 - ``broken``: the same, and the Read ``gone`` of files that are not there;
+- ``ranged``: ``sh010`` with the Read's ``first`` and the script's ``last_frame`` written
+  as expressions that give the same numbers;
 - ``crowded``: 2,000 Reads and a Write;
 - ``heavy``: the Write ``slow`` on a blur that takes a good part of a second a frame.
 
@@ -83,10 +85,15 @@ nuke.knob("gone.first", "1")
 nuke.knob("gone.last", "3")
 save("broken")
 
+shot()
+nuke.tcl("knob plate.first {{1000+1}}")
+nuke.tcl("knob root.last_frame {{1000+5}}")
+save("ranged")
+
 start()
 nuke.tcl(
-    'for {set i 0} {$i < 2000} {incr i} {Read "inputs 0 name [format read_%%04d $i] file %s first 1001 last 1005"}'
-    % PLATE
+    "for {set i 0} {$i < 2000} {incr i} "
+    '{Read "inputs 0 name [format read_%04d $i] file ' + PLATE + ' first 1001 last 1005"}'
 )
 nuke.tcl("Write {inputs 0 name out file_type exr}")
 nuke.tcl("input out 0 read_0000")

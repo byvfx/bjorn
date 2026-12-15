@@ -78,6 +78,11 @@ def test_a_value_becomes_the_text_nuke_sets_a_knob_from(
         ("Multiline_Eval_String_Knob", "frame [frame]"),
         ("File_Knob", "[python {'x'}].exr"),
         ("File_Knob", "$env(HOME)/x.exr"),
+        ("File_Knob", "C:/shows/100$/x.exr"),
+        # A Text node's message is evaluated when it renders: the environment in a frame.
+        ("Multiline_Eval_String_Knob", "$env(VFX_SIDECAR_AUTH_TOKEN)"),
+        ("String_Knob", "${home}"),
+        ("EvalString_Knob", "$::env(HOME)"),
         ("Enumeration_Knob", 2),
         ("Enumeration_Knob", " "),
         ("ChannelMask_Knob", ["rgb"]),
@@ -92,6 +97,11 @@ def test_a_value_of_the_wrong_kind_is_refused(knob_class: str, value: Any) -> No
 def test_a_knob_of_code_or_of_no_plain_value_is_not_set(knob_class: str) -> None:
     with pytest.raises(knobs.Unsupported):
         knobs.to_text(knob_class, "import os")
+
+
+def test_a_dollar_sign_that_names_no_variable_is_text() -> None:
+    assert knobs.to_text("String_Knob", "100 $") == "100 $"
+    assert knobs.to_text("Multiline_Eval_String_Knob", "$ 5, or 5$.") == "$ 5, or 5$."
 
 
 def test_what_nuke_holds_after_a_set_is_compared_with_what_was_sent() -> None:

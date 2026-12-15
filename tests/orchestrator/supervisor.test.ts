@@ -948,7 +948,10 @@ describe.skipIf(!NUKE)("the nuke-worker under the supervisor", { timeout: 180_00
     const written = spawnSync(NUKE!, [...NUKE_ARGS, "-t", resolve("tests/contract/nuke_scene.py"), shows], {
       encoding: "utf8",
       windowsHide: true,
+      timeout: 300_000,
     });
+    // A Nuke that hangs is a failure, not a skip.
+    if (written.error) throw written.error;
     // An Indie licence saves .nkind and opens nothing else: the script says which it wrote.
     const extension = /NUKE_SCENE_WRITTEN (\.[a-z]+)/.exec(written.stdout ?? "")?.[1];
     // A Nuke that runs no script (no licence, a build past its date) has nothing of the

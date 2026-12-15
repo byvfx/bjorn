@@ -165,14 +165,18 @@ and the worker reads the knob back after setting it and refuses what Nuke change
   Text is refused, so an expression cannot be set.
 - A boolean for a checkbox (`disable`).
 - A string for a text knob (`label`). One with a `[` in it is refused: Nuke would run what the
-  brackets hold as TCL, which reaches Python.
+  brackets hold as TCL, which reaches Python. So is one with a TCL variable in it (`$name`,
+  `${name}`): a Text node's message is evaluated when it renders, and `$env(NAME)` would
+  draw the worker's environment into a frame. A `$` before anything else is a dollar sign.
 - The name of an item, a layer, a channel or a format for the knobs set that way (`filter`,
   `channels`, `format`). A name Nuke does not know is refused.
 - A file path for a file knob (a Read's or a Write's `file`): absolute and inside the jail,
   with the frame token as `####` or `%04d`. A `[` or a `$` is refused, for the same reason,
   and a backslash is written as `/`, since Nuke reads it as an escape.
 - `name` renames the node, and its target changes with it. A name that is taken is
-  `NODE_EXISTS`: Nuke would leave two nodes answering to it.
+  `NODE_EXISTS`: Nuke would leave two nodes answering to it. A name that a knob beside it
+  has is taken too (`fps`, `format` at the script's top): Nuke would go on reading it as
+  the knob, and the node could not be found.
 
 A knob that holds code Nuke runs by itself (`beforeRender`, `knobChanged`, `onScriptLoad`) is
 never set: `UNSUPPORTED_PARAM_TYPE`, as for the knob classes with no plain value (a roto
@@ -181,17 +185,20 @@ shape, a lookup curve).
 **Creating.** In a script a node is made by the TCL command of its class's name, so
 `node_type` must be a class name with a capital first letter (`Blur`, `Merge2`, `Shuffle`),
 which no TCL command of Nuke's own has. `Group`, `LiveGroup`, `Gizmo`, `Precomp` and `Root` are
-refused. A name that a node already has is `NODE_EXISTS`: Nuke would number the duplicate. A
+refused. A name that a node or a knob of the script already has is `NODE_EXISTS`: Nuke would
+number the duplicate. A
 knob in `params` that the node does not have is `PARAM_NOT_FOUND`, where Nuke would only warn.
 
 ### Preview and export
 
 Both render a Write node with `nuke.execute`, over `frame_range` or, without one, the script's
-own range. The Write's own `file` knob is left as it was: the worker points the Write at its
+own range (an expression in it worked out). A frame number past 2,147,483,647 is refused:
+Nuke does not count that far. The Write's own `file` knob is left as it was: the worker points the Write at its
 own path for the render and puts the knob back.
 
 `cook_or_render` writes the slapcomp preview into the scratch dir, as an image sequence of the
-Write's own file type (EXR where it names none). Its entry in `outputs` has `preview_uri` (the
+Write's own file type: its `file_type` knob where that is set, as Nuke goes by it, else its
+file's extension, else EXR. Its entry in `outputs` has `preview_uri` (the
 files, with `%04d` for the frame), `frame_range` and `preview: true`, and no `artifact_uri`: a
 preview is no export, and starts no [handoff](sessions-and-dispatch.md#handoffs). A Write keeps
 its newest preview; the one before is removed.
@@ -202,12 +209,17 @@ its newest preview; the one before is removed.
   one file a frame. Without one it is one file, for one frame or a movie.
 - The file type is the name's extension. A Write whose `file_type` knob is set to another type
   is refused with `UNSUPPORTED_EXPORT_FORMAT`: Nuke goes by the knob, and the name would lie.
+  (`jpg` is the knob's `jpeg`, `tif` its `tiff`, `tga` its `targa`, `mp4` its `mov`.)
+- At most 100,000 frames in one export.
 - The jail and write-once publishing apply, as for the [USD worker](usd-worker.md#export): a
   second export into a published version folder is `PUBLISH_IMMUTABLE`. Outside the publish
   prefixes a file already there is replaced.
 - Every frame is written under a temporary name and moved to its place when the whole batch
   went through. A failed batch leaves no frame and no folder it made, and a worker that was
-  killed mid-render leaves no version folder, so a retry can have the version.
+  killed mid-render leaves no version folder, so a retry can have the version. What a
+  killed worker does leave is the frames it had rendered, as hidden files
+  (`.<name>.<pid>.<op>.tmp.<ext>`) in the nearest folder that was there before the export:
+  nothing removes them yet.
 - A render that fails is `EXPORT_FAILED` (or `RENDER_FAILED` for a preview) with Nuke's own
   sentence as the `reason`: a Read whose file is not there, no channels to write, a format
   larger than Nuke Indie renders.
@@ -224,7 +236,8 @@ and `frame_range`.
 ### Validation
 
 Three rules. Each looks at the Read nodes at the script's top that are not disabled, and
-renders nothing.
+renders nothing. A range written as an expression is worked out; a Read whose range gives no
+number is a `MISSING_FILE` issue, and such a script range a `FRAME_RANGE_MISMATCH`.
 
 | Rule | What it checks | Issue code | Issue `target` |
 | :--- | :--- | :--- | :--- |

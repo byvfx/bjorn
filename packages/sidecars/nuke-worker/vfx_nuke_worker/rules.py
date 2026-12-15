@@ -40,11 +40,17 @@ def _file(name: str) -> str:
         return script.get(name, "file")
 
 
-def _span(name: str) -> tuple[int, int]:
+def _span(name: str) -> tuple[int, int] | None:
+    """The frames a Read reads, ``None`` where neither its own range nor the script's can
+    be read (an expression that gives no number)."""
     try:
-        return int(float(script.get(name, "first"))), int(float(script.get(name, "last")))
-    except ValueError:  # an expression
+        return script.whole(name, "first"), script.whole(name, "last")
+    except ValueError:
+        pass
+    try:
         return script.frame_range()
+    except ValueError:
+        return None
 
 
 def _missing(pattern: str, first: int, last: int) -> tuple[int, str | None]:
@@ -74,7 +80,13 @@ def _read_files(expected: dict[str, Any]) -> list[ValidationIssue]:
         if not pattern:
             issues.append(_issue("read_files", "MISSING_FILE", name, "the Read names no file"))
             continue
-        first, last = _span(name)
+        span = _span(name)
+        if span is None:
+            # Not passed unlooked at: which files it reads is not known.
+            detail = "the Read's frame range cannot be read"
+            issues.append(_issue("read_files", "MISSING_FILE", name, detail))
+            continue
+        first, last = span
         if last - first >= MAX_FRAMES:
             detail = f"a range of {last - first + 1} frames is more than this rule looks for"
             issues.append(_issue("read_files", "MISSING_FILE", name, detail))
@@ -100,8 +112,8 @@ def _layers() -> set[str]:
     for name in reads():
         if not _in_use(name):
             continue
-        pattern = _file(name)
-        if not pattern or not os.path.isfile(frames.expand(pattern, _span(name)[0])):
+        pattern, span = _file(name), _span(name)
+        if not pattern or span is None or not os.path.isfile(frames.expand(pattern, span[0])):
             continue
         for channel in script.channels(name):
             found.add(channel)
@@ -150,7 +162,11 @@ def _frame_range(expected: dict[str, Any]) -> list[ValidationIssue]:
             expected="frame_range: [start, end]",
         )
     start, end = int(wanted[0]), int(wanted[1])
-    first, last = script.frame_range()
+    try:
+        first, last = script.frame_range()
+    except ValueError:
+        detail = f"the script's range cannot be read, expected {start} to {end}"
+        return [_issue("frame_range", "FRAME_RANGE_MISMATCH", "/", detail)]
     if (first, last) == (start, end):
         return []
     return [
