@@ -235,7 +235,7 @@ first shape to argue with, not the user's and not decided.
 
 **BjornIO** (user, 2026-12-14: "Let's take what prism is doing make our own"; the name is
 the user's): a first trial of the names, both ways, outside this repository in
-`C:\BjornLive\bjornio`. Its features follow Prism's IO Tools' public documentation, none of its
+`C:\bjornio`. Its features follow Prism's IO Tools' public documentation, none of its
 code: that plugin is part of Prism's paid plan. Beyond it: the client's names and each file's
 hash in a record, the count sheet, a check of the delivery as a whole, and a model for what
 code leaves open. It is no part of Bjorn until ADR-036's order says so; the user expects it to
@@ -256,6 +256,26 @@ test are invented. Scripts in `C:\BjornLive\open_data\tears_of_steel`. What it s
   passing, Gemma placed 52 of 100, asked about the other 48, and got none wrong. The rules
   were written on this data, so another show is the real test.
 - **One roll can feed two shots** (six do here): a question, never a pick.
+
+**Joined to Bjorn by hand (2026-12-15).** An invented delivery (24 plain EXR frames and an
+email) went through BjornIO into `SYNTH/s000/sh000`, one ComfyUI plate run on `gemma4:12b`
+made a plate from it, and BjornIO sent that back as `S001_0010_BYV_aiplate_v01.exr`. One run,
+scripts in `C:\BjornLive\bjorn_link`. Nothing in Bjorn's code was changed. What was filled in by
+hand is what a shot record has to hold, or what a link has to do:
+
+- **What kind of picture the plate is.** The shot's workflow asks for Blender's
+  `ViewLayer.Combined`; a client's plate has no such layer, so the run was refused
+  (`LAYER_NOT_FOUND`) and published nothing. It took a second workflow file without the layer.
+- **The plate's colour space.** Nobody said it: the worker took the config's `scene_linear`,
+  which was right only because the plate was made so. Ingest should ask when nothing says.
+- **Resolution and frame range,** typed into the command. The recipe makes one frame of the 24,
+  and the published name has no frame number.
+- **Which plate a result came from.** Bjorn's snapshot beside the result has the plate's path
+  and sha256; BjornIO's record of what was sent does not read it, so a trace of the client's
+  clip does not reach the delivery by itself.
+- **A fault of Bjorn's it showed:** after the refusal Gemma went round in circles until its
+  answer was cut off at the token limit (`stopReason: length`), and the event was counted as
+  done with nothing published. The host never looks at the stop reason.
 
 ### How it is done today (searched 2026-12-14 by an agent)
 
