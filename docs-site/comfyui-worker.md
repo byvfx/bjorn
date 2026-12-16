@@ -1,6 +1,6 @@
 # The ComfyUI worker
 
-<span class="bj-badge bj-badge-progress">Partly built</span>
+<span class="bj-badge bj-badge-built">Built</span>
 
 The ComfyUI worker (`packages/sidecars/comfyui-worker`) is the sidecar for ComfyUI, the node
 graph that runs image models. This page covers how it starts its own ComfyUI, the workflow and

@@ -71,18 +71,20 @@ built.
 | OpenUSD, on the `usd-core` wheel with no DCC installed | <span class="bj-badge bj-badge-built">Built</span> [The USD worker](usd-worker.md) |
 | Blender 4.2 LTS, with a smoke test on 5.2 | <span class="bj-badge bj-badge-built">Built</span> [The Blender worker](blender-worker.md) |
 | ComfyUI | <span class="bj-badge bj-badge-built">Built</span> [The ComfyUI worker](comfyui-worker.md) |
-| Houdini and Nuke | <span class="bj-badge bj-badge-planned">Planned</span> Phase 4 of the [roadmap](roadmap.md) |
+| Nuke, on Nuke Indie 17 | <span class="bj-badge bj-badge-built">Built</span> [The Nuke worker](nuke-worker.md). Its recipes do not run on it yet |
+| Houdini and DaVinci Resolve | <span class="bj-badge bj-badge-planned">Planned</span> Phase 4 of the [roadmap](roadmap.md) |
 
 There is also the [mock worker](mock-worker.md), a stand-in with a scene in memory, for trying
 the control plane with no DCC at all.
 
 ### Is it ready for production?
 
-No. It is early. The control plane and three workers are built and tested, and the tests use
+No. It is early. The control plane and four workers are built and tested, and the tests use
 scripted stand-ins for the model. A real model has driven Blender, OpenUSD and ComfyUI through
-the shipped recipes in runs by hand, on a synthetic shot. No show has run on it, the Houdini
-and Nuke workers do not exist, and the chaos tests of the full chain are planned. The
-[roadmap](roadmap.md) has each phase and what it was accepted on.
+the shipped recipes in runs by hand, on a synthetic shot. No agent has driven the Nuke worker
+yet: its own tests pass on Nuke Indie 17, no full licence has run it, and its recipes are still
+to come. No show has run on Bjorn, the Houdini worker does not exist, and the chaos tests of the
+full chain are planned. The [roadmap](roadmap.md) has each phase and what it was accepted on.
 
 ## Running it
 
@@ -100,6 +102,9 @@ To run an agent's turn you also need a model the agent can reach (see
   Blender version.
 - For ComfyUI, a ComfyUI checkout and Python environment
   [of the worker's own](comfyui-worker.md#its-own-comfyui), and a GPU for a real generation.
+- For Nuke, a licensed Nuke (the worker is tested on Nuke Indie 17 only) and
+  [the worker's dependencies](nuke-worker.md#installing-what-it-needs). The shipped Nuke recipes
+  do not run on it yet.
 
 ### Which operating systems?
 
@@ -110,8 +115,9 @@ runs on macOS too.
 ### Do I need a licensed DCC or a GPU?
 
 Not to try it. The mock worker needs neither, the USD worker runs on a Python wheel, and
-Blender is free. A GPU matters for a real ComfyUI generation and for local models. The licensed
-DCCs (Houdini, Nuke) come with Phase 4.
+Blender is free. A GPU matters for a real ComfyUI generation and for local models. The
+[Nuke worker](nuke-worker.md) needs a Nuke licence, and Nuke Indie is the one it is tested on.
+Houdini comes later in Phase 4.
 
 ### Which models can it use?
 
@@ -244,7 +250,8 @@ whose scene nobody else is changing. A session an artist is working in is none o
 
 ### What comes next?
 
-Phase 4, the Houdini and Nuke workers, then Phase 5, the whole chain end to end with chaos
+The rest of Phase 4: the Houdini worker, the Nuke agent's recipes on the Nuke worker that is
+already built, and a DaVinci Resolve worker. Then Phase 5, the whole chain end to end with chaos
 tests. There are no dates: a phase is done when its acceptance criteria pass. See the
 [roadmap](roadmap.md).
 

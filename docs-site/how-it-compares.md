@@ -10,9 +10,10 @@ projects for their current state.
 !!! note "Bjorn is early"
 
     Every comparison below is between Bjorn's design and other projects' shipped features. The
-    control plane is built and tested against a mock worker; no real DCC worker exists yet (see
-    the [roadmap](roadmap.md)). Several of the projects here drive real Houdini, Nuke and
-    Blender sessions today, which Bjorn does not.
+    control plane is built, with workers for OpenUSD, Blender, ComfyUI and Nuke (tested on Nuke
+    Indie only, with no recipe running on it yet). Houdini has no worker, and no show has run on
+    Bjorn (see the [roadmap](roadmap.md)). Several of the projects here drive real Houdini, Nuke
+    and Blender sessions today.
 
 ## The layers
 
@@ -86,7 +87,7 @@ The first two columns describe what is typical of each kind of project, not ever
 | Agent-to-agent work | Not applicable | Through the outside agent | Events on a durable bus, with a hop ceiling |
 | Before a publish | Left to the client | Left to the client | Held for a person |
 | NDA or restricted content | Left to the client | Left to the client | Forced onto local models by the envelope |
-| Drives a real DCC today | Yes | Yes | Not yet |
+| Drives a real DCC today | Yes | Yes | Blender, in runs by hand on a synthetic shot. The Nuke worker is built and no agent has driven it yet; Houdini is planned |
 
 ## What Bjorn does not do
 
@@ -104,5 +105,5 @@ The tool-access layer is converging on MCP, including first-party servers from t
 Bjorn's sidecars speak their own small [JSON-RPC protocol](sidecar-protocol.md) because the
 control plane needs things MCP does not standardise: a mutation lock, an idempotency cache, a
 checkpoint before every change, and one set of error codes across five tools. Nothing stops a
-worker from wrapping a vendor's MCP server behind that protocol, the way the ComfyUI worker is
-planned to wrap ComfyUI's HTTP API.
+worker from wrapping a vendor's MCP server behind that protocol, the way the
+[ComfyUI worker](comfyui-worker.md) wraps ComfyUI's HTTP API.

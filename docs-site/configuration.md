@@ -84,7 +84,7 @@ values, a string or a pair of integers each. It may not set `show`, `sequence`, 
     [its dependencies installed](blender-worker.md#installing-what-it-needs)), and the ComfyUI
     agent's (`uv run comfyui-worker`, the [ComfyUI worker](comfyui-worker.md)), which starts
     where `VFX_COMFYUI` and `VFX_COMFYUI_PYTHON` name a ComfyUI checkout and its Python and
-    exits at once where they don't; it has no recipe yet. The Nuke agent's (`nuke -t ...`,
+    exits at once where they don't. The Nuke agent's (`nuke -t ...`,
     the [Nuke worker](nuke-worker.md)) is built too: it needs `nuke` on the `PATH`,
     [its dependencies installed](nuke-worker.md#installing-what-it-needs), `"--indie"`
     before `"-t"` on an Indie licence, and a `workfile` template or an event that names

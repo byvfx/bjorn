@@ -17,12 +17,13 @@ for final waits for a person to approve it.
     sidecar server, the supervisor, sessions, the bus, schedules, recipes, the `harness` CLI
     and the approval gate. The orchestrator runs as one process per shot
     (`pnpm orchestrator`), and `harness workers` reports on the sidecars it supervises. The
-    end-to-end acceptance tests of Phase 1 pass against the mock. Two real workers are built,
-    for OpenUSD and for Blender, and Phase 2's acceptance test runs them in one chain over
-    the bus with a scripted model. A real model has driven them too, in runs by hand: the
-    layout sweep in Blender through to the shot's stage in OpenUSD. No test has a real model
-    in it. The [Nuke worker](nuke-worker.md) is built and tested on Nuke Indie, with no
-    acceptance test yet. Houdini and ComfyUI have no worker. The
+    end-to-end acceptance tests of Phase 1 pass against the mock. Four real workers are built.
+    Phase 2's acceptance test runs the [Blender](blender-worker.md) and
+    [OpenUSD](usd-worker.md) workers in one chain over the bus, and Phase 3's runs the
+    [ComfyUI worker](comfyui-worker.md) on a fake ComfyUI, both with a scripted model. A real
+    model has driven all three too, in runs by hand. No test has a real model in it. The
+    [Nuke worker](nuke-worker.md) is built and tested on Nuke Indie 17 only; its recipes do not
+    run on it yet, and it has no acceptance test. Houdini has no worker. The
     [roadmap](roadmap.md) says what is built, what is in progress and what is planned.
 
 ```mermaid
@@ -79,6 +80,7 @@ flowchart LR
 - [The mock worker](mock-worker.md)
 - [The USD worker](usd-worker.md)
 - [The Blender worker](blender-worker.md)
+- [The ComfyUI worker](comfyui-worker.md)
 - [The Nuke worker](nuke-worker.md)
 
 </div>
@@ -105,8 +107,8 @@ cases its design is shaped around, and how far each is built.
 
 | Case | What it looks like | Today |
 | :--- | :--- | :--- |
-| Unattended work on a schedule | A nightly layout check, an FX cook, an hourly asset validation, a morning slapcomp for dailies: a [schedule](schedules.md) fires and an agent does the work in its own DCC. | <span class="bj-badge bj-badge-progress">Partly built</span> Schedules and [recipes](recipes.md) are built; the layout sweep in Blender is the one that runs in a real DCC. |
-| A handoff from one tool to the next | One agent publishes, the next picks it up, and nobody carries a file across. The chain it aims at is Blender layout, USD assembly, Houdini FX cache, ComfyUI pass, Nuke slapcomp, review. | <span class="bj-badge bj-badge-progress">Partly built</span> Blender layout to the shot's USD stage is built. The rest waits for its workers. |
+| Unattended work on a schedule | A nightly layout check, an FX cook, an hourly asset validation, a morning slapcomp for dailies: a [schedule](schedules.md) fires and an agent does the work in its own DCC. | <span class="bj-badge bj-badge-progress">Partly built</span> Schedules and [recipes](recipes.md) are built; the layout sweep in Blender and the plate in ComfyUI run in the real thing. The FX cook and the slapcomp do not yet. |
+| A handoff from one tool to the next | One agent publishes, the next picks it up, and nobody carries a file across. The chain it aims at is Blender layout, USD assembly, Houdini FX cache, ComfyUI pass, Nuke slapcomp, review. | <span class="bj-badge bj-badge-progress">Partly built</span> Blender layout to the shot's USD stage is built. ComfyUI's plate is published and handed on, to a Nuke recipe that is still to be written. Houdini has no worker. |
 | One agent asking another for something | The Nuke agent finds an AOV missing from a render and asks the Houdini agent for it. | <span class="bj-badge bj-badge-planned">Planned</span> The contract for the request is defined; the [architecture page](architecture.md) says what is there. |
 | A person signs off before anything final | An export, a queued workflow or a final render on an event marked for approval waits at the [gate](approvals.md). | <span class="bj-badge bj-badge-built">Built</span> From the command line. Discord and Kitsu adapters are planned. |
 | A shot that must not leave the building | A shot under NDA or with a content flag runs on local models only, and its preview stays out of outside messages. | <span class="bj-badge bj-badge-built">Built</span> See [model routing and content flags](routing-and-content-flags.md). |
@@ -133,6 +135,6 @@ and every phase keeps them.
 | Everything is on the record | Calls, rollbacks, approvals and dead letters each append a line to the audit log. |
 
 Not all of this is exercised end to end yet. A handoff from one agent to the next is built and
-tested, with the mock worker and with the two real DCC workers that are built, the
-[USD worker](usd-worker.md) and the [Blender worker](blender-worker.md). The
-[roadmap](roadmap.md) has the detail.
+tested, with the mock worker and from the [Blender worker](blender-worker.md) to the
+[USD worker](usd-worker.md). The [ComfyUI worker](comfyui-worker.md)'s handoff is tested as far
+as a mock in Nuke's place. The [roadmap](roadmap.md) has the detail.

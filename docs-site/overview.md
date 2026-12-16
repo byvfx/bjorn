@@ -33,20 +33,22 @@ shot overnight is not, because of what goes wrong:
 
 There are two planes, kept apart on purpose.
 
-**Vertical: an agent and its own worker.** In the design a sidecar is a headless DCC process
+**Vertical: an agent and its own worker.** A sidecar is a headless DCC process
 (or, for ComfyUI, an adapter in front of its HTTP API) that speaks one small
 [JSON-RPC 2.0 protocol](sidecar-protocol.md): open a scene, inspect it, mutate it in a batch,
 validate it, checkpoint it. Every sidecar answers the same methods with the same
 [error codes](error-codes.md), so the control plane does not need to know which DCC it is
-talking to. Only the mock worker exists so far.
+talking to. Four are built, for OpenUSD, Blender, ComfyUI and Nuke, beside the mock worker the
+tests use. Houdini's is planned.
 
 **Horizontal: agent to agent.** Agents never call each other's workers. In the design, one
 publishes an event (`blender.layout.published`) and another subscribes to it. Every message on
 the [bus](event-bus.md) is one envelope shape, carrying its trace, its retry budget, the shot it
 is about and its governance rules. An agent's finished export becomes the next agent's event
 through a [handoff](sessions-and-dispatch.md#handoffs) set in `agents.json`, which the host
-publishes. It is tested with the mock worker standing in for both DCCs, and in Phase 2's
-acceptance test with Blender handing a layout to the USD worker.
+publishes. It is tested with the mock worker standing in for both DCCs, in Phase 2's
+acceptance test with Blender handing a layout to the USD worker, and in Phase 3's with the
+ComfyUI worker handing a plate to a mock in Nuke's place.
 
 Around those two planes:
 
@@ -82,22 +84,27 @@ Around those two planes:
 | OpenUSD worker | <span class="bj-badge bj-badge-built">Built</span> |
 | Blender worker | <span class="bj-badge bj-badge-built">Built</span> |
 | End-to-end acceptance test for Phase 2, in Blender and OpenUSD | <span class="bj-badge bj-badge-built">Built</span> |
-| ComfyUI worker | <span class="bj-badge bj-badge-planned">Planned</span> |
-| Nuke worker | <span class="bj-badge bj-badge-built">Built</span> |
+| ComfyUI worker | <span class="bj-badge bj-badge-built">Built</span> |
+| End-to-end acceptance test for Phase 3, on a fake ComfyUI | <span class="bj-badge bj-badge-built">Built</span> |
+| Nuke worker, on Nuke Indie 17 | <span class="bj-badge bj-badge-built">Built</span> |
+| The Nuke agent's recipes on that worker | <span class="bj-badge bj-badge-planned">Planned</span> |
 | Houdini worker | <span class="bj-badge bj-badge-planned">Planned</span> |
 | The full five-worker nightly chain | <span class="bj-badge bj-badge-planned">Planned</span> |
 
 Everything marked built is exercised by tests. Where a test needs a sidecar it is mostly the
-mock worker, a deterministic in-memory sidecar with injectable faults; the two real workers
-have tests of their own on real files, and Phase 2's acceptance test runs both under the
-orchestrator. In every test the model is a scripted stand-in. A real model has driven
-Blender and OpenUSD through the layout recipes in runs by hand, and no test repeats that.
+mock worker, a deterministic in-memory sidecar with injectable faults. The four real workers
+have tests of their own on real files, and Phase 2's acceptance test runs the Blender and USD
+workers under the orchestrator. CI has no GPU and no Nuke: the ComfyUI worker's tests there,
+Phase 3's acceptance test included, run against a fake ComfyUI, with a few on a real one on a
+workstation, and the tests inside Nuke run only on the development machine, on Nuke Indie 17.
+In every test the model is a scripted stand-in. A real model has driven Blender, OpenUSD and
+ComfyUI through their recipes in runs by hand, and no test repeats that.
 The orchestrator is a program that can be started, one process per shot:
 `pnpm orchestrator --target <show>/<sequence>/<shot>` (see
 [the orchestrator process](sessions-and-dispatch.md#the-orchestrator-process)). The shipped
-`agents.json` names the launch commands of five workers, of which the USD and the Blender
-worker are built, so a run of another agent needs an agents file whose `sidecar_cmd` starts
-the mock worker. Phase 1's end-to-end acceptance tests (`tests/e2e`) run the assembled system
+`agents.json` names the launch commands of five workers, of which all but Houdini's are built.
+A run of an agent whose worker is missing, or whose DCC is not installed, needs an agents file
+whose `sidecar_cmd` starts the mock worker. Phase 1's end-to-end acceptance tests (`tests/e2e`) run the assembled system
 that way. The
 [roadmap](roadmap.md) has the phases and their acceptance criteria.
 

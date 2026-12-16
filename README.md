@@ -21,7 +21,7 @@
 </p>
 
 **Bjorn** is designed to run one specialist AI agent per DCC: Houdini, Blender, Nuke, OpenUSD and
-ComfyUI. In that design each agent drives its own persistent sidecar worker over JSON-RPC 2.0,
+ComfyUI. Each agent drives its own persistent sidecar worker over JSON-RPC 2.0,
 the agents coordinate over a NATS JetStream event bus, and an export, a queued workflow or a
 final render is held until a person approves it.
 
@@ -29,11 +29,11 @@ It is the plumbing around the agents: schedules, sessions, retries, rollback, ap
 routing and the audit trail.
 
 > [!NOTE]
-> **Where it stands.** The control plane is built and tested against a mock worker, and
-> `pnpm orchestrator --target show/sequence/shot` runs it for one shot. Phase 1's
-> end-to-end acceptance tests pass against that mock. The first real worker, for OpenUSD, is
-> built and tested under the supervisor. The Blender, ComfyUI, Houdini and Nuke workers are
-> Phases 2 to 4 of the
+> **Where it stands.** It is early, and no show has run on it. The control plane is built, and
+> `pnpm orchestrator --target show/sequence/shot` runs it for one shot. The OpenUSD, Blender and
+> ComfyUI workers are built, and a real model has driven each in runs by hand. The Nuke worker is
+> built and tested on Nuke Indie 17 only, and its recipes do not run on it yet. The Houdini and
+> DaVinci Resolve workers are planned, both in Phase 4 of the
 > [roadmap](https://byvfx.github.io/bjorn/roadmap/).
 
 **The docs are at [byvfx.github.io/bjorn](https://byvfx.github.io/bjorn/).** New here:
@@ -83,9 +83,15 @@ flowchart LR
 | `harness run`, `schedule`, `sessions`, `approve`, `reject`, `workers`, and YAML recipes | `packages/cli`, `recipes/` | Built |
 | NATS JetStream in Docker Compose, its three streams as files | `infra/` | Built |
 | End-to-end acceptance of Phase 1, on a live bus with the mock worker | `tests/e2e` | Built |
-| One orchestrator process for a whole sequence | | Planned |
 | The OpenUSD worker, on the `usd-core` wheel | `packages/sidecars/usd-worker` | Built |
-| Blender, ComfyUI, Houdini and Nuke workers | | Planned |
+| The Blender worker, inside Blender 4.2 LTS or 5.2 | `packages/sidecars/blender-worker` | Built |
+| The ComfyUI worker, on a ComfyUI of its own | `packages/sidecars/comfyui-worker` | Built |
+| The Nuke worker, inside Nuke Indie 17 | `packages/sidecars/nuke-worker` | Built |
+| End-to-end acceptance of Phase 2 (Blender and OpenUSD) and Phase 3 (the ComfyUI worker on a fake ComfyUI) | `tests/e2e` | Built |
+| The cockpit, a panel in the artist's own Blender | `packages/cockpit/blender` | Built |
+| The Nuke agent's recipes on the Nuke worker | | Planned |
+| Houdini and DaVinci Resolve workers | | Planned |
+| One orchestrator process for a whole sequence | | Planned |
 
 ## Quick start
 
@@ -110,8 +116,9 @@ uv run pytest -q
 [Getting started](https://byvfx.github.io/bjorn/getting-started/) goes on from there: the mock
 worker by hand, a recipe through the `harness` CLI, one shot's orchestrator against the mock
 worker, and where to look when something breaks. The orchestrator is not in the block above
-because the shipped `agents.json` names DCC workers that are not built: it needs an agents file
-that starts the mock worker, and running an event needs a model for the agent to call.
+because the Blender, ComfyUI and Nuke workers it starts need their applications installed (to try
+it without them, give it an agents file that starts the mock worker), and running an event needs
+a model for the agent to call.
 
 ## In the repo
 
@@ -121,7 +128,8 @@ that starts the mock worker, and running an event needs a model for the agent to
   pull request as the code they describe.
 - `packages/`, `infra/`, `recipes/`: the code, as in the table above.
 - `tests/contract`: vitest and pytest side by side. `tests/orchestrator`, `tests/cron-bridge`,
-  `tests/cli`: vitest. The sidecar and orchestrator tests run against the real mock worker.
+  `tests/cli`: vitest, mostly against the mock worker. `tests/e2e`: each phase's acceptance on a
+  live bus. `tests/cockpit`: the panel in Blender.
 - `AGENTS.md`: the conventions and the review process. `HANDOFF.md`: the current state between
   work sessions. `docs/log/`: the dated diary.
 

@@ -183,14 +183,12 @@ user, 12-14, and the docs' FAQ says so). The spec,
 - **The Architecture page has a diagram of the whole system with the planned parts dashed
   and faded** ("What is built and what is planned", https://github.com/byvfx/bjorn/pull/59,
   merged 12-12). Keep it in step when a worker or one of the three later features is built.
-  The home page's status line (`overrides/home.html`) names the phase: it says Phase 2 now.
+  The home page's status line (`overrides/home.html`) names the phase: it says Phase 4 now.
 - **The docs site has a FAQ** (`docs-site/faq.md`, https://github.com/byvfx/bjorn/pull/69,
-  merged 12-14). **Docs pages that are behind the code, found 12-14 and not fixed:** the FAQ
-  has the Nuke worker as not built (four places: the applications table, "production
-  ready", "licensed DCC", "what comes next"); ComfyUI is planned or in progress in
-  `overview.md`, `getting-started.md`, `how-it-compares.md`, `architecture.md` (the diagram and
-  the table) and the roadmap's phase table; `overrides/home.html` says Houdini, Nuke and
-  ComfyUI are not wired up. One docs pull request for all of them.
+  merged 12-14). **What is built is said in many places:** when a worker or its recipes land,
+  search all of `docs-site/`, `overrides/home.html` and `README.md` for it
+  (https://github.com/byvfx/bjorn/pull/73 had to correct fifteen files after the ComfyUI and
+  Nuke workers).
 - **GitHub Actions stopped for a few hours on 12-12 (the account was locked for billing;
   the user settled it).** A job that fails in a second or two with no steps is that, not
   the code: its annotation says so.

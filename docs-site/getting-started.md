@@ -1,9 +1,9 @@
 # Getting started
 
 How to install Bjorn from a clone, start the local bus, run the checks, talk to the mock worker
-by hand, publish a recipe and start the orchestrator for one shot. One thing first: there is no
-real DCC to drive yet. What runs today is the control plane and its tests, against a mock worker
-that keeps its scene in memory.
+by hand, publish a recipe and start the orchestrator for one shot. The steps here need no DCC:
+they use the mock worker, which keeps its scene in memory. The workers for OpenUSD, Blender,
+ComfyUI and Nuke are built, and each has a page that says what it needs.
 
 ## What runs today
 
@@ -16,20 +16,25 @@ that keeps its scene in memory.
 | `pnpm orchestrator --target show/sequence/shot`: one shot's orchestrator, which consumes that shot's events and runs its agents | <span class="bj-badge bj-badge-built">Built</span> |
 | The end-to-end acceptance tests of Phase 1 (`tests/e2e`, on the live bus with the mock worker) | <span class="bj-badge bj-badge-built">Built</span> |
 | The end-to-end acceptance test of Phase 2 (`tests/e2e`, on the live bus with Blender and OpenUSD) | <span class="bj-badge bj-badge-built">Built</span> |
+| The end-to-end acceptance test of Phase 3 (`tests/e2e`, on the live bus with the ComfyUI worker on a fake ComfyUI) | <span class="bj-badge bj-badge-built">Built</span> |
 | One orchestrator process for a whole sequence | <span class="bj-badge bj-badge-planned">Planned</span> |
 | The [USD worker](usd-worker.md), on `usd-core` with no DCC installed | <span class="bj-badge bj-badge-built">Built</span> |
 | The [Blender worker](blender-worker.md), inside Blender 4.2 LTS or 5.2 | <span class="bj-badge bj-badge-built">Built</span> |
+| The [ComfyUI worker](comfyui-worker.md), on a ComfyUI of its own | <span class="bj-badge bj-badge-built">Built</span> |
 | The [Nuke worker](nuke-worker.md), inside Nuke Indie 17 | <span class="bj-badge bj-badge-built">Built</span> |
-| Houdini and ComfyUI workers | <span class="bj-badge bj-badge-planned">Planned</span> |
+| The Nuke agent's recipes on that worker | <span class="bj-badge bj-badge-planned">Planned</span> |
+| Houdini worker | <span class="bj-badge bj-badge-planned">Planned</span> |
 
 The host, the dispatcher and the supervisor live in `packages/orchestrator`, and
 `pnpm orchestrator` runs them as one process per shot. That process starts the sidecars named
-in `agents.json`. Of the shipped file's five workers the USD worker, the Blender worker and the
-[Nuke worker](nuke-worker.md) (where a Nuke is installed) are built, so a hands-on run of another agent needs an agents file that starts the mock worker in its place, and any run
-of an event needs a model the agent can reach.
+in `agents.json`. Of the shipped file's five workers all but Houdini's are built, and the
+Blender, ComfyUI and Nuke ones start only where their DCC is installed. A hands-on run of an
+agent whose worker cannot start needs an agents file that starts the mock worker in its place,
+and any run of an event needs a model the agent can reach.
 [Start the orchestrator for one shot](#start-the-orchestrator-for-one-shot) has the steps.
-Phase 1's acceptance tests pass against the mock worker, and Phase 2's against Blender and
-OpenUSD with a scripted model. A real model has driven the two by hand, outside the tests. The
+Phase 1's acceptance tests pass against the mock worker, Phase 2's against Blender and OpenUSD,
+and Phase 3's against a fake ComfyUI, all with a scripted model. A real model has driven
+Blender, OpenUSD and a real ComfyUI by hand, outside the tests, and none has driven Nuke. The
 [roadmap](roadmap.md) has the order of what comes next.
 
 ## Prerequisites
@@ -159,12 +164,13 @@ exits.
 - **Linux, WSL2 or Windows.** `path_map.json` has no column for macOS, and the orchestrator
   refuses to start there.
 - **An agents file whose sidecars can start.** Of the five `sidecar_cmd` values in the
-  shipped `agents.json` two name a worker that is built: the USD agent's, and the Blender
-  agent's, which starts only where `blender` is on the `PATH` and
-  [its dependencies are installed](blender-worker.md#installing-what-it-needs). The Nuke
-  agent's is built too, and starts where `nuke` is on the `PATH` with
-  [its dependencies](nuke-worker.md#installing-what-it-needs). With that
-  file the orchestrator serves the shot with the sidecars that start and reports the others
+  shipped `agents.json` four name a worker that is built. The USD agent's starts anywhere. The
+  Blender agent's starts where `blender` is on the `PATH` and
+  [its dependencies are installed](blender-worker.md#installing-what-it-needs), the ComfyUI
+  agent's where [`VFX_COMFYUI` and `VFX_COMFYUI_PYTHON`](comfyui-worker.md#starting-it) name a
+  ComfyUI, and the Nuke agent's where `nuke` is on the `PATH` with
+  [its dependencies](nuke-worker.md#installing-what-it-needs). The Houdini agent's names a
+  worker that is not built. With that file the orchestrator serves the shot with the sidecars that start and reports the others
   as not started. With a file none of whose sidecars start, it exits with code 2 and
   `orchestrator: no sidecar of agents.json started for TEST_SHOW/sq010/sh010`.
 - **A model for the agent, to run an event.** Starting the orchestrator and asking it about
