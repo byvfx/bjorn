@@ -192,8 +192,8 @@ importers:
         specifier: ^3.5.0
         version: 3.5.0
       '@types/node':
-        specifier: ^22.0.0
-        version: 22.20.7
+        specifier: ^22.20.8
+        version: 22.20.8
       node:
         specifier: runtime:^22
         version: runtime:22.23.5
@@ -202,19 +202,19 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.2
-        version: 5.1.2(@types/node@22.20.7)(vite@8.4.1(@types/node@22.20.7)(yaml@2.9.1))
+        version: 5.1.2(@types/node@22.20.8)(vite@8.4.1(@types/node@22.20.8)(yaml@2.9.1))
 
   packages/cli:
     dependencies:
       '@earendil-works/chord':
-        specifier: 1.8.0
-        version: 1.8.0(ws@8.23.1)
+        specifier: 1.9.1
+        version: 1.9.1(ws@8.23.1)
       '@earendil-works/pi-ai':
-        specifier: 1.8.0
-        version: 1.8.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)
+        specifier: 1.9.1
+        version: 1.9.1(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)
       '@earendil-works/pi-durable':
-        specifier: 1.8.0
-        version: 1.8.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)
+        specifier: 1.9.1
+        version: 1.9.1(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)
       '@nats-io/jetstream':
         specifier: ^3.5.0
         version: 3.5.0
@@ -249,14 +249,14 @@ importers:
   packages/orchestrator:
     dependencies:
       '@earendil-works/chord':
-        specifier: 1.8.0
-        version: 1.8.0(ws@8.23.1)
+        specifier: 1.9.1
+        version: 1.9.1(ws@8.23.1)
       '@earendil-works/pi-ai':
-        specifier: 1.8.0
-        version: 1.8.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)
+        specifier: 1.9.1
+        version: 1.9.1(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)
       '@earendil-works/pi-durable':
-        specifier: 1.8.0
-        version: 1.8.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)
+        specifier: 1.9.1
+        version: 1.9.1(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -356,8 +356,8 @@ packages:
     resolution: {integrity: sha512-CvlZdpED5dsu21yK0DfpXksJWt1zeW09lY49hp7P9cA5Qedx/QkwEs1PfluSJjijH9i94oT9LmtgGWlPY8ISzw==}
     engines: {node: '>=6.9.0'}
 
-  '@earendil-works/chord@1.8.0':
-    resolution: {integrity: sha512-IcOdWzd51B1IM4muAKMx5uxO7ymTWf5QOqCRe6DDxG4A8laFSltYBepdrMX1fitks6x7bYLhTkbKGUMfxop9dA==}
+  '@earendil-works/chord@1.9.1':
+    resolution: {integrity: sha512-lnKKkVTbUOTk4O/rJt2RTDd0RHL8LUd5BloPrWUNCVPpN/uf+iUZzIfwugcGo2YkmPPlg4C/tiAXa93XWH2JnQ==}
     engines: {node: '>=22.19.0'}
     peerDependencies:
       esbuild: ^0.28.2
@@ -371,29 +371,29 @@ packages:
       ws:
         optional: true
 
-  '@earendil-works/pi-ai@1.8.0':
-    resolution: {integrity: sha512-piJgd8RcoF4AmGB2wHXdefCa7ERua9bgnTZTTJNaEfgiTt8Q3mAcvVWSavEk43/S9WG58lK8O36RTJty6EFUDw==}
+  '@earendil-works/pi-ai@1.9.1':
+    resolution: {integrity: sha512-FggSmghKAXQ6eV+Miyh92BND/T8/4ovgffeQfdylMNHtu9Rfw06ziRUtPhByNKPGKnOphytIyrHzFZZl6pkLdQ==}
     engines: {node: '>=22.19.0'}
     hasBin: true
 
-  '@earendil-works/pi-codemode@1.8.0':
-    resolution: {integrity: sha512-J7r96VwJZQfVwhLBGh/1aKbBVLsXluwM7ae/3Bx0FYOATq/dzydPcUGa8Fcev5Ew3foquddudSCGAWAQZkw6JA==}
+  '@earendil-works/pi-codemode@1.9.1':
+    resolution: {integrity: sha512-hl5xmJAuHgJFcn/5L3TXqu3ylsJDyskHrwGEQXDt9YLE7PB6764hwUrkjyrc9XaD30Cs/bO+rwy99fFlW3Fg8w==}
     engines: {node: '>=22.19.0'}
 
-  '@earendil-works/pi-durable@1.8.0':
-    resolution: {integrity: sha512-uG6feiCHefF8TV0iNQ2hNeNtCFzc1j2cZV6YLirH/WVW1YN85+txZoIa1sxUTkntNE4Vye0p+3m7U2OF2euo9A==}
+  '@earendil-works/pi-durable@1.9.1':
+    resolution: {integrity: sha512-O6miezd1GCO+7y3JDNTBqKhINDqFp2/3VuCpUNw/kRxJpblCeV0WmunzE101+bZvFiQPmKGffYGQxVkmS17YGA==}
     engines: {node: '>=22.19.0'}
 
   '@earendil-works/pi-images@0.1.1':
     resolution: {integrity: sha512-VJ9BmagUew162uPN8fpHbqeCwNmAzrolbrTtssw8L+Lt+U6MKPjadfGywrLrj1XMxLD56kEXID+2fS6sQYjmvw==}
     engines: {node: '>=22.19.0'}
 
-  '@earendil-works/pi-schema@1.8.0':
-    resolution: {integrity: sha512-RMqRvlbCUIhTDBd9Jlqpyr2Yn07cDncq0CGGeworZP3Ic/MvEspEnK6zbu+KtCzIO5jfVJ3JJqDFICUXOi7QYg==}
+  '@earendil-works/pi-schema@1.9.1':
+    resolution: {integrity: sha512-ytlBmE+JpuitEl0Hx41mMIt1h5T9yqBd89uF8Q4KLpvibXOa58VSGEBV6X6b3WNQ2lcLZ9fENT7Yt0upiTpzCg==}
     engines: {node: '>=22.19.0'}
 
-  '@earendil-works/pi-telemetry@1.8.0':
-    resolution: {integrity: sha512-jqDSA1DXSS7zBdXQGZENjqbs9aG0ph4uqjuCzcYqPmYBUJiAontFUvjTH44MCb4TdHrf4JsjAg+v5Jh6MSDTjA==}
+  '@earendil-works/pi-telemetry@1.9.1':
+    resolution: {integrity: sha512-9uywDQ+U8pa9HXTTVKHPZkOpNFMQDstflmORF+jCCWLmquYcxkXnm70HgmAvCYStoN8VF7ktvJv99+Bso2ne7g==}
     engines: {node: '>=22.19.0'}
 
   '@google/genai@3.6.1':
@@ -609,8 +609,8 @@ packages:
   '@types/estree@1.0.11':
     resolution: {integrity: sha512-YBdNe5JcjYR0sPhJW1QIeRCmI11YhYvaRuGCs9+WCeTTb+Yhb2BE2XMe5/wAqF10FK5g3+q1PDhQABfT7aX0gg==}
 
-  '@types/node@22.20.7':
-    resolution: {integrity: sha512-F/Mcc4pD3YwXQCG50hb8BjB5RmrOere6hge7n2XHf0V8tpkZOVEjwYv9Ql7n0MpMn8Bv7+q12P9w6UHsBm0Sfw==}
+  '@types/node@22.20.8':
+    resolution: {integrity: sha512-HIbu2jGjtyPQptTmB/D/rtGXwdz5ZRxQ9AkMJCT/t7jNNg/+91X+pOBGV9/PC1Qt78QXrnptUfkssoDQyWgsAA==}
 
   '@types/retry@0.12.0':
     resolution: {integrity: sha512-wWKOClTTiizcZhXnPY4wikVAwmdYHp8q6DmC+EJUzAMsycb7HB32Kh9RN4+0gExjmPmZSAQjgURXIGATPegAvA==}
@@ -1571,20 +1571,20 @@ snapshots:
 
   '@babel/runtime@7.29.17': {}
 
-  '@earendil-works/chord@1.8.0(ws@8.23.1)':
+  '@earendil-works/chord@1.9.1(ws@8.23.1)':
     dependencies:
-      '@earendil-works/pi-schema': 1.8.0
-      '@earendil-works/pi-telemetry': 1.8.0
+      '@earendil-works/pi-schema': 1.9.1
+      '@earendil-works/pi-telemetry': 1.9.1
     optionalDependencies:
       ws: 8.23.1
 
-  '@earendil-works/pi-ai@1.8.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)':
+  '@earendil-works/pi-ai@1.9.1(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)':
     dependencies:
       '@anthropic-ai/sdk': 0.129.0(zod@4.6.7)
       '@aws-sdk/client-bedrock-runtime': 3.1127.0
       '@aws-sdk/credential-provider-node': 3.972.82
-      '@earendil-works/pi-schema': 1.8.0
-      '@earendil-works/pi-telemetry': 1.8.0
+      '@earendil-works/pi-schema': 1.9.1
+      '@earendil-works/pi-telemetry': 1.9.1
       '@google/genai': 3.6.1
       '@smithy/node-http-handler': 4.12.1
       http-proxy-agent: 9.1.0
@@ -1604,18 +1604,18 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-codemode@1.8.0':
+  '@earendil-works/pi-codemode@1.9.1':
     dependencies:
       quickjs-wasi: 3.6.2
 
-  '@earendil-works/pi-durable@1.8.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)':
+  '@earendil-works/pi-durable@1.9.1(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)':
     dependencies:
-      '@earendil-works/chord': 1.8.0(ws@8.23.1)
-      '@earendil-works/pi-ai': 1.8.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)
-      '@earendil-works/pi-codemode': 1.8.0
+      '@earendil-works/chord': 1.9.1(ws@8.23.1)
+      '@earendil-works/pi-ai': 1.9.1(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)
+      '@earendil-works/pi-codemode': 1.9.1
       '@earendil-works/pi-images': 0.1.1
-      '@earendil-works/pi-schema': 1.8.0
-      '@earendil-works/pi-telemetry': 1.8.0
+      '@earendil-works/pi-schema': 1.9.1
+      '@earendil-works/pi-telemetry': 1.9.1
       '@silvia-odwyer/photon': 0.3.3
       diff: 8.0.4
     transitivePeerDependencies:
@@ -1635,9 +1635,9 @@ snapshots:
 
   '@earendil-works/pi-images@0.1.1': {}
 
-  '@earendil-works/pi-schema@1.8.0': {}
+  '@earendil-works/pi-schema@1.9.1': {}
 
-  '@earendil-works/pi-telemetry@1.8.0': {}
+  '@earendil-works/pi-telemetry@1.9.1': {}
 
   '@google/genai@3.6.1':
     dependencies:
@@ -1804,7 +1804,7 @@ snapshots:
 
   '@types/estree@1.0.11': {}
 
-  '@types/node@22.20.7':
+  '@types/node@22.20.8':
     dependencies:
       undici-types: 6.21.0
 
@@ -1870,14 +1870,14 @@ snapshots:
   '@typescript/typescript-win32-x64@7.0.2':
     optional: true
 
-  '@vitest/mocker@5.1.2(vite@8.4.1(@types/node@22.20.7)(yaml@2.9.1))':
+  '@vitest/mocker@5.1.2(vite@8.4.1(@types/node@22.20.8)(yaml@2.9.1))':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       '@vitest/spy': 5.1.2
       estree-walker: 3.0.3
       magic-string: 1.4.5
     optionalDependencies:
-      vite: 8.4.1(@types/node@22.20.7)(yaml@2.9.1)
+      vite: 8.4.1(@types/node@22.20.8)(yaml@2.9.1)
 
   '@vitest/spy@5.1.2': {}
 
@@ -2134,7 +2134,7 @@ snapshots:
       '@protobufjs/path': 1.1.2
       '@protobufjs/pool': 1.1.0
       '@protobufjs/utf8': 1.1.2
-      '@types/node': 22.20.7
+      '@types/node': 22.20.8
       long: 5.3.2
 
   proxy-agent-negotiate@1.1.0: {}
@@ -2215,7 +2215,7 @@ snapshots:
 
   undici-types@6.21.0: {}
 
-  vite@8.4.1(@types/node@22.20.7)(yaml@2.9.1):
+  vite@8.4.1(@types/node@22.20.8)(yaml@2.9.1):
     dependencies:
       lightningcss: 1.33.0
       picomatch: 4.0.7
@@ -2223,15 +2223,15 @@ snapshots:
       rolldown: 1.3.4
       tinyglobby: 0.2.17
     optionalDependencies:
-      '@types/node': 22.20.7
+      '@types/node': 22.20.8
       fsevents: 2.3.3
       napi-windows-process-start-time: 0.1.0
       yaml: 2.9.1
 
-  vitest@5.1.2(@types/node@22.20.7)(vite@8.4.1(@types/node@22.20.7)(yaml@2.9.1)):
+  vitest@5.1.2(@types/node@22.20.8)(vite@8.4.1(@types/node@22.20.8)(yaml@2.9.1)):
     dependencies:
       '@types/chai': 5.2.3
-      '@vitest/mocker': 5.1.2(vite@8.4.1(@types/node@22.20.7)(yaml@2.9.1))
+      '@vitest/mocker': 5.1.2(vite@8.4.1(@types/node@22.20.8)(yaml@2.9.1))
       chai: 6.3.0
       es-module-lexer: 2.3.2
       expect-type: 1.4.0
@@ -2242,10 +2242,10 @@ snapshots:
       tinybench: 6.2.5
       tinyexec: 1.5.0
       tinyglobby: 0.2.17
-      vite: 8.4.1(@types/node@22.20.7)(yaml@2.9.1)
+      vite: 8.4.1(@types/node@22.20.8)(yaml@2.9.1)
       why-is-node-running: 3.2.1
     optionalDependencies:
-      '@types/node': 22.20.7
+      '@types/node': 22.20.8
     transitivePeerDependencies:
       - msw
 
