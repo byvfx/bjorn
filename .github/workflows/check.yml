@@ -90,7 +90,7 @@ jobs:
           echo "VFX_BLENDER=$HOME/blender/4.2/blender" >> "$GITHUB_ENV"
           echo "VFX_BLENDER_SMOKE=$HOME/blender/5.2/blender" >> "$GITHUB_ENV"
       - name: Ruff
-        run: uv run ruff check packages tests tools
+        run: uv run ruff check packages tests tools recipes
       - name: Typecheck
         run: pnpm typecheck
       - name: Start NATS JetStream and bootstrap the streams
