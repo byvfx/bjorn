@@ -32,9 +32,9 @@ routing and the audit trail.
 > **Where it stands.** It is early, and no show has run on it. The control plane is built, and
 > `pnpm orchestrator --target show/sequence/shot` runs it for one shot. The OpenUSD, Blender and
 > ComfyUI workers are built, and a real model has driven each in runs by hand. The Nuke worker is
-> built and tested on Nuke Indie 17 only, and its recipes do not run on it yet. The Houdini and
-> DaVinci Resolve workers are planned, both in Phase 4 of the
-> [roadmap](https://byvfx.github.io/bjorn/roadmap/).
+> built and tested on Nuke Indie 17 only, and one recipe, `nuke_shot_comp`, runs on it in an
+> end-to-end test with a scripted model. The Houdini and DaVinci Resolve workers are planned, both
+> in Phase 4 of the [roadmap](https://byvfx.github.io/bjorn/roadmap/).
 
 **The docs are at [byvfx.github.io/bjorn](https://byvfx.github.io/bjorn/).** New here:
 [Overview](https://byvfx.github.io/bjorn/overview/), then
@@ -89,7 +89,8 @@ flowchart LR
 | The Nuke worker, inside Nuke Indie 17 | `packages/sidecars/nuke-worker` | Built |
 | End-to-end acceptance of Phase 2 (Blender and OpenUSD) and Phase 3 (the ComfyUI worker on a fake ComfyUI) | `tests/e2e` | Built |
 | The cockpit, a panel in the artist's own Blender | `packages/cockpit/blender` | Built |
-| The Nuke agent's recipes on the Nuke worker | | Planned |
+| The Nuke agent's shot comp, published once a person approves it, tested end to end on Nuke Indie with a scripted model | `recipes/nuke_shot_comp.yaml`, `recipes/nuke/shot_comp.py` | Built |
+| The Nuke agent's other recipes on the Nuke worker | | Planned |
 | Houdini and DaVinci Resolve workers | | Planned |
 | One orchestrator process for a whole sequence | | Planned |
 

@@ -11,9 +11,9 @@ projects for their current state.
 
     Every comparison below is between Bjorn's design and other projects' shipped features. The
     control plane is built, with workers for OpenUSD, Blender, ComfyUI and Nuke (tested on Nuke
-    Indie only, with no recipe running on it yet). Houdini has no worker, and no show has run on
-    Bjorn (see the [roadmap](roadmap.md)). Several of the projects here drive real Houdini, Nuke
-    and Blender sessions today.
+    Indie only, with one recipe run on it by a scripted model). Houdini has no worker, and no show
+    has run on Bjorn (see the [roadmap](roadmap.md)). Several of the projects here drive real
+    Houdini, Nuke and Blender sessions today.
 
 ## The layers
 
@@ -87,7 +87,7 @@ The first two columns describe what is typical of each kind of project, not ever
 | Agent-to-agent work | Not applicable | Through the outside agent | Events on a durable bus, with a hop ceiling |
 | Before a publish | Left to the client | Left to the client | Held for a person |
 | NDA or restricted content | Left to the client | Left to the client | Forced onto local models by the envelope |
-| Drives a real DCC today | Yes | Yes | Blender, in runs by hand on a synthetic shot. The Nuke worker is built and no agent has driven it yet; Houdini is planned |
+| Drives a real DCC today | Yes | Yes | Blender, in runs by hand on a synthetic shot. The Nuke worker is built, and only a scripted model has driven it, in a test; Houdini is planned |
 
 ## What Bjorn does not do
 

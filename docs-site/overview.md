@@ -87,7 +87,7 @@ Around those two planes:
 | ComfyUI worker | <span class="bj-badge bj-badge-built">Built</span> |
 | End-to-end acceptance test for Phase 3, on a fake ComfyUI | <span class="bj-badge bj-badge-built">Built</span> |
 | Nuke worker, on Nuke Indie 17 | <span class="bj-badge bj-badge-built">Built</span> |
-| The Nuke agent's recipes on that worker | <span class="bj-badge bj-badge-planned">Planned</span> |
+| The Nuke agent's recipes on that worker | <span class="bj-badge bj-badge-progress">Partly built</span> `nuke_shot_comp`, tested end to end with a scripted model |
 | Houdini worker | <span class="bj-badge bj-badge-planned">Planned</span> |
 | The full five-worker nightly chain | <span class="bj-badge bj-badge-planned">Planned</span> |
 

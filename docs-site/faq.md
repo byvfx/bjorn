@@ -71,7 +71,7 @@ built.
 | OpenUSD, on the `usd-core` wheel with no DCC installed | <span class="bj-badge bj-badge-built">Built</span> [The USD worker](usd-worker.md) |
 | Blender 4.2 LTS, with a smoke test on 5.2 | <span class="bj-badge bj-badge-built">Built</span> [The Blender worker](blender-worker.md) |
 | ComfyUI | <span class="bj-badge bj-badge-built">Built</span> [The ComfyUI worker](comfyui-worker.md) |
-| Nuke, on Nuke Indie 17 | <span class="bj-badge bj-badge-built">Built</span> [The Nuke worker](nuke-worker.md). Its recipes do not run on it yet |
+| Nuke, on Nuke Indie 17 | <span class="bj-badge bj-badge-built">Built</span> [The Nuke worker](nuke-worker.md). One recipe, `nuke_shot_comp`, runs on it, in a test with a scripted model |
 | Houdini and DaVinci Resolve | <span class="bj-badge bj-badge-planned">Planned</span> Phase 4 of the [roadmap](roadmap.md) |
 
 There is also the [mock worker](mock-worker.md), a stand-in with a scene in memory, for trying
@@ -79,12 +79,12 @@ the control plane with no DCC at all.
 
 ### Is it ready for production?
 
-No. It is early. The control plane and four workers are built and tested, and the tests use
-scripted stand-ins for the model. A real model has driven Blender, OpenUSD and ComfyUI through
-the shipped recipes in runs by hand, on a synthetic shot. No agent has driven the Nuke worker
-yet: its own tests pass on Nuke Indie 17, no full licence has run it, and its recipes are still
-to come. No show has run on Bjorn, the Houdini worker does not exist, and the chaos tests of the
-full chain are planned. The [roadmap](roadmap.md) has each phase and what it was accepted on.
+No. It is early. The control plane and four workers are built and tested, and the tests use scripted
+stand-ins for the model. A real model has driven Blender, OpenUSD and ComfyUI through the shipped
+recipes in runs by hand, on a synthetic shot. On the Nuke worker only a scripted model has run a
+recipe (`nuke_shot_comp`, in an end-to-end test on Nuke Indie 17), and no full licence has run it.
+No show has run on Bjorn, the Houdini worker does not exist, and the chaos tests of the full chain
+are planned. The [roadmap](roadmap.md) has each phase and what it was accepted on.
 
 ## Running it
 
@@ -103,8 +103,8 @@ To run an agent's turn you also need a model the agent can reach (see
 - For ComfyUI, a ComfyUI checkout and Python environment
   [of the worker's own](comfyui-worker.md#its-own-comfyui), and a GPU for a real generation.
 - For Nuke, a licensed Nuke (the worker is tested on Nuke Indie 17 only) and
-  [the worker's dependencies](nuke-worker.md#installing-what-it-needs). The shipped Nuke recipes
-  do not run on it yet.
+  [the worker's dependencies](nuke-worker.md#installing-what-it-needs). Of the shipped Nuke
+  recipes, only `nuke_shot_comp` runs on it.
 
 ### Which operating systems?
 
@@ -205,7 +205,8 @@ That is the recipe's choice. On an event marked `requires_approval`, an export, 
 workflow and a final render [are held](approvals.md#when-a-call-is-held) until someone runs
 `harness approve`, and a request nobody decides expires. On an event without the mark nothing
 is held: validation, the path jail and write-once publish still apply. Of the shipped recipes,
-`nightly_slapcomp` asks for approval and the layout and plate recipes do not.
+`nightly_slapcomp` and `nuke_shot_comp` ask for approval, and the layout and plate recipes do
+not.
 
 ### Can a shot under NDA reach a cloud model?
 
@@ -250,9 +251,9 @@ whose scene nobody else is changing. A session an artist is working in is none o
 
 ### What comes next?
 
-The rest of Phase 4: the Houdini worker, the Nuke agent's recipes on the Nuke worker that is
-already built, and a DaVinci Resolve worker. Then Phase 5, the whole chain end to end with chaos
-tests. There are no dates: a phase is done when its acceptance criteria pass. See the
+The rest of Phase 4: the Houdini worker, the rest of the Nuke agent's recipes on the Nuke worker
+that is already built, and a DaVinci Resolve worker. Then Phase 5, the whole chain end to end with
+chaos tests. There are no dates: a phase is done when its acceptance criteria pass. See the
 [roadmap](roadmap.md).
 
 ### Where is the design written down?
