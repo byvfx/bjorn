@@ -24,9 +24,8 @@ for final waits for a person to approve it.
     model has driven all three too, in runs by hand. No test has a real model in it. The
     [Nuke worker](nuke-worker.md) is built and tested on Nuke Indie 17 only; one recipe,
     `nuke_shot_comp`, runs on it in an end-to-end test with a scripted model, and a local model
-    has run it by hand as far as the approval. Houdini has no
-    worker. The [roadmap](roadmap.md) says what is built, what is in progress and what is
-    planned.
+    has run it by hand as far as the approval. Houdini has no worker. The
+    [roadmap](roadmap.md) says what is built, what is in progress and what is planned.
 
 ```mermaid
 flowchart LR

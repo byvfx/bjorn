@@ -11,9 +11,9 @@ projects for their current state.
 
     Every comparison below is between Bjorn's design and other projects' shipped features. The
     control plane is built, with workers for OpenUSD, Blender, ComfyUI and Nuke (tested on Nuke
-    Indie only, with one recipe run on it by a scripted model). Houdini has no worker, and no show
-    has run on Bjorn (see the [roadmap](roadmap.md)). Several of the projects here drive real
-    Houdini, Nuke and Blender sessions today.
+    Indie only, with one recipe run on it, by hand with a local model and in a test). Houdini has
+    no worker, and no show has run on Bjorn (see the [roadmap](roadmap.md)). Several of the
+    projects here drive real Houdini, Nuke and Blender sessions today.
 
 ## The layers
 

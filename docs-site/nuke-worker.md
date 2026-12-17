@@ -327,10 +327,10 @@ a Read the agent did not set.
 (`read_files`, `expected_aovs`, `frame_range`), renders the preview of `out`, finds the first
 free version under `publish/comp/` with a dry run, and exports the movie there. The recipe asks
 for approval, so the export waits for a person (`harness approve`), after an orchestrator restart
-too. The held call sets the three files again before it exports: a run in between may have
-pointed the script at others, and what is published is the comp that was previewed. The agent
-opens the script as its
-workfile where its entry in `agents.json` names it, for example
+too. The held call sets the three files again before it exports, since a run in between may have
+pointed the script at others. It sets nothing else: any other knob changed in between reaches
+the movie. The agent opens the script as its workfile where its entry in `agents.json` names
+it, for example
 `"workfile": "shows://{{show}}/{{sequence}}/{{shot}}/comp/{{shot}}_comp.nkind"` on Indie. The
 shipped entry names none.
 

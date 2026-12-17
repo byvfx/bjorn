@@ -83,9 +83,8 @@ No. It is early. The control plane and four workers are built and tested, and th
 stand-ins for the model. A real model has driven Blender, OpenUSD and ComfyUI through the shipped
 recipes in runs by hand, on a synthetic shot. On Nuke Indie 17 a local model has run
 `nuke_shot_comp` there as far as the approval; the publish after it is run by an end-to-end test
-with a scripted model. No full Nuke licence has run the worker.
-No show has run on Bjorn, the Houdini worker does not exist, and the chaos tests of the full chain
-are planned. The [roadmap](roadmap.md) has each phase and what it was accepted on.
+with a scripted model. No full Nuke licence has run the worker. No show has run on Bjorn, the
+Houdini worker does not exist, and the chaos tests of the full chain are planned. The [roadmap](roadmap.md) has each phase and what it was accepted on.
 
 ## Running it
 

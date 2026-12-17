@@ -33,8 +33,9 @@ routing and the audit trail.
 > `pnpm orchestrator --target show/sequence/shot` runs it for one shot. The OpenUSD, Blender and
 > ComfyUI workers are built, and a real model has driven each in runs by hand. The Nuke worker is
 > built and tested on Nuke Indie 17 only, and one recipe, `nuke_shot_comp`, runs on it: in an
-> end-to-end test, and by hand with a local model as far as the approval. The Houdini and DaVinci Resolve workers are planned, both
-> in Phase 4 of the [roadmap](https://byvfx.github.io/bjorn/roadmap/).
+> end-to-end test, and by hand with a local model as far as the approval. The Houdini and
+> DaVinci Resolve workers are planned, both in Phase 4 of the
+> [roadmap](https://byvfx.github.io/bjorn/roadmap/).
 
 **The docs are at [byvfx.github.io/bjorn](https://byvfx.github.io/bjorn/).** New here:
 [Overview](https://byvfx.github.io/bjorn/overview/), then

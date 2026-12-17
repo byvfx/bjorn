@@ -232,7 +232,12 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !NUKE)("the Nuke agent co
     );
     if (built.error) throw built.error; // a Nuke that hangs is a failure, not a skip
     workfile = /SHOT_COMP_WRITTEN (.+)/.exec(built.stdout ?? "")?.[1]?.trim();
-    if (workfile === undefined) return;
+    if (workfile === undefined) {
+      // The builder's own failure names it (or is a traceback): that fails, and is no skip.
+      const output = `${built.stdout}\n${built.stderr}`;
+      if (/shot_comp\.py|Traceback/.test(output)) throw new Error(`shot_comp.py wrote no script:\n${output}`);
+      return;
+    }
     workfileBytes = readFileSync(workfile);
     const extension = workfile.slice(workfile.lastIndexOf("."));
 
