@@ -203,6 +203,6 @@ session with neither has no scene open, and its scene calls are answered `NO_SCE
     a scripted model following them. A real model has run both by hand, to a published
     layout layer and shot stage; no test has a real model in it. `comfyui_plate_generate` is
     run by Phase 3's acceptance test, on the fake ComfyUI, with a scripted model.
-    `nuke_shot_comp` is run by an end-to-end test on a real Nuke, with a scripted model; no
-    real model has run it. `nightly_slapcomp` and `nuke_plate_comp` have not been run on the
+    `nuke_shot_comp` is run by an end-to-end test on a real Nuke, with a scripted model, and a
+    local model (`gemma4:12b`) has run it by hand as far as the approval. `nightly_slapcomp` and `nuke_plate_comp` have not been run on the
     [Nuke worker](nuke-worker.md).

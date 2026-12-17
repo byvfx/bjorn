@@ -326,11 +326,18 @@ a Read the agent did not set.
 `recipes/nuke_shot_comp.yaml` drives it. The agent sets the three Reads' `file`, validates
 (`read_files`, `expected_aovs`, `frame_range`), renders the preview of `out`, finds the first
 free version under `publish/comp/` with a dry run, and exports the movie there. The recipe asks
-for approval, so the export waits for a person (`harness approve`), then runs on the script as
-the agent left it, after an orchestrator restart too. The agent opens the script as its
+for approval, so the export waits for a person (`harness approve`), after an orchestrator restart
+too. The held call sets the three files again before it exports: a run in between may have
+pointed the script at others, and what is published is the comp that was previewed. The agent
+opens the script as its
 workfile where its entry in `agents.json` names it, for example
 `"workfile": "shows://{{show}}/{{sequence}}/{{shot}}/comp/{{shot}}_comp.nkind"` on Indie. The
 shipped entry names none.
+
+A local model (`gemma4:12b`, on Ollama) has run the recipe by hand on the synthetic shot, as far as
+the approval: seven requests, nothing refused, the export held with its three files. Given a render
+version that does not exist, it stopped at the failed validation and published nothing. That is
+three runs of one model on one shot.
 
 ## What is not built or not measured
 
@@ -340,8 +347,7 @@ shipped entry names none.
     - Nodes are made at the script's top only, and the rules and the context look at the Reads
       there, not at those inside groups.
     - The frame server is not used: a render runs in the worker's own Nuke.
-    - A real model on `nuke_shot_comp`, `nightly_slapcomp` and `nuke_plate_comp` on the worker,
-      and Phase 4's acceptance test.
+    - `nightly_slapcomp` and `nuke_plate_comp` on the worker, and Phase 4's acceptance test.
 
 ## Testing it
 

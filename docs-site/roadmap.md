@@ -171,8 +171,7 @@ approves it, tested end to end on Nuke Indie with a scripted model. The rest is 
 
 - A `houdini-worker` on `hython`: undo groups, temporary `.hip` checkpoints, Karma AOV
   inspection, cache export.
-- `nightly_slapcomp` and `nuke_plate_comp` on the Nuke worker, a real model on
-  `nuke_shot_comp`, and the worker on a full licence.
+- `nightly_slapcomp` and `nuke_plate_comp` on the Nuke worker, and the worker on a full licence.
 - Two settings for a TD to bound licensed sidecars: stop one that sits idle, and cap how many
   run at a time.
 - A `resolve-worker` for DaVinci Resolve Studio: the project, its timelines, Fusion

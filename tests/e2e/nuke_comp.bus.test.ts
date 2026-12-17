@@ -2,10 +2,11 @@
 // (recipes/nuke_shot_comp.yaml on the script recipes/nuke/shot_comp.py writes): the agent points
 // the script's three Reads at a background, a plate and a Blender-style render, validates them,
 // renders a preview, finds the first free version with a dry run and exports to it, which is
-// held; the orchestrator is stopped and a new one started over the same sessions and scratch
-// folders, as a person approves later; `harness approve`'s decision then publishes the movie
-// from the script as the agent left it. A render with a frame missing fails validation, and
-// nothing is published or asked for.
+// held. While it waits, a second run points the Reads at a render with a frame missing, which
+// fails validation: nothing is published or asked for. The orchestrator is then stopped and a
+// new one started over the same sessions and scratch folders, as a person approves later, and
+// `harness approve`'s decision publishes the comp that was previewed: the held call has the
+// three files in it, so what the script was pointed at since does not change the movie.
 //
 // Real: `harness run`'s envelope of the shipped recipe (on a topic of this run's own), JetStream,
 // the orchestrator, the nuke-worker inside a real Nuke, the script shot_comp.py builds in that
@@ -90,6 +91,8 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !NUKE)("the Nuke agent co
   /** The workfile shot_comp.py wrote, and its bytes then. Unset where the Nuke runs no script. */
   let workfile: string | undefined;
   let workfileBytes: Buffer;
+  /** The first test's export, held for approval: the others go on from it. */
+  let held: { trace: string; approval: string } | undefined;
   const running: RunningOrchestrator[] = [];
   const ollama = fauxProvider({ provider: "ollama", models: [{ id: "primary-14b" }, { id: "fallback-32b" }] });
   const seen: Message[][] = [];
@@ -285,15 +288,16 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !NUKE)("the Nuke agent co
     if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }, 120_000);
 
-  test("the agent validates and previews the comp, its export waits for a person, and an orchestrator started after a restart publishes it on approval", async (context) => {
+  test("the agent validates and previews the comp, and its export waits for a person", async (context) => {
     if (workfile === undefined) return context.skip();
     ollama.setResponses([
       call("scene_inspect", { target: "/" }),
       call("scene_mutate", { ops: setFiles(renderUri("v001")) }),
       call("scene_validate", validate),
       call("scene_mutate", { ops: [preview] }),
-      call("scene_mutate", { dry_run: true, ops: [exportTo("v001")] }),
-      call("scene_mutate", { ops: [exportTo("v001")] }),
+      // The export carries its own files: the next test points the script at others before it runs.
+      call("scene_mutate", { dry_run: true, ops: [...setFiles(renderUri("v001")), exportTo("v001")] }),
+      call("scene_mutate", { ops: [...setFiles(renderUri("v001")), exportTo("v001")] }),
       say("the Reads are set, the preview is rendered, and the export of v001 waits for approval"),
     ]);
     const event = await fire(renderUri("v001"));
@@ -305,6 +309,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !NUKE)("the Nuke agent co
     const instructions = String(event.payload.instructions);
     const shown = (op: object) => JSON.stringify(op).replaceAll('":', '": ').replaceAll(',"', ', "');
     for (const op of setFiles(renderUri("v001"))) expect(instructions).toContain(shown(op));
+    expect(instructions).toContain("the same three set_param ops as in step 2");
     expect(instructions).toContain(`"output_uri": "shows://${target.show}/sq010/sh010/publish/comp/<version>/sh010_comp.mov"`);
     expect(instructions).toContain(`"expected_aovs": ${JSON.stringify(AOVS).replaceAll(",", ", ")}`);
     expect(JSON.stringify(seen[0])).toContain(backgroundUri);
@@ -335,6 +340,37 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !NUKE)("the Nuke agent co
     });
     expect(state.in_flight).toMatchObject([{ kind: "export", status: "awaiting_approval", trace_id: trace }]);
 
+    held = { trace, approval: (asked[0]!.envelope.payload as unknown as ApprovalGatePayload).approval_id };
+  });
+
+  test("with that export still waiting, a render with a frame missing fails validation with MISSING_FILE, and nothing is published or asked for", async (context) => {
+    if (workfile === undefined) return context.skip();
+    ollama.setResponses([
+      call("scene_inspect", { target: "/" }),
+      call("scene_mutate", { ops: setFiles(renderUri("v002")) }),
+      call("scene_validate", validate),
+      say("validation failed: the render has a frame missing, so nothing is published"),
+    ]);
+    const event = await fire(renderUri("v002"));
+    const trace = event.trace.trace_id;
+    await vi.waitFor(async () => expect(await settledWhy(event.durability.idempotency_key)).toBe("completed"), { timeout: 120_000, interval: 250 });
+
+    const validations = calls(trace, "scene.validate");
+    expect(validations.map((line) => line.outcome)).toEqual(["error"]);
+    expect(validations[0]?.data).toMatchObject({ error: "VALIDATION_FAILED", detail: "MISSING_FILE" }); // -32002
+    // What the model was told at its next step names the Read and the frame.
+    const told = JSON.stringify(seen.at(-1));
+    expect(told).toContain("MISSING_FILE");
+    expect(told).toContain("sh010_lighting_v002.1012.exr");
+    // Only the files were set: no render, no export, no request, nothing published.
+    expect(calls(trace, "scene.mutate")).toHaveLength(1);
+    expect(await requestsOf(trace)).toEqual([]);
+    expect(existsSync(resolver.toHost(`${shotUri}/publish/comp`))).toBe(false);
+    expect((await processed(event.durability.idempotency_key))!).not.toHaveProperty("artifact_uri");
+  });
+
+  test("approved after a restart, the export publishes the comp that was previewed, whatever the script has been pointed at since", async (context) => {
+    if (workfile === undefined || held === undefined) return context.skip();
     // The orchestrator stops (its Nuke with it), and a new one starts over the same sessions and
     // scratch folders. The person approves once the old one's lease has run out.
     const worker = orchestrator().supervisor.get(session)!.workerPid!;
@@ -347,12 +383,11 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !NUKE)("the Nuke agent co
     const out: string[] = [];
     const err: string[] = [];
     const io: Io = { out: (line) => out.push(line), err: (line) => err.push(line), env: { NATS_URL: url, HARNESS_USER: "e2e" }, now: () => new Date() };
-    expect(await harness(["approve", trace, "--reason", "the comp reads right"], io), err.join("\n")).toBe(0);
-    const approvalId = (asked[0]!.envelope.payload as unknown as ApprovalGatePayload).approval_id;
-    await vi.waitFor(async () => expect(await settledWhy(`${approvalId}:approved`)).toBe("completed"), { timeout: 120_000, interval: 250 });
+    expect(await harness(["approve", held.trace, "--reason", "the comp reads right"], io), err.join("\n")).toBe(0);
+    await vi.waitFor(async () => expect(await settledWhy(`${held!.approval}:approved`)).toBe("completed"), { timeout: 120_000, interval: 250 });
 
-    // The new orchestrator's worker opened the workfile and rolled back to the script the agent
-    // left, then ran the held export: the decision says it ran, and the movie is there.
+    // The new orchestrator's worker opened the workfile and rolled back to the script the second
+    // run left, then ran the held call: the decision says it ran, and the movie is there.
     const after = lines().filter((line) => Date.parse(line.ts) >= stoppedAt && line.session_id === session);
     expect(after.find((line) => line.kind === "checkpoint_rollback")).toMatchObject({ outcome: "ok" });
     expect(after.find((line) => line.kind === "approval_decision" && line.data?.decision === "approved")?.data).toMatchObject({
@@ -373,31 +408,5 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !NUKE)("the Nuke agent co
     }
     // The workfile was opened, never written.
     expect(readFileSync(workfile).equals(workfileBytes)).toBe(true);
-  });
-
-  test("a render with a frame missing fails validation with MISSING_FILE, and nothing is published or asked for", async (context) => {
-    if (workfile === undefined) return context.skip();
-    ollama.setResponses([
-      call("scene_inspect", { target: "/" }),
-      call("scene_mutate", { ops: setFiles(renderUri("v002")) }),
-      call("scene_validate", validate),
-      say("validation failed: the render has a frame missing, so nothing is published"),
-    ]);
-    const event = await fire(renderUri("v002"));
-    const trace = event.trace.trace_id;
-    await vi.waitFor(async () => expect(await settledWhy(event.durability.idempotency_key)).toBe("completed"), { timeout: 120_000, interval: 250 });
-
-    const validations = calls(trace, "scene.validate");
-    expect(validations.map((line) => line.outcome)).toEqual(["error"]);
-    expect(validations[0]?.data).toMatchObject({ error: "VALIDATION_FAILED", detail: "MISSING_FILE" }); // -32002
-    // What the model was told at its next step names the Read and the frame.
-    const told = JSON.stringify(seen.at(-1));
-    expect(told).toContain("MISSING_FILE");
-    expect(told).toContain("sh010_lighting_v002.1012.exr");
-    // Only the files were set: no render, no export, no request; v001 is the only version.
-    expect(calls(trace, "scene.mutate")).toHaveLength(1);
-    expect(await requestsOf(trace)).toEqual([]);
-    expect(readdirSync(resolver.toHost(`${shotUri}/publish/comp`))).toEqual(["v001"]);
-    expect((await processed(event.durability.idempotency_key))!).not.toHaveProperty("artifact_uri");
   });
 });

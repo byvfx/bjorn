@@ -87,7 +87,7 @@ The first two columns describe what is typical of each kind of project, not ever
 | Agent-to-agent work | Not applicable | Through the outside agent | Events on a durable bus, with a hop ceiling |
 | Before a publish | Left to the client | Left to the client | Held for a person |
 | NDA or restricted content | Left to the client | Left to the client | Forced onto local models by the envelope |
-| Drives a real DCC today | Yes | Yes | Blender, in runs by hand on a synthetic shot. The Nuke worker is built, and only a scripted model has driven it, in a test; Houdini is planned |
+| Drives a real DCC today | Yes | Yes | Blender and Nuke Indie, in runs by hand on a synthetic shot; Houdini is planned |
 
 ## What Bjorn does not do
 

@@ -71,7 +71,7 @@ built.
 | OpenUSD, on the `usd-core` wheel with no DCC installed | <span class="bj-badge bj-badge-built">Built</span> [The USD worker](usd-worker.md) |
 | Blender 4.2 LTS, with a smoke test on 5.2 | <span class="bj-badge bj-badge-built">Built</span> [The Blender worker](blender-worker.md) |
 | ComfyUI | <span class="bj-badge bj-badge-built">Built</span> [The ComfyUI worker](comfyui-worker.md) |
-| Nuke, on Nuke Indie 17 | <span class="bj-badge bj-badge-built">Built</span> [The Nuke worker](nuke-worker.md). One recipe, `nuke_shot_comp`, runs on it, in a test with a scripted model |
+| Nuke, on Nuke Indie 17 | <span class="bj-badge bj-badge-built">Built</span> [The Nuke worker](nuke-worker.md). One recipe, `nuke_shot_comp`, runs on it, in a test and by hand with a local model |
 | Houdini and DaVinci Resolve | <span class="bj-badge bj-badge-planned">Planned</span> Phase 4 of the [roadmap](roadmap.md) |
 
 There is also the [mock worker](mock-worker.md), a stand-in with a scene in memory, for trying
@@ -81,8 +81,9 @@ the control plane with no DCC at all.
 
 No. It is early. The control plane and four workers are built and tested, and the tests use scripted
 stand-ins for the model. A real model has driven Blender, OpenUSD and ComfyUI through the shipped
-recipes in runs by hand, on a synthetic shot. On the Nuke worker only a scripted model has run a
-recipe (`nuke_shot_comp`, in an end-to-end test on Nuke Indie 17), and no full licence has run it.
+recipes in runs by hand, on a synthetic shot. On Nuke Indie 17 a local model has run
+`nuke_shot_comp` there as far as the approval; the publish after it is run by an end-to-end test
+with a scripted model. No full Nuke licence has run the worker.
 No show has run on Bjorn, the Houdini worker does not exist, and the chaos tests of the full chain
 are planned. The [roadmap](roadmap.md) has each phase and what it was accepted on.
 

@@ -70,7 +70,7 @@ stops it. The [event bus](event-bus.md) page describes the streams.
 These are the same four commands CI runs:
 
 ```sh
-uv run ruff check packages tests tools
+uv run ruff check packages tests tools recipes
 pnpm typecheck
 pnpm test
 uv run pytest -q
