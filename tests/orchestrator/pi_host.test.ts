@@ -19,7 +19,7 @@ import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import { Harness, createRegistry } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { AuditEntry, EventEnvelope, PiDccAppState } from "@vfx-harness/contracts";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   Agents,
   AuditLog,
@@ -1853,6 +1853,78 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(requests).toHaveLength(2);
     expect(previewOf(requests[0])).toBeNull();
     expect(String(previewOf(requests[1]))).toMatch(/\/previews\/fx1_0001\.mov$/); // the new process's first
+  });
+
+  test("a preview of the scene before another event changed it is not shown when its event is retried", async () => {
+    const run = await setup();
+    const { requests, dispatcher } = gated(run);
+    const look = () => toolUse("scene_inspect", { target: "/" });
+    // max_turns_per_event is 6: the event previews, runs out of turns and waits for its retry.
+    run.ollama.setResponses([step(run, () => previewFx(makeFx)), ...Array.from({ length: 5 }, () => step(run, look))]);
+    const a = envelope({ event_id: "evt_a", trace_id: "trc_a", requires_approval: true });
+    expect(await dispatcher.handle(new Message_(a))).toBe("retry");
+
+    // Another event of the session changes the scene during the backoff.
+    run.ollama.setResponses([step(run, create("fx2")), step(run, () => fauxAssistantMessage(fauxText("fx2 made")))]);
+    expect(await dispatcher.handle(new Message_(envelope({ event_id: "evt_b", trace_id: "trc_b", key: KEY2 })))).toBe("completed");
+
+    run.ollama.setResponses([step(run, () => exportOnly(run, "v001")), step(run, () => fauxAssistantMessage(fauxText("the export waits")))]);
+    expect(await dispatcher.handle(new Message_(a, 2))).toBe("completed");
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.trace.trace_id).toBe("trc_a");
+    expect(previewOf(requests[0])).toBeNull();
+  });
+
+  test("a preview rendered before a takeover rolled the scene back is not shown", async () => {
+    const run = await setup(["--step-delay-ms", "300"]);
+    const first = gated(run, { ownerId: "host-a:1", leaseTtlSec: 60 });
+    let asked = false;
+    run.ollama.setResponses([
+      step(run, createFx),
+      step(run, () => toolUse("scene_validate", { rules: ["usd_compliance"] })),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 staged and validated"))),
+      // The second event makes fx3 and previews fx1; its preview of fx3 is in flight when the host goes down.
+      step(run, () => previewFx({ op: "create_node", parent: "/obj", node_type: "null", name: "fx3" })),
+      step(run, () => {
+        asked = true;
+        return toolUse("scene_mutate", { ops: [{ op: "cook_or_render", target: "/obj/fx3", preview: true }] });
+      }),
+      // Sent again after the rollback, that render finds no fx3, and the model goes on to its export.
+      step(run, () => exportOnly(run, "v001")),
+      step(run, () => fauxAssistantMessage(fauxText("the export waits"))),
+    ]);
+    expect(await first.dispatcher.handle(new Message_(envelope()))).toBe("completed");
+    const second = () => envelope({ key: KEY2, event_id: "evt_test_0002", requires_approval: true });
+    const dying = first.dispatcher.handle(new Message_(second()));
+    await vi.waitFor(
+      async () => {
+        expect(asked).toBe(true);
+        expect((await first.host.state(SESSION))?.in_flight).toMatchObject([{ status: "running" }]);
+      },
+      { timeout: 20_000, interval: 20 },
+    );
+    // The latest checkpoint the host knows of is the one before fx3 and the preview of fx1.
+    const before = (await first.host.state(SESSION))?.checkpoints.at(-1);
+    await first.host.close();
+    await dying.catch(() => {});
+    const client = run.supervisor.client(SESSION);
+    for (let i = 0; i < 100; i++) {
+      const ping = await client.call("worker.ping", {}, { traceId: "t", sessionId: "s", idempotencyKey: `p${i}`, timeoutMs: 5000 });
+      if (ping.status === "warm") break;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+
+    // The next owner rolls back to it: the scene fx1's preview was rendered from is undone.
+    const later = new Date(Date.now() + 61_000);
+    const next = gated(run, { ownerId: "host-b:2", leaseTtlSec: 60, now: () => later });
+    expect(await next.dispatcher.handle(new Message_(second(), 2))).toBe("completed");
+    const rollback = run.lines().find((line) => line.kind === "checkpoint_rollback" && line.data?.reason === "lease_expired");
+    expect(rollback).toMatchObject({ checkpoint_ref: before?.checkpoint_id });
+    expect(rollback?.data).toMatchObject({ rolled_back: true });
+    expect(await run.nodes()).not.toContain("/obj/fx3");
+    expect(first.requests).toEqual([]);
+    expect(next.requests).toHaveLength(1);
+    expect(previewOf(next.requests[0])).toBeNull();
   });
 });
 

@@ -148,7 +148,7 @@ export type PendingEvent = {
   /**
    * The newest preview a mutation of this event answered (`preview_uri` in its `outputs`), as the
    * sidecar named it: what a request for one of the event's calls shows the person who decides.
-   * Gone once the scene it is a picture of was rolled back under the event.
+   * Gone once the scene it is a picture of was rolled back under the event, or changed by another.
    */
   preview_uri?: string;
   /** A scene.validate failed after that export: the file is not handed on (6.9). A new export clears it. */
@@ -1398,7 +1398,10 @@ export class PiHost implements SessionHost {
         if (checkpoints !== undefined) doc.state.checkpoints = checkpoints;
         if (dccContext !== undefined) doc.state.dcc_context = dccContext;
       }
-      delete (await tx.doc(TurnDoc)).recover_from;
+      const turns = await tx.doc(TurnDoc);
+      // Rolled back, the scene is no longer the one an event's preview is a picture of.
+      if (checkpoint !== undefined) for (const pending of Object.values(turns.pending)) delete pending.preview_uri;
+      delete turns.recover_from;
     }, context);
   }
 
@@ -1839,6 +1842,11 @@ export class PiHost implements SessionHost {
       // undone (the Nuke worker drops its `slapcomp_uri` for the same reason).
       if (pending !== undefined && rolledBack) delete pending.preview_uri;
       if (pending !== undefined && preview !== undefined) pending.preview_uri = preview;
+      // And of the scene before another event changed it: an event that waits for its retry
+      // asks with a preview of its own again, or with none.
+      if (mutated) {
+        for (const [key, other] of Object.entries(turns.pending)) if (key !== event.idempotency_key) delete other.preview_uri;
+      }
     }, context);
   }
 

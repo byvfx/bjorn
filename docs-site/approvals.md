@@ -126,6 +126,8 @@ newest one of the event.
 | An earlier event of the session rendered one | `null`: a request never names another event's preview |
 | The event rolled the scene back after the render (`scene_checkpoint` with `rollback`) | `null`: the picture is of a scene that was undone |
 | The sidecar restarted, or the workfile was opened again, after the render | `null`, for the same reason |
+| Another host took the session over and rolled the scene back after the render | `null`, for the same reason |
+| The event failed after the render, and another event of the session changed the scene before its retry | `null`: the picture is of the scene before that change |
 
 The value is a logical URI (`shows://...`) where a root of the
 [path map](configuration.md) holds the file, and the sidecar's own path otherwise. A preview
