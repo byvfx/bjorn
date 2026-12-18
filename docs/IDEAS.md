@@ -78,7 +78,8 @@ model, chat with it and give it instructions, and a desktop app later.
      row first.
   4. *Draft.* It writes a recipe's YAML for a TD to review; nothing unreviewed is run.
   5. *The desktop app.* Its case is pictures, which a terminal cannot show: review and
-     approve with a preview (`preview_uri`, which no recipe fills today), the chat beside.
+     approve with a preview (`preview_uri`, which a request carries since 12-18 where the
+     event rendered one: the Nuke comp's does), the chat beside.
 - **What it must not become:**
   - a way to approve: the chat draws the question and a person's keystroke answers it; the
     model has no tool for it, or it approves its own publish;
