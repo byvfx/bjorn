@@ -865,6 +865,13 @@ user, 12-14, and the docs' FAQ says so). The spec,
   `export_textures` in 4.2 and `export_textures_mode` in 5.2; an animated export costs about
   0.5 ms a frame on a scene of 300 dense meshes, which is how the tests make a call that
   runs as long as they need.
+- Nuke (Indie 17.0v3), each found by running it (12-18): `nuke.execute` lists every frame of
+  its range before it looks at the Write, about 8 bytes a frame, so `[1, 2^30]` cost 8 GB and
+  5 to 10 s to refuse a file that takes one frame; the worker gives it no range of more than
+  1,000,000 frames (`MAX_RENDER_FRAMES`). **Not fixed, for the user to weigh:** a Read's
+  `last` knob costs by the range too (2.45 s to set it to 2^20, 58.8 s to 2^24, no answer in
+  90 s at 2^28), and `set_param` passes the number on as it is. A bare number as the last
+  word of Nuke's command line is taken as a frame range and never reaches `sys.argv`.
 - A shell heredoc that writes a Python script halves its backslashes on this machine: write
   an edit script with the Write tool, not `cat <<EOF`, when it holds `\n` in a string.
 - Network share: pnpm can't link there, so `nodeLinker: hoisted` and no workspace link;
