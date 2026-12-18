@@ -23,7 +23,7 @@ requests and reviews. The last section covers editing these docs.
 | `infra/` | Docker Compose for NATS, and the stream and consumer settings as JSON files. |
 | `tests/contract` | Contract tests, vitest (`*.test.ts`) and pytest (`test_*.py`) side by side, and the shared fixtures. |
 | `tests/orchestrator`, `tests/cron-bridge`, `tests/cli` | The TypeScript packages' tests. |
-| `tools/codereview` | A runner and a prompt that send a pull request to another model for review, run on request. |
+| `tools/codereview` | A runner and a prompt that send a pull request to another model: the second review of every push that changes code. |
 | `tools/workspace-packages.mjs` | A Node resolve hook that maps the workspace package names to their sources. |
 | `docs/ARCHITECTURE_SPEC.md` | The architecture spec: the design, the build plan and the decision log. |
 | `docs/log/` | The session diary, one file per month. |
@@ -139,17 +139,18 @@ collaborators only.
 - Every push gets two reviews. The first is the author's own code review: before the first
   push it covers the whole branch against `main` and its findings are fixed before the pull
   request opens, and on a later push it covers what that push adds.
-- The second is GitHub Copilot's review, asked for once the push is up and again after a
-  later push that changes code. It reads `AGENTS.md` as its instructions and answers with
-  inline comments on the pull request:
+- The second is another model's review (`openai/gpt-6.3-astra`, through OpenRouter), run once
+  the push is up and again after a later push that changes code. The runner sends the diff
+  against `main` and the changed files to the model, with the prompt beside it
+  (`tools/codereview/codereview_v2.md`), and posts the review as a single comment on the pull
+  request, edited in place on a later run:
 
     ```sh
-    gh pr edit <number> --add-reviewer @copilot
+    uv run python tools/codereview/run.py --pr <number>
     ```
 
-- Another model's review can be had on request with
-  `uv run python tools/codereview/run.py --pr <number>`, which sends the diff against `main`
-  and the changed files to one model and posts its review as a single comment.
+- `--model grok`, `--model deepseek` or `--model qwen` prints another model's review and posts
+  nothing.
 - Each finding is checked by running it, not by reading it. The real ones are fixed, and every
   finding and what became of it goes in the log under `docs/log/`.
 - A pull request merges only when both reviews are handled, CI is green and the maintainer

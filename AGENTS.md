@@ -139,9 +139,8 @@ first, agreed with the user, then the schema, then the code.
   `infra/nats/` with the stream and consumer settings as JSON files in the JetStream API's own
   format (durations in nanoseconds). The tests read the same files.
 - `tests/contract`: vitest (`*.test.ts`) and pytest (`test_*.py`) side by side.
-- `tools/codereview`: a prompt and a runner for clippa's `codereview`, which sends a pull
-  request to another model. No longer part of the review rule (see Checks): run when the
-  user asks for one.
+- `tools/codereview`: the second review of a pull request (see Checks): a prompt and a runner
+  for clippa's `codereview`, which sends the pull request to another model.
 - `docs-site/`, `overrides/`, `mkdocs.yml`: the docs site, MkDocs Material, published to
   <https://byvfx.github.io/bjorn/> by `.github/workflows/docs.yml`. A page says what the code
   does today and marks the rest "Planned": a change that makes a page wrong edits the page in
@@ -237,23 +236,22 @@ first, agreed with the user, then the schema, then the code.
   - **Yours:** the `code-review` skill at high effort. Before the first push, on the branch
     against main, with its findings fixed before the PR opens; on a later push, on what that
     push adds.
-  - **Copilot's** (user, 2026-12-09, in place of Grok: on three merged pull requests replayed
-    at their first pushes, one pass of about 9 minutes found as many of the known bugs as
-    Grok's first rounds did in an hour, and one that no review had): once the push is up,
-    `gh pr edit N --add-reviewer @copilot`, and again after a later push that changes code; a
-    push that changes no code is not reviewed again. It reads this file and `CLAUDE.md` as
-    its instructions, so the rules here are its prompt, and answers with a summary and inline
-    comments on the PR. Reply in the thread of each comment with what changed, or with the
-    run that shows it wrong, and resolve it.
+  - **Astra's** (`openai/gpt-6.3-astra`; user, 2026-12-18, in place of Copilot, whose review
+    did not start on #67, #68, #70 and #75 when asked for): once the push is up,
+    `uv run python tools/codereview/run.py --pr N`, and again after a later push that changes
+    code; a push that changes no code is not reviewed again. It sends the diff against main
+    and the changed files to the model through clippa's `codereview` and posts the review as
+    one comment on the PR, edited in place on a later run. Answer in a comment of your own
+    with what changed for each finding, or with the run that shows it wrong. `--dry-run`
+    makes no model call and says what would be sent and its cost.
   - Check each finding by running it, not by reading it: on PR #1 half of what three models
     reported was wrong, stated with confidence. Fix the real ones, and put every finding and
     what became of it in the log.
-  - Another model's review, when the user asks for one:
-    `uv run python tools/codereview/run.py --pr N` posts Grok's (`x-ai/grok-4.7`) as one comment
-    on the PR, and `--model deepseek` or `--model qwen` prints another's, posting nothing. It
-    needs the `clippa` command with its OpenRouter key on this machine. Its prompt,
-    `tools/codereview/codereview_v2.md`, has its own list of project rules: bring it in step
-    with this file before a run.
+  - The runner needs the `clippa` command with its OpenRouter key on this machine. Its
+    prompt, `tools/codereview/codereview_v2.md`, has its own list of project rules, not this
+    file: a change to the rules here is a change there in the same pull request. Another
+    model's review, when the user asks for one: `--model grok`, `--model deepseek` or
+    `--model qwen` prints it, posting nothing.
 - Merge only when both reviews are handled, CI is green and the user says so. Green CI alone
   isn't enough. Notes-only changes (HANDOFF.md, the log) and Dependabot PRs need no review: merge on
   green CI where it runs and the user's word.
