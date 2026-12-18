@@ -1485,7 +1485,8 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
       trace: { trace_id: "trc_test_sh010", parent_event_id: "evt_test_0001" },
       durability: { session_id: SESSION },
       governance: { requires_approval: true },
-      payload: { trace_id: "trc_test_sh010", session_id: SESSION, decision_by: null, reason: null, content_flags: [] },
+      // The event rendered no preview: the request names none.
+      payload: { trace_id: "trc_test_sh010", session_id: SESSION, decision_by: null, reason: null, content_flags: [], preview_uri: null },
     });
     expect(String(request!.payload.action_summary)).toMatch(/^export \/obj\/fx1 to .*sh010_fx_v001\.usd \(1001-1120\)$/);
     expect(await run.nodes()).not.toContain("/obj/fx1");
@@ -1762,6 +1763,96 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(await bare.dispatcher(host).handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
     expect(JSON.stringify(bare.seen[1]?.messages)).toContain("this host has no approval gate");
     expect(await bare.nodes()).not.toContain("/obj/fx1");
+  });
+
+  /** A preview of fx1 (the mock answers where it is, as the Nuke worker does), and an export of it that is held. */
+  const previewFx = (...before: Record<string, string>[]) => toolUse("scene_mutate", { ops: [...before, { op: "cook_or_render", target: "/obj/fx1", preview: true }] });
+  const makeFx = { op: "create_node", parent: "/obj", node_type: "null", name: "fx1" };
+  const exportOnly = (run: Run, version: string) =>
+    toolUse("scene_mutate", { ops: [{ op: "export", target: "/obj/fx1", output_uri: join(run.root, "shows", "exports", `sh010_fx_${version}.usd`) }] });
+  const previewOf = (request: EventEnvelope | undefined) => request?.payload.preview_uri;
+
+  test("a held export's request names the preview its own event rendered, the newest one, and never an earlier event's", async () => {
+    const run = await setup();
+    const { host, requests, dispatcher } = gated(run);
+    run.ollama.setResponses([
+      step(run, () => previewFx(makeFx)),
+      step(run, () => previewFx()),
+      step(run, () => exportOnly(run, "v001")),
+      step(run, () => fauxAssistantMessage(fauxText("previewed twice, and the export waits"))),
+      // The session's next event renders nothing before its export.
+      step(run, () => exportOnly(run, "v002")),
+      step(run, () => fauxAssistantMessage(fauxText("the second export waits"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
+    expect(requests).toHaveLength(1);
+    // What the worker answered for the second render, as it answered it: a file in its scratch dir.
+    const told = JSON.stringify(run.seen[2]?.messages.findLast((m) => m.role === "toolResult"));
+    const second = /"preview_uri\\":\\"([^"\\]+fx1_0002\.mov)\\"/.exec(told)?.[1];
+    expect(second).toContain(join(run.root, "scratch").replaceAll("\\", "/"));
+    expect(previewOf(requests[0])).toBe(second);
+    expect(EventEnvelope.safeParse(requests[0]).success).toBe(true);
+
+    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002", requires_approval: true })))).toBe("completed");
+    expect(requests).toHaveLength(2);
+    expect(previewOf(requests[1])).toBeNull();
+    // Both wait, each as it was asked.
+    expect((await host.state(SESSION))?.in_flight.map((task) => task.status)).toEqual(["awaiting_approval", "awaiting_approval"]);
+  });
+
+  test("a preview under a root of the path map is named as its logical URI", async () => {
+    const run = await setup();
+    const paths = new PathResolver({ roots: { scratch: { [currentPlatform()]: join(run.root, "scratch").replaceAll("\\", "/") } } });
+    const { requests, dispatcher } = gated(run, { paths });
+    run.ollama.setResponses([
+      step(run, () => previewFx(makeFx)),
+      step(run, () => exportOnly(run, "v001")),
+      step(run, () => fauxAssistantMessage(fauxText("waits"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
+    expect(previewOf(requests[0])).toMatch(/^scratch:\/\/[^/]+\/previews\/fx1_0001\.mov$/);
+    expect(paths.toHost(String(previewOf(requests[0])))).toContain("/previews/fx1_0001.mov");
+  });
+
+  test("a preview of a scene the event then rolled back is not shown to the person who approves", async () => {
+    const run = await setup();
+    const { requests, dispatcher } = gated(run);
+    run.ollama.setResponses([
+      step(run, () => toolUse("scene_mutate", { ops: [makeFx] })),
+      step(run, () => previewFx()),
+      // Back to before the render's own checkpoint: fx1 stays, the picture is of a scene undone.
+      step(run, () => toolUse("scene_checkpoint", { action: "rollback" })),
+      step(run, () => exportOnly(run, "v001")),
+      step(run, () => fauxAssistantMessage(fauxText("rolled back, and the export waits"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
+    expect(JSON.stringify(run.seen[3]?.messages.findLast((m) => m.role === "toolResult"))).toContain('restored\\":true');
+    expect(requests).toHaveLength(1);
+    expect(previewOf(requests[0])).toBeNull();
+  });
+
+  test("a preview rendered before the sidecar restarted is not shown: the redo's own is", async () => {
+    const run = await setup();
+    const { requests, dispatcher } = gated(run);
+    run.ollama.setResponses([
+      step(run, () => previewFx(makeFx)),
+      // The sidecar crashes and is respawned (its scene rolled back) before the model exports.
+      async (context, _options, _state, model: Model<string>) => {
+        await run.supervisor.restart(SESSION);
+        run.seen.push({ model: `${model.provider}/${model.id}`, messages: [...context.messages] });
+        return exportOnly(run, "v001");
+      },
+      step(run, () => fauxAssistantMessage(fauxText("the export waits"))),
+      // Told of the restart, the model does it again: the preview, then the export.
+      step(run, () => previewFx(makeFx)),
+      step(run, () => exportOnly(run, "v001")),
+      step(run, () => fauxAssistantMessage(fauxText("previewed again, and the export waits"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
+    expect(JSON.stringify(run.seen[3]?.messages.at(-1))).toContain("restarted");
+    expect(requests).toHaveLength(2);
+    expect(previewOf(requests[0])).toBeNull();
+    expect(String(previewOf(requests[1]))).toMatch(/\/previews\/fx1_0001\.mov$/); // the new process's first
   });
 });
 

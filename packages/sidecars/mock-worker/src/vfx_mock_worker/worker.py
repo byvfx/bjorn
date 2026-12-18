@@ -12,13 +12,16 @@ checkpoint's ``created_at``.
 Every path a request names goes through the path jail (section 6.6): the workfile, a sublayer,
 an export's output, a workflow and its input plates. An export writes nothing, but the mock
 remembers what it exported, so a second export to the same published path is refused as an
-overwrite, as is one to a published file that already exists on disk.
+overwrite, as is one to a published file that already exists on disk. A preview render writes
+nothing either: it answers the ``preview_uri`` a real worker answers (the Nuke worker's
+slapcomp, 6.13), a path in the scratch dir that numbers the process's previews.
 """
 
 from __future__ import annotations
 
 import asyncio
 import copy
+import re
 from collections.abc import Callable
 from importlib import metadata
 from pathlib import Path
@@ -66,6 +69,10 @@ CHECKPOINT_FILE = "mock-checkpoints.json"
 DEFAULT_INSPECT_LIMIT = 100
 WORK_STEPS = 4
 """worker.progress notifications per cook, export, render or generation."""
+PREVIEWS = "previews"
+"""The folder under ``--scratch-dir`` a preview render names its file in."""
+_NOT_IN_A_NAME = re.compile(r"[^A-Za-z0-9_.-]")
+"""What a preview's file name does not take over from its target."""
 
 Scene = dict[str, Any]
 
@@ -156,6 +163,9 @@ class MockWorker(SidecarWorker):
             decode=_scene_from_json,
             clock=clock,
         )
+        self._scratch = Path(config.scratch_dir)
+        self._previews = 0
+        """How many previews this process has rendered: each is named by its number."""
         self._exported: set[Path] = set()
         """The paths exports have written, as the jail resolved them. A rollback or a reload
         does not take a written file back."""
@@ -409,10 +419,21 @@ class MockWorker(SidecarWorker):
             return self._output(artifact_uri=op.output_uri, frame_range=op.frame_range)
         elif isinstance(op, CookOrRenderOp):
             node(op.target)
+            preview_uri = None
             if not dry_run:
                 await self._work(ctx, f"cook {op.target}", gpu=True)
+                if op.preview:
+                    # As the Nuke worker answers its slapcomp: a file of the session's, in the
+                    # scratch dir, and no ``artifact_uri`` (a preview is no export).
+                    self._previews += 1
+                    leaf = _NOT_IN_A_NAME.sub("_", op.target.rstrip("/").rsplit("/", 1)[-1])
+                    file = self._scratch / PREVIEWS / f"{leaf}_{self._previews:04d}.mov"
+                    preview_uri = file.as_posix()
             return self._output(
-                target=op.target, frame_range=op.frame_range, preview=bool(op.preview)
+                target=op.target,
+                frame_range=op.frame_range,
+                preview=bool(op.preview),
+                preview_uri=preview_uri,
             )
         elif isinstance(op, QueueWorkflowOp):
             self.jail.check_read(op.workflow_uri, op_index=index)
