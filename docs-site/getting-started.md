@@ -22,7 +22,7 @@ ComfyUI and Nuke are built, and each has a page that says what it needs.
 | The [Blender worker](blender-worker.md), inside Blender 4.2 LTS or 5.2 | <span class="bj-badge bj-badge-built">Built</span> |
 | The [ComfyUI worker](comfyui-worker.md), on a ComfyUI of its own | <span class="bj-badge bj-badge-built">Built</span> |
 | The [Nuke worker](nuke-worker.md), inside Nuke Indie 17 | <span class="bj-badge bj-badge-built">Built</span> |
-| The Nuke agent's recipes on that worker | <span class="bj-badge bj-badge-planned">Planned</span> |
+| The Nuke agent's recipes on that worker | <span class="bj-badge bj-badge-progress">Partly built</span> `nuke_shot_comp`, tested end to end with a scripted model |
 | Houdini worker | <span class="bj-badge bj-badge-planned">Planned</span> |
 
 The host, the dispatcher and the supervisor live in `packages/orchestrator`, and
@@ -70,7 +70,7 @@ stops it. The [event bus](event-bus.md) page describes the streams.
 These are the same four commands CI runs:
 
 ```sh
-uv run ruff check packages tests tools
+uv run ruff check packages tests tools recipes
 pnpm typecheck
 pnpm test
 uv run pytest -q

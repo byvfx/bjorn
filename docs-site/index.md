@@ -22,8 +22,9 @@ for final waits for a person to approve it.
     [OpenUSD](usd-worker.md) workers in one chain over the bus, and Phase 3's runs the
     [ComfyUI worker](comfyui-worker.md) on a fake ComfyUI, both with a scripted model. A real
     model has driven all three too, in runs by hand. No test has a real model in it. The
-    [Nuke worker](nuke-worker.md) is built and tested on Nuke Indie 17 only; its recipes do not
-    run on it yet, and it has no acceptance test. Houdini has no worker. The
+    [Nuke worker](nuke-worker.md) is built and tested on Nuke Indie 17 only; one recipe,
+    `nuke_shot_comp`, runs on it in an end-to-end test with a scripted model, and a local model
+    has run it by hand as far as the approval. Houdini has no worker. The
     [roadmap](roadmap.md) says what is built, what is in progress and what is planned.
 
 ```mermaid

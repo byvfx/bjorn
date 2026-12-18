@@ -78,7 +78,9 @@ first, agreed with the user, then the schema, then the code.
   code on it. Its tests (`tests/contract/test_nuke_worker.py`, `test_nuke_values.py` with
   no Nuke in it, one in `tests/orchestrator/supervisor.test.ts`) build their scripts with
   `tests/contract/nuke_scene.py`, in the Nuke they run on (`.nkind` on Indie, `.nk`
-  otherwise).
+  otherwise). `recipes/nuke/shot_comp.py`, run in Nuke the same way, builds the shot's comp script
+  that `recipes/nuke_shot_comp.yaml` drives, and `tests/e2e/nuke_comp.bus.test.ts` runs that
+  recipe on it in a real Nuke.
 - `packages/sidecars/comfyui-worker` (`vfx_comfyui_worker`, Phase 3, spec 6.12, ADR-041): the
   ComfyUI sidecar. It starts a ComfyUI of its own (`process.py`: a pinned checkout named by
   `--comfyui-main` and `--comfyui-python`, headless, its folders in the scratch dir, watched
@@ -218,7 +220,7 @@ first, agreed with the user, then the schema, then the code.
 ## Checks
 
 - The same commands as CI (`.github/workflows/check.yml`, ubuntu + windows):
-  - `uv run ruff check packages tests tools` (version and rules pinned in `pyproject.toml`)
+  - `uv run ruff check packages tests tools recipes` (version and rules pinned in `pyproject.toml`)
   - `pnpm typecheck`
   - `pnpm test` (needs `pnpm bus:up`; `SKIP_NATS_TESTS=1` skips the live-bus tests, and
     `VFX_PYTHON` names the Python that runs the mock worker when it isn't `.venv`)

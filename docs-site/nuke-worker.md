@@ -2,7 +2,7 @@
 
 The Nuke worker (`packages/sidecars/nuke-worker`) is the sidecar that runs inside Nuke. This
 page covers what it needs, how to start it, what each method and op does in a Nuke script, its
-three validation rules, and its checkpoints.
+three validation rules, its checkpoints, and the shot's comp the Nuke agent's recipe runs.
 
 ## What it is
 
@@ -296,6 +296,49 @@ thread and the worker runs the server beside it:
   after any crash.
 - A call that was cancelled moves no rendered frame into place.
 
+## A shot's comp
+
+`recipes/nuke/shot_comp.py` writes a shot's comp script. It runs inside the Nuke that will open
+the script, since an Indie licence writes `.nkind` and opens nothing else:
+
+```sh
+nuke --indie -t recipes/nuke/shot_comp.py --out <folder>/sh010_comp --frames 1001-1024 --size 640x360
+```
+
+It writes `<out>.nkind` on Indie and `<out>.nk` otherwise, and does not write over a file that is
+there. `--fps` (24), `--beauty` (`ViewLayer_Combined`) and `--matte` (`ViewLayer_CryptoObject00`)
+name the rate and the render's two layers. Nuke keeps for itself a frame range at the end of its
+command line, so `--frames 1001-1024` goes before another flag.
+
+In the script:
+
+- the Reads `background`, `plate` and `render`, with no file and the shot's range;
+- the render's beauty and cryptomatte layers shuffled to rgba (`beauty`, `crypto`);
+- the matte, the coverage of the cryptomatte's first two ranks (`matte`), since a Blender
+  render without a transparent film has no alpha;
+- the plate over the background, and the beauty over that, both through the matte
+  (`plate_over`, `render_over`);
+- the Write `out`, an H.264 movie: the preview and the published movie come from it.
+
+A Read with no file renders black without an error, so the `read_files` rule is what catches
+a Read the agent did not set.
+
+`recipes/nuke_shot_comp.yaml` drives it. The agent sets the three Reads' `file`, validates
+(`read_files`, `expected_aovs`, `frame_range`), renders the preview of `out`, finds the first
+free version under `publish/comp/` with a dry run, and exports the movie there. The recipe asks
+for approval, so the export waits for a person (`harness approve`), after an orchestrator restart
+too. The held call sets the three files again before it exports, since a run in between may have
+pointed the script at others. It sets nothing else: any other knob changed in between reaches
+the movie. The agent opens the script as its workfile where its entry in `agents.json` names
+it, for example
+`"workfile": "shows://{{show}}/{{sequence}}/{{shot}}/comp/{{shot}}_comp.nkind"` on Indie. The
+shipped entry names none.
+
+A local model (`gemma4:12b`, on Ollama) has run the recipe by hand on the synthetic shot, as far as
+the approval: seven requests, nothing refused, the export held with its three files. Given a render
+version that does not exist, it stopped at the failed validation and published nothing. That is
+three runs of one model on one shot.
+
 ## What is not built or not measured
 
 !!! note "Planned"
@@ -304,7 +347,7 @@ thread and the worker runs the server beside it:
     - Nodes are made at the script's top only, and the rules and the context look at the Reads
       there, not at those inside groups.
     - The frame server is not used: a render runs in the worker's own Nuke.
-    - A recipe for the Nuke agent's comp, and Phase 4's acceptance test.
+    - `nightly_slapcomp` and `nuke_plate_comp` on the worker, and Phase 4's acceptance test.
 
 ## Testing it
 
@@ -317,6 +360,10 @@ it. They are skipped where `VFX_NUKE` is not set, and where the Nuke it names ru
 | :--- | :--- |
 | `VFX_NUKE` | The Nuke to test with |
 | `VFX_NUKE_ARGS` | The flags that Nuke needs to start: `--indie` on an Indie licence |
+
+`tests/e2e/nuke_comp.bus.test.ts` runs [the comp's recipe](#a-shots-comp) on the whole system
+with a scripted model, in the same Nuke and on the live bus (`pnpm bus:up`), and reads the
+published movie back in Nuke.
 
 `tests/contract/test_nuke_values.py` tests the parts with no Nuke in them (a value for a knob,
 a frame token in a file name) and runs everywhere. CI has no Nuke: the tests inside one run on

@@ -54,7 +54,7 @@ These four commands are what CI runs
 Run them before pushing:
 
 ```sh
-uv run ruff check packages tests tools
+uv run ruff check packages tests tools recipes
 pnpm typecheck
 pnpm test
 uv run pytest -q

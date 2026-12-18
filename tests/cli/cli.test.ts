@@ -711,7 +711,7 @@ describe("harness recipes: the recipes of a folder (ADR-040)", () => {
     const list = listRecipes(join(REPO, "recipes"));
     expect(list.unreadable).toEqual([]);
     expect(list.recipes.map((recipe) => recipe.name)).toEqual([
-      "blender_layout_sweep", "comfyui_plate_generate", "nightly_slapcomp", "nuke_plate_comp", "usd_stage_layout",
+      "blender_layout_sweep", "comfyui_plate_generate", "nightly_slapcomp", "nuke_plate_comp", "nuke_shot_comp", "usd_stage_layout",
     ]);
     const sweep = list.recipes[0]!;
     expect(sweep).toMatchObject({
@@ -724,7 +724,8 @@ describe("harness recipes: the recipes of a folder (ADR-040)", () => {
     expect(recipeLine(sweep)).toMatch(/^blender_layout_sweep  for blender_agent: Check the shot's layout scene/);
     expect(recipeLine(list.recipes[1]!)).toContain("for comfyui_agent, needs plate_uri, prompt, resolution");
     expect(recipeLine(list.recipes[2]!)).toContain("for nuke_agent, waits for approval");
-    expect(recipeLine(list.recipes[4]!)).toContain("needs artifact_uri");
+    expect(recipeLine(list.recipes[4]!)).toContain("for nuke_agent, waits for approval, needs background_uri, plate_uri, render_uri, frame_range");
+    expect(recipeLine(list.recipes[5]!)).toContain("needs artifact_uri");
     expect(listRecipes(join(REPO, "recipes"), "usd_agent").recipes.map((recipe) => recipe.name)).toEqual(["usd_stage_layout"]);
     expect(listRecipes(join(REPO, "recipes"), "nobody").recipes).toEqual([]);
   });
