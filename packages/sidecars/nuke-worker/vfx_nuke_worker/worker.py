@@ -83,6 +83,11 @@ TYPE_ALIASES = {
 set to ``tga`` reads back ``targa``, ``mp4`` reads back ``mov``)."""
 FRAME_LIMIT = 2**31
 """Past it ``nuke.execute`` raises ``OverflowError``: its frames are C integers (measured)."""
+MAX_RENDER_FRAMES = 1_000_000
+"""The longest range one ``nuke.execute`` is given. Nuke lists every frame of a range before
+it looks at the Write, about 8 bytes a frame (measured): for ``[1, 2**30]`` it took 8 GB and
+five to ten seconds to answer that a file with no frame token "cannot be executed for
+multiple frames", which it says of two frames at once."""
 ROOT_PROPERTIES = ("first_frame", "last_frame", "fps", "format")
 PANEL_STATE = "_panelDropped"
 """The end of a knob Nuke keeps beside each colour knob for its panel: not listed."""
@@ -709,8 +714,17 @@ class NukeWorker(SidecarWorker):
 
     # --- renders ---
 
-    def _span(self, frame_range: Any, detail: str, refused: dict[str, Any]) -> tuple[int, int]:
-        """The frames to render: the op's, else the script's own range."""
+    def _span(
+        self,
+        frame_range: Any,
+        detail: str,
+        refused: dict[str, Any],
+        *,
+        most: int = MAX_RENDER_FRAMES,
+    ) -> tuple[int, int]:
+        """The frames to render: the op's, else the script's own range. Every range that
+        reaches ``nuke.execute`` comes from here, so here is where one Nuke cannot count to, or
+        would only list at a cost, is refused: ``most`` is the longest the caller takes."""
         try:
             first, last = frame_range if frame_range is not None else script.frame_range()
         except ValueError:  # an expression in the script's range that gives no number
@@ -727,6 +741,12 @@ class NukeWorker(SidecarWorker):
             raise RpcError(
                 ErrorCode.DCC_SCENE_ERROR, detail,
                 reason="a frame range that ends before it starts", **refused,
+            )  # fmt: skip
+        if last - first >= most:
+            what = "export" if detail == "EXPORT_FAILED" else "render"
+            raise RpcError(
+                ErrorCode.DCC_SCENE_ERROR, detail,
+                reason=f"more than {most} frames in one {what}", **refused,
             )  # fmt: skip
         return int(first), int(last)
 
@@ -809,13 +829,9 @@ class NukeWorker(SidecarWorker):
                 ErrorCode.DCC_SCENE_ERROR, "UNSUPPORTED_EXPORT_FORMAT",
                 reason=f"the Write's file_type is {own or 'not set'}", **refused,
             )  # fmt: skip
-        span = self._span(op.frame_range, "EXPORT_FAILED", refused)
         many = frames.has_token(sent)
-        if many and span[1] - span[0] >= MAX_EXPORT_FRAMES:
-            raise RpcError(
-                ErrorCode.DCC_SCENE_ERROR, "EXPORT_FAILED",
-                reason=f"more than {MAX_EXPORT_FRAMES} frames in one export", **refused,
-            )  # fmt: skip
+        most = MAX_EXPORT_FRAMES if many else MAX_RENDER_FRAMES
+        span = self._span(op.frame_range, "EXPORT_FAILED", refused, most=most)
         # One name a frame only where the name has a token: the cap above bounds this list.
         finals = (
             [frames.expand(sent, frame) for frame in range(span[0], span[1] + 1)]
