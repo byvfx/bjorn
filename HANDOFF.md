@@ -805,6 +805,20 @@ user, 12-14, and the docs' FAQ says so). The spec,
   workspace packages resolve by name through `tsconfig.json` paths, the vitest alias and
   `tools/workspace-packages.mjs`: add a new package to all three. `pnpm cron-bridge [--once]`
   runs the bridge.
+- An approval request names the preview its event rendered (12-18, https://github.com/byvfx/bjorn/pull/77, open, not
+  merged; no change to the wire). `PiHost` keeps the newest `preview_uri` a mutation of the
+  event answered in its `outputs` (`PendingEvent.preview_uri`; the Nuke worker and the mock
+  answer one) and puts it in the request as a logical URI where the path map holds it. It
+  is dropped when the scene it shows is gone: a `scene.checkpoint` rollback, a sidecar
+  restart, the workfile opened again, a takeover's rollback, another event's mutation while
+  the event waits for its retry. `harness approve` lists it on a `preview:` line under the
+  request (this machine's path through `--path-map`), and `--json` has `preview_uri` and
+  `preview_path`. Not done: the cockpit shows nothing of it (an Open button there would hand
+  a path named on the bus to the OS: decide that first); after a sidecar restart mid-event
+  the redo holds a second call, so one trace has two open requests; the Nuke worker removes
+  the file an open request names when the same Write is previewed again. Here on 12-18
+  `test_a_frame_range_nuke_does_not_count_to_is_refused_at_once` times out on Nuke Indie
+  17.0v3, alone and in the suite, on code this branch does not touch: not looked into.
 - #18 (on main): `harness_control.v1`, `WorkerControl` (`control.ts`),
   `startOrchestrator` and `main.ts` (`pnpm orchestrator --target ...`), `harness workers`.
 - The docs site (#20, merged 12-09): 27 pages in `docs-site/`, MkDocs Material with a
