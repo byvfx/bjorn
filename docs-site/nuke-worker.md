@@ -193,8 +193,11 @@ knob in `params` that the node does not have is `PARAM_NOT_FOUND`, where Nuke wo
 
 Both render a Write node with `nuke.execute`, over `frame_range` or, without one, the script's
 own range (an expression in it worked out). A frame number past 2,147,483,647 is refused:
-Nuke does not count that far. The Write's own `file` knob is left as it was: the worker points the Write at its
-own path for the render and puts the knob back.
+Nuke does not count that far. So is a range of more than 1,000,000 frames: Nuke lists every
+frame of a range before it looks at the Write, and for a billion frames that took 8 GB and
+five to ten seconds, measured, to refuse a file that takes one frame. The Write's own `file`
+knob is left as it was: the worker points the Write at its own path for the render and puts
+the knob back.
 
 `cook_or_render` writes the slapcomp preview into the scratch dir, as an image sequence of the
 Write's own file type: its `file_type` knob where that is set, as Nuke goes by it, else its
@@ -210,7 +213,8 @@ its newest preview; the one before is removed.
 - The file type is the name's extension. A Write whose `file_type` knob is set to another type
   is refused with `UNSUPPORTED_EXPORT_FORMAT`: Nuke goes by the knob, and the name would lie.
   (`jpg` is the knob's `jpeg`, `tif` its `tiff`, `tga` its `targa`, `mp4` its `mov`.)
-- At most 100,000 frames in one export.
+- At most 100,000 frames in one export of a file a frame; a movie has the limit of any
+  render, 1,000,000.
 - The jail and write-once publishing apply, as for the [USD worker](usd-worker.md#export): a
   second export into a published version folder is `PUBLISH_IMMUTABLE`. Outside the publish
   prefixes a file already there is replaced.

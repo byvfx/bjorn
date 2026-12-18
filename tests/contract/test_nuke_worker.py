@@ -777,18 +777,40 @@ async def test_a_frame_range_nuke_does_not_count_to_is_refused_at_once(
     client, shot = nuke
     still = (shot.folder / "still.exr").as_posix()
     frames = (shot.folder / "f.####.exr").as_posix()
+    movie = (shot.folder / "m.mov").as_posix()
+    as_movie = set_param("out", "file_type", "mov")
+    past = "a frame number Nuke does not count to"
+    # Nuke lists every frame of a range before it looks at the Write (measured: 8 GB and five
+    # to ten seconds for 2**30 frames), so the worker's own sentence is what each answer has:
+    # Nuke's would mean the range reached it.
+    render_most = "more than 1000000 frames in one render"
+    export_most = "more than 1000000 frames in one export"
+    files_most = "more than 100000 frames in one export"  # a file a frame, moved into place
     started = time.monotonic()
-    for op, detail in [
-        (render(frame_range=[1, 2**40]), "RENDER_FAILED"),
-        (render(frame_range=[2**40, 2**40]), "RENDER_FAILED"),
+    for ops, detail, reason in [
+        ([render(frame_range=[1, 2**40])], "RENDER_FAILED", past),
+        ([render(frame_range=[2**40, 2**40])], "RENDER_FAILED", past),
+        ([render(frame_range=[1, 2**30])], "RENDER_FAILED", render_most),
+        ([render(frame_range=[1, 1_000_001])], "RENDER_FAILED", render_most),
+        # Both ends are frames Nuke counts to, 2**32 of them.
+        ([render(frame_range=[-(2**31), 2**31 - 1])], "RENDER_FAILED", render_most),
         # One file: no list of a name a frame is made for it.
-        (export(still, frame_range=[1, 2**53 - 1]), "EXPORT_FAILED"),
-        (export(still, frame_range=[1, 2**30]), "EXPORT_FAILED"),
-        (export(frames, frame_range=[2**40, 2**40]), "EXPORT_FAILED"),
-        (export(frames, frame_range=[1, 2**30]), "EXPORT_FAILED"),  # more than one export writes
+        ([export(still, frame_range=[1, 2**53 - 1])], "EXPORT_FAILED", past),
+        ([export(still, frame_range=[1, 2**30])], "EXPORT_FAILED", export_most),
+        ([as_movie, export(movie, frame_range=[1, 2**30])], "EXPORT_FAILED", export_most),
+        ([export(frames, frame_range=[2**40, 2**40])], "EXPORT_FAILED", past),
+        # The limit that applies is the one named: an agent shortens the range once.
+        ([export(frames, frame_range=[1, 2**30])], "EXPORT_FAILED", files_most),
+        ([export(frames, frame_range=[1, 100_001])], "EXPORT_FAILED", files_most),
     ]:
-        assert (await refused(client, op))["detail"] == detail, op
+        for more in ({}, {"dry_run": True}):
+            data = await refused(client, *ops, **more)
+            assert (data["detail"], data["reason"]) == (detail, reason), (ops, more)
     assert time.monotonic() - started < 30
+    # Under the limit the range is Nuke's to judge: a name with no frame in it takes one.
+    data = await refused(client, export(still, frame_range=[1001, 1005]))
+    assert data["detail"] == "EXPORT_FAILED"
+    assert "cannot be executed for multiple frames" in data["reason"]
     assert tree(shot.folder) == [shot.workfile.name]
 
 
