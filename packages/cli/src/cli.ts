@@ -24,7 +24,17 @@ import {
 } from "@vfx-harness/cron-bridge";
 import { DccKind, Verb, type WorkersReply } from "@vfx-harness/contracts";
 import { Agents, AgentsConfigError, PathMapError, PathResolver, parseTarget, targetText } from "@vfx-harness/orchestrator";
-import { ApprovalError, chooseRequest, decide, describeRequest, openRequests, readApprovals, requestSummary } from "./approve.ts";
+import {
+  ApprovalError,
+  chooseRequest,
+  decide,
+  describeRequest,
+  openRequests,
+  previewIsLogical,
+  previewLine,
+  readApprovals,
+  requestSummary,
+} from "./approve.ts";
 import { listRecipes, recipeLine } from "./recipes.ts";
 import { parseParams, recipeEnvelope } from "./run.ts";
 import { addSchedule, entryFor, fireNow, scheduleLine } from "./schedule.ts";
@@ -295,9 +305,23 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
         const envelopes = await readApprovals(js, jsm);
         if (trace === undefined) {
           const open = openRequests(envelopes, io.now());
-          say({ open: open.map(requestSummary) }, [
+          // A preview named as a logical URI is shown as this machine's path, where the path map
+          // has one: read only then, and a map that does not load leaves the URI as it is.
+          let resolver: PathResolver | undefined;
+          if (open.some(previewIsLogical)) {
+            const mapPath = given("path-map", "HARNESS_PATH_MAP") ?? repo("packages/orchestrator/config/path_map.json");
+            try {
+              resolver = PathResolver.load(mapPath);
+            } catch (error) {
+              io.err(`harness: cannot read ${mapPath} (${(error as Error).message.split("\n")[0]}): a preview is listed as its request names it`);
+            }
+          }
+          say({ open: open.map((request) => requestSummary(request, resolver)) }, [
             open.length === 0 ? "no open approval requests" : "open approval requests (harness approve <trace_id>):",
-            ...open.map((request) => `  ${describeRequest(request)}`),
+            ...open.flatMap((request) => {
+              const preview = previewLine(request, resolver);
+              return [`  ${describeRequest(request)}`, ...(preview === undefined ? [] : [`      ${preview}`])];
+            }),
           ]);
           return 0;
         }

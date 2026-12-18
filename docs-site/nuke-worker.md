@@ -201,7 +201,8 @@ Write's own file type: its `file_type` knob where that is set, as Nuke goes by i
 file's extension, else EXR. Its entry in `outputs` has `preview_uri` (the
 files, with `%04d` for the frame), `frame_range` and `preview: true`, and no `artifact_uri`: a
 preview is no export, and starts no [handoff](sessions-and-dispatch.md#handoffs). A Write keeps
-its newest preview; the one before is removed.
+its newest preview; the one before is removed. When a later call of the same event is held for
+approval, the request [names that preview](approvals.md#the-preview).
 
 `export` renders to `output_uri`:
 
@@ -327,7 +328,8 @@ a Read the agent did not set.
 (`read_files`, `expected_aovs`, `frame_range`), renders the preview of `out`, finds the first
 free version under `publish/comp/` with a dry run, and exports the movie there. The recipe asks
 for approval, so the export waits for a person (`harness approve`), after an orchestrator restart
-too. The held call sets the three files again before it exports, since a run in between may have
+too. The request names the preview's movie, and `harness approve` lists it under the request.
+The held call sets the three files again before it exports, since a run in between may have
 pointed the script at others. It sets nothing else: any other knob changed in between reaches
 the movie. The agent opens the script as its workfile where its entry in `agents.json` names
 it, for example

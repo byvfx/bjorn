@@ -8,7 +8,15 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { EventEnvelope, type Recipe } from "@vfx-harness/contracts";
 import { afterEach, describe, expect, test } from "vitest";
-import { ApprovalError, chooseRequest, describeRequest, openRequests } from "../../packages/cli/src/approve.ts";
+import {
+  ApprovalError,
+  chooseRequest,
+  describeRequest,
+  openRequests,
+  previewLine,
+  previewPath,
+  requestSummary,
+} from "../../packages/cli/src/approve.ts";
 import { type Io, USAGE, harness } from "../../packages/cli/src/cli.ts";
 import { listRecipes, recipeLine } from "../../packages/cli/src/recipes.ts";
 import { parseParams, recipeEnvelope } from "../../packages/cli/src/run.ts";
@@ -29,7 +37,7 @@ import {
 } from "../../packages/cron-bridge/src/index.ts";
 import { Agents } from "../../packages/orchestrator/src/agents.ts";
 import { type ApprovalSource, approvalDecision, approvalRequest } from "../../packages/orchestrator/src/approvals.ts";
-import { PathResolver } from "../../packages/orchestrator/src/path_map.ts";
+import { PathResolver, currentPlatform } from "../../packages/orchestrator/src/path_map.ts";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const SLAPCOMP = join(REPO, "recipes", "nightly_slapcomp.yaml");
@@ -406,6 +414,49 @@ describe("harness approve / reject: which request a decision answers", () => {
     expect(describeRequest(envelopes[1]!)).toBe(
       "apr_2  trc_a  nuke_agent on TEST_SHOW/sq010/sh010: render /Write1 (1001-1120) (expires 2026-12-09T20:00:00Z) [content: client_nda]",
     );
+  });
+
+  test("a request's preview is listed where a person can open it; a request without one lists none", () => {
+    const withPreview = (preview: string | null, flags: string[] = []) =>
+      approvalRequest({ ...source("apr_p", "trc_p", undefined, flags), preview_uri: preview }, NOW);
+    // None rendered (the gate's `null`): no line, and the document says so.
+    const none = withPreview(null);
+    expect(previewLine(none)).toBeUndefined();
+    expect(requestSummary(none)).toMatchObject({ approval_id: "apr_p", preview_uri: null });
+    expect(requestSummary(none)).not.toHaveProperty("preview_path");
+
+    // A file in the sidecar's scratch dir, as the Nuke worker names its slapcomp: listed as it is.
+    const scratchFile = "C:/BjornLive/scratch/pi_sess_nuke_SYNTH_s000_sh000_1a2b3c4d/slapcomp/out_0f9e8d7c/out.mov";
+    const inScratch = withPreview(scratchFile);
+    expect(previewLine(inScratch)).toBe(`preview: ${scratchFile}`);
+    expect(requestSummary(inScratch)).toMatchObject({ preview_uri: scratchFile });
+    expect(requestSummary(inScratch)).not.toHaveProperty("preview_path");
+
+    // A logical URI is this machine's path once the path map mounts its root, and stays the URI
+    // with no map, with one that has no such root, and with a root not mounted on this platform.
+    const uri = "shows://TEST_SHOW/sq010/sh010/preview/sh010_slapcomp_v004.mp4";
+    const logical = withPreview(uri);
+    const mounted = new PathResolver({ roots: { shows: { [currentPlatform()]: "/mnt/shows" } } });
+    const elsewhere = new PathResolver({ roots: { plates: { [currentPlatform()]: "/mnt/plates" } } });
+    const other = currentPlatform() === "win32" ? "linux" : "win32";
+    const notHere = new PathResolver({ roots: { shows: { [other]: "/mnt/shows" } } });
+    const path = "/mnt/shows/TEST_SHOW/sq010/sh010/preview/sh010_slapcomp_v004.mp4";
+    expect(previewPath(logical, mounted)).toBe(path);
+    expect(previewLine(logical, mounted)).toBe(`preview: ${path}`);
+    expect(requestSummary(logical, mounted)).toMatchObject({ preview_uri: uri, preview_path: path });
+    for (const resolver of [undefined, elsewhere, notHere]) {
+      expect(previewPath(logical, resolver)).toBeUndefined();
+      expect(previewLine(logical, resolver)).toBe(`preview: ${uri}`);
+      expect(requestSummary(logical, resolver)).not.toHaveProperty("preview_path");
+    }
+
+    // The CLI is a local review path (3.2): a flagged shot's preview is listed too, with its flags.
+    const flagged = withPreview(scratchFile, ["client_nda"]);
+    expect(describeRequest(flagged)).toContain("[content: client_nda]");
+    expect(previewLine(flagged)).toBe(`preview: ${scratchFile}`);
+
+    // The name is a sidecar's, and a request is whatever is on the bus: it stays one line.
+    expect(previewLine(withPreview("/scratch/out.mov\napr_fake  trc_fake  approved"))).toBe("preview: /scratch/out.mov\\napr_fake  trc_fake  approved");
   });
 });
 

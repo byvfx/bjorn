@@ -145,6 +145,12 @@ export type PendingEvent = {
   /** A redo prompt is owed or out: its number, so a crash before it settles sends the same one. */
   redo?: number;
   artifact_uri?: string;
+  /**
+   * The newest preview a mutation of this event answered (`preview_uri` in its `outputs`), as the
+   * sidecar named it: what a request for one of the event's calls shows the person who decides.
+   * Gone once the scene it is a picture of was rolled back under the event, or changed by another.
+   */
+  preview_uri?: string;
   /** A scene.validate failed after that export: the file is not handed on (6.9). A new export clears it. */
   artifact_failed?: boolean;
   /** What a handoff's event takes from this one's envelope (6.9), kept since a crashed turn is finished without it. */
@@ -973,6 +979,7 @@ export class PiHost implements SessionHost {
         delete entry.mutated;
         delete entry.sidecar;
         delete entry.reopened;
+        delete entry.preview_uri;
       }
       // A copy: the draft is only valid inside the commit.
       return JSON.parse(JSON.stringify(entry)) as PendingEvent;
@@ -1128,6 +1135,7 @@ export class PiHost implements SessionHost {
           delete entry.mutated;
           delete entry.sidecar;
           delete entry.reopened;
+          delete entry.preview_uri;
         }, context);
       }
       const submission = await session.root.submit(
@@ -1390,7 +1398,10 @@ export class PiHost implements SessionHost {
         if (checkpoints !== undefined) doc.state.checkpoints = checkpoints;
         if (dccContext !== undefined) doc.state.dcc_context = dccContext;
       }
-      delete (await tx.doc(TurnDoc)).recover_from;
+      const turns = await tx.doc(TurnDoc);
+      // Rolled back, the scene is no longer the one an event's preview is a picture of.
+      if (checkpoint !== undefined) for (const pending of Object.values(turns.pending)) delete pending.preview_uri;
+      delete turns.recover_from;
     }, context);
   }
 
@@ -1597,8 +1608,9 @@ export class PiHost implements SessionHost {
           content_flags: event.content_flags,
         },
         action_summary: summary,
-        // What the event rendered as a preview before the hold, if anything (held ops wrote nothing).
-        preview_uri: event.artifact_uri ?? null,
+        // A replayed turn asks again with the preview the event has by then: the same one,
+        // unless the scene it shows was rolled back in between.
+        preview_uri: this.#previewOf(session, event) ?? null,
         expires_at: expiresAt,
       },
       now,
@@ -1659,6 +1671,22 @@ export class PiHost implements SessionHost {
       data: { approval_id: id, decision: "requested", action: summary, expires_at: expiresAt },
     });
     return answer();
+  }
+
+  /**
+   * The preview a request for one of the event's calls names (3.2's `preview_uri`): the newest one
+   * a mutation of this same event answered, as a logical URI where a root of the path map holds
+   * it and as the sidecar's own path otherwise (a preview is as a rule in the scratch dir, which
+   * no root holds). Never an earlier event's, and none once the scene it shows is gone: the
+   * workfile was opened again since, or the sidecar is not the process the event's changes were
+   * made in (a respawn reloads a checkpoint). Both are found out for good when the turn ends
+   * (`#rolledBack`); a call is held before that.
+   */
+  #previewOf(session: OpenSession, event: Readonly<PendingEvent>): string | undefined {
+    const preview = event.preview_uri;
+    if (preview === undefined || event.reopened === true) return undefined;
+    if (event.sidecar !== undefined && event.sidecar !== this.#sidecarIdentity(session)) return undefined;
+    return this.#options.paths?.toLogical(preview) ?? preview;
   }
 
   /** The call itself: in_flight for a long op, the sidecar, then the bookkeeping. */
@@ -1788,13 +1816,15 @@ export class PiHost implements SessionHost {
       (mutated && typeof result.checkpoint_ref === "string") ||
       (method === "scene.checkpoint" && (params as { action?: string }).action !== "list");
     const artifact = mutated ? artifactOf(result) : undefined;
+    const preview = mutated ? previewOf(result) : undefined;
     if (!mutated && !stackChanged) return;
     // The worker that answered: taken before the reads below, which a worker may not live
     // through (ADR-034). The one that is there after them may be its respawn, or none.
     const sidecar = mutated ? this.#sidecarIdentity(session) : undefined;
     const checkpoints = stackChanged ? await this.#listCheckpoints(session, event.trace_id) : undefined;
     // After each mutation and each rollback (6.9); a checkpoint made changes nothing in the scene.
-    const sceneChanged = mutated || (method === "scene.checkpoint" && (params as { action?: string }).action === "rollback");
+    const rolledBack = method === "scene.checkpoint" && (params as { action?: string }).action === "rollback";
+    const sceneChanged = mutated || rolledBack;
     const dccContext = sceneChanged ? await this.#readDccContext(session, event.trace_id) : undefined;
     await session.root.commit(async (tx) => {
       const doc = await tx.doc(AppStateDoc);
@@ -1807,6 +1837,15 @@ export class PiHost implements SessionHost {
       if (pending !== undefined && artifact !== undefined) {
         pending.artifact_uri = artifact;
         delete pending.artifact_failed; // a new export: what failed before it says nothing of this file
+      }
+      // A preview is a picture of the scene it was rendered from, which a rollback may have
+      // undone (the Nuke worker drops its `slapcomp_uri` for the same reason).
+      if (pending !== undefined && rolledBack) delete pending.preview_uri;
+      if (pending !== undefined && preview !== undefined) pending.preview_uri = preview;
+      // And of the scene before another event changed it: an event that waits for its retry
+      // asks with a preview of its own again, or with none.
+      if (mutated) {
+        for (const [key, other] of Object.entries(turns.pending)) if (key !== event.idempotency_key) delete other.preview_uri;
       }
     }, context);
   }
@@ -1998,6 +2037,20 @@ function artifactOf(result: JsonObject): string | undefined {
       const value = (output as JsonObject)[field];
       if (typeof value === "string" && value.length > 0) return value;
     }
+  }
+  return undefined;
+}
+
+/**
+ * The newest preview a mutate reports: the last output with a `preview_uri`, which is what a
+ * worker keeps of a Write rendered twice in one batch (6.13).
+ */
+function previewOf(result: JsonObject): string | undefined {
+  const outputs = Array.isArray(result.outputs) ? result.outputs : [];
+  for (const output of outputs.toReversed()) {
+    if (output === null || typeof output !== "object" || Array.isArray(output)) continue;
+    const value = (output as JsonObject).preview_uri;
+    if (typeof value === "string" && value.length > 0) return value;
   }
   return undefined;
 }
