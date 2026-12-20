@@ -17,7 +17,7 @@ The panel is a tab named **Bjorn** in the sidebar of the 3D viewport (press `N`)
 | The shot | The show, sequence and shot the open file belongs to | [`harness where`](harness-cli.md#harness-where) on the file's path |
 | Status | Whether an orchestrator serves the shot, and each sidecar's state | [`harness workers status`](harness-cli.md#harness-workers) for the shot |
 | Send work | A button for each recipe written for the Blender agent | [`harness recipes`](harness-cli.md#harness-recipes), sent with [`harness run`](harness-cli.md#harness-run) |
-| Approvals | The shot's open approval requests, each with Approve and Reject | [`harness approve`](harness-cli.md#harness-approve-and-harness-reject) |
+| Approvals | The shot's open approval requests, each with Approve and Reject. A request's [preview](approvals.md#the-preview) is not shown here: `harness approve` lists it | [`harness approve`](harness-cli.md#harness-approve-and-harness-reject) |
 | Activity | The shot's latest lines of the audit log, newest first: the events, the calls that open, check or change a scene, approvals, and whatever failed. The host's routine calls that went well (pings, checkpoints, inspections) are left out. A logs folder with no audit log in it is said | The file `audit.jsonl` in the logs folder |
 
 A file that is not the Blender agent's workfile of a shot (see `workfile` in

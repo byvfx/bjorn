@@ -43,7 +43,7 @@ These apply to every command that uses the file or service in question.
 | `--agents <path>` | `HARNESS_AGENTS` | `packages/orchestrator/config/agents.json` | The agents file, used to find the DCC of a recipe's `target_agent` |
 | `--schedules <path>` | `HARNESS_SCHEDULES` | `packages/cron-bridge/schedules.json` | The schedules file |
 | `--sessions <dir>` | `HARNESS_SESSIONS` | `data/sessions` | The folder of the orchestrator's session stores |
-| `--path-map <path>` | `HARNESS_PATH_MAP` | `packages/orchestrator/config/path_map.json` | The path map, for `harness where` |
+| `--path-map <path>` | `HARNESS_PATH_MAP` | `packages/orchestrator/config/path_map.json` | The path map, for `harness where` and for the preview `harness approve` lists |
 | `--dir <folder>` | `HARNESS_RECIPES` | `recipes` | The folder `harness recipes` lists |
 | `--json` | | | One JSON document on stdout in place of the lines: see [Output for a program](#output-for-a-program) |
 | `--via <name>` | | `cli` | What you act through, when it is not the command typed by hand: see [Output for a program](#output-for-a-program) |
@@ -76,7 +76,7 @@ with another command it is a usage error.
 | Command | The document |
 | :--- | :--- |
 | `run` | `event_id`, `topic`, `trace_id`, `session_id`, `idempotency_key`, `requires_approval` |
-| `approve` with no trace id | `open`: a list of `approval_id`, `trace_id`, `agent`, `show`, `sequence`, `shot`, `action_summary`, `expires_at`, `content_flags` |
+| `approve` with no trace id | `open`: a list of `approval_id`, `trace_id`, `agent`, `show`, `sequence`, `shot`, `action_summary`, `expires_at`, `content_flags`, `preview_uri` (as the request has it, `null` for none), and `preview_path` where that is a logical URI the path map mounts on this machine |
 | `approve <trace_id>`, `reject <trace_id>` | `decision` (`approved` or `rejected`), `approval_id`, `trace_id`, `action_summary`, `decision_by` |
 | `workers` | `replies`: the [`WorkersReply`](contracts.md) of each orchestrator as it came, and `malformed`: how many answers were not one (of a restart that went no further than asking who serves the shot, the answers to that asking). Both are there when no orchestrator answered (`replies` is then empty and the exit code 1) |
 | `where` | `file` and `matches`: see [harness where](#harness-where) |
@@ -192,7 +192,11 @@ Both read every message on `VFX_APPROVALS` through an ordered consumer that is g
 command ends, and work out which requests are open: not decided yet and not past `expires_at`.
 
 - `harness approve` with no trace id lists the open requests, one per line: approval id, trace
-  id, the asking agent and shot, the action summary, the expiry and any content flags.
+  id, the asking agent and shot, the action summary, the expiry and any content flags. A request
+  that names [a preview](approvals.md#the-preview) has a second, indented line under it,
+  `preview: <file>`: the file to open before deciding. A preview named as a logical URI is
+  printed as its path on this machine when the path map mounts its root here; a path map that
+  cannot be read is said on stderr, and the URI is printed as it is.
 - With a trace id, the command answers that trace's one open request by publishing
   `workflow.approved` or `workflow.rejected` to `VFX_APPROVALS`, with `decision_by`
   `cli:<user>` and the reason.
