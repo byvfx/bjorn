@@ -1918,6 +1918,35 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(String(previewOf(requests[0]))).toMatch(/\/previews\/fx1_0001\.mov$/);
   });
 
+  test("a preview whose worker was gone as its answer was recorded is not shown", async () => {
+    const run = await setup();
+    // The worker answers the render and dies: no pid to record. Its respawn is up before the export.
+    let gone = false;
+    const sidecars: PiHostOptions["sidecars"] = {
+      client: (id) => run.supervisor.client(id),
+      get: (id) => {
+        const sidecar = run.supervisor.get(id);
+        return sidecar === undefined ? undefined : { state: () => (gone ? { ...sidecar.state(), pid: null } : sidecar.state()) };
+      },
+    };
+    const { requests, dispatcher } = gated(run, { sidecars });
+    run.ollama.setResponses([
+      step(run, () => {
+        gone = true;
+        return previewFx(makeFx);
+      }),
+      step(run, () => {
+        gone = false;
+        return exportOnly(run, "v001");
+      }),
+      step(run, () => fauxAssistantMessage(fauxText("the export waits"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
+    expect(JSON.stringify(run.seen[1]?.messages.findLast((m) => m.role === "toolResult"))).toContain("/previews/fx1_0001.mov");
+    expect(requests).toHaveLength(1);
+    expect(previewOf(requests[0])).toBeNull();
+  });
+
   test("a preview rendered before a takeover rolled the scene back is not shown", async () => {
     const run = await setup(["--step-delay-ms", "300"]);
     const first = gated(run, { ownerId: "host-a:1", leaseTtlSec: 60 });

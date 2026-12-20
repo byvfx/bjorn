@@ -1687,7 +1687,7 @@ export class PiHost implements SessionHost {
   #previewOf(session: OpenSession, event: Readonly<PendingEvent>): string | undefined {
     const { preview } = event;
     if (preview === undefined) return undefined;
-    if (preview.sidecar !== undefined && preview.sidecar !== this.#sidecarIdentity(session)) return undefined;
+    if (preview.sidecar !== this.#sidecarIdentity(session)) return undefined; // one never recorded matches no process
     return this.#options.paths?.toLogical(preview.uri) ?? preview.uri;
   }
 
