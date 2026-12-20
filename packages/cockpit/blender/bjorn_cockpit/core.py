@@ -92,6 +92,13 @@ def wrapped(text: str, width: int) -> tuple[str, ...]:
     return tuple(textwrap.wrap(text, max(width, 12), break_long_words=True, break_on_hyphens=False)) or ("",)
 
 
+def cut(text: str, width: int) -> tuple[str, ...]:
+    """`text` as such lines with nothing left out, for a path: `wrapped` drops the blanks it
+    breaks a line at, and how many there are is part of a file's name."""
+    width = max(width, 12)
+    return tuple(text[at : at + width] for at in range(0, len(text), width)) or ("",)
+
+
 def child_env(environ: Mapping[str, str], settings: Settings) -> dict[str, str]:
     """The command's environment: ours without what is named like a secret, plus the paths."""
     env = {name: value for name, value in environ.items() if name in _KEPT or not _SECRET_NAME.search(name)}
@@ -433,6 +440,8 @@ def _first_frame(path: str) -> str:
         if not match:
             continue
         number = int(match[1])
+        if number == 0 and "-" in match[1]:
+            continue  # C writes no minus zero
         # As wide as C writes it: `out.1.exr` is no frame of `out.%04d.exr`, but of another sequence.
         if all(int(text) == number and len(text) == max(width, len(str(number))) for text, width in zip(match.groups(), widths, strict=True)):
             found.append((number, os.path.join(folder, item)))
@@ -462,7 +471,9 @@ def look_at(preview: Preview, roots: Sequence[str], problem: str = "") -> Previe
         # Looked up as it was named, not as its text folds: past a link, `latest/..` is not the
         # folder that holds `latest`.
         there = os.path.isfile(named)
-        file = named if there else _first_frame(named)
+        # A "#" may be part of a name: a file that was there and is gone is not a sequence now.
+        was_a_file = bool(preview.file) and not preview.sequence
+        file = named if there else "" if was_a_file else _first_frame(named)
         if not file:
             return Preview(named, why="the file is not there")
         real = os.path.realpath(file)

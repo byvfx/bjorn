@@ -246,6 +246,10 @@ class TestThePreview:
         made(tmp_path / "pre.-005.exr")
         made(tmp_path / "pre.0001.exr")
         assert first("pre.%04d.exr") == "pre.-005.exr"
+        # But no minus zero.
+        made(tmp_path / "zero.-000.exr")
+        made(tmp_path / "zero.0000.exr")
+        assert first("zero.%04d.exr") == "zero.0000.exr"
         # A width no file name could have costs nothing, and raises nothing.
         for width in ("9" * 12, "9" * 5000):
             assert self.look(tmp_path / f"out.%0{width}d.exr", tmp_path).file == ""
@@ -253,6 +257,22 @@ class TestThePreview:
         made(tmp_path / "v.1.0002.exr")
         made(tmp_path / "v.3.0003.exr")
         assert first("v.%d.%04d.exr") == "v.3.0003.exr"
+
+    def test_a_file_that_went_away_is_not_replaced_by_a_frame(self, tmp_path: Path) -> None:
+        # "#" is a frame token too, and the artist was offered `take#2.png`, not a sequence.
+        file = made(tmp_path / "take#2.png")
+        made(tmp_path / "take12.png")
+        seen = self.look(file, tmp_path)
+        file.unlink()
+        again = core.look_at(seen, [str(tmp_path)])
+        assert not again.file and again.why == "the file is not there"
+
+    def test_a_path_is_cut_into_lines_with_nothing_left_out(self) -> None:
+        for path in ("preview: /s/take  02.mov", "preview: /s/take 02.mov", "preview: " + "/s/a b" * 40):
+            for width in (3, 18, 400):
+                lines = core.cut(path, width)
+                assert "".join(lines) == path and all(len(line) <= max(width, 12) for line in lines)
+        assert core.cut("", 18) == ("",)
 
     def test_the_path_shown_is_the_path_opened(self) -> None:
         # Two spaces are two spaces: the file with one may be there too.

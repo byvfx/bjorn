@@ -359,9 +359,9 @@ def _width(context) -> int:
     return int((region.width if region else 300) / (8 * scale)) - 6
 
 
-def _say(layout, text: str, icon: str = "NONE") -> None:
+def _say(layout, text: str, icon: str = "NONE", lines_of=core.wrapped) -> None:
     """A label that keeps all its words: a long one goes over several lines."""
-    lines = core.wrapped(text, _state["chars"])
+    lines = lines_of(text, _state["chars"])
     column = layout.column(align=True) if len(lines) > 1 else layout
     for at, line in enumerate(lines):
         column.label(text=line, icon=icon if at == 0 else ("BLANK1" if icon != "NONE" else "NONE"))
@@ -417,7 +417,7 @@ def _draw_approvals(box, shown: core.Snapshot) -> None:
 def _draw_preview(item, approval: core.Approval) -> None:
     preview = approval.preview
     # The whole path, not a cut one: where there is no button it is what the artist goes by.
-    _say(item, f"preview: {preview.shown()}", "FILE_IMAGE")
+    _say(item, f"preview: {preview.shown()}", "FILE_IMAGE", core.cut)
     if preview.file:
         text = "Open the preview's first frame" if preview.sequence else "Open the preview"
         item.operator(BJORN_OT_cockpit_open_preview.bl_idname, text=text, icon="HIDE_OFF").approval = approval.approval_id
