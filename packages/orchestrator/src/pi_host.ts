@@ -147,10 +147,11 @@ export type PendingEvent = {
   artifact_uri?: string;
   /**
    * The newest preview a mutation of this event answered (`preview_uri` in its `outputs`), as the
-   * sidecar named it: what a request for one of the event's calls shows the person who decides.
-   * Gone once the scene it is a picture of was rolled back under the event, or changed by another.
+   * sidecar named it, and the process that rendered it (as `sidecar` has it, which is the first
+   * the event changed): what a request for one of the event's calls shows the person who decides.
+   * Gone once the scene it is a picture of was rolled back or opened again, or changed by another event.
    */
-  preview_uri?: string;
+  preview?: { uri: string; sidecar?: string };
   /** A scene.validate failed after that export: the file is not handed on (6.9). A new export clears it. */
   artifact_failed?: boolean;
   /** What a handoff's event takes from this one's envelope (6.9), kept since a crashed turn is finished without it. */
@@ -773,6 +774,7 @@ export class PiHost implements SessionHost {
     await session.root.commit(async (tx) => {
       for (const entry of Object.values((await tx.doc(TurnDoc)).pending)) {
         if (entry.mutated === true) entry.reopened = true;
+        delete entry.preview; // of the scene before; one rendered from here on is shown
       }
     }, context);
     session.reopenOwed = false;
@@ -979,7 +981,7 @@ export class PiHost implements SessionHost {
         delete entry.mutated;
         delete entry.sidecar;
         delete entry.reopened;
-        delete entry.preview_uri;
+        delete entry.preview;
       }
       // A copy: the draft is only valid inside the commit.
       return JSON.parse(JSON.stringify(entry)) as PendingEvent;
@@ -1135,7 +1137,7 @@ export class PiHost implements SessionHost {
           delete entry.mutated;
           delete entry.sidecar;
           delete entry.reopened;
-          delete entry.preview_uri;
+          delete entry.preview;
         }, context);
       }
       const submission = await session.root.submit(
@@ -1400,7 +1402,7 @@ export class PiHost implements SessionHost {
       }
       const turns = await tx.doc(TurnDoc);
       // Rolled back, the scene is no longer the one an event's preview is a picture of.
-      if (checkpoint !== undefined) for (const pending of Object.values(turns.pending)) delete pending.preview_uri;
+      if (checkpoint !== undefined) for (const pending of Object.values(turns.pending)) delete pending.preview;
       delete turns.recover_from;
     }, context);
   }
@@ -1608,8 +1610,9 @@ export class PiHost implements SessionHost {
           content_flags: event.content_flags,
         },
         action_summary: summary,
-        // A replayed turn asks again with the preview the event has by then: the same one,
-        // unless the scene it shows was rolled back in between.
+        // A replayed turn asks with the preview the event has by then, which counts only if
+        // this is the request's first send: one sent before stands as it was (the bus drops
+        // the second, and `harness approve` lists an approval id's first).
         preview_uri: this.#previewOf(session, event) ?? null,
         expires_at: expiresAt,
       },
@@ -1677,16 +1680,15 @@ export class PiHost implements SessionHost {
    * The preview a request for one of the event's calls names (3.2's `preview_uri`): the newest one
    * a mutation of this same event answered, as a logical URI where a root of the path map holds
    * it and as the sidecar's own path otherwise (a preview is as a rule in the scratch dir, which
-   * no root holds). Never an earlier event's, and none once the scene it shows is gone: the
-   * workfile was opened again since, or the sidecar is not the process the event's changes were
-   * made in (a respawn reloads a checkpoint). Both are found out for good when the turn ends
-   * (`#rolledBack`); a call is held before that.
+   * no root holds). Never an earlier event's, and none once the scene it shows is gone: what
+   * takes the scene away deletes it, but for a sidecar's respawn, which reloads a checkpoint and
+   * is found here by the process the preview was rendered in.
    */
   #previewOf(session: OpenSession, event: Readonly<PendingEvent>): string | undefined {
-    const preview = event.preview_uri;
-    if (preview === undefined || event.reopened === true) return undefined;
-    if (event.sidecar !== undefined && event.sidecar !== this.#sidecarIdentity(session)) return undefined;
-    return this.#options.paths?.toLogical(preview) ?? preview;
+    const { preview } = event;
+    if (preview === undefined) return undefined;
+    if (preview.sidecar !== undefined && preview.sidecar !== this.#sidecarIdentity(session)) return undefined;
+    return this.#options.paths?.toLogical(preview.uri) ?? preview.uri;
   }
 
   /** The call itself: in_flight for a long op, the sidecar, then the bookkeeping. */
@@ -1838,14 +1840,17 @@ export class PiHost implements SessionHost {
         pending.artifact_uri = artifact;
         delete pending.artifact_failed; // a new export: what failed before it says nothing of this file
       }
-      // A preview is a picture of the scene it was rendered from, which a rollback may have
-      // undone (the Nuke worker drops its `slapcomp_uri` for the same reason).
-      if (pending !== undefined && rolledBack) delete pending.preview_uri;
-      if (pending !== undefined && preview !== undefined) pending.preview_uri = preview;
-      // And of the scene before another event changed it: an event that waits for its retry
-      // asks with a preview of its own again, or with none.
-      if (mutated) {
-        for (const [key, other] of Object.entries(turns.pending)) if (key !== event.idempotency_key) delete other.preview_uri;
+      // A preview is a picture of the scene it was rendered from (the Nuke worker drops its
+      // `slapcomp_uri` on a rollback for the same reason). A rollback undoes that scene for every
+      // event of the session; a mutation changes it for the others, and an event that waits for
+      // its retry asks with a preview of its own again, or with none.
+      if (sceneChanged) {
+        for (const [key, entry] of Object.entries(turns.pending)) {
+          if (rolledBack || key !== event.idempotency_key) delete entry.preview;
+        }
+      }
+      if (pending !== undefined && preview !== undefined) {
+        pending.preview = { uri: preview, ...(sidecar === undefined ? {} : { sidecar }) };
       }
     }, context);
   }

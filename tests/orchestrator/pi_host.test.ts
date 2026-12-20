@@ -1766,7 +1766,8 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
   });
 
   /** A preview of fx1 (the mock answers where it is, as the Nuke worker does), and an export of it that is held. */
-  const previewFx = (...before: Record<string, string>[]) => toolUse("scene_mutate", { ops: [...before, { op: "cook_or_render", target: "/obj/fx1", preview: true }] });
+  const renderFx = { op: "cook_or_render", target: "/obj/fx1", preview: true };
+  const previewFx = (...before: Record<string, string | boolean>[]) => toolUse("scene_mutate", { ops: [...before, renderFx] });
   const makeFx = { op: "create_node", parent: "/obj", node_type: "null", name: "fx1" };
   const exportOnly = (run: Run, version: string) =>
     toolUse("scene_mutate", { ops: [{ op: "export", target: "/obj/fx1", output_uri: join(run.root, "shows", "exports", `sh010_fx_${version}.usd`) }] });
@@ -1835,7 +1836,8 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     const run = await setup();
     const { requests, dispatcher } = gated(run);
     run.ollama.setResponses([
-      step(run, () => previewFx(makeFx)),
+      // Rendered twice, so the newest is fx1_0002: the mock counts from 1 in each process.
+      step(run, () => previewFx(makeFx, renderFx)),
       // The sidecar crashes and is respawned (its scene rolled back) before the model exports.
       async (context, _options, _state, model: Model<string>) => {
         await run.supervisor.restart(SESSION);
@@ -1849,10 +1851,11 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
       step(run, () => fauxAssistantMessage(fauxText("previewed again, and the export waits"))),
     ]);
     expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
+    expect(JSON.stringify(run.seen[1]?.messages.findLast((m) => m.role === "toolResult"))).toContain("/previews/fx1_0002.mov");
     expect(JSON.stringify(run.seen[3]?.messages.at(-1))).toContain("restarted");
     expect(requests).toHaveLength(2);
     expect(previewOf(requests[0])).toBeNull();
-    expect(String(previewOf(requests[1]))).toMatch(/\/previews\/fx1_0001\.mov$/); // the new process's first
+    expect(String(previewOf(requests[1]))).toMatch(/\/previews\/fx1_0001\.mov$/); // the new process's first, not the one discarded
   });
 
   test("a preview of the scene before another event changed it is not shown when its event is retried", async () => {
@@ -1873,6 +1876,46 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(requests).toHaveLength(1);
     expect(requests[0]?.trace.trace_id).toBe("trc_a");
     expect(previewOf(requests[0])).toBeNull();
+  });
+
+  test("a preview of the scene before another event rolled it back is not shown when its event is retried", async () => {
+    const run = await setup();
+    const { requests, dispatcher } = gated(run);
+    const look = () => toolUse("scene_inspect", { target: "/" });
+    run.ollama.setResponses([step(run, () => previewFx(makeFx)), ...Array.from({ length: 5 }, () => step(run, look))]);
+    const a = envelope({ event_id: "evt_a", trace_id: "trc_a", requires_approval: true });
+    expect(await dispatcher.handle(new Message_(a))).toBe("retry");
+
+    // Another event of the session rolls the scene back during the backoff, and changes nothing else.
+    run.ollama.setResponses([step(run, () => toolUse("scene_checkpoint", { action: "rollback" })), step(run, () => fauxAssistantMessage(fauxText("rolled back")))]);
+    expect(await dispatcher.handle(new Message_(envelope({ event_id: "evt_b", trace_id: "trc_b", key: KEY2 })))).toBe("completed");
+    expect(await run.nodes()).not.toContain("/obj/fx1");
+
+    run.ollama.setResponses([step(run, () => exportOnly(run, "v001")), step(run, () => fauxAssistantMessage(fauxText("the export waits")))]);
+    expect(await dispatcher.handle(new Message_(a, 2))).toBe("completed");
+    expect(requests).toHaveLength(1);
+    expect(previewOf(requests[0])).toBeNull();
+  });
+
+  test("a preview rendered after the sidecar restarted, in the same turn, is shown", async () => {
+    const run = await setup();
+    const { requests, dispatcher } = gated(run);
+    run.ollama.setResponses([
+      step(run, createFx),
+      async (context, _options, _state, model: Model<string>) => {
+        await run.supervisor.restart(SESSION);
+        run.seen.push({ model: `${model.provider}/${model.id}`, messages: [...context.messages] });
+        return previewFx(makeFx); // in the new process, whose scene has no fx1
+      },
+      step(run, () => exportOnly(run, "v001")),
+      step(run, () => fauxAssistantMessage(fauxText("the export waits"))),
+      // Told of the restart, the model finds everything there.
+      step(run, () => fauxAssistantMessage(fauxText("nothing to redo"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
+    expect(JSON.stringify(run.seen[4]?.messages.at(-1))).toContain("restarted");
+    expect(requests).toHaveLength(1);
+    expect(String(previewOf(requests[0]))).toMatch(/\/previews\/fx1_0001\.mov$/);
   });
 
   test("a preview rendered before a takeover rolled the scene back is not shown", async () => {

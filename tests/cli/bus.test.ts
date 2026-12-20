@@ -39,6 +39,16 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
   const durable = `cli_test_${run}`;
   /** VFX_APPROVALS messages this test wrote, deleted afterwards (the stream is shared). */
   const approvalSeqs: number[] = [];
+  /** Publish a request, noting the message by the bus's own answer: the last on the subject may be another's. */
+  const publishRequest = (request: EventEnvelope) =>
+    jetStreamApprovals({
+      ...js,
+      publish: async (...args: Parameters<JetStreamClient["publish"]>) => {
+        const ack = await js.publish(...args);
+        approvalSeqs.push(ack.seq);
+        return ack;
+      },
+    } as JetStreamClient).publish(request);
 
   const streams = () => {
     const out: string[] = [];
@@ -204,8 +214,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
       },
       new Date(),
     );
-    await jetStreamApprovals(js).publish(request);
-    approvalSeqs.push((await jsm.streams.getMessage("VFX_APPROVALS", { last_by_subj: "workflow.approval_requested" }))!.seq);
+    await publishRequest(request);
 
     // The request, then where its preview is: the line a person opens before deciding.
     const listed = streams();
@@ -256,8 +265,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
       );
     const uri = `shows://TEST_SHOW/sq010/sh010/preview/sh010_${run}.mov`;
     for (const sent of [other("1", uri), other("2", null)]) {
-      await jetStreamApprovals(js).publish(sent);
-      approvalSeqs.push((await jsm.streams.getMessage("VFX_APPROVALS", { last_by_subj: "workflow.approval_requested" }))!.seq);
+      await publishRequest(sent);
     }
     const shows = join(dir, "shows").replaceAll("\\", "/");
     mkdirSync(shows, { recursive: true });
@@ -293,8 +301,8 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
     expect(await harness(["approve", trace, "--reason", "looks right"], approved.io)).toBe(0);
     expect(approved.out).toEqual([`approved ${approval} for trace ${trace}: render /Write1 (1001-1010)`]);
     const stored = await jsm.streams.getMessage("VFX_APPROVALS", { last_by_subj: "workflow.approved" });
-    approvalSeqs.push(stored!.seq);
     const decision = EventEnvelope.parse(JSON.parse(new TextDecoder().decode(stored!.data)));
+    if (decision.payload.approval_id === approval) approvalSeqs.push(stored!.seq); // never another's
     expect(decision).toMatchObject({
       topic: "workflow.approved",
       routing: { source_agent: "harness_cli", target_agent: "nuke_agent" },

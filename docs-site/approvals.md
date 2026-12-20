@@ -127,7 +127,8 @@ newest one of the event.
 | The event rolled the scene back after the render (`scene_checkpoint` with `rollback`) | `null`: the picture is of a scene that was undone |
 | The sidecar restarted, or the workfile was opened again, after the render | `null`, for the same reason |
 | Another host took the session over and rolled the scene back after the render | `null`, for the same reason |
-| The event failed after the render, and another event of the session changed the scene before its retry | `null`: the picture is of the scene before that change |
+| The event failed after the render, and another event of the session changed the scene or rolled it back before its retry | `null`: the picture is of the scene before that |
+| The event rendered again after any of these | The new preview |
 
 The value is a logical URI (`shows://...`) where a root of the
 [path map](configuration.md) holds the file, and the sidecar's own path otherwise. A preview
@@ -135,11 +136,14 @@ is as a rule in the sidecar's scratch dir, which no root holds unless the path m
 so it is as a rule a path of the machine the sidecar runs on. A preview that is an image
 sequence is named with its frame token (`out.%04d.exr`), as the worker reports it.
 
-Three limits, as built:
+Four limits, as built:
 
 - The preview shows the scene when it was rendered. A change the event made after the render
   and before the held call is not in it, and neither is anything the held call itself changes
   before it exports.
+- A request that was sent stands as it was sent. When the scene is rolled back afterwards, the
+  open request still names the preview it had: a second send under the same approval id is
+  dropped by the bus, and `harness approve` lists the first.
 - The file is the sidecar's, in its scratch dir. The Nuke worker keeps one preview per Write:
   a later preview of the same Write, in the same worker process, removes the file an open
   request names.
