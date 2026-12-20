@@ -1918,9 +1918,12 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(String(previewOf(requests[0]))).toMatch(/\/previews\/fx1_0001\.mov$/);
   });
 
-  test("a preview whose worker was gone as its answer was recorded is not shown", async () => {
+  test.each([
+    ["its respawn is up before the export", true],
+    ["its respawn is not up yet at the export", false],
+  ])("a preview whose worker was gone as its answer was recorded is not shown: %s", async (_when, back) => {
     const run = await setup();
-    // The worker answers the render and dies: no pid to record. Its respawn is up before the export.
+    // The worker answers the render and dies: no pid to record.
     let gone = false;
     const sidecars: PiHostOptions["sidecars"] = {
       client: (id) => run.supervisor.client(id),
@@ -1936,7 +1939,7 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
         return previewFx(makeFx);
       }),
       step(run, () => {
-        gone = false;
+        gone = !back;
         return exportOnly(run, "v001");
       }),
       step(run, () => fauxAssistantMessage(fauxText("the export waits"))),
@@ -1945,6 +1948,27 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(JSON.stringify(run.seen[1]?.messages.findLast((m) => m.role === "toolResult"))).toContain("/previews/fx1_0001.mov");
     expect(requests).toHaveLength(1);
     expect(previewOf(requests[0])).toBeNull();
+  });
+
+  test("a preview rendered after the restart is still shown to the redo that renders none", async () => {
+    const run = await setup();
+    const { requests, dispatcher } = gated(run);
+    run.ollama.setResponses([
+      step(run, createFx),
+      async (context, _options, _state, model: Model<string>) => {
+        await run.supervisor.restart(SESSION);
+        run.seen.push({ model: `${model.provider}/${model.id}`, messages: [...context.messages] });
+        return previewFx(makeFx);
+      },
+      step(run, () => fauxAssistantMessage(fauxText("made and previewed again"))),
+      // Told of the restart, the model finds fx1 there and only exports.
+      step(run, () => exportOnly(run, "v001")),
+      step(run, () => fauxAssistantMessage(fauxText("the export waits"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
+    expect(JSON.stringify(run.seen[3]?.messages.at(-1))).toContain("restarted");
+    expect(requests).toHaveLength(1);
+    expect(String(previewOf(requests[0]))).toMatch(/\/previews\/fx1_0001\.mov$/);
   });
 
   test("a preview rendered before a takeover rolled the scene back is not shown", async () => {

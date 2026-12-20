@@ -142,8 +142,9 @@ Four limits, as built:
   and before the held call is not in it, and neither is anything the held call itself changes
   before it exports.
 - A request that was sent stands as it was sent. When the scene is rolled back afterwards, the
-  open request still names the preview it had: a second send under the same approval id is
-  dropped by the bus, and `harness approve` lists the first.
+  open request still names the preview it had. A turn replayed after a crash may send the
+  request again under the same approval id, without the preview: the bus drops it within its
+  15-minute duplicate window, and `harness approve` lists the first whenever it comes.
 - The file is the sidecar's, in its scratch dir. The Nuke worker keeps one preview per Write:
   a later preview of the same Write, in the same worker process, removes the file an open
   request names.

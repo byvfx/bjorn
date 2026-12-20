@@ -981,7 +981,6 @@ export class PiHost implements SessionHost {
         delete entry.mutated;
         delete entry.sidecar;
         delete entry.reopened;
-        delete entry.preview;
       }
       // A copy: the draft is only valid inside the commit.
       return JSON.parse(JSON.stringify(entry)) as PendingEvent;
@@ -1137,7 +1136,6 @@ export class PiHost implements SessionHost {
           delete entry.mutated;
           delete entry.sidecar;
           delete entry.reopened;
-          delete entry.preview;
         }, context);
       }
       const submission = await session.root.submit(
@@ -1611,8 +1609,8 @@ export class PiHost implements SessionHost {
         },
         action_summary: summary,
         // A replayed turn asks with the preview the event has by then, which counts only if
-        // this is the request's first send: one sent before stands as it was (the bus drops
-        // the second, and `harness approve` lists an approval id's first).
+        // this is the request's first send: one sent before stands as it was (the bus drops a
+        // second within its duplicate window, and `harness approve` lists an approval id's first).
         preview_uri: this.#previewOf(session, event) ?? null,
         expires_at: expiresAt,
       },
@@ -1686,8 +1684,8 @@ export class PiHost implements SessionHost {
    */
   #previewOf(session: OpenSession, event: Readonly<PendingEvent>): string | undefined {
     const { preview } = event;
-    if (preview === undefined) return undefined;
-    if (preview.sidecar !== this.#sidecarIdentity(session)) return undefined; // one never recorded matches no process
+    if (preview?.sidecar === undefined) return undefined; // none, or its worker was gone before it was noted
+    if (preview.sidecar !== this.#sidecarIdentity(session)) return undefined;
     return this.#options.paths?.toLogical(preview.uri) ?? preview.uri;
   }
 

@@ -273,7 +273,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
     writeFileSync(map, JSON.stringify({ roots: { shows: { [currentPlatform()]: shows } } }));
     const mapped = streams();
     expect(await harness(["approve", "--path-map", map], mapped.io)).toBe(0);
-    const at = (suffix: string) => mapped.out.findIndex((text) => text.includes(`: render /Other${suffix} (1001-1010)`));
+    const at = (suffix: string) => mapped.out.findIndex((text) => text.startsWith(`  apr_${run}${suffix.repeat(14)}  `) && text.includes(`: render /Other${suffix} (1001-1010)`));
     // Through the path map, the URI is the file on this machine; the request with none has no line.
     expect(mapped.out[at("1") + 1]).toBe(`      preview: ${shows}/TEST_SHOW/sq010/sh010/preview/sh010_${run}.mov`);
     expect(at("2")).toBeGreaterThan(0);
