@@ -814,7 +814,9 @@ user, 12-14, and the docs' FAQ says so). The spec,
   request (this machine's path through `--path-map`), and `--json` has `preview_uri` and
   `preview_path`. Not done: the cockpit shows nothing of it (an Open button there would hand
   a path named on the bus to the OS: decide that first); after a sidecar restart mid-event
-  the redo holds a second call, so one trace has two open requests; the Nuke worker removes
+  the redo holds a second call, so one trace has two open requests; a retried event whose
+  session moved to another workfile meanwhile has its held call run in the old one (a bug
+  older than this, log 12-20); the Nuke worker removes
   the file an open request names when the same Write is previewed again. Until
   https://github.com/byvfx/bjorn/pull/78 is merged,
   `test_a_frame_range_nuke_does_not_count_to_is_refused_at_once` can time out here: the
