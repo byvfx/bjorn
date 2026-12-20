@@ -254,6 +254,13 @@ class TestThePreview:
         made(tmp_path / "v.3.0003.exr")
         assert first("v.%d.%04d.exr") == "v.3.0003.exr"
 
+    def test_the_path_shown_is_the_path_opened(self) -> None:
+        # Two spaces are two spaces: the file with one may be there too.
+        assert core.Preview("/s/take  02.mov").shown() == "/s/take  02.mov"
+        # What would break the line, or turn it around, is marked and not left out.
+        assert core.Preview("/s/a\nb\u202evom.png").shown() == "/s/a\ufffdb\ufffdvom.png"
+        assert len(core.Preview("/s/" + "x" * 5000).shown()) == 1000
+
     def test_a_folder_named_like_a_frame_does_not_hide_the_frames(self, tmp_path: Path) -> None:
         (tmp_path / "out.0001.exr").mkdir()
         made(tmp_path / "out.0002.exr")
@@ -443,6 +450,7 @@ class TestThePreview:
 
         monkeypatch.setattr(core.subprocess, "Popen", Started)
         monkeypatch.setenv("OPENROUTER_API_KEY", "not-a-real-one")
+        monkeypatch.setenv("NATS_URL", "nats://user:not-a-real-one@127.0.0.1")
         path = "/shows/a b; rm -rf/p.mov"
         for system, command in (("linux", "xdg-open"), ("darwin", "open")):
             monkeypatch.setattr(core.sys, "platform", system)
@@ -451,7 +459,8 @@ class TestThePreview:
                 answer[:] = [code]
                 core.start_file(path)
                 argv, kwargs = started[-1]
-                assert argv == [command, path] and not kwargs.get("shell") and "OPENROUTER_API_KEY" not in kwargs["env"]
+                assert argv == [command, path] and not kwargs.get("shell")
+                assert not {"OPENROUTER_API_KEY", "NATS_URL"} & set(kwargs["env"]) and "PATH" in kwargs["env"]
             answer[:] = [3]
             with pytest.raises(OSError, match=f"{command} ended with code 3"):
                 core.start_file(path)

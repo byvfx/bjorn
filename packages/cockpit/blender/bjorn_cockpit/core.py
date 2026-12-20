@@ -329,6 +329,12 @@ class Preview:
     #: `named` is an image sequence, and `file` its first frame.
     sequence: bool = False
 
+    def shown(self, limit: int = 1000) -> str:
+        """`named` on one line, and otherwise as it is: `one_line` would fold two spaces into
+        one, which is another file's name."""
+        line = "".join(mark if mark.isprintable() else "\ufffd" for mark in self.named)
+        return line if len(line) <= limit else line[: limit - 1] + "…"
+
 
 @dataclass(frozen=True)
 class Approval:
@@ -493,7 +499,8 @@ def start_file(path: str) -> None:
     # The path is absolute, so it cannot be taken for a flag.
     command = ["open" if sys.platform == "darwin" else "xdg-open", path]
     quiet = subprocess.DEVNULL
-    started = subprocess.Popen(command, env=child_env(os.environ, Settings()), stdin=quiet, stdout=quiet, stderr=quiet)
+    env = {name: value for name, value in child_env(os.environ, Settings()).items() if name not in _KEPT}
+    started = subprocess.Popen(command, env=env, stdin=quiet, stdout=quiet, stderr=quiet)
     try:
         code = started.wait(1.0)
     except subprocess.TimeoutExpired:

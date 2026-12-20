@@ -417,7 +417,7 @@ def _draw_approvals(box, shown: core.Snapshot) -> None:
 def _draw_preview(item, approval: core.Approval) -> None:
     preview = approval.preview
     # The whole path, not a cut one: where there is no button it is what the artist goes by.
-    _say(item, f"preview: {core.one_line(preview.named, 1000)}", "FILE_IMAGE")
+    _say(item, f"preview: {preview.shown()}", "FILE_IMAGE")
     if preview.file:
         text = "Open the preview's first frame" if preview.sequence else "Open the preview"
         item.operator(BJORN_OT_cockpit_open_preview.bl_idname, text=text, icon="HIDE_OFF").approval = approval.approval_id
