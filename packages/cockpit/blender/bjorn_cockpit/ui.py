@@ -3,7 +3,8 @@
 Nothing here runs the harness command while Blender draws: a button queues a job on the
 cockpit's thread, a timer sees it end and asks for a redraw, and the panel draws the
 snapshot it left. Nothing here changes the scene; the one thing it may do to the file is
-save it, when the artist picks "Save and send".
+save it, when the artist picks "Save and send". A preview is opened outside Blender, in the
+artist's own viewer, for the same reason.
 """
 
 from __future__ import annotations
@@ -239,6 +240,25 @@ class BJORN_OT_cockpit_send(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class BJORN_OT_cockpit_open_preview(bpy.types.Operator):
+    bl_idname = "bjorn.cockpit_open_preview"
+    bl_label = "Open the preview"
+    bl_description = "Open what the agent rendered for this request in your own viewer, outside Blender"
+
+    approval: bpy.props.StringProperty(options={"SKIP_SAVE"})
+
+    def execute(self, context):
+        approval = _approval(self.approval)
+        if approval is None:
+            self.report({"ERROR"}, "That request is no longer open: refresh the panel")
+            return {"CANCELLED"}
+        why = core.open_preview(approval, settings(context))
+        if why:
+            self.report({"ERROR"}, f"The preview was not opened: {why}")
+            return {"CANCELLED"}
+        return {"FINISHED"}
+
+
 class BJORN_OT_cockpit_approve(bpy.types.Operator):
     bl_idname = "bjorn.cockpit_approve"
     bl_label = "Approve this?"
@@ -387,9 +407,22 @@ def _draw_approvals(box, shown: core.Snapshot) -> None:
         _say(item, f"{approval.agent}: {approval.summary}", "LOCKED")
         if approval.content_flags:
             _say(item, f"content: {', '.join(approval.content_flags)}")
+        if approval.preview is not None:
+            _draw_preview(item, approval)
         row = item.row(align=True)
         row.operator(BJORN_OT_cockpit_approve.bl_idname, text="Approve", icon="CHECKMARK").approval = approval.approval_id
         row.operator(BJORN_OT_cockpit_reject.bl_idname, text="Reject", icon="X").approval = approval.approval_id
+
+
+def _draw_preview(item, approval: core.Approval) -> None:
+    preview = approval.preview
+    # The whole path, not a cut one: where there is no button it is what the artist goes by.
+    _say(item, f"preview: {core.one_line(preview.named, 1000)}", "FILE_IMAGE")
+    if preview.file:
+        text = "Open the preview's first frame" if preview.sequence else "Open the preview"
+        item.operator(BJORN_OT_cockpit_open_preview.bl_idname, text=text, icon="HIDE_OFF").approval = approval.approval_id
+    else:
+        _say(item, f"cannot be opened from here: {preview.why}", "INFO")
 
 
 def _draw_activity(box, shown: core.Snapshot) -> None:
@@ -407,6 +440,7 @@ CLASSES = (
     BJORN_AP_cockpit,
     BJORN_OT_cockpit_refresh,
     BJORN_OT_cockpit_send,
+    BJORN_OT_cockpit_open_preview,
     BJORN_OT_cockpit_approve,
     BJORN_OT_cockpit_reject,
     BJORN_PT_cockpit,

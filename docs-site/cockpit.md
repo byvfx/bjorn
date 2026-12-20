@@ -17,7 +17,7 @@ The panel is a tab named **Bjorn** in the sidebar of the 3D viewport (press `N`)
 | The shot | The show, sequence and shot the open file belongs to | [`harness where`](harness-cli.md#harness-where) on the file's path |
 | Status | Whether an orchestrator serves the shot, and each sidecar's state | [`harness workers status`](harness-cli.md#harness-workers) for the shot |
 | Send work | A button for each recipe written for the Blender agent | [`harness recipes`](harness-cli.md#harness-recipes), sent with [`harness run`](harness-cli.md#harness-run) |
-| Approvals | The shot's open approval requests, each with Approve and Reject. A request's [preview](approvals.md#the-preview) is not shown here: `harness approve` lists it | [`harness approve`](harness-cli.md#harness-approve-and-harness-reject) |
+| Approvals | The shot's open approval requests, each with its content flags, its [preview](#the-preview-of-a-request) where it names one, and Approve and Reject | [`harness approve`](harness-cli.md#harness-approve-and-harness-reject) |
 | Activity | The shot's latest lines of the audit log, newest first: the events, the calls that open, check or change a scene, approvals, and whatever failed. The host's routine calls that went well (pings, checkpoints, inspections) are left out. A logs folder with no audit log in it is said | The file `audit.jsonl` in the logs folder |
 
 A file that is not the Blender agent's workfile of a shot (see `workfile` in
@@ -40,6 +40,33 @@ agent works in this file even where an earlier run of the session named another.
 - **Save and send** saves the scene, then sends.
 - **Send without saving** sends; the agent sees the file as it was last saved.
 - Clicking away sends nothing.
+
+## The preview of a request
+
+An approval request [names the preview](approvals.md#the-preview) its event rendered, if it
+rendered one. The panel shows it under the request as a path: this machine's where the path map
+gives one, else as the request has it. A request without a preview shows nothing of one. A shot
+with content flags shows its preview too, with its flags: this is the local review they ask for.
+
+**Open the preview** opens the file in your own viewer, outside Blender: whatever your system
+opens that type of file with. Nothing is loaded into your scene. For an image sequence the
+button is **Open the preview's first frame**, and opens the lowest frame on disk.
+
+The path comes from a message, and opening hands it to the operating system, so the button is
+there only when all of this holds:
+
+- the file is in a folder the path map mounts on this machine, or in the orchestrator's scratch
+  folder (the path map's `scratch`, else `vfx-harness-scratch` in the temporary folder);
+- its type is a picture or a movie the panel knows: `.avi`, `.bmp`, `.cin`, `.dpx`, `.exr`,
+  `.gif`, `.hdr`, `.jpeg`, `.jpg`, `.m4v`, `.mkv`, `.mov`, `.mp4`, `.mxf`, `.png`, `.tif`,
+  `.tiff`, `.webm`, `.webp`;
+- the file is there;
+- where the path is a link, what it leads to passes the same tests.
+
+Otherwise the panel says why the preview cannot be opened from there. A path outside the
+folders is refused by its name alone and never looked for, so a request cannot make your
+machine reach for a share of someone else's. The file is looked at on each refresh, and again at
+the click.
 
 ## How it talks to the harness
 
@@ -76,7 +103,7 @@ on the `PATH`.
 | Bjorn folder | The checkout, where the command is run | Nothing works until it is set |
 | Node | The Node that runs the command: a name on the `PATH`, or a path | `node` |
 | agents.json | The agents file the orchestrator was started with | The checkout's own |
-| path_map.json | The path map the orchestrator was started with | The checkout's own |
+| path_map.json | The path map the orchestrator was started with, which also says what folders a preview may be opened from | The checkout's own |
 | Recipes folder | The recipes to offer | The checkout's `recipes` |
 | Logs folder | The folder of the orchestrator's `audit.jsonl` | The checkout's `logs` |
 | Refresh every (s) | How often an open panel asks again | 10 |
@@ -90,6 +117,7 @@ The files must be the ones the orchestrator runs with: the panel finds the shot 
 - It does not start the bus or an orchestrator: status says when none serves the shot.
 - It has no fields for a recipe's own parameters.
 - It shows today's audit file only, and of that the last 256 KB.
+- It opens a preview's first frame, not the sequence, and shows no picture in the panel itself.
 - It does not show the agents' conversations, or reload the scene when an agent's work is
   published.
 

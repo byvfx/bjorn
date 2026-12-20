@@ -7,10 +7,33 @@ the add-on in Blender (registration, settings, operators, the snapshot they leav
 command. Prints COCKPIT_OK at the end; any failure is a traceback and exit code 1.
 """
 
+import json
 import os
 import sys
 import time
 import traceback
+
+
+class Drawn:
+    """Stands in for a layout: a background Blender draws no panel. Keeps what was put in it."""
+
+    def __init__(self, labels=None, buttons=None) -> None:
+        self.labels = [] if labels is None else labels
+        self.buttons = [] if buttons is None else buttons
+
+    def column(self, **_):
+        return Drawn(self.labels, self.buttons)
+
+    row = column
+
+    def label(self, *, text="", icon="NONE"):
+        self.labels.append((text, icon))
+
+    def operator(self, name, *, text="", icon="NONE"):
+        import types
+
+        self.buttons.append((name, text, icon))
+        return types.SimpleNamespace()
 
 
 def main() -> None:  # noqa: C901 - one check, read from top to bottom
@@ -29,7 +52,7 @@ def main() -> None:  # noqa: C901 - one check, read from top to bottom
         assert hasattr(bpy.types, name), name
     assert bpy.app.timers.is_registered(ui._tick)
     # What the panel's own buttons call, and the stock operators it leans on.
-    for op in ("cockpit_refresh", "cockpit_send", "cockpit_approve", "cockpit_reject"):
+    for op in ("cockpit_refresh", "cockpit_send", "cockpit_open_preview", "cockpit_approve", "cockpit_reject"):
         assert hasattr(bpy.ops.bjorn, op), op
     assert hasattr(bpy.ops.preferences, "addon_show")
     assert callable(bpy.types.WindowManager.popup_menu)
@@ -138,6 +161,58 @@ def main() -> None:  # noqa: C901 - one check, read from top to bottom
         raise AssertionError("an unlisted recipe was sent")
     except RuntimeError as error:
         assert "no longer listed" in str(error)
+
+    # A request without a preview lists none; one with a preview lists it, with a button where
+    # it may be opened and the reason where not.
+    def approvals_drawn() -> Drawn:
+        bpy.ops.bjorn.cockpit_refresh()
+        settle()
+        drawn = Drawn()
+        ui._draw_approvals(drawn, cockpit.snapshot)
+        icons = {item.identifier for item in bpy.types.UILayout.bl_rna.functions["label"].parameters["icon"].enum_items}
+        used = {icon for _, icon in drawn.labels} | {icon for _, _, icon in drawn.buttons}
+        assert used <= icons, used - icons
+        return drawn
+
+    ui._state["chars"] = 1000  # one line a label
+    drawn = approvals_drawn()
+    assert not any("preview" in text for text, _ in drawn.labels), drawn.labels
+    assert [name for name, _, _ in drawn.buttons] == ["bjorn.cockpit_approve", "bjorn.cockpit_reject"], drawn.buttons
+
+    shows = os.path.join(work, "shows")
+    os.makedirs(shows)
+    prefs.path_map = os.path.join(work, "path_map.json")
+    with open(prefs.path_map, "w", encoding="utf-8") as file:
+        json.dump({"roots": {"shows": {name: shows for name in ("win32", "linux", "wsl2")}}}, file)
+    movie = os.path.join(shows, "preview.mov")
+    with open(movie, "wb") as file:
+        file.write(b"x")
+    state["open"] = [{**request, "content_flags": ["nda"], "preview_uri": "shows://preview.mov", "preview_path": movie}]
+    drawn = approvals_drawn()
+    texts = [text for text, _ in drawn.labels]
+    assert f"preview: {movie}" in texts and "content: nda" in texts, texts
+    assert ("bjorn.cockpit_open_preview", "Open the preview", "HIDE_OFF") in drawn.buttons, drawn.buttons
+
+    # The button hands that file over, and nothing once it may not be opened any more.
+    opened = []
+    start = core.open_preview.__defaults__
+    core.open_preview.__defaults__ = (opened.append,)
+    try:
+        assert bpy.ops.bjorn.cockpit_open_preview(approval="apr_1") == {"FINISHED"}
+        assert opened == [os.path.realpath(movie)], opened
+        os.remove(movie)
+        for approval, why in (("apr_1", "the file is not there"), ("apr_9", "no longer open")):
+            try:
+                bpy.ops.bjorn.cockpit_open_preview(approval=approval)
+                raise AssertionError(f"opened {approval}")
+            except RuntimeError as error:
+                assert why in str(error), error
+        assert len(opened) == 1, opened
+    finally:
+        core.open_preview.__defaults__ = start
+    drawn = approvals_drawn()
+    assert "cannot be opened from here: the file is not there" in [text for text, _ in drawn.labels], drawn.labels
+    assert "bjorn.cockpit_open_preview" not in [name for name, _, _ in drawn.buttons]
 
     # Reject needs a reason; approve answers the one request it names.
     del calls[:]
