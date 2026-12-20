@@ -418,14 +418,19 @@ def _first_frame(path: str) -> str:
     parts = _FRAME.split(os.path.normcase(name))
     if len(parts) == 1:
         return ""
-    # Every other part is a token.
-    frame = re.compile("".join("([0-9]+)" if at % 2 else re.escape(part) for at, part in enumerate(parts)))
+    # Every other part is a token, and each stands for the same frame.
+    frame = re.compile("".join("(-?[0-9]+)" if at % 2 else re.escape(part) for at, part in enumerate(parts)))
+    widths = [len(token) if token.startswith("#") else int(token[1:-1] or 0) for token in parts[1::2]]
     found = []
     for item in os.listdir(folder):
         match = frame.fullmatch(os.path.normcase(item))
-        if match:
-            found.append(([int(number) for number in match.groups()], item))
-    return os.path.join(folder, min(found)[1]) if found else ""
+        if not match:
+            continue
+        number = int(match[1])
+        # As wide as C writes it: `out.1.exr` is no frame of `out.%04d.exr`, but of another sequence.
+        if all(int(text) == number and len(text) == max(width, len(str(number))) for text, width in zip(match.groups(), widths, strict=True)):
+            found.append((number, os.path.join(folder, item)))
+    return next((file for _, file in sorted(found) if os.path.isfile(file)), "")
 
 
 def look_at(preview: Preview, roots: Sequence[str], problem: str = "") -> Preview:
@@ -443,7 +448,8 @@ def look_at(preview: Preview, roots: Sequence[str], problem: str = "") -> Previe
         return Preview(named, why="the path map has no folder for it on this machine")
     path = os.path.normpath(named)
     outside = "it is not in a folder of the path map or the scratch folder"
-    if not _under(path, roots):
+    # One that climbs is not guessed at: past a link, `latest/..` is not where its text says.
+    if ".." in re.split(r"[\\/]", named) or not _under(path, roots):
         return Preview(named, why=outside)
     unknown = "it is not a picture or a movie the panel knows"
     if not _is_viewable(path):
@@ -451,7 +457,7 @@ def look_at(preview: Preview, roots: Sequence[str], problem: str = "") -> Previe
     try:
         there = os.path.isfile(path)
         file = path if there else _first_frame(path)
-        if not file or not os.path.isfile(file):
+        if not file:
             return Preview(named, why="the file is not there")
         real = os.path.realpath(file)
         # The root that holds the name comes first: another may be a share that is away, and
@@ -801,7 +807,8 @@ class Cockpit:
             approvals, approvals_message = with_previews(approvals_of(listing, shot), settings), ""
         else:
             # No list is not an empty list: the requests last read stay, and the panel says so.
-            approvals = self.snapshot.approvals
+            # Their files are looked at again all the same.
+            approvals = with_previews(self.snapshot.approvals, settings)
             approvals_message = f"the approvals could not be read: {listing.error or 'no answer'}"
         # A log that could not be read is not an empty one: the lines last read stay.
         activity, note = read_audit(settings.logs_dir(), shot, limit)

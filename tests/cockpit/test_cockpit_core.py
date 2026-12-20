@@ -224,7 +224,7 @@ class TestThePreview:
     def test_a_sequence_opens_its_first_frame(self, tmp_path: Path) -> None:
         for name in ("out.1010.exr", "out.0998.exr", "out.1001.exr", "out.0001.exr.tmp", "other.0001.exr", "out.final.exr"):
             made(tmp_path / name)
-        for named in ("out.%04d.exr", "out.####.exr", "out.%d.exr"):
+        for named in ("out.%04d.exr", "out.####.exr"):
             seen = self.look(tmp_path / named, tmp_path)
             assert os.path.basename(seen.file) == "out.0998.exr" and seen.sequence, named
         assert self.look(tmp_path / "gone.%04d.exr", tmp_path).why == "the file is not there"
@@ -233,6 +233,39 @@ class TestThePreview:
         made(tmp_path / "take#2.png")
         seen = self.look(tmp_path / "take#2.png", tmp_path)
         assert os.path.basename(seen.file) == "take#2.png" and not seen.sequence
+
+    def test_a_frame_of_another_sequence_is_not_taken_for_the_first(self, tmp_path: Path) -> None:
+        # Two sequences of one name in a folder, told apart by how their frames are padded.
+        for name in ("out.1.exr", "out.00001.exr", "out.0998.exr", "out.12000.exr"):
+            made(tmp_path / name)
+        first = lambda named: os.path.basename(self.look(tmp_path / named, tmp_path).file)  # noqa: E731
+        assert first("out.%04d.exr") == first("out.####.exr") == "out.0998.exr"
+        assert first("out.%d.exr") == first("out.#.exr") == "out.1.exr"
+        assert first("out.%05d.exr") == "out.00001.exr"
+        # C writes a minus sign inside the padding.
+        made(tmp_path / "pre.-005.exr")
+        made(tmp_path / "pre.0001.exr")
+        assert first("pre.%04d.exr") == "pre.-005.exr"
+        # A width no file name could have costs nothing, and raises nothing.
+        for width in ("9" * 12, "9" * 5000):
+            assert self.look(tmp_path / f"out.%0{width}d.exr", tmp_path).file == ""
+        # Two tokens in a name are the same frame twice.
+        made(tmp_path / "v.1.0002.exr")
+        made(tmp_path / "v.3.0003.exr")
+        assert first("v.%d.%04d.exr") == "v.3.0003.exr"
+
+    def test_a_folder_named_like_a_frame_does_not_hide_the_frames(self, tmp_path: Path) -> None:
+        (tmp_path / "out.0001.exr").mkdir()
+        made(tmp_path / "out.0002.exr")
+        assert os.path.basename(self.look(tmp_path / "out.%04d.exr", tmp_path).file) == "out.0002.exr"
+
+    def test_a_path_that_climbs_is_not_guessed_at(self, tmp_path: Path) -> None:
+        # Past a link, `latest/..` is not the folder that holds `latest`: what it names by its
+        # text is another file, and the artist would judge that one.
+        made(tmp_path / "p.mov")
+        (tmp_path / "latest").mkdir()
+        for named in (f"{tmp_path}/latest/../p.mov", f"{tmp_path}/latest\\..\\p.mov"):
+            assert self.look(named, tmp_path).file == "", named
 
     def test_a_path_outside_the_roots_is_refused_before_it_is_looked_for(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         shows = tmp_path / "shows"
@@ -779,6 +812,13 @@ class TestTheCockpit:
         assert shown.preview == core.Preview(file.as_posix(), file=os.path.realpath(file))
         assert none.preview is None
         assert outside.preview.named == "//host/share/p.mov" and not outside.preview.file and outside.preview.why
+        # A listing that failed keeps the requests, not what was known of their files.
+        file.unlink()
+        harness.fail.add("approve")
+        kept = cockpit.refresh(settings, "/s/a.blend")
+        assert kept.approvals_message and kept.approvals[0].preview.why == "the file is not there" and not kept.approvals[0].preview.file
+        harness.fail.clear()
+        made(file)
         # A path map that cannot be read takes the button away, not the request.
         (tmp_path / "path_map.json").write_text("{")
         shown = cockpit.refresh(settings, "/s/a.blend").approvals[0]
