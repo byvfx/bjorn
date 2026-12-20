@@ -259,13 +259,31 @@ class TestThePreview:
         made(tmp_path / "out.0002.exr")
         assert os.path.basename(self.look(tmp_path / "out.%04d.exr", tmp_path).file) == "out.0002.exr"
 
-    def test_a_path_that_climbs_is_not_guessed_at(self, tmp_path: Path) -> None:
-        # Past a link, `latest/..` is not the folder that holds `latest`: what it names by its
-        # text is another file, and the artist would judge that one.
-        made(tmp_path / "p.mov")
-        (tmp_path / "latest").mkdir()
-        for named in (f"{tmp_path}/latest/../p.mov", f"{tmp_path}/latest\\..\\p.mov"):
-            assert self.look(named, tmp_path).file == "", named
+    def test_a_path_that_climbs_is_the_file_the_system_takes_it_for(self, tmp_path: Path) -> None:
+        # A path map may write a mount with `..`, and the command puts it before the path.
+        file = made(tmp_path / "shows" / "p.mov")
+        (tmp_path / "repo").mkdir()
+        mount = f"{tmp_path}/repo/../shows"
+        seen = core.look_at(core.Preview(f"{mount}/p.mov"), [mount])
+        assert seen.file == os.path.realpath(file)
+
+    @pytest.mark.skipif(os.name == "nt", reason="Windows folds `..` by the text")
+    def test_a_path_that_climbs_past_a_link_is_not_folded_by_its_text(self, tmp_path: Path) -> None:
+        # `latest/..` is the folder that holds v002, not the one that holds `latest`.
+        shows = tmp_path / "shows"
+        (shows / "versions" / "v002").mkdir(parents=True)
+        (shows / "latest").symlink_to(shows / "versions" / "v002", target_is_directory=True)
+        made(shows / "p.mov")
+        made(shows / "out.1001.exr")
+        assert self.look(f"{shows}/latest/../p.mov", shows).why == "the file is not there"
+        assert self.look(f"{shows}/latest/../out.%04d.exr", shows).why == "the file is not there"
+        named = made(shows / "versions" / "p.mov")
+        assert self.look(f"{shows}/latest/../p.mov", shows).file == os.path.realpath(named)
+        # Climbing out of the roots past a link is still out of them.
+        (shows / "away").symlink_to(tmp_path / "private" / "deep", target_is_directory=True)
+        made(tmp_path / "private" / "deep" / "x.png")
+        made(tmp_path / "private" / "p.png")
+        assert "not in a folder of the path map" in self.look(f"{shows}/away/../p.png", shows).why
 
     def test_a_path_outside_the_roots_is_refused_before_it_is_looked_for(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         shows = tmp_path / "shows"

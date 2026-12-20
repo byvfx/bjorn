@@ -63,8 +63,7 @@ there only when all of this holds:
 - the file is there;
 - where the path is a link, what it leads to passes the same tests.
 
-Otherwise the panel says why the preview cannot be opened from there. A path with `..` in it is
-refused, since past a link it can name another file than it seems to. A path outside the
+Otherwise the panel says why the preview cannot be opened from there. A path outside the
 folders is refused by its name alone and never looked for, so a request cannot make your
 machine reach for a share of someone else's. The file is looked at on each refresh, and again at
 the click.

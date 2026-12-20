@@ -446,23 +446,23 @@ def look_at(preview: Preview, roots: Sequence[str], problem: str = "") -> Previe
         return Preview(named, why=problem)
     if _LOGICAL.match(named):
         return Preview(named, why="the path map has no folder for it on this machine")
-    path = os.path.normpath(named)
     outside = "it is not in a folder of the path map or the scratch folder"
-    # One that climbs is not guessed at: past a link, `latest/..` is not where its text says.
-    if ".." in re.split(r"[\\/]", named) or not _under(path, roots):
+    if not _under(named, roots):
         return Preview(named, why=outside)
     unknown = "it is not a picture or a movie the panel knows"
-    if not _is_viewable(path):
+    if not _is_viewable(named):
         return Preview(named, why=unknown)
     try:
-        there = os.path.isfile(path)
-        file = path if there else _first_frame(path)
+        # Looked up as it was named, not as its text folds: past a link, `latest/..` is not the
+        # folder that holds `latest`.
+        there = os.path.isfile(named)
+        file = named if there else _first_frame(named)
         if not file:
             return Preview(named, why="the file is not there")
         real = os.path.realpath(file)
         # The root that holds the name comes first: another may be a share that is away, and
         # resolving it would hold the click until the network gives up.
-        nearest = sorted(roots, key=lambda root: not _under(path, [root]))
+        nearest = sorted(roots, key=lambda root: not _under(named, [root]))
         if not any(_under(real, [os.path.realpath(root)]) for root in nearest):
             return Preview(named, why=outside)
     except FileNotFoundError:
