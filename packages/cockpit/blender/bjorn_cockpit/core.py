@@ -43,8 +43,9 @@ _KEPT = {"NATS_URL"}
 PREVIEW_TYPES = frozenset(
     ".avi .bmp .cin .dpx .exr .gif .hdr .jpeg .jpg .m4v .mkv .mov .mp4 .mxf .png .tif .tiff .webm .webp".split()
 )
-# The frame token of an image sequence's name, as the Nuke worker's frames.py has it.
-_FRAME = re.compile(r"(#+|%0?[0-9]*d)")
+# The frame token of an image sequence's name, as the Nuke worker's frames.py has it, but for a
+# "#" with a digit or a letter after it: that is a number, as in `take#2.png`, not a frame.
+_FRAME = re.compile(r"(#+(?![#0-9A-Za-z])|%0?[0-9]*d)")
 # As the orchestrator's path_map.ts: a root's name, then "://".
 _LOGICAL = re.compile(r"[a-z0-9_]+://")
 

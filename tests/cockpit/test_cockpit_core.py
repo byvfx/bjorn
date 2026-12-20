@@ -264,8 +264,18 @@ class TestThePreview:
         made(tmp_path / "take12.png")
         seen = self.look(file, tmp_path)
         file.unlink()
-        again = core.look_at(seen, [str(tmp_path)])
-        assert not again.file and again.why == "the file is not there"
+        # At the click, and at a refresh, which starts from the name alone.
+        for again in (core.look_at(seen, [str(tmp_path)]), self.look(file, tmp_path)):
+            assert not again.file and again.why == "the file is not there"
+        for name in ("take##2.png", "take#B.png"):
+            assert not self.look(tmp_path / name, tmp_path).file, name
+        # Where a name may be either, what was offered as a file is not opened as a sequence.
+        file = made(tmp_path / "take#.png")
+        made(tmp_path / "take7.png")
+        seen = self.look(file, tmp_path)
+        file.unlink()
+        assert not core.look_at(seen, [str(tmp_path)]).file
+        assert os.path.basename(self.look(file, tmp_path).file) == "take7.png"
 
     def test_a_path_is_cut_into_lines_with_nothing_left_out(self) -> None:
         for path in ("preview: /s/take  02.mov", "preview: /s/take 02.mov", "preview: " + "/s/a b" * 40):
