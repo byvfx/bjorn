@@ -395,7 +395,9 @@ def preview_roots(settings: Settings, environ: Mapping[str, str] | None = None) 
         return (), one_line(f"the path map {path} could not be read ({type(error).__name__})")
     if not mounts.get("scratch"):
         mounts["scratch"] = os.path.join(tempfile.gettempdir(), "vfx-harness-scratch")
-    return tuple(mount for mount in mounts.values() if isinstance(mount, str) and os.path.isabs(mount)), ""
+    # A bare drive is its top folder, as path_map.ts reads it; to Windows it is a relative path.
+    folders = [f"{mount}/" if re.fullmatch("[A-Za-z]:", str(mount)) else mount for mount in mounts.values()]
+    return tuple(folder for folder in folders if isinstance(folder, str) and os.path.isabs(folder)), ""
 
 
 def _under(path: str, roots: Sequence[str]) -> bool:
@@ -452,7 +454,10 @@ def look_at(preview: Preview, roots: Sequence[str], problem: str = "") -> Previe
         if not file or not os.path.isfile(file):
             return Preview(named, why="the file is not there")
         real = os.path.realpath(file)
-        if not _under(real, [os.path.realpath(root) for root in roots]):
+        # The root that holds the name comes first: another may be a share that is away, and
+        # resolving it would hold the click until the network gives up.
+        nearest = sorted(roots, key=lambda root: not _under(path, [root]))
+        if not any(_under(real, [os.path.realpath(root)]) for root in nearest):
             return Preview(named, why=outside)
     except FileNotFoundError:
         return Preview(named, why="the file is not there")
@@ -491,7 +496,7 @@ def start_file(path: str) -> None:
         raise OSError(f"{command[0]} ended with code {code}")
 
 
-def open_preview(approval: Approval, settings: Settings, start: Callable[[str], None] = start_file) -> str:
+def open_preview(approval: Approval, settings: Settings, start: Callable[[str], None] | None = None) -> str:
     """Open the request's preview, and say why where it was not. It is looked at again here: the
     panel's answer is from its last refresh, and the file or the settings may have changed."""
     if approval.preview is None:
@@ -500,7 +505,7 @@ def open_preview(approval: Approval, settings: Settings, start: Callable[[str], 
     if not preview.file:
         return preview.why
     try:
-        start(preview.file)
+        (start or start_file)(preview.file)
     except OSError as error:
         return one_line(error.strerror or error)
     return ""

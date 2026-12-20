@@ -195,8 +195,7 @@ def main() -> None:  # noqa: C901 - one check, read from top to bottom
 
     # The button hands that file over, and nothing once it may not be opened any more.
     opened = []
-    start = core.open_preview.__defaults__
-    core.open_preview.__defaults__ = (opened.append,)
+    start, core.start_file = core.start_file, opened.append
     try:
         assert bpy.ops.bjorn.cockpit_open_preview(approval="apr_1") == {"FINISHED"}
         assert opened == [os.path.realpath(movie)], opened
@@ -209,7 +208,7 @@ def main() -> None:  # noqa: C901 - one check, read from top to bottom
                 assert why in str(error), error
         assert len(opened) == 1, opened
     finally:
-        core.open_preview.__defaults__ = start
+        core.start_file = start
     drawn = approvals_drawn()
     assert "cannot be opened from here: the file is not there" in [text for text, _ in drawn.labels], drawn.labels
     assert "bjorn.cockpit_open_preview" not in [name for name, _, _ in drawn.buttons]

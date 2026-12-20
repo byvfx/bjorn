@@ -270,6 +270,18 @@ class TestThePreview:
         assert os.path.isfile(tmp_path / "run.exe:p.png"), "there is a stream to refuse"
         assert "not a picture" in self.look(f"{tmp_path}\\run.exe:p.png", tmp_path).why
 
+    def test_a_root_that_does_not_hold_the_preview_is_left_alone(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        away, shows = tmp_path / "away", tmp_path / "shows"
+        file = made(shows / "p.mov")
+        resolve = os.path.realpath
+
+        def realpath(path, **more):
+            assert "away" not in str(path), "a share that may be offline was asked for"
+            return resolve(path, **more)
+
+        monkeypatch.setattr(core.os.path, "realpath", realpath)
+        assert self.look(file, away, shows).file == resolve(file)
+
     def test_a_linked_folder_is_judged_by_what_it_leads_to(self, tmp_path: Path) -> None:
         def link(at: Path, to: Path) -> None:
             if os.name == "nt":
@@ -326,6 +338,15 @@ class TestThePreview:
             (tmp_path / "path_map.json").write_text(broken)
             roots, problem = core.preview_roots(mapped, {})
             assert roots == () and "could not be read" in problem, broken
+
+    @pytest.mark.skipif(os.name != "nt", reason="drives are Windows's")
+    def test_a_root_mounted_as_a_bare_drive_is_the_top_of_that_drive(self, tmp_path: Path) -> None:
+        file = made(tmp_path / "shows" / "p.mov")
+        settings = shows_at(tmp_path, {"scratch": tmp_path / "scratch"})
+        (tmp_path / "path_map.json").write_text(json.dumps({"roots": {"shows": {"win32": file.drive}}}))
+        roots, problem = core.preview_roots(settings, {})
+        assert roots[0] == f"{file.drive}/" and problem == ""
+        assert self.look(file, *map(Path, roots)).file == os.path.realpath(file)
 
     def test_the_platform_is_the_path_maps_column(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(core.platform, "release", lambda: "6.1.0")
