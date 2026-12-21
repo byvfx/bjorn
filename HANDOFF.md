@@ -817,10 +817,10 @@ user, 12-14, and the docs' FAQ says so). The spec,
   the redo holds a second call, so one trace has two open requests; a retried event whose
   session moved to another workfile meanwhile has its held call run in the old one (a bug
   older than this, log 12-20); the Nuke worker removes
-  the file an open request names when the same Write is previewed again. Until
-  https://github.com/byvfx/bjorn/pull/78 is merged,
-  `test_a_frame_range_nuke_does_not_count_to_is_refused_at_once` can time out here: the
-  worker's fault, fixed there.
+  the file an open request names when the same Write is previewed again. The timeouts of
+  `test_a_frame_range_nuke_does_not_count_to_is_refused_at_once` seen here were the worker's
+  fault, fixed in https://github.com/byvfx/bjorn/pull/78: a range of more than 1,000,000
+  frames is refused before Nuke lists it (Gotchas has the measurement).
 - #18 (on main): `harness_control.v1`, `WorkerControl` (`control.ts`),
   `startOrchestrator` and `main.ts` (`pnpm orchestrator --target ...`), `harness workers`.
 - The docs site (#20, merged 12-09): 27 pages in `docs-site/`, MkDocs Material with a
