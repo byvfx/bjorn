@@ -95,7 +95,8 @@ on the `PATH`.
 
 1. Pack the add-on: `uv run python packages/cockpit/blender/make_zip.py --out <folder>`.
 2. In Blender: Edit, Preferences, Add-ons, the arrow at the top right, **Install from Disk**,
-   and pick `bjorn_cockpit.zip`. Enable **Bjorn Cockpit**.
+   and pick `bjorn_cockpit.zip`. Enable **Bjorn Cockpit**. Over a version that is enabled, restart
+   Blender afterwards: until then it keeps running the modules it loaded first.
 3. In the add-on's settings, set what applies:
 
 | Setting | Meaning | Empty means |

@@ -814,8 +814,9 @@ user, 12-14, and the docs' FAQ says so). The spec,
   request (this machine's path through `--path-map`), and `--json` has `preview_uri` and
   `preview_path`. The cockpit shows it under the request with a button that opens it (branch
   `cockpit/show-the-preview`, not merged; the user, 12-20: "Guarded Open button"; the guard
-  is `core.look_at`, ADR-040 has it): not pressed yet on a real movie in a real viewer, and
-  the zip at `C:\BjornLive\tools\bjorn_cockpit.zip` is the old one until packed again.
+  is `core.look_at`, ADR-040 has it). The user pressed it in Blender 5.2 on a live Nuke comp's
+  `out.mov` (12-21): it opened. The zip of this branch is `C:\BjornLive\tools\cockpit-preview\`;
+  `C:\BjornLive\tools\bjorn_cockpit.zip` is the old one.
   Not done: after a sidecar restart mid-event
   the redo holds a second call, so one trace has two open requests; a retried event whose
   session moved to another workfile meanwhile has its held call run in the old one (a bug
