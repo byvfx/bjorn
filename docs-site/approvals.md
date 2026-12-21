@@ -136,6 +136,9 @@ is as a rule in the sidecar's scratch dir, which no root holds unless the path m
 so it is as a rule a path of the machine the sidecar runs on. A preview that is an image
 sequence is named with its frame token (`out.%04d.exr`), as the worker reports it.
 
+`harness approve` lists it under its request, and [the cockpit](cockpit.md#the-preview-of-a-request)
+shows it there with a button that opens it.
+
 Four limits, as built:
 
 - The preview shows the scene when it was rendered. A change the event made after the render

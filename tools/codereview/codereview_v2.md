@@ -66,7 +66,10 @@ Also check the project's own rules, where the change breaks one:
   the `harness` command as Node on the source, never through a shell, with `--json --via
   cockpit` and an environment without anything named like a secret, and reads `audit.jsonl`.
   Its `ui.py` draws the snapshot `core.Cockpit` leaves and queues work on the cockpit's
-  thread: the command never runs while Blender draws;
+  thread: the command never runs while Blender draws. It opens an approval request's preview
+  with the operating system's handler only at a click and only what `core.look_at` passes: in
+  a root of the path map or the scratch folder, a known picture or movie type, there, judged
+  by name before any lookup and again by what it resolves to;
 - what `bpy` does is measured in Blender, not remembered: a claim about it is library behavior;
   so is a claim about what Nuke does, which the worker's comments say was measured in Nuke Indie;
   so is a claim about what ComfyUI does, which is measured in a running ComfyUI or read in its
