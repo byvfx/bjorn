@@ -345,7 +345,21 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !NUKE)("the Nuke agent co
     });
     expect(state.in_flight).toMatchObject([{ kind: "export", status: "awaiting_approval", trace_id: trace }]);
 
-    held = { trace, approval: (asked[0]!.envelope.payload as unknown as ApprovalGatePayload).approval_id };
+    // The request names the preview the agent rendered in this event, by its logical URI (the
+    // scratch folder is a root of this path map), and `harness approve` lists it as the movie on
+    // this machine: what the person opens before deciding.
+    const payload = asked[0]!.envelope.payload as unknown as ApprovalGatePayload;
+    expect(payload.preview_uri).toMatch(/^scratch:\/\/.+\/slapcomp\/out_[0-9a-f]{8}\/out\.mov$/);
+    expect(hostPath(payload.preview_uri!)).toBe(previewFile);
+    const map = join(dir, "path_map.json");
+    writeFileSync(map, JSON.stringify(resolver.map));
+    const out: string[] = [];
+    const io: Io = { out: (line) => out.push(line), err: () => {}, env: { NATS_URL: url, HARNESS_USER: "e2e" }, now: () => new Date() };
+    expect(await harness(["approve", "--path-map", map], io)).toBe(0);
+    const listed = out.findIndex((line) => line.includes(payload.approval_id));
+    expect(out[listed + 1]).toBe(`      preview: ${previewFile}`);
+
+    held = { trace, approval: payload.approval_id };
   });
 
   test("with that export still waiting, a render with a frame missing fails validation with MISSING_FILE, and nothing is published or asked for", async (context) => {

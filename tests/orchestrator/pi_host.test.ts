@@ -19,7 +19,7 @@ import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import { Harness, createRegistry } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { AuditEntry, EventEnvelope, PiDccAppState } from "@vfx-harness/contracts";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   Agents,
   AuditLog,
@@ -1485,7 +1485,8 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
       trace: { trace_id: "trc_test_sh010", parent_event_id: "evt_test_0001" },
       durability: { session_id: SESSION },
       governance: { requires_approval: true },
-      payload: { trace_id: "trc_test_sh010", session_id: SESSION, decision_by: null, reason: null, content_flags: [] },
+      // The event rendered no preview: the request names none.
+      payload: { trace_id: "trc_test_sh010", session_id: SESSION, decision_by: null, reason: null, content_flags: [], preview_uri: null },
     });
     expect(String(request!.payload.action_summary)).toMatch(/^export \/obj\/fx1 to .*sh010_fx_v001\.usd \(1001-1120\)$/);
     expect(await run.nodes()).not.toContain("/obj/fx1");
@@ -1762,6 +1763,264 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(await bare.dispatcher(host).handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
     expect(JSON.stringify(bare.seen[1]?.messages)).toContain("this host has no approval gate");
     expect(await bare.nodes()).not.toContain("/obj/fx1");
+  });
+
+  /** A preview of fx1 (the mock answers where it is, as the Nuke worker does), and an export of it that is held. */
+  const renderFx = { op: "cook_or_render", target: "/obj/fx1", preview: true };
+  const previewFx = (...before: Record<string, string | boolean>[]) => toolUse("scene_mutate", { ops: [...before, renderFx] });
+  const makeFx = { op: "create_node", parent: "/obj", node_type: "null", name: "fx1" };
+  const exportOnly = (run: Run, version: string) =>
+    toolUse("scene_mutate", { ops: [{ op: "export", target: "/obj/fx1", output_uri: join(run.root, "shows", "exports", `sh010_fx_${version}.usd`) }] });
+  const previewOf = (request: EventEnvelope | undefined) => request?.payload.preview_uri;
+
+  test("a held export's request names the preview its own event rendered, the newest one, and never an earlier event's", async () => {
+    const run = await setup();
+    const { host, requests, dispatcher } = gated(run);
+    run.ollama.setResponses([
+      step(run, () => previewFx(makeFx)),
+      step(run, () => previewFx()),
+      step(run, () => exportOnly(run, "v001")),
+      step(run, () => fauxAssistantMessage(fauxText("previewed twice, and the export waits"))),
+      // The session's next event renders nothing before its export.
+      step(run, () => exportOnly(run, "v002")),
+      step(run, () => fauxAssistantMessage(fauxText("the second export waits"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
+    expect(requests).toHaveLength(1);
+    // What the worker answered for the second render, as it answered it: a file in its scratch dir.
+    const told = JSON.stringify(run.seen[2]?.messages.findLast((m) => m.role === "toolResult"));
+    const second = /"preview_uri\\":\\"([^"\\]+fx1_0002\.mov)\\"/.exec(told)?.[1];
+    expect(second).toContain(join(run.root, "scratch").replaceAll("\\", "/"));
+    expect(previewOf(requests[0])).toBe(second);
+    expect(EventEnvelope.safeParse(requests[0]).success).toBe(true);
+
+    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002", requires_approval: true })))).toBe("completed");
+    expect(requests).toHaveLength(2);
+    expect(previewOf(requests[1])).toBeNull();
+    // Both wait, each as it was asked.
+    expect((await host.state(SESSION))?.in_flight.map((task) => task.status)).toEqual(["awaiting_approval", "awaiting_approval"]);
+  });
+
+  test("a preview under a root of the path map is named as its logical URI", async () => {
+    const run = await setup();
+    const paths = new PathResolver({ roots: { scratch: { [currentPlatform()]: join(run.root, "scratch").replaceAll("\\", "/") } } });
+    const { requests, dispatcher } = gated(run, { paths });
+    run.ollama.setResponses([
+      step(run, () => previewFx(makeFx)),
+      step(run, () => exportOnly(run, "v001")),
+      step(run, () => fauxAssistantMessage(fauxText("waits"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
+    expect(previewOf(requests[0])).toMatch(/^scratch:\/\/[^/]+\/previews\/fx1_0001\.mov$/);
+    expect(paths.toHost(String(previewOf(requests[0])))).toContain("/previews/fx1_0001.mov");
+  });
+
+  test("a preview of a scene the event then rolled back is not shown to the person who approves", async () => {
+    const run = await setup();
+    const { requests, dispatcher } = gated(run);
+    run.ollama.setResponses([
+      step(run, () => toolUse("scene_mutate", { ops: [makeFx] })),
+      step(run, () => previewFx()),
+      // Back to before the render's own checkpoint: fx1 stays, the picture is of a scene undone.
+      step(run, () => toolUse("scene_checkpoint", { action: "rollback" })),
+      step(run, () => exportOnly(run, "v001")),
+      step(run, () => fauxAssistantMessage(fauxText("rolled back, and the export waits"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
+    expect(JSON.stringify(run.seen[3]?.messages.findLast((m) => m.role === "toolResult"))).toContain('restored\\":true');
+    expect(requests).toHaveLength(1);
+    expect(previewOf(requests[0])).toBeNull();
+  });
+
+  test("a preview rendered before the sidecar restarted is not shown: the redo's own is", async () => {
+    const run = await setup();
+    const { requests, dispatcher } = gated(run);
+    run.ollama.setResponses([
+      // Rendered twice, so the newest is fx1_0002: the mock counts from 1 in each process.
+      step(run, () => previewFx(makeFx, renderFx)),
+      // The sidecar crashes and is respawned (its scene rolled back) before the model exports.
+      async (context, _options, _state, model: Model<string>) => {
+        await run.supervisor.restart(SESSION);
+        run.seen.push({ model: `${model.provider}/${model.id}`, messages: [...context.messages] });
+        return exportOnly(run, "v001");
+      },
+      step(run, () => fauxAssistantMessage(fauxText("the export waits"))),
+      // Told of the restart, the model does it again: the preview, then the export.
+      step(run, () => previewFx(makeFx)),
+      step(run, () => exportOnly(run, "v001")),
+      step(run, () => fauxAssistantMessage(fauxText("previewed again, and the export waits"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
+    expect(JSON.stringify(run.seen[1]?.messages.findLast((m) => m.role === "toolResult"))).toContain("/previews/fx1_0002.mov");
+    expect(JSON.stringify(run.seen[3]?.messages.at(-1))).toContain("restarted");
+    expect(requests).toHaveLength(2);
+    expect(previewOf(requests[0])).toBeNull();
+    expect(String(previewOf(requests[1]))).toMatch(/\/previews\/fx1_0001\.mov$/); // the new process's first, not the one discarded
+  });
+
+  test("a preview of the scene before another event changed it is not shown when its event is retried", async () => {
+    const run = await setup();
+    const { requests, dispatcher } = gated(run);
+    const look = () => toolUse("scene_inspect", { target: "/" });
+    // max_turns_per_event is 6: the event previews, runs out of turns and waits for its retry.
+    run.ollama.setResponses([step(run, () => previewFx(makeFx)), ...Array.from({ length: 5 }, () => step(run, look))]);
+    const a = envelope({ event_id: "evt_a", trace_id: "trc_a", requires_approval: true });
+    expect(await dispatcher.handle(new Message_(a))).toBe("retry");
+
+    // Another event of the session changes the scene during the backoff.
+    run.ollama.setResponses([step(run, create("fx2")), step(run, () => fauxAssistantMessage(fauxText("fx2 made")))]);
+    expect(await dispatcher.handle(new Message_(envelope({ event_id: "evt_b", trace_id: "trc_b", key: KEY2 })))).toBe("completed");
+
+    run.ollama.setResponses([step(run, () => exportOnly(run, "v001")), step(run, () => fauxAssistantMessage(fauxText("the export waits")))]);
+    expect(await dispatcher.handle(new Message_(a, 2))).toBe("completed");
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.trace.trace_id).toBe("trc_a");
+    expect(previewOf(requests[0])).toBeNull();
+  });
+
+  test("a preview of the scene before another event rolled it back is not shown when its event is retried", async () => {
+    const run = await setup();
+    const { requests, dispatcher } = gated(run);
+    const look = () => toolUse("scene_inspect", { target: "/" });
+    run.ollama.setResponses([step(run, () => previewFx(makeFx)), ...Array.from({ length: 5 }, () => step(run, look))]);
+    const a = envelope({ event_id: "evt_a", trace_id: "trc_a", requires_approval: true });
+    expect(await dispatcher.handle(new Message_(a))).toBe("retry");
+
+    // Another event of the session rolls the scene back during the backoff, and changes nothing else.
+    run.ollama.setResponses([step(run, () => toolUse("scene_checkpoint", { action: "rollback" })), step(run, () => fauxAssistantMessage(fauxText("rolled back")))]);
+    expect(await dispatcher.handle(new Message_(envelope({ event_id: "evt_b", trace_id: "trc_b", key: KEY2 })))).toBe("completed");
+    expect(await run.nodes()).not.toContain("/obj/fx1");
+
+    run.ollama.setResponses([step(run, () => exportOnly(run, "v001")), step(run, () => fauxAssistantMessage(fauxText("the export waits")))]);
+    expect(await dispatcher.handle(new Message_(a, 2))).toBe("completed");
+    expect(requests).toHaveLength(1);
+    expect(previewOf(requests[0])).toBeNull();
+  });
+
+  test("a preview rendered after the sidecar restarted, in the same turn, is shown", async () => {
+    const run = await setup();
+    const { requests, dispatcher } = gated(run);
+    run.ollama.setResponses([
+      step(run, createFx),
+      async (context, _options, _state, model: Model<string>) => {
+        await run.supervisor.restart(SESSION);
+        run.seen.push({ model: `${model.provider}/${model.id}`, messages: [...context.messages] });
+        return previewFx(makeFx); // in the new process, whose scene has no fx1
+      },
+      step(run, () => exportOnly(run, "v001")),
+      step(run, () => fauxAssistantMessage(fauxText("the export waits"))),
+      // Told of the restart, the model finds everything there.
+      step(run, () => fauxAssistantMessage(fauxText("nothing to redo"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
+    expect(JSON.stringify(run.seen[4]?.messages.at(-1))).toContain("restarted");
+    expect(requests).toHaveLength(1);
+    expect(String(previewOf(requests[0]))).toMatch(/\/previews\/fx1_0001\.mov$/);
+  });
+
+  test.each([
+    ["its respawn is up before the export", true],
+    ["its respawn is not up yet at the export", false],
+  ])("a preview whose worker was gone as its answer was recorded is not shown: %s", async (_when, back) => {
+    const run = await setup();
+    // The worker answers the render and dies: no pid to record.
+    let gone = false;
+    const sidecars: PiHostOptions["sidecars"] = {
+      client: (id) => run.supervisor.client(id),
+      get: (id) => {
+        const sidecar = run.supervisor.get(id);
+        return sidecar === undefined ? undefined : { state: () => (gone ? { ...sidecar.state(), pid: null } : sidecar.state()) };
+      },
+    };
+    const { requests, dispatcher } = gated(run, { sidecars });
+    run.ollama.setResponses([
+      step(run, () => {
+        gone = true;
+        return previewFx(makeFx);
+      }),
+      step(run, () => {
+        gone = !back;
+        return exportOnly(run, "v001");
+      }),
+      step(run, () => fauxAssistantMessage(fauxText("the export waits"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
+    expect(JSON.stringify(run.seen[1]?.messages.findLast((m) => m.role === "toolResult"))).toContain("/previews/fx1_0001.mov");
+    expect(requests).toHaveLength(1);
+    expect(previewOf(requests[0])).toBeNull();
+  });
+
+  test("a preview rendered after the restart is still shown to the redo that renders none", async () => {
+    const run = await setup();
+    const { requests, dispatcher } = gated(run);
+    run.ollama.setResponses([
+      step(run, createFx),
+      async (context, _options, _state, model: Model<string>) => {
+        await run.supervisor.restart(SESSION);
+        run.seen.push({ model: `${model.provider}/${model.id}`, messages: [...context.messages] });
+        return previewFx(makeFx);
+      },
+      step(run, () => fauxAssistantMessage(fauxText("made and previewed again"))),
+      // Told of the restart, the model finds fx1 there and only exports.
+      step(run, () => exportOnly(run, "v001")),
+      step(run, () => fauxAssistantMessage(fauxText("the export waits"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
+    expect(JSON.stringify(run.seen[3]?.messages.at(-1))).toContain("restarted");
+    expect(requests).toHaveLength(1);
+    expect(String(previewOf(requests[0]))).toMatch(/\/previews\/fx1_0001\.mov$/);
+  });
+
+  test("a preview rendered before a takeover rolled the scene back is not shown", async () => {
+    const run = await setup(["--step-delay-ms", "300"]);
+    const first = gated(run, { ownerId: "host-a:1", leaseTtlSec: 60 });
+    let asked = false;
+    run.ollama.setResponses([
+      step(run, createFx),
+      step(run, () => toolUse("scene_validate", { rules: ["usd_compliance"] })),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 staged and validated"))),
+      // The second event makes fx3 and previews fx1; its preview of fx3 is in flight when the host goes down.
+      step(run, () => previewFx({ op: "create_node", parent: "/obj", node_type: "null", name: "fx3" })),
+      step(run, () => {
+        asked = true;
+        return toolUse("scene_mutate", { ops: [{ op: "cook_or_render", target: "/obj/fx3", preview: true }] });
+      }),
+      // Sent again after the rollback, that render finds no fx3, and the model goes on to its export.
+      step(run, () => exportOnly(run, "v001")),
+      step(run, () => fauxAssistantMessage(fauxText("the export waits"))),
+    ]);
+    expect(await first.dispatcher.handle(new Message_(envelope()))).toBe("completed");
+    const second = () => envelope({ key: KEY2, event_id: "evt_test_0002", requires_approval: true });
+    const dying = first.dispatcher.handle(new Message_(second()));
+    await vi.waitFor(
+      async () => {
+        expect(asked).toBe(true);
+        expect((await first.host.state(SESSION))?.in_flight).toMatchObject([{ status: "running" }]);
+      },
+      { timeout: 20_000, interval: 20 },
+    );
+    // The latest checkpoint the host knows of is the one before fx3 and the preview of fx1.
+    const before = (await first.host.state(SESSION))?.checkpoints.at(-1);
+    await first.host.close();
+    await dying.catch(() => {});
+    const client = run.supervisor.client(SESSION);
+    for (let i = 0; i < 100; i++) {
+      const ping = await client.call("worker.ping", {}, { traceId: "t", sessionId: "s", idempotencyKey: `p${i}`, timeoutMs: 5000 });
+      if (ping.status === "warm") break;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+
+    // The next owner rolls back to it: the scene fx1's preview was rendered from is undone.
+    const later = new Date(Date.now() + 61_000);
+    const next = gated(run, { ownerId: "host-b:2", leaseTtlSec: 60, now: () => later });
+    expect(await next.dispatcher.handle(new Message_(second(), 2))).toBe("completed");
+    const rollback = run.lines().find((line) => line.kind === "checkpoint_rollback" && line.data?.reason === "lease_expired");
+    expect(rollback).toMatchObject({ checkpoint_ref: before?.checkpoint_id });
+    expect(rollback?.data).toMatchObject({ rolled_back: true });
+    expect(await run.nodes()).not.toContain("/obj/fx3");
+    expect(first.requests).toEqual([]);
+    expect(next.requests).toHaveLength(1);
+    expect(previewOf(next.requests[0])).toBeNull();
   });
 });
 

@@ -1,8 +1,16 @@
 // `harness approve <trace_id> [--reason ...]` and `harness reject <trace_id> --reason ...` (spec
 // 5.8, 3.2, ADR-025): read VFX_APPROVALS, find the trace's open request, publish the decision.
 import type { JetStreamClient, JetStreamManager } from "@nats-io/jetstream";
-import { type ApprovalGatePayload, EventEnvelope } from "@vfx-harness/contracts";
-import { APPROVALS_STREAM, type Decision, approvalDecision, jetStreamApprovals } from "@vfx-harness/orchestrator";
+import { type ApprovalGatePayload, EventEnvelope, LogicalUri } from "@vfx-harness/contracts";
+import {
+  APPROVALS_STREAM,
+  type Decision,
+  PathMapError,
+  type PathResolver,
+  approvalDecision,
+  flat,
+  jetStreamApprovals,
+} from "@vfx-harness/orchestrator";
 
 export class ApprovalError extends Error {
   override name = "ApprovalError";
@@ -60,9 +68,33 @@ export function openRequests(envelopes: readonly EventEnvelope[], now: Date, tra
   });
 }
 
-/** An open request as `--json` lists it: what a person choosing is shown, field by field. */
-export function requestSummary(request: EventEnvelope) {
+/** Whether a request's preview is named as a logical URI (`shows://...`), which no program opens as it is. */
+export const previewIsLogical = (request: EventEnvelope): boolean =>
+  LogicalUri.safeParse(payloadOf(request).preview_uri).success;
+
+/**
+ * A request's preview as a path of this machine, where it is named as a logical URI whose root
+ * `resolver` mounts here. Undefined for any other: none, one named as a path already (a file in
+ * the sidecar's scratch dir, as a rule), and a URI this machine has no mount for.
+ */
+export function previewPath(request: EventEnvelope, resolver: PathResolver | undefined): string | undefined {
+  if (resolver === undefined || !previewIsLogical(request)) return undefined;
+  try {
+    return resolver.toHost(payloadOf(request).preview_uri!);
+  } catch (error) {
+    if (error instanceof PathMapError) return undefined;
+    throw error;
+  }
+}
+
+/**
+ * An open request as `--json` lists it: what a person choosing is shown, field by field.
+ * `preview_uri` is as the request has it, `null` for none; `preview_path` is there when that is
+ * a logical URI the path map mounts on this machine.
+ */
+export function requestSummary(request: EventEnvelope, resolver?: PathResolver) {
   const payload = payloadOf(request);
+  const path = previewPath(request, resolver);
   return {
     approval_id: payload.approval_id,
     trace_id: payload.trace_id,
@@ -73,7 +105,19 @@ export function requestSummary(request: EventEnvelope) {
     action_summary: payload.action_summary,
     expires_at: payload.expires_at,
     content_flags: payload.content_flags,
+    preview_uri: payload.preview_uri,
+    ...(path === undefined ? {} : { preview_path: path }),
   };
+}
+
+/**
+ * The line under a listed request that says where its preview is, for a person to open: the
+ * path on this machine where the path map gives one, else what the request names. None for a
+ * request without a preview. The name is the sidecar's, so it is written on one line.
+ */
+export function previewLine(request: EventEnvelope, resolver?: PathResolver): string | undefined {
+  const named = payloadOf(request).preview_uri;
+  return named === null ? undefined : `preview: ${flat(previewPath(request, resolver) ?? named)}`;
 }
 
 /** One line per open request, for a person choosing. */

@@ -1,8 +1,8 @@
 # Approvals
 
 The approval gate as built: which calls are held, what is stored while they wait, the three
-bus subjects, expiry, how `harness approve` and `harness reject` decide, and what happens to
-previews on content-flagged shots. The code is
+bus subjects, the preview a request names, expiry, how `harness approve` and `harness reject`
+decide, and what happens to previews on content-flagged shots. The code is
 [`approvals.ts`](https://github.com/byvfx/bjorn/blob/main/packages/orchestrator/src/approvals.ts),
 the gate inside
 [`pi_host.ts`](https://github.com/byvfx/bjorn/blob/main/packages/orchestrator/src/pi_host.ts),
@@ -105,10 +105,51 @@ In a request the host builds, `action_summary` has one part per held op
 (`export <target> to <output_uri>`, `render <target>` or `queue <workflow_uri>`, with the
 frame range where there is one) and is one line: the targets and paths are the model's own
 arguments, and a line break in one is written as its escape (`\n`), so the summary cannot
-show a person a second line that the host did not write. `preview_uri` is an artifact the
-event wrote before the hold, or `null` when it wrote none, and `content_flags` are the event's. The request's envelope keeps the event's trace, session,
-pipeline and governance, names the event as `parent_event_id`, and uses
-`<approval_id>:requested` as its idempotency key.
+show a person a second line that the host did not write. `preview_uri` is the preview the
+event rendered before the hold, or `null` when it rendered none (see
+[the preview](#the-preview)), and `content_flags` are the event's. The request's envelope
+keeps the event's trace, session, pipeline and governance, names the event as
+`parent_event_id`, and uses `<approval_id>:requested` as its idempotency key.
+
+## The preview
+
+A request names the preview the agent rendered, so that the person deciding can open it. The
+host takes it from the sidecar's own answers: a `cook_or_render` with `preview: true` reports
+where it wrote its file as `preview_uri` in the call's `outputs` (the
+[Nuke worker's slapcomp](nuke-worker.md#preview-and-export) does), and the host keeps the
+newest one of the event.
+
+| Case | `preview_uri` in the request |
+| :--- | :--- |
+| The event rendered a preview, then made the held call | That preview: the last one, when it rendered several |
+| The event rendered none | `null` |
+| An earlier event of the session rendered one | `null`: a request never names another event's preview |
+| The event rolled the scene back after the render (`scene_checkpoint` with `rollback`) | `null`: the picture is of a scene that was undone |
+| The sidecar restarted, or the workfile was opened again, after the render | `null`, for the same reason |
+| Another host took the session over and rolled the scene back after the render | `null`, for the same reason |
+| The event failed after the render, and another event of the session changed the scene or rolled it back before its retry | `null`: the picture is of the scene before that |
+| The event rendered again after any of these | The new preview |
+
+The value is a logical URI (`shows://...`) where a root of the
+[path map](configuration.md) holds the file, and the sidecar's own path otherwise. A preview
+is as a rule in the sidecar's scratch dir, which no root holds unless the path map names one,
+so it is as a rule a path of the machine the sidecar runs on. A preview that is an image
+sequence is named with its frame token (`out.%04d.exr`), as the worker reports it.
+
+Four limits, as built:
+
+- The preview shows the scene when it was rendered. A change the event made after the render
+  and before the held call is not in it, and neither is anything the held call itself changes
+  before it exports.
+- A request that was sent stands as it was sent. When the scene is rolled back afterwards, the
+  open request still names the preview it had. A turn replayed after a crash may send the
+  request again under the same approval id, without the preview: the bus drops it within its
+  15-minute duplicate window, and `harness approve` lists the first whenever it comes.
+- The file is the sidecar's, in its scratch dir. The Nuke worker keeps one preview per Write:
+  a later preview of the same Write, in the same worker process, removes the file an open
+  request names.
+- A worker that reports no `preview_uri` gives its requests none. Of the workers built, the
+  Nuke worker and the mock report one.
 
 ## Deciding with the CLI
 
@@ -120,7 +161,10 @@ harness reject <trace_id> --reason "..." [--approval <id>]
 Both commands read `VFX_APPROVALS` from the start with a temporary consumer, find the trace's
 open request (not decided, not expired), and publish the decision back to the same stream.
 
-- `harness approve` with no trace id lists the open requests and decides nothing.
+- `harness approve` with no trace id lists the open requests and decides nothing. Under a
+  request that names a preview it prints a `preview:` line with the file to open: the path on
+  this machine for a logical URI the path map (`--path-map`) mounts here, else what the request
+  names.
 - A rejection needs `--reason`.
 - A trace with several open requests needs `--approval <id>` to name one.
 - The decision is addressed to the agent that asked, in the same session and trace, with
@@ -186,7 +230,8 @@ to a person outside the studio network knows not to show the media.
 includes `preview_uri` only when `content_flags` is empty and the envelope's `routing_policy`
 is not `local_only`. Otherwise the message has no preview, and its text names the flags (or
 says the shot is local-only) and says to review locally. `harness approve` marks a flagged
-request with its flags when it lists open requests.
+request with its flags when it lists open requests, and still lists its preview: the command
+runs inside the studio, and the file it names is opened where it lies.
 
 !!! note "Planned"
     No webhook adapter exists yet. Discord and Kitsu adapters on the approval subjects are an
