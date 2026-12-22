@@ -50,7 +50,7 @@ flowchart LR
 | # | What people see | What does it | Today |
 | :-- | :-- | :-- | :-- |
 | 1 | You type "a delivery came in for SYNTH, bring it in" | MCP front, then `bjornio.py scan` with Gemma on this machine | Scan works. **No MCP front** |
-| 2 | Messy names beside ours, with the evidence and the pictures. You fix one, tick the rest | BjornIO's review page | Works for plates and mattes. A track (when a client sends one) is its own kind on BjornIO's `track-kind` branch, not merged |
+| 2 | Messy names beside ours, with the evidence and the pictures. You fix one, tick the rest | BjornIO's review page | Works for plates and mattes. A track (when a client sends one) is its own kind (byvfx/bjornio#7, merged 12-22) |
 | 3 | The shot's folders and scenes appear, the camera is solved from the plate, and it sits in the scene with the plate behind it | `shot_create.py`, `track_shot.py`, `import_track.py` in `C:\BjornLive\tools` | Built 12-22 on `sh010`, no model in it. Tracking needs the plate alone; a roto, where one came, checks the line-up |
 | 4 | You open the scene, place the hero, save. You leave a scale unapplied, on purpose | Your own Blender, with the cockpit panel | Works |
 | 5 | You send it. It is refused, nothing is published. You ask why, apply the scale, save, send again | Blender agent, then the USD agent stages the new version | Works, seen live on 12-11. **The audit log does not say which object failed** |
@@ -112,7 +112,7 @@ Renew before rehearsing if it has come round.
      an empty stage; the client-plate ComfyUI workflow. `shot_create.py` copies it into a shot,
      writes the shot record `shot.json` (frames, fps, size, lens, sensor, colour config, flags)
      and sets the facts in Blender and with `pxr`. It writes the comp script too, with Nuke; the
-     Indie licence ran out on 12-21, so `sh010` has none yet.
+     Indie build ran out on 12-21, so `sh010` has none yet (17.1v3 is in since 12-22).
    - `track_shot.py`: Blender's own tracker with no window (an area of the background screen
      turned into a Clip Editor, its frame set by hand at each step). It detects, tracks a frame at
      a time, solves (Perspective model, keyframe pairs when Blender cannot choose), drops tracks
@@ -138,7 +138,8 @@ Renew before rehearsing if it has come round.
      difference of 0.006 to 0.011 (display values, 0 to 1), only edges left
      (`scratch/sh010_lineup_v002`).
    - On a real plate it is not there yet: the Meta drive's `CWG0011` (HD, 131 frames) solved 46
-     frames at 9 px. Unknown why without looking at it, and its frames are not to be sent to a
+     frames at 9 px, and `ESTU0001` (HD, 156 frames) solved them all but at 1.45 px, after 2.9
+     hours (1273 tracks; the drop of tracks over half a pixel raised the error). Unknown why without looking at it, and its frames are not to be sent to a
      cloud model; the report's refusal is the right answer for it today.
    - *Done when* the track's camera lines up with the plate in Blender and in the render: in the
      render, yes; in Blender, `sh010_layout.blend` opens with the camera and the plate behind it

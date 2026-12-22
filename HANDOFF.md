@@ -29,16 +29,18 @@ user, 12-14, and the docs' FAQ says so). The spec,
   (12-22): the client sends no track; their delivery comes in through BjornIO, then our
   tracking where the shot needs it and the models, side by side. `track_shot.py` solves the
   camera with Blender's own tracker headless and lines it up with the set's survey by the
-  client's roto: 3.5 cm and 0.14 degrees from the camera that shot the invented plate, the set
-  rendered through it lies on the plate to the edges. It needs the plate alone (user, 12-22:
-  roto is not needed for tracking; using it to check is fine). The user approved the batch;
+  plate alone (user, 12-22: roto is not needed for tracking; using it to check is fine): 2.2 cm
+  and 0.14 degrees from the camera that shot the invented plate, the set rendered through it
+  lies on the plate to the edges, and the client's roto, as the check, overlaps at 0.985. The user approved the batch;
   `track/v002`, from `in/`, is in `sh010_layout.blend` as `shotcam` with the plate behind it.
   Nuke is Indie 17.1v3 since 12-22 (the 17.0v3 build stopped on 12-21); next is the `sh010`
-  comp script, which has to key the background in by the client's roto, and the comp. BjornIO's `track` kind is on its branch `track-kind` (worktree
-  `C:\bjornio-track`, three commits, two Astra rounds handled), not pushed; BjornIO's own
-  `frame-checks` branch (three commits) is not pushed either. The sh010 comp needs a comp
-  script that keys the background in by the client's roto, which `shot_comp.py` does not do
-  (its matte is the render's cryptomatte). (4) The MCP front. Houdini waits for a heavy scene
+  comp script, which has to key the background in by the client's roto (`shot_comp.py` does
+  not: its matte is the render's cryptomatte), and the comp. BjornIO's `track` kind is merged
+  (byvfx/bjornio#7, 12-22, after seven Astra looks; the user stopped the reviews there, so its
+  last push was not looked at); the worktree `C:\bjornio-track` can go. BjornIO's own
+  `frame-checks` branch (three commits, in `C:\bjornio`) is not pushed. On the client's real
+  plates the track is not there yet: `CWG0011` solved 46 of 131 frames at 9 px, `ESTU0001` all
+  156 but at 1.45 px and in 2.9 hours; both are refused by its gates, as they should be. (4) The MCP front. Houdini waits for a heavy scene
   from the user.
 - **The Nuke worker (12-14) is merged; `houdini-worker` follows the demo.** Phase 4's
   first two pull requests are in `main` on the user's word: the decisions (#68) and the Nuke
