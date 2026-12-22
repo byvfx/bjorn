@@ -50,7 +50,7 @@ flowchart LR
 | 3 | The shot's folders and scenes appear, with the tracked camera and the plate behind it | A script: copy templates, set the shot's facts, import the track | **Not built.** Blender 5.2 has the Alembic and USD importers |
 | 4 | You open the scene, place the hero, save. You leave a scale unapplied, on purpose | Your own Blender, with the cockpit panel | Works |
 | 5 | You send it. It is refused, nothing is published. You ask why, apply the scale, save, send again | Blender agent, then the USD agent stages the new version | Works, seen live on 12-11. **The audit log does not say which object failed** |
-| 6 | "Render it" | A script that renders the saved scene to `render/lighting/<version>` | **Not built.** The Blender worker refuses to render |
+| 6 | "Render it" | `C:\BjornLive\tools\render_shot.ps1`: renders the saved scene to the next `render/lighting/<version>` | Works, by hand (12-21). The Blender worker refuses to render |
 | 7 | "Misty forest at dawn" becomes a background picture | ComfyUI agent | Works, one frame only |
 | 8 | Plate, render and background come together in Nuke, checked for missing files and layers | Nuke agent, `recipes/nuke_shot_comp.yaml` | Works on `sh000` (#75). Gemma 4 12B on Ollama ran it to the held export. **No real model's comp has been approved and published yet** |
 | 9 | The run stops and waits. You look at the preview and approve | `harness approve`, typed by you | Works. The request names the preview, and the cockpit opens it (#77, #79) |
@@ -79,6 +79,17 @@ Renew before rehearsing if it has come round.
    - *Done when* a real model publishes a comp after your approval.
 2. **The render, as a script with no model.** It renders the saved scene with Blender's own
    command line, with a transparent background (`sh000`'s scene has that off).
+   - Built (12-21), outside the repo: `C:\BjornLive\tools\render_shot.ps1` (Blender 5.2) runs
+     `render_shot.py` in Blender on the saved `.blend`, which it never writes. The frames go to
+     `render/lighting/.vNNN.rendering` and the folder is renamed to the first free `vNNN` once
+     all of them are there, so a failed render publishes nothing. `-DryRun` names the version;
+     `-Comp [-Haiku]` then runs `comp_run.ps1 -RenderVersion vNNN`. About 9 s for 24 frames.
+   - Shown on a copy of `sh000`, with no model: Suzanne moved and saved, rendered to a new
+     version, and that version's comp (the shot's comp script rendered in Nuke Indie) differs
+     at every pixel sampled from the comp of the version before. The transparent background
+     changes nothing in this comp: its matte is the cryptomatte's coverage.
+   - Blender 5.2 names the diffuse colour layer `Diffuse Color` where 4.2's `v001` has
+     `DiffCol`. The comp reads only `Combined` and `CryptoObject00`.
    - Not through the Blender agent yet: every file an agent publishes fires all of its handoffs,
      so a render would also be sent to the USD agent as a layout. Choosing handoffs by what was
      exported is a change to `agents.json`'s contract, so a decision row.
