@@ -19,8 +19,10 @@ and the checkpoint; a render cannot be stopped, so a cancelled one ends the work
 run inside a real Nuke and CI skips them), the orchestrator (`packages/orchestrator`, TypeScript:
 it supervises the sidecars, runs the agents' sessions and writes `logs/audit.jsonl`, every line
 through a redactor), the `harness` command (`packages/cli`), the cockpit
-(`packages/cockpit/blender`: an add-on that is a panel in the artist's own Blender), the local
-bus topology (`infra/`) and the tests (`tests/`). A real sidecar runs its blocking DCC calls on one thread beside the
+(`packages/cockpit/blender`: an add-on that is a panel in the artist's own Blender), the
+recipes (`recipes/`: the YAML an agent follows, and `recipes/nuke/shot_comp.py`, which runs
+inside Nuke and writes a shot's comp script), the local bus topology (`infra/`) and the tests
+(`tests/`). A real sidecar runs its blocking DCC calls on one thread beside the
 server's asyncio loop (`DccThread` in common-py): a call that is cancelled or times out while
 the DCC works on it is answered and then the process ends itself, by design, so that the
 supervisor's respawn restores the last checkpoint. Such a call moves no exported file into
@@ -64,7 +66,10 @@ Also check the project's own rules, where the change breaks one:
   the `harness` command as Node on the source, never through a shell, with `--json --via
   cockpit` and an environment without anything named like a secret, and reads `audit.jsonl`.
   Its `ui.py` draws the snapshot `core.Cockpit` leaves and queues work on the cockpit's
-  thread: the command never runs while Blender draws;
+  thread: the command never runs while Blender draws. It opens an approval request's preview
+  with the operating system's handler only at a click and only what `core.look_at` passes: in
+  a root of the path map or the scratch folder, a known picture or movie type, there, judged
+  by name before any lookup and again by what it resolves to;
 - what `bpy` does is measured in Blender, not remembered: a claim about it is library behavior;
   so is a claim about what Nuke does, which the worker's comments say was measured in Nuke Indie;
   so is a claim about what ComfyUI does, which is measured in a running ComfyUI or read in its

@@ -165,6 +165,16 @@ class TestReadingTheAnswers:
         assert found == (core.Approval("apr_1", "trc_1", "blender_agent", "export the layout", "2099-01-01T00:00:00Z", ("nda",), "SYNTH/s000/sh000"),)
         assert core.approvals_of(core.Answer(2, None, "x"), SHOT) == ()
 
+    def test_a_request_names_its_preview_by_this_machines_path_where_it_has_one(self) -> None:
+        mapped = {**REQUEST, "preview_uri": "shows://a/p.mov", "preview_path": "Z:/shows/a/p.mov"}
+        named = {**REQUEST, "approval_id": "apr_2", "preview_uri": "/tmp/scratch/p.mov"}
+        none = {**REQUEST, "approval_id": "apr_3", "preview_uri": None}
+        junk = {**REQUEST, "approval_id": "apr_4", "preview_uri": 7, "preview_path": ["x"]}
+        found = core.approvals_of(core.Answer(0, {"open": [mapped, named, none, junk]}), SHOT)
+        assert [item.preview and item.preview.named for item in found] == ["Z:/shows/a/p.mov", "/tmp/scratch/p.mov", None, None]
+        # Nothing was looked at yet, so nothing may be opened.
+        assert found[0].preview.file == ""
+
     def test_what_is_sent_and_decided(self) -> None:
         approval = core.approvals_of(core.Answer(0, {"open": [REQUEST]}), SHOT)[0]
         assert core.send_args("/r/sweep.yaml", SHOT) == ["run", "--recipe=/r/sweep.yaml", "--param=show=SYNTH", "--param=sequence=s000", "--param=shot=sh000", "--workfile=shows://x"]
@@ -182,6 +192,314 @@ class TestReadingTheAnswers:
         assert core.send_choice(has_file=True, dirty=True) == "ask"
         assert core.send_choice(has_file=False, dirty=True) == "no_file"
         assert core.send_choice(has_file=False, dirty=False) == "no_file"
+
+
+def shows_at(tmp_path: Path, roots: dict[str, Path]) -> core.Settings:
+    """Settings whose path map mounts `roots` on every platform."""
+    path_map = tmp_path / "path_map.json"
+    mounts = {root: dict.fromkeys(("win32", "linux", "wsl2"), folder.as_posix()) for root, folder in roots.items()}
+    path_map.write_text(json.dumps({"roots": mounts}), encoding="utf-8")
+    return core.Settings(repo=str(tmp_path), path_map=str(path_map))
+
+
+def made(file: Path) -> Path:
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_bytes(b"x")
+    return file
+
+
+class TestThePreview:
+    """A path named on the bus is handed to the operating system only once it has passed."""
+
+    def look(self, named: object, *roots: Path) -> core.Preview:
+        return core.look_at(core.Preview(str(named)), [str(root) for root in roots])
+
+    def test_a_movie_in_a_root_may_be_opened(self, tmp_path: Path) -> None:
+        shows = tmp_path / "shows"
+        file = made(shows / "S" / "Preview.MOV")
+        seen = self.look(file.as_posix(), tmp_path / "other", shows)
+        assert seen == core.Preview(file.as_posix(), file=os.path.realpath(file))
+        assert self.look(file, Path(f"{shows}/")).file, "a root written with a slash at its end"
+
+    def test_a_sequence_opens_its_first_frame(self, tmp_path: Path) -> None:
+        for name in ("out.1010.exr", "out.0998.exr", "out.1001.exr", "out.0001.exr.tmp", "other.0001.exr", "out.final.exr"):
+            made(tmp_path / name)
+        for named in ("out.%04d.exr", "out.####.exr"):
+            seen = self.look(tmp_path / named, tmp_path)
+            assert os.path.basename(seen.file) == "out.0998.exr" and seen.sequence, named
+        assert self.look(tmp_path / "gone.%04d.exr", tmp_path).why == "the file is not there"
+        assert self.look(tmp_path / "gone" / "out.%04d.exr", tmp_path).why == "the file is not there"
+        # A file whose own name looks like a token is that file.
+        made(tmp_path / "take#2.png")
+        seen = self.look(tmp_path / "take#2.png", tmp_path)
+        assert os.path.basename(seen.file) == "take#2.png" and not seen.sequence
+
+    def test_a_frame_of_another_sequence_is_not_taken_for_the_first(self, tmp_path: Path) -> None:
+        # Two sequences of one name in a folder, told apart by how their frames are padded.
+        for name in ("out.1.exr", "out.00001.exr", "out.0998.exr", "out.12000.exr"):
+            made(tmp_path / name)
+        first = lambda named: os.path.basename(self.look(tmp_path / named, tmp_path).file)  # noqa: E731
+        assert first("out.%04d.exr") == first("out.####.exr") == "out.0998.exr"
+        assert first("out.%d.exr") == first("out.#.exr") == "out.1.exr"
+        assert first("out.%05d.exr") == "out.00001.exr"
+        # C writes a minus sign inside the padding.
+        made(tmp_path / "pre.-005.exr")
+        made(tmp_path / "pre.0001.exr")
+        assert first("pre.%04d.exr") == "pre.-005.exr"
+        # But no minus zero.
+        made(tmp_path / "zero.-000.exr")
+        made(tmp_path / "zero.0000.exr")
+        assert first("zero.%04d.exr") == "zero.0000.exr"
+        # A width no file name could have costs nothing, and raises nothing.
+        for width in ("9" * 12, "9" * 5000):
+            assert self.look(tmp_path / f"out.%0{width}d.exr", tmp_path).file == ""
+        # Two tokens in a name are the same frame twice.
+        made(tmp_path / "v.1.0002.exr")
+        made(tmp_path / "v.3.0003.exr")
+        assert first("v.%d.%04d.exr") == "v.3.0003.exr"
+
+    def test_a_file_that_went_away_is_not_replaced_by_a_frame(self, tmp_path: Path) -> None:
+        # "#" is a frame token too, and the artist was offered `take#2.png`, not a sequence.
+        file = made(tmp_path / "take#2.png")
+        made(tmp_path / "take12.png")
+        seen = self.look(file, tmp_path)
+        file.unlink()
+        # At the click, and at a refresh, which starts from the name alone.
+        for again in (core.look_at(seen, [str(tmp_path)]), self.look(file, tmp_path)):
+            assert not again.file and again.why == "the file is not there"
+        for name in ("take##2.png", "take#B.png"):
+            assert not self.look(tmp_path / name, tmp_path).file, name
+        # Where a name may be either, what was offered as a file is not opened as a sequence.
+        file = made(tmp_path / "take#.png")
+        made(tmp_path / "take7.png")
+        seen = self.look(file, tmp_path)
+        file.unlink()
+        assert not core.look_at(seen, [str(tmp_path)]).file
+        assert os.path.basename(self.look(file, tmp_path).file) == "take7.png"
+
+    def test_a_path_is_cut_into_lines_with_nothing_left_out(self) -> None:
+        for path in ("preview: /s/take  02.mov", "preview: /s/take 02.mov", "preview: " + "/s/a b" * 40):
+            for width in (3, 18, 400):
+                lines = core.cut(path, width)
+                assert "".join(lines) == path and all(len(line) <= max(width, 12) for line in lines)
+        assert core.cut("", 18) == ("",)
+
+    def test_the_path_shown_is_the_path_opened(self) -> None:
+        # Two spaces are two spaces: the file with one may be there too.
+        assert core.Preview("/s/take  02.mov").shown() == "/s/take  02.mov"
+        # What would break the line, or turn it around, is marked and not left out.
+        assert core.Preview("/s/a\nb\u202evom.png").shown() == "/s/a\ufffdb\ufffdvom.png"
+        assert len(core.Preview("/s/" + "x" * 5000).shown()) == 1000
+
+    def test_a_folder_named_like_a_frame_does_not_hide_the_frames(self, tmp_path: Path) -> None:
+        (tmp_path / "out.0001.exr").mkdir()
+        made(tmp_path / "out.0002.exr")
+        assert os.path.basename(self.look(tmp_path / "out.%04d.exr", tmp_path).file) == "out.0002.exr"
+
+    def test_a_path_that_climbs_is_the_file_the_system_takes_it_for(self, tmp_path: Path) -> None:
+        # A path map may write a mount with `..`, and the command puts it before the path.
+        file = made(tmp_path / "shows" / "p.mov")
+        (tmp_path / "repo").mkdir()
+        mount = f"{tmp_path}/repo/../shows"
+        seen = core.look_at(core.Preview(f"{mount}/p.mov"), [mount])
+        assert seen.file == os.path.realpath(file)
+
+    @pytest.mark.skipif(os.name == "nt", reason="Windows folds `..` by the text")
+    def test_a_path_that_climbs_past_a_link_is_not_folded_by_its_text(self, tmp_path: Path) -> None:
+        # `latest/..` is the folder that holds v002, not the one that holds `latest`.
+        shows = tmp_path / "shows"
+        (shows / "versions" / "v002").mkdir(parents=True)
+        (shows / "latest").symlink_to(shows / "versions" / "v002", target_is_directory=True)
+        made(shows / "p.mov")
+        made(shows / "out.1001.exr")
+        assert self.look(f"{shows}/latest/../p.mov", shows).why == "the file is not there"
+        assert self.look(f"{shows}/latest/../out.%04d.exr", shows).why == "the file is not there"
+        named = made(shows / "versions" / "p.mov")
+        assert self.look(f"{shows}/latest/../p.mov", shows).file == os.path.realpath(named)
+        # Climbing out of the roots past a link is still out of them.
+        (shows / "away").symlink_to(tmp_path / "private" / "deep", target_is_directory=True)
+        made(tmp_path / "private" / "deep" / "x.png")
+        made(tmp_path / "private" / "p.png")
+        assert "not in a folder of the path map" in self.look(f"{shows}/away/../p.png", shows).why
+
+    def test_a_path_outside_the_roots_is_refused_before_it_is_looked_for(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        shows = tmp_path / "shows"
+        shows.mkdir()
+        made(tmp_path / "shows-old" / "p.png")
+        made(tmp_path / "p.png")
+
+        def touched(path, *rest, **more):
+            raise AssertionError(f"{path} was looked for")
+
+        # Asking a Windows machine for a file of a share logs the user in to that share's host.
+        for name in ("isfile", "exists", "realpath"):
+            monkeypatch.setattr(core.os.path, name, touched)
+        monkeypatch.setattr(core.os, "listdir", touched)
+        for named in ("//host/share/p.png", "\\\\host\\share\\p.png", f"{shows}/../p.png", tmp_path / "shows-old" / "p.png", "p.png", "", shows):
+            seen = self.look(named, shows)
+            assert seen.file == "" and "not in a folder of the path map" in seen.why, named
+        # One the path map could not place is still a logical URI, which nothing opens.
+        assert self.look("shows://S/p.png", shows).why == "the path map has no folder for it on this machine"
+
+    def test_only_a_picture_or_a_movie_that_is_there_may_be_opened(self, tmp_path: Path) -> None:
+        for name in ("run.bat", "run.exe", "page.html", "drawing.svg", "link.lnk", "p.png.cmd", "png", "p.png."):
+            made(tmp_path / "shows" / name.rstrip("."))
+            seen = self.look(tmp_path / "shows" / name, tmp_path)
+            assert seen.file == "" and "not a picture or a movie" in seen.why, name
+        assert self.look(tmp_path / "gone.png", tmp_path).why == "the file is not there"
+        (tmp_path / "folder.png").mkdir()
+        assert self.look(tmp_path / "folder.png", tmp_path).why == "the file is not there"
+        assert self.look(f"{tmp_path}/a\0b.png", tmp_path).file == ""
+
+    @pytest.mark.skipif(os.name != "nt", reason="streams are Windows's")
+    def test_a_stream_of_another_file_is_not_a_picture(self, tmp_path: Path) -> None:
+        made(tmp_path / "run.exe")
+        (tmp_path / "run.exe:p.png").write_bytes(b"x")
+        assert os.path.isfile(tmp_path / "run.exe:p.png"), "there is a stream to refuse"
+        assert "not a picture" in self.look(f"{tmp_path}\\run.exe:p.png", tmp_path).why
+
+    def test_a_root_that_does_not_hold_the_preview_is_left_alone(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        away, shows = tmp_path / "away", tmp_path / "shows"
+        file = made(shows / "p.mov")
+        resolve = os.path.realpath
+
+        def realpath(path, **more):
+            assert "away" not in str(path), "a share that may be offline was asked for"
+            return resolve(path, **more)
+
+        monkeypatch.setattr(core.os.path, "realpath", realpath)
+        assert self.look(file, away, shows).file == resolve(file)
+
+    def test_a_linked_folder_is_judged_by_what_it_leads_to(self, tmp_path: Path) -> None:
+        def link(at: Path, to: Path) -> None:
+            if os.name == "nt":
+                import _winapi
+
+                _winapi.CreateJunction(str(to), str(at))  # needs no privilege, as a symlink does
+            else:
+                at.symlink_to(to, target_is_directory=True)
+
+        shows = tmp_path / "shows"
+        file = made(shows / "v002" / "p.png")
+        made(tmp_path / "private" / "p.png")
+        made(tmp_path / "private" / "out.1001.exr")
+        link(shows / "out", tmp_path / "private")
+        for name in ("p.png", "out.%04d.exr"):
+            seen = self.look(shows / "out" / name, shows)
+            assert seen.file == "" and "not in a folder of the path map" in seen.why, name
+        link(shows / "latest", shows / "v002")
+        assert self.look(shows / "latest" / "p.png", shows).file == os.path.realpath(file)
+        # A root that is itself a link still holds its files.
+        link(tmp_path / "mount", shows)
+        assert self.look(tmp_path / "mount" / "v002" / "p.png", tmp_path / "mount").file == os.path.realpath(file)
+
+    def test_a_linked_file_is_judged_by_what_it_leads_to(self, tmp_path: Path) -> None:
+        shows = tmp_path / "shows"
+        try:
+            shows.mkdir()
+            (shows / "out.png").symlink_to(made(tmp_path / "private" / "p.png"))
+            (shows / "run.png").symlink_to(made(shows / "run.bat"))
+            (shows / "fine.png").symlink_to(made(shows / "v002" / "p.png"))
+        except OSError:
+            pytest.skip("this user may not make links here")
+        assert "not in a folder of the path map" in self.look(shows / "out.png", shows).why
+        assert "not a picture or a movie" in self.look(shows / "run.png", shows).why
+        assert self.look(shows / "fine.png", shows).file == os.path.realpath(shows / "v002" / "p.png")
+
+    def test_the_roots_are_the_path_maps_and_the_scratch_folder(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        shows, scratch = tmp_path / "shows", tmp_path / "scratch"
+        here = "win32" if os.name == "nt" else "linux"
+        monkeypatch.setattr(core, "_platform", lambda environ: here)
+        assert core.preview_roots(shows_at(tmp_path, {"shows": shows, "scratch": scratch}), {}) == ((shows.as_posix(), scratch.as_posix()), "")
+        # A map with no scratch folder leaves the orchestrator its own, in the temp folder.
+        monkeypatch.setattr(core.tempfile, "gettempdir", lambda: str(tmp_path))
+        mapped = shows_at(tmp_path, {"shows": shows})
+        own = str(tmp_path / "vfx-harness-scratch")
+        assert core.preview_roots(mapped, {}) == ((shows.as_posix(), own), "")
+        # The setting, else the variable the command reads too, else the checkout's own file.
+        assert core.preview_roots(core.Settings(repo=str(tmp_path)), {"HARNESS_PATH_MAP": mapped.path_map})[0] == (shows.as_posix(), own)
+        assert core.preview_roots(core.Settings(repo=str(REPO)), {})[0]
+        # A root with no mount on this machine, or a mount that is no path, is no folder.
+        (tmp_path / "path_map.json").write_text(json.dumps({"roots": {"shows": {"remote_serverless": "/mnt"}, "x": {here: 5}, "scratch": {here: "relative"}}}))
+        assert core.preview_roots(mapped, {}) == ((), "")
+        for broken in ("{", "[]", '{"roots": []}', '{"roots": {"shows": 5}}'):
+            (tmp_path / "path_map.json").write_text(broken)
+            roots, problem = core.preview_roots(mapped, {})
+            assert roots == () and "could not be read" in problem, broken
+
+    @pytest.mark.skipif(os.name != "nt", reason="drives are Windows's")
+    def test_a_root_mounted_as_a_bare_drive_is_the_top_of_that_drive(self, tmp_path: Path) -> None:
+        file = made(tmp_path / "shows" / "p.mov")
+        settings = shows_at(tmp_path, {"scratch": tmp_path / "scratch"})
+        (tmp_path / "path_map.json").write_text(json.dumps({"roots": {"shows": {"win32": file.drive}}}))
+        roots, problem = core.preview_roots(settings, {})
+        assert roots[0] == f"{file.drive}/" and problem == ""
+        assert self.look(file, *map(Path, roots)).file == os.path.realpath(file)
+
+    def test_the_platform_is_the_path_maps_column(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(core.platform, "release", lambda: "6.1.0")
+        for system, environ, column in (("win32", {}, "win32"), ("linux", {}, "linux"), ("linux", {"WSL_DISTRO_NAME": "U"}, "wsl2"), ("darwin", {}, "")):
+            monkeypatch.setattr(core.sys, "platform", system)
+            assert core._platform(environ) == column
+
+    def test_a_click_looks_again_and_opens_that_file_alone(self, tmp_path: Path) -> None:
+        shows = tmp_path / "shows"
+        file = made(shows / "p.mov")
+        settings = shows_at(tmp_path, {"shows": shows, "scratch": tmp_path / "scratch"})
+        request = {**REQUEST, "preview_uri": "shows://p.mov", "preview_path": file.as_posix()}
+        (approval,) = core.with_previews(core.approvals_of(core.Answer(0, {"open": [request]}), SHOT), settings)
+        assert approval.preview.file == os.path.realpath(file)
+        opened: list[str] = []
+        assert core.open_preview(approval, settings, opened.append) == "" and opened == [os.path.realpath(file)]
+
+        def no_viewer(path: str) -> None:
+            raise OSError(1155, "No application is associated with the specified file")
+
+        assert core.open_preview(approval, settings, no_viewer) == "No application is associated with the specified file"
+        # Gone since the panel was drawn; a map that no longer holds it; a request with none.
+        file.unlink()
+        assert core.open_preview(approval, settings, opened.append) == "the file is not there"
+        made(file)
+        moved = shows_at(tmp_path, {"shows": tmp_path / "elsewhere", "scratch": tmp_path / "scratch"})
+        assert "not in a folder of the path map" in core.open_preview(approval, moved, opened.append)
+        assert core.open_preview(dataclasses.replace(approval, preview=None), settings, opened.append) == "the request names no preview"
+        assert len(opened) == 1
+
+    def test_a_viewer_is_started_with_the_path_as_one_argument_and_no_secret(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        started: list[tuple[list[str], dict]] = []
+        answer: list[object] = []
+
+        class Started:
+            def __init__(self, argv, **kwargs) -> None:
+                started.append((argv, kwargs))
+
+            def wait(self, timeout: float) -> int:
+                if isinstance(answer[0], Exception):
+                    raise answer[0]
+                return answer[0]
+
+        monkeypatch.setattr(core.subprocess, "Popen", Started)
+        monkeypatch.setenv("OPENROUTER_API_KEY", "not-a-real-one")
+        monkeypatch.setenv("NATS_URL", "nats://user:not-a-real-one@127.0.0.1")
+        path = "/shows/a b; rm -rf/p.mov"
+        for system, command in (("linux", "xdg-open"), ("darwin", "open")):
+            monkeypatch.setattr(core.sys, "platform", system)
+            # A viewer that holds the command until it is closed was opened all the same.
+            for code in (0, subprocess.TimeoutExpired(command, 1)):
+                answer[:] = [code]
+                core.start_file(path)
+                argv, kwargs = started[-1]
+                assert argv == [command, path] and not kwargs.get("shell")
+                assert not {"OPENROUTER_API_KEY", "NATS_URL"} & set(kwargs["env"]) and "PATH" in kwargs["env"]
+            answer[:] = [3]
+            with pytest.raises(OSError, match=f"{command} ended with code 3"):
+                core.start_file(path)
+        if os.name == "nt":
+            files: list[str] = []
+            monkeypatch.setattr(core.sys, "platform", "win32")
+            monkeypatch.setattr(core.os, "startfile", files.append)
+            core.start_file(path)
+            assert files == [path]
 
 
 def audit(tmp_path: Path, lines: list[object]) -> str:
@@ -534,6 +852,34 @@ class TestTheCockpit:
         harness.fail.add("approve")
         shown = cockpit.refresh(settings, "/s/b.blend")
         assert shown.approvals == () and shown.approvals_message.startswith("the approvals could not be read")
+
+    def test_a_request_with_a_preview_lists_it_and_one_without_lists_none(self, tmp_path: Path) -> None:
+        harness = Harness()
+        cockpit = core.Cockpit(harness)
+        file = made(tmp_path / "shows" / "p.mov")
+        settings = dataclasses.replace(shows_at(tmp_path, {"shows": tmp_path / "shows"}), logs=audit(tmp_path, []))
+        harness.open = [
+            {**REQUEST, "preview_uri": "shows://p.mov", "preview_path": file.as_posix()},
+            {**REQUEST, "approval_id": "apr_2", "preview_uri": None},
+            {**REQUEST, "approval_id": "apr_3", "preview_uri": "//host/share/p.mov"},
+        ]
+        shown, none, outside = cockpit.refresh(settings, "/s/a.blend").approvals
+        # Flagged, and shown all the same: this is the local review the flags ask for.
+        assert shown.content_flags == ("nda",)
+        assert shown.preview == core.Preview(file.as_posix(), file=os.path.realpath(file))
+        assert none.preview is None
+        assert outside.preview.named == "//host/share/p.mov" and not outside.preview.file and outside.preview.why
+        # A listing that failed keeps the requests, not what was known of their files.
+        file.unlink()
+        harness.fail.add("approve")
+        kept = cockpit.refresh(settings, "/s/a.blend")
+        assert kept.approvals_message and kept.approvals[0].preview.why == "the file is not there" and not kept.approvals[0].preview.file
+        harness.fail.clear()
+        made(file)
+        # A path map that cannot be read takes the button away, not the request.
+        (tmp_path / "path_map.json").write_text("{")
+        shown = cockpit.refresh(settings, "/s/a.blend").approvals[0]
+        assert shown.preview.named == file.as_posix() and not shown.preview.file and "path map" in shown.preview.why
 
     def test_a_decision_answers_the_named_request_and_takes_it_off_the_list(self, tmp_path: Path) -> None:
         harness = Harness()

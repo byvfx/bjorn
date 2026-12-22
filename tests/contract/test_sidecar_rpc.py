@@ -159,6 +159,25 @@ async def test_all_ten_ops_apply_in_one_batch(client: RpcClient) -> None:
     ]
 
 
+async def test_a_preview_render_answers_where_its_preview_is(client: RpcClient) -> None:
+    """As the Nuke worker's slapcomp does (6.13): `preview_uri`, and no `artifact_uri`. The
+    host reads it for the approval request of a call it holds later in the same event."""
+    preview = {**COOK, "preview": True}
+    first = await client.result("scene.mutate", {"ops": [ROP, preview, preview]}, key="p1")
+    files = [output["preview_uri"] for output in first["outputs"]]
+    assert [file.rsplit("/", 2)[1:] for file in files] == [
+        ["previews", "karma_fx_0001.mov"],
+        ["previews", "karma_fx_0002.mov"],
+    ]
+    assert all("artifact_uri" not in output for output in first["outputs"])
+    # A dry run renders nothing, and a render that is not a preview has no preview to name.
+    tried = await client.result("scene.mutate", {"ops": [preview], "dry_run": True}, key="p2")
+    assert tried["outputs"] == []
+    final = await client.result("scene.mutate", {"ops": [COOK, preview]}, key="p3")
+    assert "preview_uri" not in final["outputs"][0]
+    assert final["outputs"][1]["preview_uri"].endswith("/previews/karma_fx_0003.mov")
+
+
 async def test_replace_sublayer_keeps_the_place_in_the_stack(client: RpcClient) -> None:
     """ADR-038: one layer where another was, as strong as that one was."""
     def add(uri: str, position: str) -> dict[str, Any]:

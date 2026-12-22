@@ -2,6 +2,8 @@
 
 The panel reaches the harness in two ways only: it runs the ``harness`` command with ``--json``
 and ``--via cockpit`` and reads the one document it prints, and it reads the audit log's file.
+One thing it hands to the machine: a click opens an approval's preview in the artist's own
+viewer, and only a file `look_at` found to be a picture or a movie in the harness's folders.
 It holds no API key, asks no model and changes no scene. Everything here runs under plain
 Python 3.11, so it is tested without a Blender; ``ui.py`` is the part that draws.
 """
@@ -11,8 +13,11 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import platform
 import re
 import subprocess
+import sys
+import tempfile
 import textwrap
 import threading
 import time
@@ -32,6 +37,17 @@ TEXT_MAX = 200
 _SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL", re.IGNORECASE)
 # Where the bus is may carry a password, and the command needs it.
 _KEPT = {"NATS_URL"}
+
+#: What a preview may be to be opened: pictures and movies. Nothing a viewer would run
+#: something from (an SVG opens in a browser, a script runs) is one.
+PREVIEW_TYPES = frozenset(
+    ".avi .bmp .cin .dpx .exr .gif .hdr .jpeg .jpg .m4v .mkv .mov .mp4 .mxf .png .tif .tiff .webm .webp".split()
+)
+# The frame token of an image sequence's name, as the Nuke worker's frames.py has it, but for a
+# "#" with a digit or a letter after it: that is a number, as in `take#2.png`, not a frame.
+_FRAME = re.compile(r"(#+(?![#0-9A-Za-z])|%0?[0-9]*d)")
+# As the orchestrator's path_map.ts: a root's name, then "://".
+_LOGICAL = re.compile(r"[a-z0-9_]+://")
 
 
 @dataclass(frozen=True)
@@ -75,6 +91,13 @@ def wrapped(text: str, width: int) -> tuple[str, ...]:
     """`text` as the lines of a panel `width` characters wide: Blender cuts a label that
     does not fit out of its middle, which loses the words that say what went wrong."""
     return tuple(textwrap.wrap(text, max(width, 12), break_long_words=True, break_on_hyphens=False)) or ("",)
+
+
+def cut(text: str, width: int) -> tuple[str, ...]:
+    """`text` as such lines with nothing left out, for a path: `wrapped` drops the blanks it
+    breaks a line at, and how many there are is part of a file's name."""
+    width = max(width, 12)
+    return tuple(text[at : at + width] for at in range(0, len(text), width)) or ("",)
 
 
 def child_env(environ: Mapping[str, str], settings: Settings) -> dict[str, str]:
@@ -303,6 +326,25 @@ def status_note(status: Status) -> tuple[str, str]:
 
 
 @dataclass(frozen=True)
+class Preview:
+    """The picture or movie an approval request names, and whether it can be opened here."""
+
+    #: As the request has it: this machine's path where the path map gives one.
+    named: str
+    #: The file a click opens; empty where none may be, and `why` says why not.
+    file: str = ""
+    why: str = ""
+    #: `named` is an image sequence, and `file` its first frame.
+    sequence: bool = False
+
+    def shown(self, limit: int = 1000) -> str:
+        """`named` on one line, and otherwise as it is: `one_line` would fold two spaces into
+        one, which is another file's name."""
+        line = "".join(mark if mark.isprintable() else "\ufffd" for mark in self.named)
+        return line if len(line) <= limit else line[: limit - 1] + "…"
+
+
+@dataclass(frozen=True)
 class Approval:
     approval_id: str
     trace_id: str
@@ -312,6 +354,8 @@ class Approval:
     content_flags: tuple[str, ...]
     #: The shot it is of, `show/sequence/shot`: what a decision's message names.
     target: str = ""
+    #: None where the event rendered none, or its scene was undone since (`approvals.md`).
+    preview: Preview | None = None
 
 
 def approvals_of(answer: Answer, shot: Shot) -> tuple[Approval, ...]:
@@ -327,6 +371,7 @@ def approvals_of(answer: Answer, shot: Shot) -> tuple[Approval, ...]:
         if not approval_id or not trace_id:
             continue
         flags = item.get("content_flags")
+        preview = _text(item.get("preview_path")) or _text(item.get("preview_uri"))
         found.append(
             Approval(
                 approval_id=approval_id,
@@ -336,9 +381,159 @@ def approvals_of(answer: Answer, shot: Shot) -> tuple[Approval, ...]:
                 expires_at=_text(item.get("expires_at")),
                 content_flags=tuple(one_line(flag, 40) for flag in (flags if isinstance(flags, list) else [])),
                 target=shot.target,
+                preview=Preview(preview) if preview else None,
             )
         )
     return tuple(found)
+
+
+def _platform(environ: Mapping[str, str]) -> str:
+    """This machine's column of the path map, as the harness picks it; "" where it has none."""
+    if sys.platform == "win32":
+        return "win32"
+    if sys.platform.startswith("linux"):
+        return "wsl2" if environ.get("WSL_DISTRO_NAME") or "microsoft" in platform.release().lower() else "linux"
+    return ""
+
+
+def preview_roots(settings: Settings, environ: Mapping[str, str] | None = None) -> tuple[tuple[str, ...], str]:
+    """The folders a preview may be opened from, and why there are none: the path map's roots on
+    this machine, and the orchestrator's scratch folder where the map names none."""
+    env = child_env(os.environ if environ is None else environ, settings)
+    path = os.path.join(settings.repo, env.get("HARNESS_PATH_MAP") or os.path.join("packages", "orchestrator", "config", "path_map.json"))
+    try:
+        with open(path, encoding="utf-8") as file:
+            listed = json.load(file)["roots"]
+        mounts = {root: places.get(_platform(env)) for root, places in listed.items()}
+    except (OSError, ValueError, LookupError, TypeError, AttributeError) as error:
+        return (), one_line(f"the path map {path} could not be read ({type(error).__name__})")
+    if not mounts.get("scratch"):
+        mounts["scratch"] = os.path.join(tempfile.gettempdir(), "vfx-harness-scratch")
+    # A bare drive is its top folder, as path_map.ts reads it; to Windows it is a relative path.
+    folders = [f"{mount}/" if re.fullmatch("[A-Za-z]:", str(mount)) else mount for mount in mounts.values()]
+    return tuple(folder for folder in folders if isinstance(folder, str) and os.path.isabs(folder)), ""
+
+
+def _under(path: str, roots: Sequence[str]) -> bool:
+    """Whether `path` is inside one of `roots`, by their names alone: nothing is looked up."""
+    inside = os.path.normcase(os.path.normpath(path))
+    return any(inside.startswith(os.path.normcase(os.path.normpath(root)).rstrip(os.sep) + os.sep) for root in roots)
+
+
+def _is_viewable(path: str) -> bool:
+    name = os.path.basename(path)
+    # On Windows "a.exe:b.png" is a stream of a.exe.
+    return os.path.splitext(name)[1].lower() in PREVIEW_TYPES and not (os.name == "nt" and ":" in name)
+
+
+def _first_frame(path: str) -> str:
+    """The lowest frame on disk of the sequence `path` names, "" where there is none."""
+    folder, name = os.path.split(path)
+    parts = _FRAME.split(os.path.normcase(name))
+    if len(parts) == 1:
+        return ""
+    # Every other part is a token, and each stands for the same frame.
+    frame = re.compile("".join("(-?[0-9]+)" if at % 2 else re.escape(part) for at, part in enumerate(parts)))
+    widths = [len(token) if token.startswith("#") else int(token[1:-1] or 0) for token in parts[1::2]]
+    found = []
+    for item in os.listdir(folder):
+        match = frame.fullmatch(os.path.normcase(item))
+        if not match:
+            continue
+        number = int(match[1])
+        if number == 0 and "-" in match[1]:
+            continue  # C writes no minus zero
+        # As wide as C writes it: `out.1.exr` is no frame of `out.%04d.exr`, but of another sequence.
+        if all(int(text) == number and len(text) == max(width, len(str(number))) for text, width in zip(match.groups(), widths, strict=True)):
+            found.append((number, os.path.join(folder, item)))
+    return next((file for _, file in sorted(found) if os.path.isfile(file)), "")
+
+
+def look_at(preview: Preview, roots: Sequence[str], problem: str = "") -> Preview:
+    """`preview` with the file a click may open, or why none may be.
+
+    The path came over the bus and opening hands it to the operating system, so it is opened
+    only if it is a picture or a movie, is there, and lies in one of `roots`. Its name is judged
+    first: a path outside them (`//host/share/x.png`) is not so much as looked for. Then what it
+    leads to is judged again, since a link inside a root can point anywhere, and it is that
+    file which is opened."""
+    named = preview.named
+    if problem:
+        return Preview(named, why=problem)
+    if _LOGICAL.match(named):
+        return Preview(named, why="the path map has no folder for it on this machine")
+    outside = "it is not in a folder of the path map or the scratch folder"
+    if not _under(named, roots):
+        return Preview(named, why=outside)
+    unknown = "it is not a picture or a movie the panel knows"
+    if not _is_viewable(named):
+        return Preview(named, why=unknown)
+    try:
+        # Looked up as it was named, not as its text folds: past a link, `latest/..` is not the
+        # folder that holds `latest`.
+        there = os.path.isfile(named)
+        # A "#" may be part of a name: a file that was there and is gone is not a sequence now.
+        was_a_file = bool(preview.file) and not preview.sequence
+        file = named if there else "" if was_a_file else _first_frame(named)
+        if not file:
+            return Preview(named, why="the file is not there")
+        real = os.path.realpath(file)
+        # The root that holds the name comes first: another may be a share that is away, and
+        # resolving it would hold the click until the network gives up.
+        nearest = sorted(roots, key=lambda root: not _under(named, [root]))
+        if not any(_under(real, [os.path.realpath(root)]) for root in nearest):
+            return Preview(named, why=outside)
+    except FileNotFoundError:
+        return Preview(named, why="the file is not there")
+    except (OSError, ValueError) as error:
+        return Preview(named, why=one_line(f"it could not be looked at: {getattr(error, 'strerror', None) or error}"))
+    if not _is_viewable(real):
+        return Preview(named, why=unknown)
+    return Preview(named, file=real, sequence=not there)
+
+
+def with_previews(approvals: tuple[Approval, ...], settings: Settings) -> tuple[Approval, ...]:
+    """The requests with their previews looked at: file reads, so never while Blender draws."""
+    if not any(approval.preview for approval in approvals):
+        return approvals
+    roots, problem = preview_roots(settings)
+    return tuple(
+        dataclasses.replace(approval, preview=look_at(approval.preview, roots, problem)) if approval.preview else approval
+        for approval in approvals
+    )
+
+
+def start_file(path: str) -> None:
+    """Open a file in what this machine opens its type with. Raises OSError where it cannot."""
+    if sys.platform == "win32":
+        os.startfile(path)
+        return
+    # The path is absolute, so it cannot be taken for a flag.
+    command = ["open" if sys.platform == "darwin" else "xdg-open", path]
+    quiet = subprocess.DEVNULL
+    env = {name: value for name, value in child_env(os.environ, Settings()).items() if name not in _KEPT}
+    started = subprocess.Popen(command, env=env, stdin=quiet, stdout=quiet, stderr=quiet)
+    try:
+        code = started.wait(1.0)
+    except subprocess.TimeoutExpired:
+        return  # some viewers hold the command until they are closed
+    if code != 0:
+        raise OSError(f"{command[0]} ended with code {code}")
+
+
+def open_preview(approval: Approval, settings: Settings, start: Callable[[str], None] | None = None) -> str:
+    """Open the request's preview, and say why where it was not. It is looked at again here: the
+    panel's answer is from its last refresh, and the file or the settings may have changed."""
+    if approval.preview is None:
+        return "the request names no preview"
+    preview = look_at(approval.preview, *preview_roots(settings))
+    if not preview.file:
+        return preview.why
+    try:
+        (start or start_file)(preview.file)
+    except OSError as error:
+        return one_line(error.strerror or error)
+    return ""
 
 
 def recipes_note(shown: Snapshot) -> tuple[str, str]:
@@ -628,10 +823,11 @@ class Cockpit:
         status = status_of(self._run(settings, ["workers", "status", "--target", shot.target], 20.0))
         listing = self._run(settings, ["approve"], 30.0)
         if isinstance((listing.document or {}).get("open"), list):
-            approvals, approvals_message = approvals_of(listing, shot), ""
+            approvals, approvals_message = with_previews(approvals_of(listing, shot), settings), ""
         else:
             # No list is not an empty list: the requests last read stay, and the panel says so.
-            approvals = self.snapshot.approvals
+            # Their files are looked at again all the same.
+            approvals = with_previews(self.snapshot.approvals, settings)
             approvals_message = f"the approvals could not be read: {listing.error or 'no answer'}"
         # A log that could not be read is not an empty one: the lines last read stay.
         activity, note = read_audit(settings.logs_dir(), shot, limit)

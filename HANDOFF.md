@@ -346,14 +346,13 @@ user, 12-14, and the docs' FAQ says so). The spec,
   (PR https://github.com/byvfx/bjorn/pull/1, merge `f13a14b`). Its five items are checked off
   in spec section 9. The reviews it went through and what each found are in the 12-07 log
   entry.
-- **Reviews (user, 12-07; the outside one changed 12-08 and again 12-09):** the local
-  `code-review` and GitHub Copilot on every push (user, 12-09: "lets use copilot for code
-  reviews now take grok off"), asked for with `gh pr edit N --add-reviewer @copilot`. AGENTS.md
-  (Checks) has the rule. Grok and DeepSeek are out of it; `tools/codereview/run.py` stays for
-  a review the user asks for. PR #34 is the changeover: Grok's round on it was already
-  running and the user let it finish, so it gets both. Copilot's reviews there came 7
-  minutes after each was asked, and asking again after a later push does get a new review,
-  which does not repeat the comments still open.
+- **Reviews (user, 12-07; the outside one changed 12-08, 12-09 and 12-18):** the local
+  `code-review` and Astra 6.3 on every push that changes code (user, 12-18: "we use astra 6.3
+  for code review"), run with `uv run python tools/codereview/run.py --pr N`, which posts it
+  as one comment. AGENTS.md (Checks) has the rule. Copilot was the second reviewer from 12-09
+  (PR #34 was that changeover) to 12-18: its review did not start on #67, #68, #70 and #75
+  when asked for. Grok, DeepSeek and Qwen stay in the runner for a review the user asks for
+  (`--model`, printed, not posted).
 - **Phase 2 (the OpenUSD and Blender sidecars) started on the user's word, 12-09.** Four PRs,
   as the user agreed: (1) decisions and contracts (ADR rows first, `usd-core` as a
   dependency), (2) `usd-worker`, (3) `blender-worker`, (4) the acceptance test of section 9
@@ -811,6 +810,27 @@ user, 12-14, and the docs' FAQ says so). The spec,
   workspace packages resolve by name through `tsconfig.json` paths, the vitest alias and
   `tools/workspace-packages.mjs`: add a new package to all three. `pnpm cron-bridge [--once]`
   runs the bridge.
+- An approval request names the preview its event rendered (12-18, https://github.com/byvfx/bjorn/pull/77,
+  merged 12-20; no change to the wire). `PiHost` keeps the newest `preview_uri` a mutation of the
+  event answered in its `outputs` (`PendingEvent.preview`, with the process that rendered it; the Nuke worker and
+  the mock answer one) and puts it in the request as a logical URI where the path map holds it. It
+  is dropped when the scene it shows is gone: a `scene.checkpoint` rollback, a sidecar
+  restart, the workfile opened again, a takeover's rollback, another event's mutation or
+  rollback while the event waits for its retry. A request already sent keeps the preview it had. `harness approve` lists it on a `preview:` line under the
+  request (this machine's path through `--path-map`), and `--json` has `preview_uri` and
+  `preview_path`. The cockpit shows it under the request with a button that opens it (branch
+  `cockpit/show-the-preview`, not merged; the user, 12-20: "Guarded Open button"; the guard
+  is `core.look_at`, ADR-040 has it). The user pressed it in Blender 5.2 on a live Nuke comp's
+  `out.mov` (12-21): it opened. The zip of this branch is `C:\BjornLive\tools\cockpit-preview\`;
+  `C:\BjornLive\tools\bjorn_cockpit.zip` is the old one.
+  Not done: after a sidecar restart mid-event
+  the redo holds a second call, so one trace has two open requests; a retried event whose
+  session moved to another workfile meanwhile has its held call run in the old one (a bug
+  older than this, log 12-20); the Nuke worker removes
+  the file an open request names when the same Write is previewed again. The timeouts of
+  `test_a_frame_range_nuke_does_not_count_to_is_refused_at_once` seen here were the worker's
+  fault, fixed in https://github.com/byvfx/bjorn/pull/78: a range of more than 1,000,000
+  frames is refused before Nuke lists it (Gotchas has the measurement).
 - #18 (on main): `harness_control.v1`, `WorkerControl` (`control.ts`),
   `startOrchestrator` and `main.ts` (`pnpm orchestrator --target ...`), `harness workers`.
 - The docs site (#20, merged 12-09): 27 pages in `docs-site/`, MkDocs Material with a
@@ -871,6 +891,13 @@ user, 12-14, and the docs' FAQ says so). The spec,
   `export_textures` in 4.2 and `export_textures_mode` in 5.2; an animated export costs about
   0.5 ms a frame on a scene of 300 dense meshes, which is how the tests make a call that
   runs as long as they need.
+- Nuke (Indie 17.0v3), each found by running it (12-18): `nuke.execute` lists every frame of
+  its range before it looks at the Write, about 8 bytes a frame, so `[1, 2^30]` cost 8 GB and
+  5 to 10 s to refuse a file that takes one frame; the worker gives it no range of more than
+  1,000,000 frames (`MAX_RENDER_FRAMES`). **Not fixed, for the user to weigh:** a Read's
+  `last` knob costs by the range too (2.45 s to set it to 2^20, 58.8 s to 2^24, no answer in
+  90 s at 2^28), and `set_param` passes the number on as it is. A bare number as the last
+  word of Nuke's command line is taken as a frame range and never reaches `sys.argv`.
 - A shell heredoc that writes a Python script halves its backslashes on this machine: write
   an edit script with the Write tool, not `cat <<EOF`, when it holds `\n` in a string.
 - Network share: pnpm can't link there, so `nodeLinker: hoisted` and no workspace link;

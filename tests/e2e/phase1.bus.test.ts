@@ -700,17 +700,18 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 1 acceptance on a li
       },
       { timeout: 20_000, interval: 250 },
     );
-    // The mock's preview render writes no file, so the request names none (a DCC's names its
-    // render): the request as it would come with one is what a webhook is made from here.
-    expect(request.payload).toMatchObject({ content_flags: ["nudity", "gore"], preview_uri: null });
+    // The request names the preview this event rendered, as a logical URI under the scratch root
+    // (the mock answers where its preview would be, and writes no file there).
+    expect(request.payload).toMatchObject({ content_flags: ["nudity", "gore"] });
+    const payload = request.payload as Parameters<typeof webhookMessage>[1];
+    const preview = payload.preview_uri;
+    expect(preview).toMatch(/^scratch:\/\/.+\/previews\/fx1_[0-9]{4}\.mov$/);
     expect(request.governance).toMatchObject({ content_flags: ["nudity", "gore"] });
-    const preview = shot.resolver.toHost(`shows://${shot.target.show}/sq010/sh010/preview/sh010_lookdev_v003.mp4`);
-    const withPreview = { ...request.payload, preview_uri: preview } as Parameters<typeof webhookMessage>[1];
-    const webhook = webhookMessage(request.topic, withPreview, request.governance.routing_policy);
+    const webhook = webhookMessage(request.topic, payload, request.governance.routing_policy);
     expect(webhook).not.toHaveProperty("preview_uri");
-    expect(JSON.stringify(webhook)).not.toContain("sh010_lookdev_v003.mp4");
+    expect(JSON.stringify(webhook)).not.toContain("/previews/");
     // The same request for an open shot keeps it.
-    expect(webhookMessage(request.topic, { ...withPreview, content_flags: [] }, "allow_cloud_escalation")).toHaveProperty("preview_uri", preview);
+    expect(webhookMessage(request.topic, { ...payload, content_flags: [] }, "allow_cloud_escalation")).toHaveProperty("preview_uri", preview);
     expect(webhook.text).toContain("Content-restricted shot (nudity, gore): review locally");
 
     // Rejected, so nothing is left open on the bus.

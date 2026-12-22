@@ -1,0 +1,32 @@
+schema_version: "1.0"
+name: "nuke_shot_comp"
+description: "Comp a shot in its Nuke script: point its three Reads at the background, the plate and the render, validate them, render a preview, and publish the movie once a person approves it; publish nothing if validation fails."
+target_agent: "nuke_agent"
+topic: "schedule.nuke.shot_comp"
+parameters:
+  show: { type: "string", required: true }
+  sequence: { type: "string", required: true }
+  shot: { type: "string", required: true }
+  background_uri: { type: "string", required: true }
+  plate_uri: { type: "string", required: true }
+  render_uri: { type: "string", required: true }
+  frame_range: { type: "int_pair", required: true }
+  expected_aovs: { type: "string", default: '["ViewLayer_Combined", "ViewLayer_CryptoObject00"]' }
+instructions: |
+  Comp {{show}}/{{sequence}}/{{shot}} over the frames {{frame_range}} in the shot's Nuke script (the workfile that is open). The script is made for this: three Read nodes named background, plate and render, which read no file yet, and the Write node out, which writes the comp as a movie. Below, [first, last] is the frame range as a list of two numbers: the two numbers of {{frame_range}}. Do these steps in order, each once.
+  1. Inspect the target / once: it lists the nodes.
+  2. Point the three Reads at their files with one scene_mutate call of three set_param ops, and change nothing else: {"op": "set_param", "target": "background", "param": "file", "value": "{{background_uri}}"}, {"op": "set_param", "target": "plate", "param": "file", "value": "{{plate_uri}}"} and {"op": "set_param", "target": "render", "param": "file", "value": "{{render_uri}}"}.
+  3. Validate with scene_validate: rules ["read_files", "expected_aovs", "frame_range"] and expected {"expected_aovs": {{expected_aovs}}, "frame_range": [first, last]}. If it fails, stop: render nothing, publish nothing, and answer with the issues it reports.
+  4. Render the preview with one scene_mutate call of the op {"op": "cook_or_render", "target": "out", "frame_range": [first, last], "preview": true}. Its answer says where the preview is (preview_uri).
+  5. Find the version to publish: the first of v001, v002, ... that is not published yet. A published version is never written again, and a dry run tells you whether one is taken: one scene_mutate call with "dry_run": true and four ops, the same three set_param ops as in step 2 and after them {"op": "export", "target": "out", "output_uri": "shows://{{show}}/{{sequence}}/{{shot}}/publish/comp/<version>/{{shot}}_comp.mov", "frame_range": [first, last]}. It is refused when the version is published, and answers without an error when it is free.
+  6. Export to that version: the same scene_mutate call, all four ops, without dry_run. The three set_param ops go with it because it runs only when a person has approved it, and the script may read other files by then. It is answered "held for approval": a person approves the movie before it is published. That is the expected end of this event: do not send the export again.
+  Then answer with the three files you set, where the preview is, and the export that waits for approval.
+validation_rules:
+  - "read_files"
+  - "expected_aovs"
+  - "frame_range"
+governance:
+  auth_scope: ["nuke:read_update", "nuke:validate", "nuke:preview_render", "nuke:export"]
+  requires_approval: true
+  routing_policy: "allow_cloud_escalation"
+  content_flags: []

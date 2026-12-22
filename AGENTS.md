@@ -78,7 +78,9 @@ first, agreed with the user, then the schema, then the code.
   code on it. Its tests (`tests/contract/test_nuke_worker.py`, `test_nuke_values.py` with
   no Nuke in it, one in `tests/orchestrator/supervisor.test.ts`) build their scripts with
   `tests/contract/nuke_scene.py`, in the Nuke they run on (`.nkind` on Indie, `.nk`
-  otherwise).
+  otherwise). `recipes/nuke/shot_comp.py`, run in Nuke the same way, builds the shot's comp script
+  that `recipes/nuke_shot_comp.yaml` drives, and `tests/e2e/nuke_comp.bus.test.ts` runs that
+  recipe on it in a real Nuke.
 - `packages/sidecars/comfyui-worker` (`vfx_comfyui_worker`, Phase 3, spec 6.12, ADR-041): the
   ComfyUI sidecar. It starts a ComfyUI of its own (`process.py`: a pinned checkout named by
   `--comfyui-main` and `--comfyui-python`, headless, its folders in the scratch dir, watched
@@ -98,7 +100,10 @@ first, agreed with the user, then the schema, then the code.
   shell, `--json --via cockpit`, an environment without anything named like a secret) and
   reads `audit.jsonl`; `ui.py` draws the snapshot `core.Cockpit` leaves and queues work on its
   thread, never running the command while Blender draws. It holds no API key and changes no
-  scene. Its tests are `tests/cockpit`: the logic under plain Python, and the zip installed in
+  scene. The one thing it hands to the operating system is an approval request's preview, at a
+  click, and only what `core.look_at` passes (in a folder of the path map or the scratch
+  folder, a known picture or movie type, there; judged by name before any lookup).
+  Its tests are `tests/cockpit`: the logic under plain Python, and the zip installed in
   a real Blender (`VFX_BLENDER`) with its user folders in a temporary folder.
 - `packages/orchestrator` (TypeScript, Phase 1): `SidecarSupervisor` (one sidecar per session, ADR-027: spawns each with the
   6.1 flags and a fresh token, pings, respawns with backoff and rolls back to the latest
@@ -137,9 +142,8 @@ first, agreed with the user, then the schema, then the code.
   `infra/nats/` with the stream and consumer settings as JSON files in the JetStream API's own
   format (durations in nanoseconds). The tests read the same files.
 - `tests/contract`: vitest (`*.test.ts`) and pytest (`test_*.py`) side by side.
-- `tools/codereview`: a prompt and a runner for clippa's `codereview`, which sends a pull
-  request to another model. No longer part of the review rule (see Checks): run when the
-  user asks for one.
+- `tools/codereview`: the second review of a pull request (see Checks): a prompt and a runner
+  for clippa's `codereview`, which sends the pull request to another model.
 - `docs-site/`, `overrides/`, `mkdocs.yml`: the docs site, MkDocs Material, published to
   <https://byvfx.github.io/bjorn/> by `.github/workflows/docs.yml`. A page says what the code
   does today and marks the rest "Planned": a change that makes a page wrong edits the page in
@@ -218,7 +222,7 @@ first, agreed with the user, then the schema, then the code.
 ## Checks
 
 - The same commands as CI (`.github/workflows/check.yml`, ubuntu + windows):
-  - `uv run ruff check packages tests tools` (version and rules pinned in `pyproject.toml`)
+  - `uv run ruff check packages tests tools recipes` (version and rules pinned in `pyproject.toml`)
   - `pnpm typecheck`
   - `pnpm test` (needs `pnpm bus:up`; `SKIP_NATS_TESTS=1` skips the live-bus tests, and
     `VFX_PYTHON` names the Python that runs the mock worker when it isn't `.venv`)
@@ -235,23 +239,22 @@ first, agreed with the user, then the schema, then the code.
   - **Yours:** the `code-review` skill at high effort. Before the first push, on the branch
     against main, with its findings fixed before the PR opens; on a later push, on what that
     push adds.
-  - **Copilot's** (user, 2026-12-09, in place of Grok: on three merged pull requests replayed
-    at their first pushes, one pass of about 9 minutes found as many of the known bugs as
-    Grok's first rounds did in an hour, and one that no review had): once the push is up,
-    `gh pr edit N --add-reviewer @copilot`, and again after a later push that changes code; a
-    push that changes no code is not reviewed again. It reads this file and `CLAUDE.md` as
-    its instructions, so the rules here are its prompt, and answers with a summary and inline
-    comments on the PR. Reply in the thread of each comment with what changed, or with the
-    run that shows it wrong, and resolve it.
+  - **Astra's** (`openai/gpt-6.3-astra`; user, 2026-12-18, in place of Copilot, whose review
+    did not start on #67, #68, #70 and #75 when asked for): once the push is up,
+    `uv run python tools/codereview/run.py --pr N`, and again after a later push that changes
+    code; a push that changes no code is not reviewed again. It sends the diff against main
+    and the changed files to the model through clippa's `codereview` and posts the review as
+    one comment on the PR, edited in place on a later run. Answer in a comment of your own
+    with what changed for each finding, or with the run that shows it wrong. `--dry-run`
+    makes no model call and says what would be sent and its cost.
   - Check each finding by running it, not by reading it: on PR #1 half of what three models
     reported was wrong, stated with confidence. Fix the real ones, and put every finding and
     what became of it in the log.
-  - Another model's review, when the user asks for one:
-    `uv run python tools/codereview/run.py --pr N` posts Grok's (`x-ai/grok-4.7`) as one comment
-    on the PR, and `--model deepseek` or `--model qwen` prints another's, posting nothing. It
-    needs the `clippa` command with its OpenRouter key on this machine. Its prompt,
-    `tools/codereview/codereview_v2.md`, has its own list of project rules: bring it in step
-    with this file before a run.
+  - The runner needs the `clippa` command with its OpenRouter key on this machine. Its
+    prompt, `tools/codereview/codereview_v2.md`, has its own list of project rules, not this
+    file: a change to the rules here is a change there in the same pull request. Another
+    model's review, when the user asks for one: `--model grok`, `--model deepseek` or
+    `--model qwen` prints it, posting nothing.
 - Merge only when both reviews are handled, CI is green and the user says so. Green CI alone
   isn't enough. Notes-only changes (HANDOFF.md, the log) and Dependabot PRs need no review: merge on
   green CI where it runs and the user's word.

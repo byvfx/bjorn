@@ -4,7 +4,7 @@
 //
 // Needs `pnpm bus:up`; SKIP_NATS_TESTS=1 skips it (see tests/contract/jetstream.test.ts).
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ConsumerConfig, type JetStreamClient, type JetStreamManager, jetstream, jetstreamManager } from "@nats-io/jetstream";
@@ -19,6 +19,7 @@ import {
   type SessionHost,
   approvalRequest,
   consumeEvents,
+  currentPlatform,
   jetStreamApprovals,
 } from "../../packages/orchestrator/src/index.ts";
 
@@ -38,6 +39,16 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
   const durable = `cli_test_${run}`;
   /** VFX_APPROVALS messages this test wrote, deleted afterwards (the stream is shared). */
   const approvalSeqs: number[] = [];
+  /** Publish a request, noting the message by the bus's own answer: the last on the subject may be another's. */
+  const publishRequest = (request: EventEnvelope) =>
+    jetStreamApprovals({
+      ...js,
+      publish: async (...args: Parameters<JetStreamClient["publish"]>) => {
+        const ack = await js.publish(...args);
+        approvalSeqs.push(ack.seq);
+        return ack;
+      },
+    } as JetStreamClient).publish(request);
 
   const streams = () => {
     const out: string[] = [];
@@ -181,6 +192,8 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
   test("harness approve lists the open request, answers it, and the orchestrator's consumer gets the answer", async () => {
     const trace = `trc_cli_test_${run}`;
     const approval = `apr_${run}${"0".repeat(14)}`;
+    // The preview the agent rendered before its call was held, as the Nuke worker names one.
+    const preview = `${dir.replaceAll("\\", "/")}/scratch/pi_sess_nuke_sh010/slapcomp/out_0f9e8d7c/out.mov`;
     const request = approvalRequest(
       {
         approval_id: approval,
@@ -196,17 +209,20 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
         pipeline: { show: "TEST_SHOW", sequence: "sq010", shot: "sh010" },
         governance: { initiator: "cli:tester", auth_scope: ["nuke:preview_render"], requires_approval: true, routing_policy: "allow_cloud_escalation", content_flags: [] },
         action_summary: "render /Write1 (1001-1010)",
-        preview_uri: null,
+        preview_uri: preview,
         expires_at: new Date(Date.now() + 3_600_000).toISOString().replace(/\.[0-9]{3}Z$/, "Z"),
       },
       new Date(),
     );
-    await jetStreamApprovals(js).publish(request);
-    approvalSeqs.push((await jsm.streams.getMessage("VFX_APPROVALS", { last_by_subj: "workflow.approval_requested" }))!.seq);
+    await publishRequest(request);
 
+    // The request, then where its preview is: the line a person opens before deciding.
     const listed = streams();
     expect(await harness(["approve"], listed.io)).toBe(0);
-    expect(listed.out.join("\n")).toContain(`${approval}  ${trace}  nuke_agent on TEST_SHOW/sq010/sh010: render /Write1 (1001-1010)`);
+    const line = listed.out.findIndex((text) => text.startsWith(`  ${approval}  ${trace}  nuke_agent on TEST_SHOW/sq010/sh010: render /Write1 (1001-1010)`));
+    expect(line).toBeGreaterThan(0);
+    expect(listed.out[line + 1]).toBe(`      preview: ${preview}`);
+    expect(listed.err).toEqual([]);
 
     const document = streams();
     expect(await harness(["approve", "--json"], document.io)).toBe(0);
@@ -221,7 +237,60 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
       action_summary: "render /Write1 (1001-1010)",
       expires_at: request.payload.expires_at,
       content_flags: [],
+      preview_uri: preview,
     });
+
+    // A second trace's request names its preview as a logical URI, and a third names none.
+    const other = (suffix: string, uri: string | null) =>
+      approvalRequest(
+        {
+          approval_id: `apr_${run}${suffix.repeat(14)}`,
+          agent: "nuke_agent",
+          parent_event_id: `evt_${run}_${suffix}`,
+          trace_id: `${trace}_${suffix}`,
+          hop_count: 0,
+          max_hops: 5,
+          session_id: "pi_sess_nuke_sh010",
+          max_attempts: 3,
+          backoff_ms: 5000,
+          ttl_sec: 3600,
+          pipeline: { show: "TEST_SHOW", sequence: "sq010", shot: "sh010" },
+          governance: { initiator: "cli:tester", auth_scope: ["nuke:preview_render"], requires_approval: true, routing_policy: "allow_cloud_escalation", content_flags: [] },
+          action_summary: `render /Other${suffix} (1001-1010)`,
+          preview_uri: uri,
+          // Expired a minute after the test: nothing of it is decided here, and it leaves the list.
+          expires_at: new Date(Date.now() + 60_000).toISOString().replace(/\.[0-9]{3}Z$/, "Z"),
+        },
+        new Date(),
+      );
+    const uri = `shows://TEST_SHOW/sq010/sh010/preview/sh010_${run}.mov`;
+    for (const sent of [other("1", uri), other("2", null)]) {
+      await publishRequest(sent);
+    }
+    const shows = join(dir, "shows").replaceAll("\\", "/");
+    mkdirSync(shows, { recursive: true });
+    const map = join(dir, "path_map.json");
+    writeFileSync(map, JSON.stringify({ roots: { shows: { [currentPlatform()]: shows } } }));
+    const mapped = streams();
+    expect(await harness(["approve", "--path-map", map], mapped.io)).toBe(0);
+    const at = (suffix: string) => mapped.out.findIndex((text) => text.startsWith(`  apr_${run}${suffix.repeat(14)}  `) && text.includes(`: render /Other${suffix} (1001-1010)`));
+    // Through the path map, the URI is the file on this machine; the request with none has no line.
+    expect(mapped.out[at("1") + 1]).toBe(`      preview: ${shows}/TEST_SHOW/sq010/sh010/preview/sh010_${run}.mov`);
+    expect(at("2")).toBeGreaterThan(0);
+    expect(mapped.out[at("2") + 1] ?? "").not.toContain("preview:");
+    const mappedDocument = streams();
+    expect(await harness(["approve", "--json", "--path-map", map], mappedDocument.io)).toBe(0);
+    const open = (JSON.parse(mappedDocument.out[0]!) as { open: { trace_id: string; preview_uri: string | null; preview_path?: string }[] }).open;
+    expect(open.find((item) => item.trace_id === `${trace}_1`)).toMatchObject({ preview_uri: uri, preview_path: `${shows}/TEST_SHOW/sq010/sh010/preview/sh010_${run}.mov` });
+    const bare2 = open.find((item) => item.trace_id === `${trace}_2`);
+    expect(bare2).toMatchObject({ preview_uri: null });
+    expect(bare2).not.toHaveProperty("preview_path");
+    // A path map that cannot be read costs the listing nothing but the path: the URI is listed, and stderr says why.
+    const unmapped = streams();
+    expect(await harness(["approve", "--path-map", join(dir, "no_such_map.json")], unmapped.io)).toBe(0);
+    expect(unmapped.out).toContain(`      preview: ${uri}`);
+    expect(unmapped.err).toHaveLength(1);
+    expect(unmapped.err[0]).toMatch(/^harness: cannot read .*no_such_map\.json .*: a preview is listed as its request names it$/);
 
     // A rejection without a reason is refused before anything is published.
     const bare = streams();
@@ -232,8 +301,8 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
     expect(await harness(["approve", trace, "--reason", "looks right"], approved.io)).toBe(0);
     expect(approved.out).toEqual([`approved ${approval} for trace ${trace}: render /Write1 (1001-1010)`]);
     const stored = await jsm.streams.getMessage("VFX_APPROVALS", { last_by_subj: "workflow.approved" });
-    approvalSeqs.push(stored!.seq);
     const decision = EventEnvelope.parse(JSON.parse(new TextDecoder().decode(stored!.data)));
+    if (decision.payload.approval_id === approval) approvalSeqs.push(stored!.seq); // never another's
     expect(decision).toMatchObject({
       topic: "workflow.approved",
       routing: { source_agent: "harness_cli", target_agent: "nuke_agent" },
