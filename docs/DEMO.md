@@ -51,7 +51,7 @@ flowchart LR
 | :-- | :-- | :-- | :-- |
 | 1 | You type "a delivery came in for SYNTH, bring it in" | MCP front, then `bjornio.py scan` with Gemma on this machine | Scan works. **No MCP front** |
 | 2 | Messy names beside ours, with the evidence and the pictures. You fix one, tick the rest | BjornIO's review page | Works for plates and mattes. A track (when a client sends one) is its own kind on BjornIO's `track-kind` branch, not merged |
-| 3 | The shot's folders and scenes appear, the camera is solved from the plate, and it sits in the scene with the plate behind it | `shot_create.py`, `track_shot.py`, `import_track.py` in `C:\BjornLive\tools` | Built 12-22 on `sh010`, no model in it. Tracking needs the roto (it lines the solve up with the set by it) |
+| 3 | The shot's folders and scenes appear, the camera is solved from the plate, and it sits in the scene with the plate behind it | `shot_create.py`, `track_shot.py`, `import_track.py` in `C:\BjornLive\tools` | Built 12-22 on `sh010`, no model in it. Tracking needs the plate alone; a roto, where one came, checks the line-up |
 | 4 | You open the scene, place the hero, save. You leave a scale unapplied, on purpose | Your own Blender, with the cockpit panel | Works |
 | 5 | You send it. It is refused, nothing is published. You ask why, apply the scale, save, send again | Blender agent, then the USD agent stages the new version | Works, seen live on 12-11. **The audit log does not say which object failed** |
 | 6 | "Render it" | `C:\BjornLive\tools\render_shot.ps1`: renders the saved scene to the next `render/lighting/<version>` | Works, by hand (12-21). The Blender worker refuses to render |
@@ -105,8 +105,8 @@ Renew before rehearsing if it has come round.
      (`A007C004_bg_roto_v2`, 1 on the background) of SYNTH's set (`synth_set.py`: the checker floor
      with a fine noise on it, crate, ball, box, post), on a small dolly; the email; and the camera
      that shot it, outside the delivery (`scratch/sh010_truth`). In `bjorn_link\sh010`. BjornIO's
-     scan with Gemma filed both to `sh010` (plate `pl01_v001`, roto `el01_v002`); **approving them
-     is the user's**, on the review page.
+     scan with Gemma filed both to `sh010` (plate `pl01_v001`, roto `el01_v002`), and the user
+     approved and copied them in on 12-22.
    - `make_synth_template.py` wrote `SYNTH/_template` once: a layout scene with the set as the
      survey (the floor catches shadows, the props hold out, the film is transparent), no camera;
      an empty stage; the client-plate ComfyUI workflow. `shot_create.py` copies it into a shot,
@@ -120,24 +120,29 @@ Renew before rehearsing if it has come round.
      frames, 6 s. Lining the solve up with the set took most of the day: fitting the bundles to
      the survey alone finds look-alike views (the set from its far side fit at 2.4 cm, the true
      pose at 5), so the floor fixes up and height, a grid of turns, offsets and scales is scored
-     by the set's silhouette against the client's roto times the share of the props' points
-     landing on their own colour, the best are polished, fitted to the survey, and polished
-     again with the floor's texture against the plate's brightness. Then it is 3.5 cm and
-     0.14 degrees from the true camera, about 2.5 minutes. It publishes `track/vNNN` (the camera
-     as Alembic, the solve as a `.blend`, `report.json`) only when the error is under 0.5 px,
-     every frame is solved and the score passes; otherwise the report says it is for a person
-     to track.
-   - `check_lineup.py` renders the set through the track and lays it on the plate: a mean
-     difference of 0.009 to 0.016 (display values, 0 to 1), only edges left
-     (`scratch/sh010_lineup_v001`). `import_track.py` puts the track in the layout scene as
-     `shotcam` with the plate behind it; tried on a copy, since the real scene should take the
-     plate from `in/plate` once it is approved.
+     against the plate (each prop's colour, both ways: the cells its points land on against the
+     plate's cells of that colour), the best are polished, fitted to the survey, and polished
+     again with the floor's texture against the plate's brightness. It needs no roto: "in a
+     typical work roto shouldn't be needed for tracking", the user, 12-22, and a roto used to
+     check it is another matter. A first version scored by the roto's silhouette; on the plate
+     alone, the props' points on their own colour (one way only) chose a pose 16 m off. Now
+     2.2 cm and 0.14 degrees from the true camera, about 5.5 minutes, and the roto, as a check,
+     overlaps the set's silhouette at 0.985. It publishes `track/vNNN` (the camera as Alembic, the
+     solve as a `.blend`, `report.json`) only when the error is under 0.5 px, every frame is
+     solved, the plate's score passes and the roto's check, where there is a roto, passes;
+     otherwise the report says it is for a person to track.
+   - On the approved files, `track/v002` (`v001` was the first version's, from the delivery
+     folder). `import_track.py` put it in `sh010_layout.blend` as `shotcam` (collection `layout`),
+     its Alembic and the plate behind it named relative to the scene (`../track/v002`,
+     `../in/plate`). `check_lineup.py` renders the set through it and lays it on the plate: a mean
+     difference of 0.006 to 0.011 (display values, 0 to 1), only edges left
+     (`scratch/sh010_lineup_v002`).
    - On a real plate it is not there yet: the Meta drive's `CWG0011` (HD, 131 frames) solved 46
      frames at 9 px. Unknown why without looking at it, and its frames are not to be sent to a
      cloud model; the report's refusal is the right answer for it today.
    - *Done when* the track's camera lines up with the plate in Blender and in the render: in the
-     render, yes; in Blender, the scene is ready to open once the plate is approved and
-     `import_track.py` has run on the real layout.
+     render, yes; in Blender, `sh010_layout.blend` opens with the camera and the plate behind it
+     (looking through it is the user's).
 4. **The MCP front,** a thin layer over commands that exist: list recipes, run one, where is
    this file, worker status, recent activity, plus start a scan and start a render.
    - **No tool to approve,** in BjornIO or Bjorn. A person does that outside the chat.
