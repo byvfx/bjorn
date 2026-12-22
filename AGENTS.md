@@ -199,8 +199,9 @@ first, agreed with the user, then the schema, then the code.
   then `nuke --indie -t packages/sidecars/nuke-worker/worker.py --tcp-port 9400 --dcc nuke
   ...` (no `--`, and no `--indie` on a full licence). Its tests are skipped unless
   `VFX_NUKE` names a Nuke that runs a script, with `VFX_NUKE_ARGS=--indie` here
-  (`C:/Program Files/Nuke17.0v3/Nuke17.0.exe`; the Indie build expires 2026-12-21). After a
-  run that was interrupted, check that no `Nuke17.0.exe` is left.
+  (`C:/Program Files/Nuke17.1v3/Nuke17.1.exe` since 2026-12-22; an Indie build runs for a
+  quarter, then a newer one is installed and `install_deps.py` run for it). After a run that
+  was interrupted, check that no `Nuke17.1.exe` started by it is left.
 - The ComfyUI worker: `uv run comfyui-worker ... --dcc comfyui --allowed-root <show root>
   --comfyui-main <checkout>/main.py --comfyui-python <its venv's python>`, with
   `--comfyui-models-config <extra_model_paths.yaml>` for models; a flag left out is read from
