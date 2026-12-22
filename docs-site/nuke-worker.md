@@ -12,8 +12,8 @@ inside Nuke's terminal mode (`nuke -t`), with no window. It is built on the same
 (`packages/sidecars/common-py`): the framing, the token check, the single-mutation lock, the
 idempotency cache, `timeout_ms`, `worker.ping`, `worker.cancel` and the path jail are shared.
 
-It is built and tested on **Nuke Indie 17.0v3** (Python 3.11), the Nuke on the development
-machine. Two things follow from that:
+It is built on **Nuke Indie 17.0v3** and tested on it and on **17.1v3** (Python 3.11), the Nuke
+on the development machine. Two things follow from that:
 
 - **Everything is done by name.** Nuke Indie hands Python ten `Node` objects and then `None`.
   So the worker asks for none: it lists, reads, sets, connects and renders by node name,

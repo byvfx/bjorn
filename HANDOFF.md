@@ -33,8 +33,8 @@ user, 12-14, and the docs' FAQ says so). The spec,
   rendered through it lies on the plate to the edges. It needs the plate alone (user, 12-22:
   roto is not needed for tracking; using it to check is fine). The user approved the batch;
   `track/v002`, from `in/`, is in `sh010_layout.blend` as `shotcam` with the plate behind it.
-  **Waiting on the user:** renew Nuke Indie (it stopped on 12-21, exit 100 on any script) for
-  the comp script and the comp. BjornIO's `track` kind is on its branch `track-kind` (worktree
+  Nuke is Indie 17.1v3 since 12-22 (the 17.0v3 build stopped on 12-21); next is the `sh010`
+  comp script, which has to key the background in by the client's roto, and the comp. BjornIO's `track` kind is on its branch `track-kind` (worktree
   `C:\bjornio-track`, three commits, two Astra rounds handled), not pushed; BjornIO's own
   `frame-checks` branch (three commits) is not pushed either. The sh010 comp needs a comp
   script that keys the background in by the client's roto, which `shot_comp.py` does not do
@@ -48,11 +48,11 @@ user, 12-14, and the docs' FAQ says so). The spec,
   scene (below). The Nuke worker is built as 6.13
   and ADR-044 say, with no change to the wire: `packages/sidecars/nuke-worker`, everything
   by name, Nuke on the main thread, a script copy for the batch and the checkpoint, Write
-  renders through `FileBatch`. Its tests pass on Nuke Indie 17.0v3 here
-  (`VFX_NUKE="C:/Program Files/Nuke17.0v3/Nuke17.0.exe"`, `VFX_NUKE_ARGS=--indie`; once,
-  `install_deps.py`), and are skipped in CI and after the build's expiry on 2026-12-21.
+  renders through `FileBatch`. Its tests pass on Nuke Indie 17.1v3 here (12-22; built on
+  17.0v3) (`VFX_NUKE="C:/Program Files/Nuke17.1v3/Nuke17.1.exe"`, `VFX_NUKE_ARGS=--indie`;
+  once a build, `install_deps.py`), and are skipped in CI.
   What to know: `scriptOpen` without `scriptClear` first starts a second, GUI Nuke with a
-  frame server (after an interrupted run, look for `Nuke17.0.exe` left over);
+  frame server (after an interrupted run, look for a `Nuke17.1.exe` of the run left over);
   `nuke.cancel()` does not stop a main-thread render, so a cancel ends the worker; a
   knob takes any text by name, so `set_param` is strict and reads back; opening a script
   runs its Python. The shipped `agents.json` entry is unchanged: a TD adds `--indie` and
@@ -634,7 +634,8 @@ user, 12-14, and the docs' FAQ says so). The spec,
   first live run. The contract change (`resolve` in the four kind enums, `resolve.>` in
   `VFX_EVENTS`, a `ResolveContext`) is made when the worker is built. The probe's project was
   deleted from the user's local database and Resolve was quit.
-- **Nuke on this machine is Nuke Indie 17.0v3; the user reactivated its licence on 12-10
+- **Nuke on this machine is Nuke Indie 17.1v3 since 12-22 (the measurements below are of
+  17.0v3, which it replaced; the worker's tests pass on both). 17.0v3: the user reactivated its licence on 12-10
   and it was probed in terminal mode (`Nuke17.0.exe --indie -t script.py`, Python 3.11.11,
   about 3 s a start). Decided (user, 12-14: "build on indie"): the Nuke worker is built
   and tested on Indie, given the limit below.** The build says it expires on 2026-12-21: a
