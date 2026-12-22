@@ -2,8 +2,9 @@
 
 The user, 2026-12-15: "create a over all work flow to really demo everything", from them
 driving it over MCP, through BjornIO bringing in the plate and the track, the scene being
-built, the artist's adjustments and the renders, to a comped shot. This is a proposal: nothing
-in it is built for the demo yet, and what it asks of Bjorn itself is a decision row first.
+built, the artist's adjustments and the renders, to a comped shot. Agreed by the user on
+2026-12-21 ("Demo first"): it goes ahead of `houdini-worker`. What it asks of Bjorn itself is a
+decision row first.
 
 The line it should leave people with: **the artist decides three times (what came in, the
 look, the final) and works in their own Blender. The rest runs, is checked, and can be traced.**
@@ -51,8 +52,8 @@ flowchart LR
 | 5 | You send it. It is refused, nothing is published. You ask why, apply the scale, save, send again | Blender agent, then the USD agent stages the new version | Works, seen live on 12-11. **The audit log does not say which object failed** |
 | 6 | "Render it" | A script that renders the saved scene to `render/lighting/<version>` | **Not built.** The Blender worker refuses to render |
 | 7 | "Misty forest at dawn" becomes a background picture | ComfyUI agent | Works, one frame only |
-| 8 | Plate, render and background come together in Nuke, checked for missing files and layers | Nuke agent | The worker works. **No usable recipe, and no real model has driven it** |
-| 9 | The run stops and waits. You look at the preview and approve | `harness approve`, typed by you | The gate works. **The request does not carry the comp's preview**, so open it by hand |
+| 8 | Plate, render and background come together in Nuke, checked for missing files and layers | Nuke agent, `recipes/nuke_shot_comp.yaml` | Works on `sh000` (#75). Gemma 4 12B on Ollama ran it to the held export. **No real model's comp has been approved and published yet** |
+| 9 | The run stops and waits. You look at the preview and approve | `harness approve`, typed by you | Works. The request names the preview, and the cockpit opens it (#77, #79) |
 | 10 | The comp goes back under the client's name, and one question traces it to the clip they sent | `bjornio.py send`, `trace` | Works for one file, so send a movie. **The trace stops at our own work** |
 
 Steps 5 to 8 are the part no chat with an application does: nobody is watching, a bad scene is
@@ -66,12 +67,15 @@ build shows (2026-12-21) is a routine quarterly one (user, 2026-12-15), so it se
 Renew before rehearsing if it has come round.
 
 1. **The comp, on what `sh000` already has** (its render, the client plate, the ComfyUI plate).
-   - A shot template saved from Nuke Indie with the Reads, the Merge and the Write in place, so
-     that the agent points Reads at versions and does not invent a comp.
-   - A new recipe, `nuke_shot_comp`, with approval on: set the Reads, validate with `read_files`,
-     `expected_aovs` and `frame_range`, render a preview, export a movie.
-   - `recipes/nightly_slapcomp.yaml` will not do: two of its rules, `missing_frames` and
-     `frame_range_match`, are not the Nuke worker's, which refuses a rule it does not know.
+   - Built (#75): `recipes/nuke/shot_comp.py` writes the shot's script in the Nuke that opens
+     it (three Reads, two Keymixes, one H.264 Write), and `recipes/nuke_shot_comp.yaml` sets
+     the Reads, validates with `read_files`, `expected_aovs` and `frame_range`, renders a
+     preview and holds the export for approval. `tests/e2e/nuke_comp.bus.test.ts` publishes
+     it after `harness approve` with a scripted model. The request names the preview and the
+     cockpit opens it (#77, #79).
+   - Left: the live run. `C:\BjornLive\tools\comp_run.ps1 -Haiku`, then `-Approve`, which
+     plays the preview, asks you and publishes. Gemma got to the held export on 12-16 and
+     12-21 (18 requests, run `2026-12-21_121519_live-run`); neither was approved.
    - *Done when* a real model publishes a comp after your approval.
 2. **The render, as a script with no model.** It renders the saved scene with Blender's own
    command line, with a transparent background (`sh000`'s scene has that off).

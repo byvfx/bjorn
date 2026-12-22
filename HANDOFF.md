@@ -1,4 +1,4 @@
-# Bjorn handoff (current state, 2026-12-14)
+# Bjorn handoff (current state, 2026-12-21)
 
 This file is the **current state** between sessions: what is built, what the user decided, what
 is waiting on them, open work, gotchas. Keep it short: update the sections in place, don't append
@@ -14,7 +14,17 @@ user, 12-14, and the docs' FAQ says so). The spec,
 
 ## Where the build is
 
-- **Start here (12-14): the Nuke worker is merged, and `houdini-worker` is next.** Phase 4's
+- **Start here (12-21): the demo comes first (user, 12-21: "Demo first"), ahead of
+  `houdini-worker`.** `docs/DEMO.md` is the plan: a client's delivery to a comped shot. Its
+  order: (1) the comp, built (#75 the recipe `nuke_shot_comp` and its script builder, #77 the
+  preview in the approval request, #79 the cockpit's Open button, #78 the range limit); left
+  is a real model's comp approved and published, `C:\BjornLive\tools\comp_run.ps1 -Haiku` then
+  `-Approve`, which is the user's to run (their key, their approval; Gemma 4 12B reached the
+  held export twice, never approved). (2) The render, a script with no model in
+  `C:\BjornLive\tools`. (3) The delivery and `sh010`. (4) The MCP front. Houdini waits for a
+  heavy scene from the user. The Nuke Indie build here says it expires 2026-12-21: after
+  that the Nuke tests skip and the comp cannot run until it is renewed.
+- **The Nuke worker (12-14) is merged; `houdini-worker` follows the demo.** Phase 4's
   first two pull requests are in `main` on the user's word: the decisions (#68) and the Nuke
   worker (https://github.com/byvfx/bjorn/pull/70, reviewed by me and by Grok 4.7; Copilot's
   review never registered). The branches `phase-4/decisions` and `phase-4/nuke-worker` are
@@ -572,10 +582,8 @@ user, 12-14, and the docs' FAQ says so). The spec,
 
 ## Waiting on the user
 
-- **The demo, proposed 12-15 (`docs/DEMO.md`), not agreed yet.** A client's delivery to a
-  comped shot, driven over MCP. To decide: whether its first piece, the Nuke agent's comp on
-  `sh000`, goes ahead of `houdini-worker`: no real model has driven the Nuke agent yet. It
-  also brings forward the MCP front, which was for after Phase 4.
+- **The demo's live comp on Haiku, then its approval** (Start here has the commands). Both
+  are the user's: the key is set in their shell, and the approval is typed by a person.
 
 - **ADR-036 is accepted as a direction (user, 12-10: "accept the shape and the file
   first", with a note that it may change with testing and hardening), and is not to be
