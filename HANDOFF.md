@@ -19,12 +19,12 @@ user, 12-14, and the docs' FAQ says so). The spec,
   order: (1) the comp, built (#75 the recipe `nuke_shot_comp` and its script builder, #77 the
   preview in the approval request, #79 the cockpit's Open button, #78 the range limit); done
   12-21: the user approved Gemma 4 12B's comp of render `v001`, and it published
-  `publish/comp/v001/sh000_comp.mov` (24 frames, h264 640x360). Not yet run: Haiku's comp of
-  `v002` (`comp_run.ps1 -Haiku -RenderVersion v002`, then `-Approve`; the key was not set).
+  `publish/comp/v001/sh000_comp.mov` (24 frames, h264 640x360); then Haiku 5.5's comp of
+  render `v002`, approved and published as `publish/comp/v002` (28 requests, $0.0128).
   (2) The render: built 12-21, outside the repo,
   `C:\BjornLive\tools\render_shot.ps1` (the next free `render/lighting/vNNN`, `-Comp` to comp
   it after); a saved change was shown to reach the comp on a copy of `sh000`. The live shot has
-  `v002` (12-21), rendered by it and not yet comped. (3) The delivery and `sh010`.
+  `v002` (12-21), rendered by it and comped. (3) The delivery and `sh010`.
   (4) The MCP front. Houdini waits for a heavy scene from the user. The Nuke Indie build
   here says it expires 2026-12-21: after that the Nuke tests skip and the comp cannot run
   until it is renewed.
@@ -585,10 +585,6 @@ user, 12-14, and the docs' FAQ says so). The spec,
   cross-process locking, which is what the spec's per-session lease is for.
 
 ## Waiting on the user
-
-- **Haiku's comp of render `v002`, then its approval**, if the demo is to show Haiku (Gemma's
-  comp of `v001` is published). Both are the user's: the key is set in their shell, and the
-  approval is typed by a person.
 
 - **ADR-036 is accepted as a direction (user, 12-10: "accept the shape and the file
   first", with a note that it may change with testing and hardening), and is not to be

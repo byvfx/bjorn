@@ -52,7 +52,7 @@ flowchart LR
 | 5 | You send it. It is refused, nothing is published. You ask why, apply the scale, save, send again | Blender agent, then the USD agent stages the new version | Works, seen live on 12-11. **The audit log does not say which object failed** |
 | 6 | "Render it" | `C:\BjornLive\tools\render_shot.ps1`: renders the saved scene to the next `render/lighting/<version>` | Works, by hand (12-21). The Blender worker refuses to render |
 | 7 | "Misty forest at dawn" becomes a background picture | ComfyUI agent | Works, one frame only |
-| 8 | Plate, render and background come together in Nuke, checked for missing files and layers | Nuke agent, `recipes/nuke_shot_comp.yaml` | Works on `sh000` (#75). Gemma 4 12B on Ollama's comp was approved and published (12-21, `publish/comp/v001`) |
+| 8 | Plate, render and background come together in Nuke, checked for missing files and layers | Nuke agent, `recipes/nuke_shot_comp.yaml` | Works on `sh000` (#75). Approved and published 12-21: Gemma 4 12B's (`publish/comp/v001`) and Haiku 5.5's (`v002`) |
 | 9 | The run stops and waits. You look at the preview and approve | `harness approve`, typed by you | Works. The request names the preview, and the cockpit opens it (#77, #79) |
 | 10 | The comp goes back under the client's name, and one question traces it to the clip they sent | `bjornio.py send`, `trace` | Works for one file, so send a movie. **The trace stops at our own work** |
 
@@ -75,8 +75,8 @@ Renew before rehearsing if it has come round.
      cockpit opens it (#77, #79).
    - Done 12-21: Gemma 4 12B's comp of render `v001` (18 requests, run
      `2026-12-21_121519_live-run`) was approved with `comp_run.ps1 -Approve`, which plays the
-     preview, asks you and publishes: `publish/comp/v001/sh000_comp.mov`. Not yet: Haiku's,
-     `comp_run.ps1 -Haiku -RenderVersion v002`.
+     preview, asks you and publishes: `publish/comp/v001/sh000_comp.mov`. Then Haiku 5.5's comp of render `v002`
+     (`comp_run.ps1 -Haiku -RenderVersion v002`, 28 requests, $0.0128): `publish/comp/v002`.
    - *Done when* a real model publishes a comp after your approval.
 2. **The render, as a script with no model.** It renders the saved scene with Blender's own
    command line, with a transparent background (`sh000`'s scene has that off).
