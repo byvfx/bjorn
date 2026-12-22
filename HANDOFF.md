@@ -1,4 +1,4 @@
-# Bjorn handoff (current state, 2026-12-14)
+# Bjorn handoff (current state, 2026-12-21)
 
 This file is the **current state** between sessions: what is built, what the user decided, what
 is waiting on them, open work, gotchas. Keep it short: update the sections in place, don't append
@@ -14,7 +14,21 @@ user, 12-14, and the docs' FAQ says so). The spec,
 
 ## Where the build is
 
-- **Start here (12-14): the Nuke worker is merged, and `houdini-worker` is next.** Phase 4's
+- **Start here (12-21): the demo comes first (user, 12-21: "Demo first"), ahead of
+  `houdini-worker`.** `docs/DEMO.md` is the plan: a client's delivery to a comped shot. Its
+  order: (1) the comp, built (#75 the recipe `nuke_shot_comp` and its script builder, #77 the
+  preview in the approval request, #79 the cockpit's Open button, #78 the range limit); done
+  12-21: the user approved Gemma 4 12B's comp of render `v001`, and it published
+  `publish/comp/v001/sh000_comp.mov` (24 frames, h264 640x360); then Haiku 5.5's comp of
+  render `v002`, approved and published as `publish/comp/v002` (28 requests, $0.0128).
+  (2) The render: built 12-21, outside the repo,
+  `C:\BjornLive\tools\render_shot.ps1` (the next free `render/lighting/vNNN`, `-Comp` to comp
+  it after); a saved change was shown to reach the comp on a copy of `sh000`. The live shot has
+  `v002` (12-21), rendered by it and comped. (3) The delivery and `sh010`.
+  (4) The MCP front. Houdini waits for a heavy scene from the user. The Nuke Indie build
+  here says it expires 2026-12-21: after that the Nuke tests skip and the comp cannot run
+  until it is renewed.
+- **The Nuke worker (12-14) is merged; `houdini-worker` follows the demo.** Phase 4's
   first two pull requests are in `main` on the user's word: the decisions (#68) and the Nuke
   worker (https://github.com/byvfx/bjorn/pull/70, reviewed by me and by Grok 4.7; Copilot's
   review never registered). The branches `phase-4/decisions` and `phase-4/nuke-worker` are
@@ -167,7 +181,7 @@ user, 12-14, and the docs' FAQ says so). The spec,
   in it), the models through `--extra-model-paths-config` with
   `%APPDATA%\Comfy Desktop\instance-model-paths\inst-1793942515955.yaml`; the one model
   that fits the 12 GB GPU for a generation is the SDXL turbo checkpoint. The candidates not
-  picked, still open: the Nuke question before 2026-12-21 (Indie's expiry), the audit
+  picked, still open: the audit
   log's gaps from the panel's test, and the smaller items (the user's test of an object
   outside the layout collection, the USD worker's UDIM folder gap, OQ-013, issue 13).
 - **The vision, checked with the user (12-12), who said it "is aligned":** the phases left
@@ -611,7 +625,8 @@ user, 12-14, and the docs' FAQ says so). The spec,
 - **Nuke on this machine is Nuke Indie 17.0v3; the user reactivated its licence on 12-10
   and it was probed in terminal mode (`Nuke17.0.exe --indie -t script.py`, Python 3.11.11,
   about 3 s a start). Decided (user, 12-14: "build on indie"): the Nuke worker is built
-  and tested on Indie, given the limit below.** The build says it expires on 2026-12-21. Measured, with
+  and tested on Indie, given the limit below.** The build says it expires on 2026-12-21: a
+  routine quarterly expiry on Indie (user, 12-15), not a deadline to plan around. Measured, with
   the scripts in `C:\BjornLive\tools` (`nuke_probe.py` and `nuke_probe2` to `4`):
   - **Indie hands Python 10 `Node` objects, then `None`** ("The Indie mode 10-node limit
     for Node objects accessible in Python has been reached. Returning None." on stderr,

@@ -355,6 +355,57 @@ Would be replaced by the chat above, if that is built.
 - **Open:** whether the new wording suits the cloud models; real plate runs with reasoning off;
   a way to turn reasoning off per model (the host sends no such setting today).
 
+## Agents that improve themselves: a video to watch
+
+- **What:** the user, 2026-12-17, to add later: "You Can Learn Self-Improving AI Agents In
+  21 Min | Memory, Skills, Code, Model, Eval" (Sean's AI Stories),
+  <https://youtu.be/Tx5XOjJhdQ8>. A general talk, not a technical one; read from its
+  transcript on 2026-12-17.
+- **What it says:** an agent improves in four places: memory (facts it keeps), skills
+  (procedures written down from past sessions), code (it writes its own tools; pi is the
+  example, which builds extensions for itself and loads them on reload) and the model
+  (training). An eval decides whether each change stays: better, keep it; not, revert it.
+  It says most harnesses have no such gate. A field suits this when it has a cheap score,
+  mistakes that get caught, and work that repeats every day.
+- **Where it meets Bjorn:** the score is there (the validation rules, a dry run, the
+  checks before an export), the caught mistakes are there (an artist turning down an
+  approval, or changing in their own Blender what an agent did, is a label), and shots
+  repeat. What Bjorn has not got is the loop: nothing it learns from one event reaches
+  the next, past the session's history. A skill or a memory an agent writes for itself
+  would go through the same gate an export does, and be measured on real runs first.
+  Its examples of agents going wrong (a deleted production database, an inbox deleted
+  after being told to confirm) are the speaker's and not checked here.
+
+## Harness²: an optimizer for the harness that learns across tasks
+
+- **What:** the user, 2026-12-18, "would this type of thing work well with bjorn i think
+  it would": Harness² (Google Research, <https://github.com/google-research/harness2>,
+  paper arXiv 2610.14224, Apache 2.0). Read from its README and source on 2026-12-18.
+- **What it does:** keeps the model fixed and edits what is around it, in eight parts:
+  system prompt, guardrails, memory, tool guidance, subagents, skills, scripts and plugins.
+  On one task it proposes edits, runs the task again under each, and composes a better
+  harness from how the runs differed, with no ground-truth score (Propose–Probe–Compose).
+  Across tasks it keeps, per domain, every harness it adopted and an `EXPERIENCE.md` of why
+  and what was learned, and the next task in the domain starts from them. Its README
+  reports up to +11.5 points on WorkBuddy-Bench and +11.8 on LAB's partial pass rate, on
+  GLM-5 and Gemini 3.5 Flash; not checked here.
+- **Where it meets Bjorn:** it is the method of issue #15 (a Meta-Harness style trial on
+  one agent, decided at the end of Phase 2), one step further. The library across tasks is
+  the loop the section above says Bjorn has not got, and a domain is an agent (Blender
+  layout, Nuke comp, ComfyUI plates). Bjorn has more signal than it assumes: the validation
+  rules, dry runs and the checks before an export score a run, and an artist turning down
+  an approval is a label.
+- **What stands in the way:** #12 (traces per `trace_id`) and #13 (the scored eval set),
+  as for #15. One step at `--k 1` runs the agent four times and the proposer three, and a
+  run here is a DCC session. Its editable guardrails stay fixed here (path jail, write-once
+  publish, `local_only` routing, the wire). Its proposer is a cloud model reading full
+  traces, so only synthetic, unflagged shots. Its code is Python on Linux and drives
+  OpenCode or Codex; ours is pi under a TypeScript orchestrator, and Nuke runs only on
+  this Windows machine. Its `Substrate` protocol (`harness2/substrate/base.py`: materialise
+  a harness, execute a task, read a trajectory, preflight) is small enough that a Bjorn one
+  driving `harness run` against the mock or a DCC worker is worth costing before taking the
+  method alone.
+
 ## Elsewhere
 
 - The `harness` command named after the product: HANDOFF.md, "For later".
