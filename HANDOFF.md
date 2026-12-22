@@ -24,8 +24,9 @@ user, 12-14, and the docs' FAQ says so). The spec,
   `C:\BjornLive\tools\render_shot.ps1` (the next free `render/lighting/vNNN`, `-Comp` to comp
   it after); a saved change was shown to reach the comp on a copy of `sh000`. Nothing has
   rendered into the live shot yet: its next version is `v002`. (3) The delivery and `sh010`.
-  (4) The MCP front. Houdini waits for a heavy scene from the user. The Nuke Indie build here says it expires 2026-12-21: after
-  that the Nuke tests skip and the comp cannot run until it is renewed.
+  (4) The MCP front. Houdini waits for a heavy scene from the user. The Nuke Indie build
+  here says it expires 2026-12-21: after that the Nuke tests skip and the comp cannot run
+  until it is renewed.
 - **The Nuke worker (12-14) is merged; `houdini-worker` follows the demo.** Phase 4's
   first two pull requests are in `main` on the user's word: the decisions (#68) and the Nuke
   worker (https://github.com/byvfx/bjorn/pull/70, reviewed by me and by Grok 4.7; Copilot's
