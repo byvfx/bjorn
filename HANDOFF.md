@@ -167,7 +167,7 @@ user, 12-14, and the docs' FAQ says so). The spec,
   in it), the models through `--extra-model-paths-config` with
   `%APPDATA%\Comfy Desktop\instance-model-paths\inst-1793942515955.yaml`; the one model
   that fits the 12 GB GPU for a generation is the SDXL turbo checkpoint. The candidates not
-  picked, still open: the Nuke question before 2026-12-21 (Indie's expiry), the audit
+  picked, still open: the audit
   log's gaps from the panel's test, and the smaller items (the user's test of an object
   outside the layout collection, the USD worker's UDIM folder gap, OQ-013, issue 13).
 - **The vision, checked with the user (12-12), who said it "is aligned":** the phases left
@@ -573,6 +573,11 @@ user, 12-14, and the docs' FAQ says so). The spec,
 
 ## Waiting on the user
 
+- **The demo, proposed 12-15 (`docs/DEMO.md`), not agreed yet.** A client's delivery to a
+  comped shot, driven over MCP. To decide: whether its first piece, the Nuke agent's comp on
+  `sh000`, goes ahead of `houdini-worker`: no real model has driven the Nuke agent yet. It
+  also brings forward the MCP front, which was for after Phase 4.
+
 - **ADR-036 is accepted as a direction (user, 12-10: "accept the shape and the file
   first", with a note that it may change with testing and hardening), and is not to be
   built now.** The user, as a user of the harness: it should "not just only do shots" but
@@ -612,7 +617,8 @@ user, 12-14, and the docs' FAQ says so). The spec,
 - **Nuke on this machine is Nuke Indie 17.0v3; the user reactivated its licence on 12-10
   and it was probed in terminal mode (`Nuke17.0.exe --indie -t script.py`, Python 3.11.11,
   about 3 s a start). Decided (user, 12-14: "build on indie"): the Nuke worker is built
-  and tested on Indie, given the limit below.** The build says it expires on 2026-12-21. Measured, with
+  and tested on Indie, given the limit below.** The build says it expires on 2026-12-21: a
+  routine quarterly expiry on Indie (user, 12-15), not a deadline to plan around. Measured, with
   the scripts in `C:\BjornLive\tools` (`nuke_probe.py` and `nuke_probe2` to `4`):
   - **Indie hands Python 10 `Node` objects, then `None`** ("The Indie mode 10-node limit
     for Node objects accessible in Python has been reached. Returning None." on stderr,
