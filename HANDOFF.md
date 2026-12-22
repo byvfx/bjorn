@@ -1,4 +1,4 @@
-# Bjorn handoff (current state, 2026-12-21)
+# Bjorn handoff (current state, 2026-12-22)
 
 This file is the **current state** between sessions: what is built, what the user decided, what
 is waiting on them, open work, gotchas. Keep it short: update the sections in place, don't append
@@ -24,10 +24,22 @@ user, 12-14, and the docs' FAQ says so). The spec,
   (2) The render: built 12-21, outside the repo,
   `C:\BjornLive\tools\render_shot.ps1` (the next free `render/lighting/vNNN`, `-Comp` to comp
   it after); a saved change was shown to reach the comp on a copy of `sh000`. The live shot has
-  `v002` (12-21), rendered by it and comped. (3) The delivery and `sh010`.
-  (4) The MCP front. Houdini waits for a heavy scene from the user. The Nuke Indie build
-  here says it expires 2026-12-21: after that the Nuke tests skip and the comp cannot run
-  until it is renewed.
+  `v002` (12-21), rendered by it and comped. (3) The delivery, `sh010` and its track: built
+  12-22 in `C:\BjornLive\tools` (DEMO.md piece 3 has the whole of it). The user's flow
+  (12-22): the client sends no track; their delivery comes in through BjornIO, then our
+  tracking where the shot needs it and the models, side by side. `track_shot.py` solves the
+  camera with Blender's own tracker headless and lines it up with the set's survey by the
+  client's roto: 3.5 cm and 0.14 degrees from the camera that shot the invented plate, the set
+  rendered through it lies on the plate to the edges. **Waiting on the user:** approve the
+  `sh010` batch on BjornIO's review page (`2026-12-22_094307_FROM-CLIENT_cb79`: plate and roto,
+  both filed to `sh010` by Gemma); then `track_shot.py` and `import_track.py` run on the real
+  shot from `in/`; renew Nuke Indie (it stopped on 12-21, exit 100 on any script) for the comp
+  script and the comp. BjornIO's `track` kind is on its branch `track-kind` (worktree
+  `C:\bjornio-track`, three commits, two Astra rounds handled), not pushed; BjornIO's own
+  `frame-checks` branch (three commits) is not pushed either. The sh010 comp needs a comp
+  script that keys the background in by the client's roto, which `shot_comp.py` does not do
+  (its matte is the render's cryptomatte). (4) The MCP front. Houdini waits for a heavy scene
+  from the user.
 - **The Nuke worker (12-14) is merged; `houdini-worker` follows the demo.** Phase 4's
   first two pull requests are in `main` on the user's word: the decisions (#68) and the Nuke
   worker (https://github.com/byvfx/bjorn/pull/70, reviewed by me and by Grok 4.7; Copilot's

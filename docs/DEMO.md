@@ -16,12 +16,15 @@ as `sh000`. An invented client sends, under messy names:
 
 - a plate, 24 EXR frames, rendered from a Blender scene without the hero object;
 - a matte of the background, to put a new one in;
-- the camera track, as Alembic;
-- an email: which shot it is, and "we want a misty forest at dawn behind it".
+- an email: which shot it is, "misty forest at dawn behind it", and no track from them.
 
-Rendering the plate ourselves means the track is exact and nothing needs a licence. Say on
-screen that the delivery is invented. A real plate with a real track is the second version,
-once this one runs clean.
+The track is ours (the user, 2026-12-22): the delivery comes in through our own tools, then
+tracking, where the shot needs it, and the models go out at the same time. Rendering the plate
+ourselves means we know the camera that shot it, so the solve is measured against it, and
+nothing needs a licence. Say on screen that the delivery is invented. A real plate is the
+second version, once this one runs clean: the Meta drive (`M:`) has about thirty HD plates
+(names only in `C:\BjornLive\meta_scan`). They are client work: never in a repository, and no
+frame of them goes to a cloud model.
 
 ## The flow
 
@@ -31,8 +34,9 @@ flowchart LR
   client[Client's folder and email] --> bio[BjornIO]
   front --> bio
   bio --> ok1{{You approve what came in}}
-  ok1 --> create[Shot made, track in the scene]
-  create --> artist([Artist adjusts in Blender])
+  ok1 --> create[Shot made from the show's template]
+  create --> track[Track: Blender solves the camera, lines it up with the set]
+  track --> artist([Artist adjusts in Blender])
   artist --> layout[Blender agent: check, publish]
   layout --> usd[USD agent: stage the shot]
   artist --> render[Render the saved scene]
@@ -46,8 +50,8 @@ flowchart LR
 | # | What people see | What does it | Today |
 | :-- | :-- | :-- | :-- |
 | 1 | You type "a delivery came in for SYNTH, bring it in" | MCP front, then `bjornio.py scan` with Gemma on this machine | Scan works. **No MCP front** |
-| 2 | Messy names beside ours, with the evidence and the pictures. You fix one, tick the rest | BjornIO's review page | Works for plates and mattes. **A track is filed as "other"** |
-| 3 | The shot's folders and scenes appear, with the tracked camera and the plate behind it | A script: copy templates, set the shot's facts, import the track | **Not built.** Blender 5.2 has the Alembic and USD importers |
+| 2 | Messy names beside ours, with the evidence and the pictures. You fix one, tick the rest | BjornIO's review page | Works for plates and mattes. A track (when a client sends one) is its own kind on BjornIO's `track-kind` branch, not merged |
+| 3 | The shot's folders and scenes appear, the camera is solved from the plate, and it sits in the scene with the plate behind it | `shot_create.py`, `track_shot.py`, `import_track.py` in `C:\BjornLive\tools` | Built 12-22 on `sh010`, no model in it. Tracking needs the roto (it lines the solve up with the set by it) |
 | 4 | You open the scene, place the hero, save. You leave a scale unapplied, on purpose | Your own Blender, with the cockpit panel | Works |
 | 5 | You send it. It is refused, nothing is published. You ask why, apply the scale, save, send again | Blender agent, then the USD agent stages the new version | Works, seen live on 12-11. **The audit log does not say which object failed** |
 | 6 | "Render it" | `C:\BjornLive\tools\render_shot.ps1`: renders the saved scene to the next `render/lighting/<version>` | Works, by hand (12-21). The Blender worker refuses to render |
@@ -95,10 +99,45 @@ Renew before rehearsing if it has come round.
      so a render would also be sent to the USD agent as a layout. Choosing handoffs by what was
      exported is a change to `agents.json`'s contract, so a decision row.
    - *Done when* a saved change shows in the next comp.
-3. **The delivery and the shot.** The invented delivery; BjornIO learning a `track` kind; the
-   script that makes `sh010`. The script is a trial of `harness shot create` (ADR-036), kept in
-   `C:\BjornLive\tools`.
-   - *Done when* the track's camera lines up with the plate in Blender and in the render.
+3. **The delivery, the shot and its track.** Built 12-22, outside the repo in `C:\BjornLive\tools`
+   (Blender 5.2), a trial of `harness shot create` (ADR-036) and of a tracking step:
+   - `make_sh010_delivery.py`: the client's plate (`A007C004_261222_R1XX`, 24 RGB EXRs) and roto
+     (`A007C004_bg_roto_v2`, 1 on the background) of SYNTH's set (`synth_set.py`: the checker floor
+     with a fine noise on it, crate, ball, box, post), on a small dolly; the email; and the camera
+     that shot it, outside the delivery (`scratch/sh010_truth`). In `bjorn_link\sh010`. BjornIO's
+     scan with Gemma filed both to `sh010` (plate `pl01_v001`, roto `el01_v002`); **approving them
+     is the user's**, on the review page.
+   - `make_synth_template.py` wrote `SYNTH/_template` once: a layout scene with the set as the
+     survey (the floor catches shadows, the props hold out, the film is transparent), no camera;
+     an empty stage; the client-plate ComfyUI workflow. `shot_create.py` copies it into a shot,
+     writes the shot record `shot.json` (frames, fps, size, lens, sensor, colour config, flags)
+     and sets the facts in Blender and with `pxr`. It writes the comp script too, with Nuke; the
+     Indie licence ran out on 12-21, so `sh010` has none yet.
+   - `track_shot.py`: Blender's own tracker with no window (an area of the background screen
+     turned into a Clip Editor, its frame set by hand at each step). It detects, tracks a frame at
+     a time, solves (Perspective model, keyframe pairs when Blender cannot choose), drops tracks
+     under 12 frames or off by more than half a pixel, and solves again: 0.11 px, 24 of 24
+     frames, 6 s. Lining the solve up with the set took most of the day: fitting the bundles to
+     the survey alone finds look-alike views (the set from its far side fit at 2.4 cm, the true
+     pose at 5), so the floor fixes up and height, a grid of turns, offsets and scales is scored
+     by the set's silhouette against the client's roto times the share of the props' points
+     landing on their own colour, the best are polished, fitted to the survey, and polished
+     again with the floor's texture against the plate's brightness. Then it is 3.5 cm and
+     0.14 degrees from the true camera, about 2.5 minutes. It publishes `track/vNNN` (the camera
+     as Alembic, the solve as a `.blend`, `report.json`) only when the error is under 0.5 px,
+     every frame is solved and the score passes; otherwise the report says it is for a person
+     to track.
+   - `check_lineup.py` renders the set through the track and lays it on the plate: a mean
+     difference of 0.009 to 0.016 (display values, 0 to 1), only edges left
+     (`scratch/sh010_lineup_v001`). `import_track.py` puts the track in the layout scene as
+     `shotcam` with the plate behind it; tried on a copy, since the real scene should take the
+     plate from `in/plate` once it is approved.
+   - On a real plate it is not there yet: the Meta drive's `CWG0011` (HD, 131 frames) solved 46
+     frames at 9 px. Unknown why without looking at it, and its frames are not to be sent to a
+     cloud model; the report's refusal is the right answer for it today.
+   - *Done when* the track's camera lines up with the plate in Blender and in the render: in the
+     render, yes; in Blender, the scene is ready to open once the plate is approved and
+     `import_track.py` has run on the real layout.
 4. **The MCP front,** a thin layer over commands that exist: list recipes, run one, where is
    this file, worker status, recent activity, plus start a scan and start a render.
    - **No tool to approve,** in BjornIO or Bjorn. A person does that outside the chat.
