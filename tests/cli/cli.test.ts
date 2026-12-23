@@ -818,7 +818,7 @@ describe("--json and --via (ADR-040)", () => {
     for (const argv of [["sessions", "list", "--json"], ["schedule", "list", "--json"]]) {
       const refused = await run(argv);
       expect(refused.code).toBe(2);
-      expect(refused.err[0]).toBe("harness: --json is for run, approve, reject, workers, where, recipes");
+      expect(refused.err[0]).toBe("harness: --json is for run, approve, reject, approval, workers, where, recipes");
     }
   });
 

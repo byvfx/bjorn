@@ -1,18 +1,21 @@
 // The harness CLI on a live JetStream (spec 5.8, 5.10, ADR-025): `harness run` publishes the
 // recipe's envelope to VFX_EVENTS, `harness approve` finds an open request on VFX_APPROVALS and
-// answers it, and the orchestrator's consumer on VFX_APPROVALS hands the decision on.
+// answers it, and the orchestrator's consumer on VFX_APPROVALS hands the decision on; a tool asks
+// with `harness approval request` and learns the decision with `harness approval wait` (ADR-046).
 //
 // Needs `pnpm bus:up`; SKIP_NATS_TESTS=1 skips it (see tests/contract/jetstream.test.ts).
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ConsumerConfig, type JetStreamClient, type JetStreamManager, jetstream, jetstreamManager } from "@nats-io/jetstream";
 import { type NatsConnection, connect } from "@nats-io/transport-node";
-import { EventEnvelope } from "@vfx-harness/contracts";
+import { AuditEntry, EventEnvelope } from "@vfx-harness/contracts";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { readApprovals } from "../../packages/cli/src/approve.ts";
 import { type Io, harness } from "../../packages/cli/src/cli.ts";
 import { printableNatsUrl } from "../../packages/cron-bridge/src/index.ts";
+import { approvalMessages } from "../orchestrator/envelopes.ts";
 import {
   Dispatcher,
   JetStreamDeadLetters,
@@ -39,6 +42,8 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
   const durable = `cli_test_${run}`;
   /** VFX_APPROVALS messages this test wrote, deleted afterwards (the stream is shared). */
   const approvalSeqs: number[] = [];
+  /** The approval ids of the tools' requests the CLI itself published here, deleted the same way. */
+  const toolIds = new Set<string>();
   /** Publish a request, noting the message by the bus's own answer: the last on the subject may be another's. */
   const publishRequest = (request: EventEnvelope) =>
     jetStreamApprovals({
@@ -72,6 +77,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
     // Leave the dev bus as it was found.
     await jsm?.streams.purge("VFX_EVENTS", { filter: topic }).catch(() => {});
     await jsm?.consumers.delete("VFX_APPROVALS", durable).catch(() => {});
+    if (jsm !== undefined) approvalSeqs.push(...(await approvalMessages(js, jsm, (id) => toolIds.has(id))));
     for (const seq of approvalSeqs) await jsm?.streams.deleteMessage("VFX_APPROVALS", seq).catch(() => {});
     await nc?.close();
     if (dir) rmSync(dir, { recursive: true, force: true });
@@ -342,5 +348,129 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
       await consuming;
     }
     expect(seen.every((key) => /:(approved|rejected)$/.test(key))).toBe(true);
+  });
+
+  describe("a tool's own request (ADR-046)", () => {
+    const tool = `cli_test_${run}`;
+    let shows: string;
+    let map: string;
+    let logs: string;
+    /** The command, with the tool's shot and folders; `later` moves its clock on. */
+    const harnessAt = async (argv: string[], later = 0) => {
+      const { io, out, err } = streams();
+      const code = await harness([...argv, "--path-map", map, "--logs", logs], { ...io, now: () => new Date(Date.now() + later) });
+      return { code, out, err, document: () => JSON.parse(out[0] ?? "null") as Record<string, unknown> };
+    };
+    const ask = (subject: string, ...more: string[]) =>
+      ["approval", "request", "--target", "TEST_SHOW/sq010/sh010", "--tool", tool, "--subject", subject, "--summary", `track ${subject} of sh010`, ...more];
+    const asked = async (subject: string, ...more: string[]) => {
+      const answer = await harnessAt([...ask(subject, ...more), "--json"]);
+      expect(answer.err).toEqual([]);
+      expect(answer.code).toBe(0);
+      const document = answer.document();
+      toolIds.add(String(document.approval_id));
+      return document as { approval_id: string; trace_id: string; expires_at: string; state: string; published: boolean };
+    };
+    /** This tool's `approval_decision` lines in the CLI's audit log, as `<decision> <approval_id>`. */
+    const decisionLines = (id: string) =>
+      (existsSync(join(logs, "audit.jsonl")) ? readFileSync(join(logs, "audit.jsonl"), "utf8").split("\n").filter(Boolean) : [])
+        .map((text) => AuditEntry.parse(JSON.parse(text)))
+        .filter((line) => line.kind === "approval_decision" && line.data?.approval_id === id);
+
+    beforeAll(() => {
+      shows = join(dir, "tool_shows").replaceAll("\\", "/");
+      logs = join(dir, "tool_logs");
+      mkdirSync(`${shows}/TEST_SHOW/sq010/sh010/track/v003`, { recursive: true });
+      writeFileSync(`${shows}/TEST_SHOW/sq010/sh010/shot.json`, JSON.stringify({ show: "TEST_SHOW", content_flags: ["client_nda"] }));
+      writeFileSync(`${shows}/TEST_SHOW/sq010/sh010/track/v003/playblast.mov`, "");
+      map = join(dir, "tool_path_map.json");
+      writeFileSync(map, JSON.stringify({ roots: { shows: { [currentPlatform()]: shows } } }));
+    });
+
+    test("asked once: listed as the tool's with its preview, the same ask again sends nothing, one requested line", async () => {
+      const playblast = `${shows}/TEST_SHOW/sq010/sh010/track/v003/playblast.mov`;
+      const first = await asked("track_v003", "--preview", playblast);
+      expect(first).toMatchObject({ state: "pending", published: true });
+      expect(first.approval_id).toMatch(/^apr_[0-9a-f]{26}$/);
+      expect(first.trace_id).toBe(`trc_${first.approval_id.slice(4)}`);
+
+      const listed = await harnessAt(["approve", "--json"]);
+      expect((listed.document().open as unknown[])).toContainEqual({
+        approval_id: first.approval_id,
+        trace_id: first.trace_id,
+        agent: `tool:${tool}`,
+        show: "TEST_SHOW",
+        sequence: "sq010",
+        shot: "sh010",
+        action_summary: "track track_v003 of sh010",
+        expires_at: first.expires_at,
+        content_flags: ["client_nda"],
+        preview_uri: "shows://TEST_SHOW/sq010/sh010/track/v003/playblast.mov",
+        preview_path: playblast,
+      });
+
+      // Asked again a minute on: nothing is published, and the first request's expiry stands.
+      const again = await harnessAt([...ask("track_v003", "--preview", playblast), "--json"], 60_000);
+      expect(again.code).toBe(0);
+      expect(again.document()).toMatchObject({ approval_id: first.approval_id, state: "pending", published: false, expires_at: first.expires_at });
+      const said = await harnessAt(ask("track_v003", "--preview", playblast), 60_000);
+      expect(said.out[0]).toBe(`asked already: ${first.approval_id} (trace ${first.trace_id}, open until ${first.expires_at}): track track_v003 of sh010: waiting for a decision`);
+      const requests = (await readApprovals(js, jsm)).filter((envelope) => envelope.payload.approval_id === first.approval_id);
+      expect(requests).toHaveLength(1);
+      expect(requests[0]).toMatchObject({ routing: { source_agent: `tool:${tool}` }, governance: { routing_policy: "local_only" } });
+      expect(decisionLines(first.approval_id)).toMatchObject([
+        {
+          level: "info",
+          trace_id: first.trace_id,
+          session_id: `tool_sess_${tool}_TEST_SHOW_sq010_sh010`,
+          data: { approval_id: first.approval_id, decision: "requested", action: "track track_v003 of sh010", expires_at: first.expires_at },
+        },
+      ]);
+
+      // Undecided: a wait that may not wait times out, exit 2; an id nobody asked for is exit 2 at once.
+      const impatient = await harnessAt(["approval", "wait", first.approval_id, "--timeout", "0", "--json"]);
+      expect(impatient.code).toBe(2);
+      expect(impatient.document()).toMatchObject({ approval_id: first.approval_id, state: "pending" });
+      const nobody = await harnessAt(["approval", "wait", `apr_${"0".repeat(14)}${run}`, "--json"]);
+      expect(nobody.code).toBe(2);
+      expect(nobody.document()).toEqual({ approval_id: `apr_${"0".repeat(14)}${run}`, state: "unknown" });
+
+      // Approved: the wait says so with exit 0, and the decision's line is written once.
+      expect((await harnessAt(["approve", first.trace_id, "--reason", "lines up"])).code).toBe(0);
+      const waited = await harnessAt(["approval", "wait", first.approval_id, "--json"]);
+      expect(waited.code).toBe(0);
+      expect(waited.document()).toMatchObject({ state: "approved", decision_by: "cli:tester", reason: "lines up" });
+      expect((await harnessAt(["approve", first.trace_id])).code).toBe(2); // decided already
+      expect((await harnessAt(["approval", "wait", first.approval_id])).out).toEqual([
+        `${first.approval_id} (trace ${first.trace_id}, open until ${first.expires_at}): track track_v003 of sh010: approved by cli:tester: lines up`,
+      ]);
+      expect(decisionLines(first.approval_id).map((line) => line.data?.decision)).toEqual(["requested", "approved"]);
+      expect(decisionLines(first.approval_id)[1]?.data).toMatchObject({ decision_by: "cli:tester", reason: "lines up" });
+      // Asked again once decided: nothing is sent, and the decision is what it says.
+      expect((await harnessAt([...ask("track_v003"), "--json"])).document()).toMatchObject({ state: "approved", published: false, decision_by: "cli:tester" });
+    });
+
+    test("rejected: the wait exits 1 with the reason", async () => {
+      const request = await asked("track_v004");
+      expect((await harnessAt(["reject", request.trace_id, "--reason", "the floor slides"])).code).toBe(0);
+      const waited = await harnessAt(["approval", "wait", request.approval_id, "--json"]);
+      expect(waited.code).toBe(1);
+      expect(waited.document()).toMatchObject({ state: "rejected", decision_by: "cli:tester", reason: "the floor slides" });
+      expect(decisionLines(request.approval_id).map((line) => line.data?.decision)).toEqual(["requested", "rejected"]);
+    });
+
+    test("left alone past its ttl: the wait ends at the expiry with exit 2, and writes the expired line", async () => {
+      const request = await asked("track_v005", "--ttl", "1");
+      const waited = await harnessAt(["approval", "wait", request.approval_id, "--json"]);
+      expect(waited.code).toBe(2);
+      expect(waited.document()).toMatchObject({ state: "expired", expires_at: request.expires_at });
+      expect(waited.document()).not.toHaveProperty("decision_by");
+      expect(decisionLines(request.approval_id)).toMatchObject([
+        { data: { decision: "requested" } },
+        { level: "warn", data: { decision: "expired", expires_at: request.expires_at } },
+      ]);
+      // Expired, it is no longer open: neither listed nor decided.
+      expect((await harnessAt(["approve", request.trace_id])).code).toBe(2);
+    });
   });
 });

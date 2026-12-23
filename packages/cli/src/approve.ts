@@ -159,7 +159,10 @@ export function chooseRequest(
   );
 }
 
-/** Publish the decision to VFX_APPROVALS; the orchestrator runs or drops the held call. */
+/**
+ * Publish the decision to VFX_APPROVALS; the orchestrator runs or drops the held call. Says
+ * whether the bus took it as a duplicate: the same decision sent once already, within its window.
+ */
 export async function decide(
   js: JetStreamClient,
   request: EventEnvelope,
@@ -167,11 +170,11 @@ export async function decide(
   decisionBy: string,
   reason: string | null,
   now: Date,
-): Promise<EventEnvelope> {
+): Promise<{ sent: EventEnvelope; duplicate: boolean }> {
   if (decision === "rejected" && (reason === null || reason.trim() === "")) {
     throw new ApprovalError("a rejection needs --reason");
   }
-  const envelope = approvalDecision(request, decision, decisionBy, reason, now);
-  await jetStreamApprovals(js).publish(envelope);
-  return envelope;
+  const sent = approvalDecision(request, decision, decisionBy, reason, now);
+  const { duplicate } = await jetStreamApprovals(js).publish(sent);
+  return { sent, duplicate };
 }

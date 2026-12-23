@@ -1,7 +1,9 @@
 // harness: the task-first CLI (spec 5.8, ADR-018, ADR-025). Every command returns an exit code;
 // nothing here exits the process, so tests drive it as a function.
+import { readFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
@@ -22,8 +24,21 @@ import {
   printableNatsUrl,
   resolveParameters,
 } from "@vfx-harness/cron-bridge";
-import { DccKind, Verb, type WorkersReply } from "@vfx-harness/contracts";
-import { Agents, AgentsConfigError, PathMapError, PathResolver, parseTarget, targetText } from "@vfx-harness/orchestrator";
+import { ContentFlags, DccKind, LogicalUri, Verb, type WorkersReply } from "@vfx-harness/contracts";
+import {
+  APPROVAL_TTL_SEC,
+  Agents,
+  AgentsConfigError,
+  AuditLog,
+  type AuditInput,
+  PathMapError,
+  PathResolver,
+  Redactor,
+  flat,
+  jetStreamApprovals,
+  parseTarget,
+  targetText,
+} from "@vfx-harness/orchestrator";
 import {
   ApprovalError,
   chooseRequest,
@@ -39,6 +54,17 @@ import { listRecipes, recipeLine } from "./recipes.ts";
 import { parseParams, recipeEnvelope } from "./run.ts";
 import { addSchedule, entryFor, fireNow, scheduleLine } from "./schedule.ts";
 import { SessionError, listSessionIds, readSession, sessionDetail, sessionLine } from "./sessions.ts";
+import {
+  MAX_TTL_SEC,
+  TOKEN,
+  type ApprovalState,
+  approvalLine,
+  approvalReport,
+  approvalState,
+  auditLines,
+  isToolRequest,
+  toolApprovalRequest,
+} from "./tool_approval.ts";
 import { whereLine, whereOnDisk } from "./where.ts";
 import { askWorkers, replyLines, workersRequest } from "./workers.ts";
 
@@ -53,13 +79,16 @@ export const USAGE = `usage:
   harness sessions list | inspect <session_id>
   harness approve [<trace_id>] [--approval <id>] [--reason "..."]
   harness reject <trace_id> --reason "..." [--approval <id>]
+  harness approval request --target show/sequence/shot --tool <name> --subject <what> --summary "..."
+                           [--preview <file or uri>] [--ttl <sec>] [--shot-record <path>]
+  harness approval wait <approval_id> [--timeout <sec>]
   harness workers status|ping [<dcc>] [--target show/sequence/shot] [--session <id>]
   harness workers restart <dcc> --target show/sequence/shot [--session <id>]
   harness where <file> [--path-map <path>]
   harness recipes [--dir <folder>] [--agent <name>]
 
-  --json              one JSON document on stdout in place of the lines (run, approve, reject, workers,
-                      where, recipes): what a panel or a script reads
+  --json              one JSON document on stdout in place of the lines (run, approve, reject, approval,
+                      workers, where, recipes): what a panel or a script reads
   --via <name>        what you act through, when it is not this command typed by hand: a run, a
                       decision or a request is then <name>:<user>'s (default cli)
   --agents <path>     agents.json (default packages/orchestrator/config/agents.json, or HARNESS_AGENTS)
@@ -67,10 +96,13 @@ export const USAGE = `usage:
   --sessions <dir>    the orchestrator's session stores (default data/sessions, or HARNESS_SESSIONS)
   --path-map <path>   path_map.json (default packages/orchestrator/config/path_map.json, or HARNESS_PATH_MAP)
   --dir <folder>      the recipes \`harness recipes\` lists (default recipes, or HARNESS_RECIPES)
+  --logs <dir>        the audit log a tool's request and its decision are written to (default logs,
+                      or HARNESS_LOGS)
   NATS_URL or NATS_PORT say where the bus is; HARNESS_USER names you (default: your login).
   Exit 2 is a command to fix; \`workers\` exits 1 when no orchestrator answers, one answers with an
   error, or a ping fails; \`where\` exits 1 for a file that is no agent's workfile of a shot, and
-  \`recipes\` when a file of the folder is not a recipe.`;
+  \`recipes\` when a file of the folder is not a recipe. \`approval wait\` exits 0 when the request
+  was approved, 1 when it was rejected, and 2 when it expired, the wait timed out, or there is none.`;
 
 /** Where the CLI writes; a test passes its own. */
 export interface Io {
@@ -95,7 +127,9 @@ class UsageError extends Error {
 const KNOWN = [UsageError, RecipeError, ScheduleConfigError, AgentsConfigError, ApprovalError, SessionError, PathMapError];
 
 /** The commands whose answer `--json` gives as one document. */
-const JSON_COMMANDS = ["run", "approve", "reject", "workers", "where", "recipes"];
+const JSON_COMMANDS = ["run", "approve", "reject", "approval", "workers", "where", "recipes"];
+/** How often `approval wait` reads VFX_APPROVALS again. */
+const WAIT_POLL_MS = 3000;
 /** What `--via` may name: short and lowercase, and not the cron bridge's own word. */
 const VIA = /^[a-z][a-z0-9_]{0,31}$/;
 
@@ -130,6 +164,14 @@ const OPTIONS = {
   "path-map": { type: "string" },
   dir: { type: "string" },
   agent: { type: "string" },
+  tool: { type: "string" },
+  subject: { type: "string" },
+  summary: { type: "string" },
+  preview: { type: "string" },
+  ttl: { type: "string" },
+  "shot-record": { type: "string" },
+  timeout: { type: "string" },
+  logs: { type: "string" },
   via: { type: "string" },
   json: { type: "boolean" },
   help: { type: "boolean", short: "h" },
@@ -146,9 +188,7 @@ function parse(argv: readonly string[]) {
 
 async function dispatch(argv: readonly string[], io: Io): Promise<number> {
   const { values, positionals } = parse(argv);
-  const option = (
-    name: "recipe" | "session" | "workfile" | "cron" | "timezone" | "overlap" | "id" | "approval" | "reason" | "agents" | "schedules" | "sessions" | "path-map" | "dir" | "agent" | "via",
-  ) => values[name];
+  const option = (name: Exclude<keyof typeof OPTIONS, "param" | "target" | "json" | "help">) => values[name];
   const list = (name: "param" | "target") => values[name] ?? [];
   const [command, verb, argument] = positionals;
   if (values.help === true) {
@@ -170,14 +210,28 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
   // `pnpm harness` runs in the repo root; INIT_CWD is the folder the command was typed in, which
   // is what a relative path on the command line means.
   const here = (path: string) => resolve(io.env.INIT_CWD ?? process.cwd(), path);
-  const given = (name: "agents" | "schedules" | "sessions" | "path-map" | "dir", variable: string) => {
+  const given = (name: "agents" | "schedules" | "sessions" | "path-map" | "dir" | "logs", variable: string) => {
     const path = option(name) ?? io.env[variable];
     return path === undefined ? undefined : here(path);
   };
   const agentsPath = given("agents", "HARNESS_AGENTS") ?? repo("packages/orchestrator/config/agents.json");
   const schedulesPath = given("schedules", "HARNESS_SCHEDULES") ?? repo("packages/cron-bridge/schedules.json");
   const sessionsDir = given("sessions", "HARNESS_SESSIONS") ?? repo("data/sessions");
+  const mapPath = given("path-map", "HARNESS_PATH_MAP") ?? repo("packages/orchestrator/config/path_map.json");
   const user = io.env.HARNESS_USER ?? userInfo().username;
+  /**
+   * A line in the orchestrator's audit log (its default folder too), for what no host writes: a
+   * tool's request, its decision, its expiry (ADR-046). The step it records has happened, so a
+   * line that cannot be written is said, and the command's answer stands.
+   */
+  const record = (line: AuditInput) => {
+    const dir = given("logs", "HARNESS_LOGS") ?? repo("logs");
+    try {
+      new AuditLog({ dir, redactor: new Redactor(io.env), now: () => io.now() }).write(line);
+    } catch (error) {
+      io.err(`harness: the ${String(line.data?.decision)} line could not be written to the audit log in ${dir}: ${(error as Error).message}`);
+    }
+  };
   const dccOf = (agent: string) => {
     const found = Agents.load(agentsPath).get(agent);
     if (found === undefined) throw new UsageError(`no agent ${agent} in ${agentsPath}`);
@@ -309,7 +363,6 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
           // has one: read only then, and a map that does not load leaves the URI as it is.
           let resolver: PathResolver | undefined;
           if (open.some(previewIsLogical)) {
-            const mapPath = given("path-map", "HARNESS_PATH_MAP") ?? repo("packages/orchestrator/config/path_map.json");
             try {
               resolver = PathResolver.load(mapPath);
             } catch (error) {
@@ -325,8 +378,12 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
           ]);
           return 0;
         }
-        const request = chooseRequest(envelopes, trace, io.now(), option("approval"));
-        const sent = await decide(js, request, decision, `${via}:${user}`, reason, io.now());
+        // Stamped with the time it was found open, so a decision sent is never one past its expiry.
+        const now = io.now();
+        const request = chooseRequest(envelopes, trace, now, option("approval"));
+        const { sent, duplicate } = await decide(js, request, decision, `${via}:${user}`, reason, now);
+        // An agent's decision line is its host's to write; a tool's has no host (ADR-046).
+        if (isToolRequest(request) && !duplicate) record(auditLines.decided(request, sent));
         say(
           {
             decision,
@@ -339,6 +396,107 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
         );
         return 0;
       });
+    }
+    case "approval": {
+      if (verb === "request") {
+        if (argument !== undefined) throw new UsageError(`approval request takes no ${argument}: name what is asked about with --subject`);
+        const targets = list("target");
+        const target = targets.length === 1 ? parseTarget(targets[0]!) : null;
+        if (target === null) throw new UsageError("approval request needs one --target show/sequence/shot");
+        const token = (name: "tool" | "subject") => {
+          const value = option(name);
+          if (value === undefined || !TOKEN.test(value)) {
+            throw new UsageError(`approval request needs --${name} <name> of lowercase letters, digits and _${value === undefined ? "" : `, not "${flat(value)}"`}`);
+          }
+          return value;
+        };
+        const tool = token("tool");
+        const subject = token("subject");
+        const summary = option("summary");
+        if (summary === undefined || summary.trim() === "") throw new UsageError('approval request needs --summary "<what a person approves>"');
+        const ttl = seconds("ttl", option("ttl"), 1, MAX_TTL_SEC) ?? APPROVAL_TTL_SEC;
+        // The path map is read only where it is needed: for a preview, and for the default record.
+        let resolver: PathResolver | undefined;
+        const paths = () => (resolver ??= loadPathMap(mapPath));
+        // The cockpit opens a preview only under a root of the path map (ADR-040): nothing else is asked with.
+        const previewGiven = option("preview");
+        let preview: string | null = null;
+        if (previewGiven !== undefined && LogicalUri.safeParse(previewGiven).success) {
+          const root = previewGiven.slice(0, previewGiven.indexOf("://"));
+          if (!Object.hasOwn(paths().map.roots, root)) {
+            throw new UsageError(`--preview ${previewGiven}: ${mapPath} has no root ${root}, and the cockpit opens nothing else`);
+          }
+          preview = previewGiven;
+        } else if (previewGiven !== undefined) {
+          preview = paths().toLogical(here(previewGiven));
+          if (preview === null) throw new UsageError(`--preview ${flat(previewGiven)}: no root of ${mapPath} holds it, and the cockpit opens nothing else`);
+        }
+        const recordGiven = option("shot-record");
+        let recordPath: string;
+        if (recordGiven !== undefined) {
+          recordPath = here(recordGiven);
+        } else {
+          const uri = `shows://${target.show}/${target.sequence}/${target.shot}/shot.json`;
+          try {
+            recordPath = paths().toHost(uri);
+          } catch (error) {
+            if (!(error instanceof PathMapError)) throw error;
+            throw new UsageError(`the shot record ${uri} has no path here (${error.message}): name it with --shot-record <path>`);
+          }
+        }
+        const request = toolApprovalRequest(
+          { tool, target, subject, summary: flat(summary), preview_uri: preview, ttl_sec: ttl, content_flags: shotFlags(recordPath), initiator: `${via}:${user}` },
+          io.now(),
+        );
+        const id = String(request.payload.approval_id);
+        const answer = (found: Exclude<ApprovalState, { state: "unknown" }>, published: boolean) => {
+          const trace = request.trace.trace_id;
+          say({ ...approvalReport(id, found), published }, [
+            `${published ? "asked" : "asked already"}: ${approvalLine(id, found)}`,
+            ...(found.state === "pending"
+              ? [`  harness approve ${trace} or harness reject ${trace} --reason "..." decides it; harness approval wait ${id} waits for it`]
+              : []),
+          ]);
+          return 0;
+        };
+        return withBus(io, async ({ js, jsm }) => {
+          // Asked already, maybe after the bus's duplicate window: that request stands, with its expiry.
+          const before = approvalState(await readApprovals(js, jsm), id, io.now());
+          if (before.state !== "unknown") return answer(before, false);
+          const { duplicate } = await jetStreamApprovals(js).publish(request);
+          if (!duplicate) {
+            record(auditLines.requested(request));
+            return answer({ state: "pending", request }, true);
+          }
+          // Another asked the same at the same moment: its request is the one, and its line its own.
+          const asked = approvalState(await readApprovals(js, jsm), id, io.now());
+          return answer(asked.state === "unknown" ? { state: "pending", request } : asked, false);
+        });
+      }
+      if (verb === "wait") {
+        const id = argument;
+        if (id === undefined || !/^apr_[0-9a-f]{26}$/.test(id)) {
+          throw new UsageError(`approval wait needs an approval id, apr_ and 26 hex digits${id === undefined ? "" : `, not "${flat(id)}"`}`);
+        }
+        const timeout = seconds("timeout", option("timeout"), 0, MAX_TTL_SEC);
+        return withBus(io, async ({ js, jsm }) => {
+          const deadline = timeout === undefined ? Number.POSITIVE_INFINITY : io.now().getTime() + timeout * 1000;
+          let found = approvalState(await readApprovals(js, jsm), id, io.now());
+          while (found.state === "pending") {
+            const now = io.now().getTime();
+            if (now >= deadline) break;
+            // Awake at its expiry too, which is then read as one.
+            const expires = Date.parse(String(found.request.payload.expires_at));
+            await sleep(Math.max(0, Math.min(WAIT_POLL_MS, deadline - now, expires - now)));
+            found = approvalState(await readApprovals(js, jsm), id, io.now());
+          }
+          // An expiry nobody decided has no host to write its line when the request is a tool's.
+          if (found.state === "expired" && found.decision === null && isToolRequest(found.request)) record(auditLines.expired(found.request));
+          say(approvalReport(id, found), [found.state === "pending" ? `timed out after ${timeout} s: ${approvalLine(id, found)}` : approvalLine(id, found)]);
+          return found.state === "approved" ? 0 : found.state === "rejected" ? 1 : 2;
+        });
+      }
+      throw new UsageError(`approval ${verb ?? ""}: request or wait`);
     }
     case "workers": {
       const parsedVerb = Verb.safeParse(verb);
@@ -411,14 +569,7 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
     case "where": {
       if (verb === undefined) throw new UsageError("where needs a file");
       const file = here(verb);
-      const mapPath = given("path-map", "HARNESS_PATH_MAP") ?? repo("packages/orchestrator/config/path_map.json");
-      let resolver: PathResolver;
-      try {
-        resolver = PathResolver.load(mapPath);
-      } catch (error) {
-        throw new PathMapError(`cannot read ${mapPath}: ${(error as Error).message}`);
-      }
-      const matches = whereOnDisk(file, Agents.load(agentsPath).all(), resolver);
+      const matches = whereOnDisk(file, Agents.load(agentsPath).all(), loadPathMap(mapPath));
       say({ file, matches }, matches.map(whereLine));
       if (matches.length === 0) {
         io.err(`harness: ${file} is no agent's workfile of a shot (the \`workfile\` templates of ${agentsPath}, under ${mapPath})`);
@@ -439,6 +590,37 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
 }
 
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
+
+function loadPathMap(path: string): PathResolver {
+  try {
+    return PathResolver.load(path);
+  } catch (error) {
+    throw new PathMapError(`cannot read ${path}: ${(error as Error).message}`);
+  }
+}
+
+/** `--ttl` or `--timeout`: whole seconds from `min` to `max`; undefined when not given. */
+function seconds(name: string, value: string | undefined, min: number, max: number): number | undefined {
+  if (value === undefined) return undefined;
+  const count = /^[0-9]+$/.test(value) ? Number(value) : Number.NaN;
+  if (!(count >= min && count <= max)) throw new UsageError(`--${name} ${value}: whole seconds, ${min} to ${max}`);
+  return count;
+}
+
+/** The shot record's `content_flags` (ADR-017), which a tool's request carries as the shot's own. */
+function shotFlags(path: string): string[] {
+  let record: unknown;
+  try {
+    record = JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    throw new UsageError(`cannot read the shot record ${path} (${(error as Error).message.split("\n")[0]}): name it with --shot-record <path>`);
+  }
+  const flags = ContentFlags.safeParse((record as { content_flags?: unknown } | null)?.content_flags);
+  if (!flags.success) {
+    throw new UsageError(`the shot record ${path} has no content_flags list of lowercase tokens: name the shot's record with --shot-record <path>`);
+  }
+  return flags.data;
+}
 
 /** Connect, run, close. An unreachable bus is one line and exit 2, with any password hidden. */
 async function withBus(
