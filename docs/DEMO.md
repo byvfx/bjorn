@@ -138,9 +138,24 @@ Renew before rehearsing if it has come round.
      difference of 0.006 to 0.011 (display values, 0 to 1), only edges left
      (`scratch/sh010_lineup_v002`).
    - On a real plate it is not there yet: the Meta drive's `CWG0011` (HD, 131 frames) solved 46
-     frames at 9 px, and `ESTU0001` (HD, 156 frames) solved them all but at 1.45 px, after 2.9
-     hours (1273 tracks; the drop of tracks over half a pixel raised the error). Unknown why without looking at it, and its frames are not to be sent to a
-     cloud model; the report's refusal is the right answer for it today.
+     frames at 9 px, `ESTU0001` (HD, 156 frames) all of them but at 1.45 px after 2.9 hours
+     (1273 tracks; the probe's cleanup, tracks under 10 frames or over 1 px, raised it from
+     0.89), and `TNIS0011` (an undistorted plate, 360 frames) all of them at 37 px after 5.1
+     hours. All three with the focal length fixed at 35 mm. Nuke Indie 17.1's CameraTracker,
+     headless (`nuke_probe19.py`, its first settings, the focal length refined): all three
+     solved, at 1.61, 1.94 and 1.85 px, in under 3 minutes each, focal lengths not checked
+     (on `sh010` it refined to 19.9 mm against the true 35 at 0.64 px; told 35 mm, 0.33 px).
+     Unknown why without looking at them, and their frames are not to be sent to a cloud
+     model; the report's refusal is the right answer for them today. A camera's own data, from
+     the vendor's camera reports or the EXR headers, is what the user expects to help (12-22);
+     the user has plates with camera info to try it on.
+   - Every track version carries a playblast (`playblast_track.py`, 12-22): the plate with the
+     survey's wireframe, a ground grid, each marker and its point through the camera as written
+     (`<shot>_track_vNNN_playblast.mov`, h264, burned in), and each frame's numbers
+     (`playblast.json`: markers, reprojection through the shipped camera, jitter). On `sh010`'s
+     track: 0.114 px through the published camera against the solve's 0.113, 6 s. A track that
+     passes its checks waits for the user's approval in the cockpit with it as the preview
+     (ADR-046, accepted 12-22, not built).
    - *Done when* the track's camera lines up with the plate in Blender and in the render: in the
      render, yes; in Blender, `sh010_layout.blend` opens with the camera and the plate behind it
      (looking through it is the user's).
