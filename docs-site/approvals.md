@@ -242,3 +242,17 @@ runs inside the studio, and the file it names is opened where it lies.
     The function above is the rule they will have to go through. See
     [Model routing and content flags](routing-and-content-flags.md) for the rest of what a
     content flag does.
+
+## A tool's own request
+
+!!! note "Planned"
+    Decided in ADR-046 (spec section 5.13), not built yet. Today only an agent's held call asks
+    for approval. Some work runs outside any agent session: the first is a shot's camera track,
+    whose playblast a person should look at before the track goes into the shot's layout.
+    `harness approval request` will let such a tool ask through this same gate. It sends
+    `workflow.approval_requested` with the payload above, from `tool:<name>`, with the
+    playblast as its preview and the shot's own content flags. It is listed and decided like
+    any other request, in `harness approve` and in the cockpit. `harness approval wait`
+    reports the decision by its exit code, and the orchestrator lets a decision for `tool:`
+    pass without a turn. Such a request holds no call, so once it is approved the next step
+    is the tool's to take.

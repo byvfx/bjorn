@@ -39,8 +39,14 @@ user, 12-14, and the docs' FAQ says so). The spec,
   (byvfx/bjornio#7, 12-22, after seven Astra looks; the user stopped the reviews there, so its
   last push was not looked at); the worktree `C:\bjornio-track` can go. BjornIO's own
   `frame-checks` branch (three commits, in `C:\bjornio`) is not pushed. On the client's real
-  plates the track is not there yet: `CWG0011` solved 46 of 131 frames at 9 px, `ESTU0001` all
-  156 but at 1.45 px and in 2.9 hours; both are refused by its gates, as they should be. (4) The MCP front. Houdini waits for a heavy scene
+  plates the track is not there yet: Blender solved `CWG0011` 46 of 131 frames at 9 px,
+  `ESTU0001` all 156 at 1.45 px in 2.9 hours, `TNIS0011` all 360 at 37 px in 5.1 hours, all
+  refused by its gates; Nuke Indie's CameraTracker, headless, solved all three at 1.6 to 1.9
+  px in under 3 minutes (focal lengths not checked). Every track version now carries a
+  playblast and per-frame numbers (`playblast_track.py`). Next for the track: ADR-046
+  (accepted 12-22, not built): a track that passes its checks waits for the user's approval
+  in the cockpit, the playblast as the preview, before `import_track.py` brings it in; and the
+  camera's own data (vendor reports, EXR headers) in the solve, on plates of the user's. (4) The MCP front. Houdini waits for a heavy scene
   from the user.
 - **The Nuke worker (12-14) is merged; `houdini-worker` follows the demo.** Phase 4's
   first two pull requests are in `main` on the user's word: the decisions (#68) and the Nuke
@@ -600,6 +606,10 @@ user, 12-14, and the docs' FAQ says so). The spec,
 
 ## Waiting on the user
 
+- **Plates with camera info (user, 12-22: "i should have some plates with camera info around
+  we could test").** Where they are, so their EXR headers can be read (Nuke's Read metadata
+  and the `OpenEXR` package both work here) and `track_shot.py` can take the lens and sensor
+  from them. The Meta drive's headers are not read: they are client work.
 - **ADR-036 is accepted as a direction (user, 12-10: "accept the shape and the file
   first", with a note that it may change with testing and hardening), and is not to be
   built now.** The user, as a user of the harness: it should "not just only do shots" but
