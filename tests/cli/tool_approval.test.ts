@@ -223,6 +223,16 @@ describe("harness approval: what is refused before the bus", () => {
     });
     expect(code).toBe(2);
     expect(err[0]).toBe("harness: --preview: the name holds the value of a secret of the environment, and it would go on the bus");
+    // Refused before any other check, so no error repeats the name: a root the map lacks too.
+    const unmapped: string[] = [];
+    await harness([...ask(map, "--preview", `plates://SYNTH/${secret}.mov`)], {
+      out: () => {},
+      err: (line) => unmapped.push(line),
+      env: { NATS_URL: "nats://127.0.0.1:1", OPENROUTER_API_KEY: secret },
+      now: () => NOW,
+    });
+    expect(unmapped.join("\n")).not.toContain(secret);
+    expect(unmapped[0]).toBe(err[0]);
   });
 
   test("a preview outside every root of the path map, or a URI of a root it lacks", async () => {

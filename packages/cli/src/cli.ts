@@ -446,6 +446,10 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
         const paths = () => (resolver ??= loadPathMap(mapPath));
         // The cockpit opens a preview only under a root of the path map (ADR-040): nothing else is asked with.
         const previewGiven = option("preview");
+        // A name with a secret of the environment in it is refused, not sent, changed or echoed (6.6).
+        if (previewGiven !== undefined && new Redactor(io.env).redact(previewGiven) !== previewGiven) {
+          throw new UsageError("--preview: the name holds the value of a secret of the environment, and it would go on the bus");
+        }
         let preview: string | null = null;
         if (previewGiven !== undefined && LogicalUri.safeParse(previewGiven).success) {
           const root = previewGiven.slice(0, previewGiven.indexOf("://"));
@@ -456,10 +460,6 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
         } else if (previewGiven !== undefined) {
           preview = paths().toLogical(here(previewGiven));
           if (preview === null) throw new UsageError(`--preview ${flat(previewGiven)}: no root of ${mapPath} holds it, and the cockpit opens nothing else`);
-        }
-        // A name with a secret of the environment in it is refused, not sent or changed (6.6).
-        if (preview !== null && new Redactor(io.env).redact(preview) !== preview) {
-          throw new UsageError("--preview: the name holds the value of a secret of the environment, and it would go on the bus");
         }
         const recordGiven = option("shot-record");
         let recordPath: string;
@@ -491,7 +491,9 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
           say({ ...approvalReport(id, found), published }, [
             `${published ? "asked" : "asked already"}: ${approvalLine(id, found)}`,
             ...(found.state === "pending"
-              ? [`  harness approve ${trace} or harness reject ${trace} --reason "..." decides it; harness approval wait ${id} waits for it`]
+              ? [
+                  `  harness approve ${found.request.trace.trace_id} --approval ${id} or harness reject ${found.request.trace.trace_id} --approval ${id} --reason "..." decides it; harness approval wait ${id} waits for it`,
+                ]
               : []),
           ]);
           return 0;
@@ -527,6 +529,8 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
           let found: ApprovalState = { state: "unknown" };
           try {
             found = approvalState(await readApprovals(js, jsm), id, io.now());
+            // The request this wait is for; one with its id asked since it aged off is another.
+            const waitedFor = found.state === "pending" ? found.request : undefined;
             while (found.state === "pending") {
               const now = io.now().getTime();
               if (now >= deadline) break;
@@ -534,6 +538,9 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
               const expires = Date.parse(String(found.request.payload.expires_at));
               await sleep(Math.max(0, Math.min(WAIT_POLL_MS, deadline - now, expires - now)));
               found = approvalState(await readApprovals(js, jsm), id, io.now());
+              if (waitedFor !== undefined && found.state !== "unknown" && found.request.payload.expires_at !== waitedFor.payload.expires_at) {
+                found = { state: "expired", request: waitedFor, decision: null };
+              }
             }
           } catch (error) {
             // The bus gone mid-wait (a restart; the connection does not reconnect) is no decision:
