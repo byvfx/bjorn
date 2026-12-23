@@ -471,19 +471,21 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
       ]);
       // Expired, it is no longer open: neither listed nor decided.
       expect((await harnessAt(["approve", request.trace_id])).code).toBe(2);
-      // Asked again, even at once (inside the bus's 15-minute window), it is a new request with a
-      // key of its own and a new expiry, listed, decided and waited for as the first was.
+      // Asked again, even at once (inside the bus's 15-minute window), it is a request of its own:
+      // a new approval id in the same trace, with a new expiry, listed, decided and waited for.
       const again = await asked("track_v005", "--ttl", "60");
-      expect(again).toMatchObject({ approval_id: request.approval_id, state: "pending", published: true });
+      expect(again).toMatchObject({ trace_id: request.trace_id, state: "pending", published: true });
+      expect(again.approval_id).not.toBe(request.approval_id);
       expect(again.expires_at > request.expires_at).toBe(true);
-      const requests = (await readApprovals(js, jsm)).filter((envelope) => envelope.payload.approval_id === request.approval_id);
-      expect(requests.map((envelope) => envelope.durability.idempotency_key)).toEqual([
-        `${request.approval_id}:requested`,
-        `${request.approval_id}:requested_after_${requests[0]!.event_id}`,
-      ]);
+      expect((await harnessAt(["approve", again.trace_id, "--approval", request.approval_id])).code).toBe(2); // the one seen before
       expect((await harnessAt(["approve", again.trace_id])).code).toBe(0);
       expect((await harnessAt(["approval", "wait", again.approval_id, "--json"])).document()).toMatchObject({ state: "approved", expires_at: again.expires_at });
-      expect(decisionLines(request.approval_id).map((line) => line.data?.decision)).toEqual(["requested", "expired", "requested", "approved"]);
+      // The first stays expired: its wait still says so, and the second's decision is not its.
+      expect((await harnessAt(["approval", "wait", request.approval_id])).code).toBe(2);
+      expect(decisionLines(request.approval_id).map((line) => line.data?.decision)).toEqual(["requested", "expired", "expired"]);
+      expect(decisionLines(again.approval_id).map((line) => line.data?.decision)).toEqual(["requested", "approved"]);
+      // Asked once more, the second stands, approved.
+      expect((await harnessAt([...ask("track_v005"), "--json"])).document()).toMatchObject({ approval_id: again.approval_id, state: "approved", published: false });
     });
 
     test("a secret of the environment in the summary reaches neither the bus nor the audit log", async () => {

@@ -264,7 +264,7 @@ The request is `workflow.approval_requested` with the payload above, from `tool:
 session `tool_sess_<name>_<show>_<sequence>_<shot>`, which no host opens. Its approval id is a
 hash of the tool, the shot and what is asked about, so asking again about the same thing
 sends nothing and reports the request that is there, unless that request expired: then it is
-asked again. Its preview is a logical URI under a root
+asked again, as a request with an approval id of its own in the same trace. Its preview is a logical URI under a root
 of the path map, its content flags are the shot record's, and it is routed `local_only`, so a
 webhook adapter sends no media whatever the flags. It stays open for 24 hours by default and
 for 7 days at most, the time `VFX_APPROVALS` keeps it.

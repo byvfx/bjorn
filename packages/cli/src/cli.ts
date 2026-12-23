@@ -64,8 +64,9 @@ import {
   approvalState,
   auditLines,
   isToolRequest,
-  toolApprovalId,
+  latestRequest,
   toolApprovalRequest,
+  toolTraceId,
 } from "./tool_approval.ts";
 import { whereLine, whereOnDisk } from "./where.ts";
 import { askWorkers, replyLines, workersRequest } from "./workers.ts";
@@ -395,7 +396,9 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
           if (isToolRequest(request) && !duplicate) record(auditLines.decided(request, sent));
           throw error;
         }
-        if (counted === null || counted.event_id !== sent.event_id || duplicate) {
+        // The same decision by two people has one event id: whose it is, is its stamp and its name.
+        const theirs = counted !== null && (counted.timestamp !== sent.timestamp || counted.payload.decision_by !== sent.payload.decision_by);
+        if (counted === null || counted.event_id !== sent.event_id || duplicate || theirs) {
           throw new ApprovalError(
             counted === null
               ? `the bus took the ${decision} decision for ${String(request.payload.approval_id)} as one it had already: nothing was sent; try again in 15 minutes`
@@ -425,6 +428,9 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
         if (target === null) throw new UsageError("approval request needs one --target show/sequence/shot");
         const token = (name: "tool" | "subject") => {
           const value = option(name);
+          if (value !== undefined && new Redactor(io.env).redact(value) !== value) {
+            throw new UsageError(`approval request --${name}: the value of a secret of the environment, and it would go on the bus`);
+          }
           if (value === undefined || !TOKEN.test(value)) {
             throw new UsageError(`approval request needs --${name} <name> of lowercase letters, digits and _${value === undefined ? "" : `, not "${flat(value)}"`}`);
           }
@@ -479,9 +485,9 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
           content_flags: shotFlags(recordPath),
           initiator: `${via}:${user}`,
         };
-        const id = toolApprovalId(tool, target, subject);
+        const trace = toolTraceId(tool, target, subject);
         const answer = (found: Exclude<ApprovalState, { state: "unknown" }>, published: boolean) => {
-          const trace = found.request.trace.trace_id;
+          const id = String(found.request.payload.approval_id);
           say({ ...approvalReport(id, found), published }, [
             `${published ? "asked" : "asked already"}: ${approvalLine(id, found)}`,
             ...(found.state === "pending"
@@ -495,18 +501,19 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
           // expiry. One that expired is asked again, with a new expiry.
           // Built at the moment it was judged, so one asked in place of an expired request is
           // stamped at or after that one's expiry, and stands in its place (askedById).
+          // The latest request asked about this thing (its trace) stands, unless it expired: then
+          // it is asked again as a request of its own, with an id of its own.
           const envelopes = await readApprovals(js, jsm);
           const now = io.now();
-          const before = approvalState(envelopes, id, now);
+          const latest = latestRequest(envelopes, trace);
+          const before: ApprovalState = latest === undefined ? { state: "unknown" } : approvalState(envelopes, String(latest.payload.approval_id), now);
           if (before.state !== "unknown" && before.state !== "expired") return answer(before, false);
           const request = toolApprovalRequest(ask, now, before.state === "expired" ? before.request : undefined);
           const { duplicate } = await jetStreamApprovals(js).publish(request);
           if (!duplicate) record(auditLines.requested(request));
-          // What stands is what the stream says: another asked the same at the same moment, or a
-          // decision for the request this one replaces came in before it, as it may.
-          const asked = approvalState(await readApprovals(js, jsm), id, io.now());
-          const ours = asked.state !== "unknown" && asked.request.event_id === request.event_id;
-          return answer(asked.state === "unknown" ? { state: "pending", request } : asked, ours && !duplicate);
+          // What stands is what the stream says: another asked the same at the same moment.
+          const asked = approvalState(await readApprovals(js, jsm), String(request.payload.approval_id), io.now());
+          return answer(asked.state === "unknown" ? { state: "pending", request } : asked, !duplicate);
         });
       }
       if (verb === "wait") {

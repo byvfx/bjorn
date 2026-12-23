@@ -14,14 +14,31 @@ export const MAX_TTL_SEC = 7 * 24 * 60 * 60;
 
 const payloadOf = (envelope: EventEnvelope) => envelope.payload as unknown as ApprovalGatePayload;
 
+const digest = (parts: readonly string[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 26);
+const askedAbout = (tool: string, target: ControlTarget, subject: string) => [`${TOOL_AGENT_PREFIX}${tool}`, target.show, target.sequence, target.shot, subject];
+
 /**
  * `apr_` and 26 hex digits of a hash of the tool, the shot and the subject, so asking again about
  * the same thing is the same request. The parts are hashed as a JSON list: `a_b/c/d` and
- * `a/b_c/d`, which read alike once joined with `_`, never share an id.
+ * `a/b_c/d`, which read alike once joined with `_`, never share an id. A request asked again once
+ * `expired` (the event id of the one before) ran out is a request of its own, with an id of its
+ * own: a decision made on the one before, and a wait for it, are never taken for it.
  */
-export function toolApprovalId(tool: string, target: ControlTarget, subject: string): string {
-  const parts = [`${TOOL_AGENT_PREFIX}${tool}`, target.show, target.sequence, target.shot, subject];
-  return `apr_${createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 26)}`;
+export function toolApprovalId(tool: string, target: ControlTarget, subject: string, expired?: string): string {
+  return `apr_${digest([...askedAbout(tool, target, subject), ...(expired === undefined ? [] : [expired])])}`;
+}
+
+/**
+ * The trace of everything asked about one thing: `trc_` and the digits of its first approval id,
+ * the same for every request asked again, so the latest of them is found by it.
+ */
+export function toolTraceId(tool: string, target: ControlTarget, subject: string): string {
+  return `trc_${digest(askedAbout(tool, target, subject))}`;
+}
+
+/** The latest request of `traceId` on the stream (oldest first), the one asking again starts from. */
+export function latestRequest(envelopes: readonly EventEnvelope[], traceId: string): EventEnvelope | undefined {
+  return envelopes.findLast((envelope) => envelope.topic === "workflow.approval_requested" && payloadOf(envelope).trace_id === traceId);
 }
 
 /** What a tool asks, as the command line gave it, checked. */
@@ -41,21 +58,19 @@ export interface ToolAsk {
 }
 
 /**
- * `workflow.approval_requested` for a tool: from `tool:<name>`, in a session no host opens, with
- * the trace id from the approval id's own digits. Routed `local_only` whatever the flags: the
+ * `workflow.approval_requested` for a tool: from `tool:<name>`, in a session no host opens, in
+ * the trace of what it asks about. Routed `local_only` whatever the flags: the
  * preview is the shot's own frames, and nothing in the request calls a model. `expired` is the
  * request it is asked in place of, when that one ran out.
  */
 export function toolApprovalRequest(ask: ToolAsk, now: Date, expired?: EventEnvelope): EventEnvelope {
-  const approvalId = toolApprovalId(ask.tool, ask.target, ask.subject);
+  const approvalId = toolApprovalId(ask.tool, ask.target, ask.subject, expired?.event_id);
   const { show, sequence, shot } = ask.target;
   return approvalRequest(
     {
       approval_id: approvalId,
-      // Asked again once `expired` ran out: a key of its own, the same for two asking at once.
-      ...(expired === undefined ? {} : { idempotency_key: `${approvalId}:requested_after_${expired.event_id}` }),
       agent: `${TOOL_AGENT_PREFIX}${ask.tool}`,
-      trace_id: `trc_${approvalId.slice("apr_".length)}`,
+      trace_id: toolTraceId(ask.tool, ask.target, ask.subject),
       hop_count: 0,
       max_hops: 5,
       session_id: `tool_sess_${ask.tool}_${show}_${sequence}_${shot}`,

@@ -60,12 +60,10 @@ export interface Asked {
 
 /**
  * Each approval id's request and decision among the stream's envelopes, oldest first. The request
- * is the first one, or a later one asked once the one before it had expired undecided, or
- * decided only at or after its expiry (a tool asks again, ADR-046); the same request again is a
- * replay. A decision counts when it comes after its request on the stream, by order and not by
- * any clock, and answers that request by name (`trace.parent_event_id`) and by the expiry it
- * repeats: one whose request aged off the stream, or that answers the request a later one stands
- * in place of, answers neither, even where the later one has the same event id.
+ * is the first one with the id; the same request again is a replay. A decision counts when it
+ * comes after its request on the stream, by order and not by any clock, and answers that request
+ * by name (`trace.parent_event_id`) and by the expiry it repeats: one whose request aged off the
+ * stream answers no request asked with the id since, even one with the same event id (ADR-046).
  */
 export function askedById(envelopes: readonly EventEnvelope[]): Map<string, Asked> {
   const byId = new Map<string, Asked>();
@@ -73,10 +71,7 @@ export function askedById(envelopes: readonly EventEnvelope[]): Map<string, Aske
     const id = payloadOf(envelope).approval_id;
     const known = byId.get(id);
     if (envelope.topic === "workflow.approval_requested") {
-      const expiresAt = known === undefined ? 0 : Date.parse(payloadOf(known.request).expires_at);
-      const lapsed =
-        known !== undefined && expiresAt <= Date.parse(envelope.timestamp) && (known.decision === null || expiresAt <= Date.parse(known.decision.timestamp));
-      if (known === undefined || lapsed) byId.set(id, { request: envelope, decision: null });
+      if (known === undefined) byId.set(id, { request: envelope, decision: null });
     } else if (
       (envelope.topic === "workflow.approved" || envelope.topic === "workflow.rejected") &&
       known !== undefined &&

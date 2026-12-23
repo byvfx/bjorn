@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { EventEnvelope } from "@vfx-harness/contracts";
 import { afterEach, describe, expect, test } from "vitest";
 import { harness } from "../../packages/cli/src/cli.ts";
-import { type ToolAsk, approvalState, toolApprovalId, toolApprovalRequest } from "../../packages/cli/src/tool_approval.ts";
+import { type ToolAsk, approvalState, latestRequest, toolApprovalId, toolApprovalRequest } from "../../packages/cli/src/tool_approval.ts";
 import { approvalDecision } from "../../packages/orchestrator/src/approvals.ts";
 import { currentPlatform } from "../../packages/orchestrator/src/path_map.ts";
 
@@ -124,30 +124,28 @@ describe("what became of a request (as the host judges one, 5.10)", () => {
     expect(approvalState([request, behind], id, NOW)).toEqual({ state: "approved", request, decision: behind });
   });
 
-  test("asked again once expired: the new request stands, and an answer to the old one does not count for it", () => {
+  test("asked again once expired: a request of its own in the same trace; the first's answer and its wait are not its", () => {
     const again = toolApprovalRequest(ASK, at("2026-12-10T08:00:00Z"), request); // open until 2026-12-11T08:00:00Z
-    expect(again.durability.idempotency_key).toBe(`${id}:requested_after_${request.event_id}`);
-    expect(again.event_id).not.toBe(request.event_id);
-    // An answer to the first, sent before it ran out but on the stream after the second: not the second's.
-    const delayed = decided("approved", "2026-12-09T20:15:00Z");
-    expect(approvalState([request, again, delayed], id, at("2026-12-10T09:00:00Z"))).toEqual({ state: "pending", request: again });
+    const againId = String(again.payload.approval_id);
+    expect(againId).toBe(toolApprovalId(ASK.tool, SHOT, ASK.subject, request.event_id));
+    expect(againId).not.toBe(id);
+    expect(again.trace.trace_id).toBe(request.trace.trace_id);
+    expect(latestRequest([request, again], request.trace.trace_id)).toBe(again);
     const later = at("2026-12-10T09:00:00Z");
-    expect(approvalState([request, again], id, later)).toEqual({ state: "pending", request: again });
-    const late = decided("approved", "2026-12-09T21:00:00Z"); // after the first one's expiry
-    expect(approvalState([request, late, again], id, later)).toEqual({ state: "pending", request: again });
+    // An answer to the first, sent before it ran out but on the stream after the second: the first's only.
+    const delayed = decided("approved", "2026-12-09T20:15:00Z");
+    expect(approvalState([request, again, delayed], againId, later)).toEqual({ state: "pending", request: again });
+    expect(approvalState([request, again, delayed], id, later)).toEqual({ state: "approved", request, decision: delayed });
     const answer = approvalDecision(again, "rejected", "cli:maya", "the floor slides", at("2026-12-10T08:30:00Z"));
-    // Its own key, so the bus never takes it for the first request's decision.
-    expect(answer.durability.idempotency_key).toBe(`${id}:requested_after_${request.event_id}:rejected`);
-    expect(approvalState([request, late, again, answer], id, later)).toEqual({ state: "rejected", request: again, decision: answer });
-    // Asked again with the first's key, its request aged off the stream: an answer to the first
-    // that reached the stream late still repeats the first one's expiry, and answers neither.
+    expect(approvalState([request, again, delayed, answer], againId, later)).toEqual({ state: "rejected", request: again, decision: answer });
+    // Asked fresh with the first's id once the first aged off the stream: an answer to the first
+    // that reached the stream late repeats the first one's expiry, and answers none.
+    const late = decided("approved", "2026-12-09T21:00:00Z");
     const fresh = toolApprovalRequest(ASK, at("2026-12-16T00:00:00Z"));
     expect(fresh.event_id).toBe(request.event_id);
     expect(approvalState([fresh, late], id, at("2026-12-16T01:00:00Z"))).toEqual({ state: "pending", request: fresh });
-    // Asked again while the first is open, or once it was decided in time: a replay of the first.
+    // The first asked again while it is open: a replay of it.
     expect(approvalState([request, toolApprovalRequest(ASK, at("2026-12-09T08:00:00Z"))], id, NOW)).toMatchObject({ state: "pending", request });
-    const timely = decided("approved", "2026-12-08T21:00:00Z");
-    expect(approvalState([request, timely, again], id, later)).toEqual({ state: "approved", request, decision: timely });
   });
 
   test("a decision made at or after expires_at is an expiry, whatever it says", () => {
