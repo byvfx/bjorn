@@ -14,9 +14,9 @@ for final waits for a person to approve it.
 !!! note "Where it stands"
 
     The parts of the control plane are built and tested against a mock worker: contracts, the
-    sidecar server, the supervisor, sessions, the bus, schedules, recipes, the `harness` CLI
+    sidecar server, the supervisor, sessions, the bus, schedules, recipes, the `bjorn` CLI
     and the approval gate. The orchestrator runs as one process per shot
-    (`pnpm orchestrator`), and `harness workers` reports on the sidecars it supervises. The
+    (`pnpm orchestrator`), and `bjorn workers` reports on the sidecars it supervises. The
     end-to-end acceptance tests of Phase 1 pass against the mock. Four real workers are built.
     Phase 2's acceptance test runs the [Blender](blender-worker.md) and
     [OpenUSD](usd-worker.md) workers in one chain over the bus, and Phase 3's runs the
@@ -30,7 +30,7 @@ for final waits for a person to approve it.
 ```mermaid
 flowchart LR
   cron["cron bridge<br/>schedules.json"] --> bus
-  cli["harness CLI<br/>recipes"] --> bus
+  cli["bjorn CLI<br/>recipes"] --> bus
   bus(["NATS JetStream<br/>events · approvals · dead letters"]) --> host
   subgraph host ["Pi Durable host"]
     direction TB
@@ -74,7 +74,7 @@ flowchart LR
 
 ### Run it
 
-- [The harness CLI](harness-cli.md)
+- [The bjorn CLI](bjorn-cli.md)
 - [Recipes](recipes.md)
 - [Schedules and the cron bridge](schedules.md)
 - [Configuration](configuration.md)

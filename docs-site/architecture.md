@@ -22,19 +22,19 @@ page describes it as it stands in the code.
 ```mermaid
 flowchart LR
   cron[Cron bridge] -->|envelope| events[(VFX_EVENTS)]
-  cli[harness CLI] -->|"harness run"| events
+  cli[bjorn CLI] -->|"bjorn run"| events
   events --> disp[Dispatcher]
   disp --> host[Pi Durable host]
   host --> session[Agent session]
   session -->|"JSON-RPC 2.0, NDJSON"| sidecar[Sidecar worker]
   sup[Sidecar supervisor] -.->|"spawn, ping, respawn"| sidecar
   host -->|"gated call: approval_requested"| approvals[(VFX_APPROVALS)]
-  cli -->|"harness approve or reject"| approvals
+  cli -->|"bjorn approve or reject"| approvals
   approvals -->|decision| disp
   disp -->|"cannot be processed"| dlq[(VFX_DLQ)]
 ```
 
-A schedule or a `harness run` puts an envelope on `VFX_EVENTS`. The dispatcher hands it to the
+A schedule or a `bjorn run` puts an envelope on `VFX_EVENTS`. The dispatcher hands it to the
 host, which runs one turn of the agent the envelope names. The agent reads and changes its
 scene through its own sidecar. A call that needs approval is stored instead of sent, and a
 request goes to `VFX_APPROVALS`; the decision comes back through the same dispatcher and the
@@ -48,7 +48,7 @@ the [roadmap](roadmap.md) has the phase each one belongs to.
 
 ```mermaid
 flowchart TB
-  cockpit["Cockpit<br/>(panel in Blender)"] -->|"runs harness"| cli[harness CLI]
+  cockpit["Cockpit<br/>(panel in Blender)"] -->|"runs bjorn"| cli[bjorn CLI]
   cron[Cron bridge] --> bus
   cli --> bus[("Event bus, NATS JetStream<br/>events, approvals, dead letters")]
 
@@ -74,7 +74,7 @@ flowchart TB
   classDef planned stroke-dasharray: 6 4,opacity:0.5
 ```
 
-The cockpit holds no connection to the bus: it runs the `harness` command, which publishes
+The cockpit holds no connection to the bus: it runs the `bjorn` command, which publishes
 for it, and reads the orchestrator's audit log (not drawn) for its activity. The host makes
 the JSON-RPC calls to a worker; the supervisor starts, pings and restarts it. The mock worker is the
 in-memory stand-in the tests run against.
@@ -113,7 +113,7 @@ endpoint, and the host only ever uses the endpoint of the DCC a session belongs 
 | Model routing, compaction | `packages/orchestrator/src/llm_routing.ts`, `compaction.ts` | TypeScript | <span class="bj-badge bj-badge-built">Built</span> |
 | Supervisor, sidecar client | `packages/orchestrator/src/supervisor.ts`, `sidecar_client.ts` | TypeScript | <span class="bj-badge bj-badge-built">Built</span> |
 | Path map, audit log, redaction | `packages/orchestrator/src/path_map.ts`, `audit_log.ts`, `redact.ts` | TypeScript | <span class="bj-badge bj-badge-built">Built</span> |
-| `harness` CLI | `packages/cli` | TypeScript | <span class="bj-badge bj-badge-built">Built</span> |
+| `bjorn` CLI | `packages/cli` | TypeScript | <span class="bj-badge bj-badge-built">Built</span> |
 | Common sidecar server | `packages/sidecars/common-py` | Python | <span class="bj-badge bj-badge-built">Built</span> |
 | Mock worker | `packages/sidecars/mock-worker` | Python | <span class="bj-badge bj-badge-built">Built</span> |
 | Orchestrator entry point, worker control | `packages/orchestrator/src/main.ts`, `orchestrator.ts`, `control.ts` | TypeScript | <span class="bj-badge bj-badge-built">Built</span> |
@@ -130,7 +130,7 @@ Python.
 
 ## The orchestrator process
 
-Three programs run today: the cron bridge (`pnpm cron-bridge`), the CLI (`pnpm harness`) and
+Three programs run today: the cron bridge (`pnpm cron-bridge`), the CLI (`pnpm bjorn`) and
 the orchestrator (`pnpm orchestrator --target <show>/<sequence>/<shot>`). One orchestrator
 process serves one shot. It holds the layers from the dispatcher down:
 
@@ -140,13 +140,13 @@ process serves one shot. It holds the layers from the dispatcher down:
   one on `VFX_EVENTS` and one on the decisions on `VFX_APPROVALS`.
 - A subject names no shot, so every orchestrator receives every event. It acknowledges an
   event for another shot without running or recording it.
-- It answers `harness workers status`, `ping` and `restart` over core NATS request/reply,
+- It answers `bjorn workers status`, `ping` and `restart` over core NATS request/reply,
   with no stream behind it. See [Event bus](event-bus.md#worker-control-requests).
 - The first SIGINT or SIGTERM stops it cleanly: the consumers stop, the messages under way
   finish, the sessions close and the sidecars are reaped.
 
 [Sessions and dispatch](sessions-and-dispatch.md#the-orchestrator-process) has the detail, and
-[The harness CLI](harness-cli.md) has the syntax of `harness workers`.
+[The bjorn CLI](bjorn-cli.md) has the syntax of `bjorn workers`.
 
 !!! note "Planned"
     One process for a whole sequence is recorded as later work (ADR-026). Most tests of

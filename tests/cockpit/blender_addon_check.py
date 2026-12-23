@@ -2,7 +2,7 @@
 
     blender --background --factory-startup --python blender_addon_check.py -- <zip> <work dir>
 
-The harness command is replaced by a function that records what it was asked, so this checks
+The bjorn command is replaced by a function that records what it was asked, so this checks
 the add-on in Blender (registration, settings, operators, the snapshot they leave), not the
 command. Prints COCKPIT_OK at the end; any failure is a traceback and exit code 1.
 """

@@ -12,7 +12,7 @@ ComfyUI and Nuke are built, and each has a page that says what it needs.
 | The four checks (lint, typecheck, vitest, pytest) | <span class="bj-badge bj-badge-built">Built</span> |
 | Local NATS JetStream with its three streams (`pnpm bus:up`) | <span class="bj-badge bj-badge-built">Built</span> |
 | The mock worker, started by hand | <span class="bj-badge bj-badge-built">Built</span> |
-| `pnpm harness ...`, `harness workers` included, and `pnpm cron-bridge` | <span class="bj-badge bj-badge-built">Built</span> |
+| `pnpm bjorn ...`, `bjorn workers` included, and `pnpm cron-bridge` | <span class="bj-badge bj-badge-built">Built</span> |
 | `pnpm orchestrator --target show/sequence/shot`: one shot's orchestrator, which consumes that shot's events and runs its agents | <span class="bj-badge bj-badge-built">Built</span> |
 | The end-to-end acceptance tests of Phase 1 (`tests/e2e`, on the live bus with the mock worker) | <span class="bj-badge bj-badge-built">Built</span> |
 | The end-to-end acceptance test of Phase 2 (`tests/e2e`, on the live bus with Blender and OpenUSD) | <span class="bj-badge bj-badge-built">Built</span> |
@@ -116,11 +116,11 @@ the faults, and [Sidecar protocol](sidecar-protocol.md) has every method.
 
 ## Publish a recipe
 
-`harness run` compiles a recipe and its parameters into one event and publishes it to
+`bjorn run` compiles a recipe and its parameters into one event and publishes it to
 `VFX_EVENTS`:
 
 ```sh
-pnpm harness run --recipe recipes/nightly_slapcomp.yaml \
+pnpm bjorn run --recipe recipes/nightly_slapcomp.yaml \
   --param show=TEST_SHOW --param sequence=sq010 --param shot=sh010
 ```
 
@@ -132,16 +132,16 @@ running orchestrator. On success it prints three lines:
 - the trace id, the session (`pi_sess_nuke_TEST_SHOW_sq010_sh010`) and the idempotency key
   (`sh010:nightly_slapcomp:nuke:<26 hex digits>:run`)
 - because this recipe has `requires_approval: true`, a reminder that an export or final render
-  in it waits for `harness approve <trace_id>`
+  in it waits for `bjorn approve <trace_id>`
 
-`harness run` does not wait for the run. On its own it proves that the recipe, its parameters
+`bjorn run` does not wait for the run. On its own it proves that the recipe, its parameters
 and the envelope are valid, and that the bus accepts the publish. The envelope stays in
 `VFX_EVENTS` until the orchestrator of its shot consumes it, which is the next section.
 
-Two more commands work without an orchestrator: `pnpm harness schedule list` reads
+Two more commands work without an orchestrator: `pnpm bjorn schedule list` reads
 `schedules.json` and prints each schedule with its next fire time, and `pnpm cron-bridge --once`
 publishes whatever fired in the last five minutes and exits. See
-[The harness CLI](harness-cli.md) and [Schedules and the cron bridge](schedules.md).
+[The bjorn CLI](bjorn-cli.md) and [Schedules and the cron bridge](schedules.md).
 
 ## Start the orchestrator for one shot
 
@@ -154,7 +154,7 @@ pnpm orchestrator --target TEST_SHOW/sq010/sh010
 It loads `agents.json` and `path_map.json`, connects to the bus, and starts one sidecar per
 agent in `agents.json` by running the agent's `sidecar_cmd` with the sidecar flags appended.
 Then it opens the Pi Durable host, creates two durable consumers of its own (one on
-`VFX_EVENTS`, one on the decisions in `VFX_APPROVALS`) and answers `harness workers`.
+`VFX_EVENTS`, one on the decisions in `VFX_APPROVALS`) and answers `bjorn workers`.
 [Configuration](configuration.md#the-orchestrator) lists its flags, what it writes and how it
 exits.
 
@@ -218,20 +218,20 @@ Once the sidecars are up it prints three lines:
 - the two durable consumers, named
   `orchestrator_TEST_SHOW_sq010_sh010_<8 hex digits>_events` on `VFX_EVENTS` and
   `..._decisions` on `VFX_APPROVALS`
-- a reminder that `harness workers status --target TEST_SHOW/sq010/sh010` asks it how its
+- a reminder that `bjorn workers status --target TEST_SHOW/sq010/sh010` asks it how its
   sidecars are
 
 That last command needs no model, so it is the quickest check that the process is up:
 
 ```sh
-pnpm harness workers status --target TEST_SHOW/sq010/sh010
+pnpm bjorn workers status --target TEST_SHOW/sq010/sh010
 ```
 
 It prints one line per sidecar, starting
 `TEST_SHOW/sq010/sh010 (<host>:<pid>) nuke: warm, pid <pid>, last ping <time>`. See
-[The harness CLI](harness-cli.md#harness-workers).
+[The bjorn CLI](bjorn-cli.md#bjorn-workers).
 
-### What happens to a harness run event
+### What happens to a bjorn run event
 
 With the orchestrator up, the event from [Publish a recipe](#publish-a-recipe) is delivered to
 its events consumer. An event published before the orchestrator first started is delivered too:
@@ -242,7 +242,7 @@ a new shot's consumer starts from what `VFX_EVENTS` still holds.
 2. For its own shot, the dispatcher appends an `event_received` line to `logs/audit.jsonl`.
 3. The host opens the session's store, here
    `data/sessions/pi_sess_nuke_TEST_SHOW_sq010_sh010.sqlite`. From then on
-   `pnpm harness sessions list` shows the session.
+   `pnpm bjorn sessions list` shows the session.
 4. The host runs the agent's turn on the agent's `primary_llm`. The agent's tools are the
    sidecar's `scene.inspect`, `scene.validate`, `scene.mutate` and `scene.checkpoint`.
 5. A turn that completes records the event's idempotency key as `completed` in the session,
@@ -260,7 +260,7 @@ scripted stand-in for the model, not a real one.
     has given one opens its agent's `workfile` from
     [`agents.json`](configuration.md#agentsjson). The agents file written above gives its
     agent none, so either add a `workfile` to it or name one for the run with
-    `harness run --workfile`: a path under one of the roots in `path_map.json`, which the
+    `bjorn run --workfile`: a path under one of the roots in `path_map.json`, which the
     mock worker checks and does not read. Without either, the mock worker answers every scene
     call the agent makes with `-32001` and detail `NO_SCENE_OPEN`.
 
@@ -271,8 +271,8 @@ closes the sessions and reaps the sidecars. A second Ctrl+C kills the sidecars a
 
 | Symptom | What to do |
 | :--- | :--- |
-| `harness: NATS is not reachable at ...` | Run `pnpm bus:up`, or set `NATS_URL` to where the bus is. |
-| `harness: the bus refused it: ...` | The server answered but a stream is missing. `pnpm bus:up` creates the streams. |
+| `bjorn: NATS is not reachable at ...` | Run `pnpm bus:up`, or set `NATS_URL` to where the bus is. |
+| `bjorn: the bus refused it: ...` | The server answered but a stream is missing. `pnpm bus:up` creates the streams. |
 | Port 4222 or 8222 is taken | Set `NATS_PORT` or `NATS_MONITOR_PORT` before `pnpm bus:up`. The CLI, the cron bridge and the tests read `NATS_PORT` too, so set it in their shell as well. |
 | The bus holds stale data | `pnpm bus:down`, then `docker compose -f infra/docker-compose.yml down -v` drops the volume. |
 | A stream file in `infra/nats/streams/` was edited | Run `pnpm bus:up` again. It rebuilds `nats-init` and updates the stream. |
@@ -283,12 +283,12 @@ closes the sessions and reaps the sidecars. A second Ctrl+C kills the sidecars a
 | `orchestrator: NATS is not reachable at ...` | Run `pnpm bus:up`, or set `NATS_URL`. |
 | `orchestrator: the <dcc> sidecar (<agent>) did not start: ...` | That agent's `sidecar_cmd` did not produce a listening sidecar. The orchestrator goes on with the others. |
 | `orchestrator: no sidecar of agents.json started for ...` | No `sidecar_cmd` worked. Give `--agents` a file whose commands exist, such as the mock worker's. |
-| `harness: no orchestrator is running: ...` | `harness workers` found nothing listening. Start an orchestrator. |
-| `harness: no orchestrator serves <show>/<sequence>/<shot>` | Orchestrators are running, but none for that `--target`. |
+| `bjorn: no orchestrator is running: ...` | `bjorn workers` found nothing listening. Start an orchestrator. |
+| `bjorn: no orchestrator serves <show>/<sequence>/<shot>` | Orchestrators are running, but none for that `--target`. |
 
 The audit trail is `audit.jsonl`, written by the orchestrator's `AuditLog`. `pnpm orchestrator`
 writes it to `logs/` in the repository root unless `--logs` names another folder. The mock
-worker started by hand and `harness run` on its own write no audit file. The mock worker's own
+worker started by hand and `bjorn run` on its own write no audit file. The mock worker's own
 log lines go to stderr.
 
 ## Working from a network share

@@ -61,9 +61,9 @@ Around those two planes:
   with backoff, restore the last checkpoint, reap on shutdown.
 - The [orchestrator process](sessions-and-dispatch.md#the-orchestrator-process) wires the
   dispatcher, the host and the supervisor together for one shot: it starts the shot's sidecars, consumes the bus, and answers
-  `harness workers` when a person asks how the sidecars are.
+  `bjorn workers` when a person asks how the sidecars are.
 - [Recipes](recipes.md) are named, parameterised tasks in YAML, run by hand with the
-  [`harness` CLI](harness-cli.md) or on a schedule.
+  [`bjorn` CLI](bjorn-cli.md) or on a schedule.
 - The [contracts](contracts.md) package is the source of every shape on the wire: JSON Schemas
   with matching TypeScript and Python models, judged by four validators that must agree.
 
@@ -78,8 +78,8 @@ Around those two planes:
 | Supervisor, path map, audit log, redaction | <span class="bj-badge bj-badge-built">Built</span> |
 | Pi Durable host, dispatcher, compaction, model routing | <span class="bj-badge bj-badge-built">Built</span> |
 | Cron bridge | <span class="bj-badge bj-badge-built">Built</span> |
-| `harness` CLI, recipes, the approval gate | <span class="bj-badge bj-badge-built">Built</span> |
-| The orchestrator's entry point and `harness workers` | <span class="bj-badge bj-badge-built">Built</span> |
+| `bjorn` CLI, recipes, the approval gate | <span class="bj-badge bj-badge-built">Built</span> |
+| The orchestrator's entry point and `bjorn workers` | <span class="bj-badge bj-badge-built">Built</span> |
 | End-to-end acceptance tests for Phase 1 | <span class="bj-badge bj-badge-built">Built</span> |
 | OpenUSD worker | <span class="bj-badge bj-badge-built">Built</span> |
 | Blender worker | <span class="bj-badge bj-badge-built">Built</span> |

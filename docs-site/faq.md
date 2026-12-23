@@ -24,7 +24,7 @@ for that DCC. [How it compares](how-it-compares.md) sets the two side by side.
 ### Can I type what I want and have an agent do it?
 
 Not today. Work reaches an agent as a [recipe](recipes.md): a named task in YAML with
-parameters, run by hand with [`harness run`](harness-cli.md#harness-run), on a
+parameters, run by hand with [`bjorn run`](bjorn-cli.md#bjorn-run), on a
 [schedule](schedules.md), from a button in [the cockpit](cockpit.md), or as a
 [handoff](sessions-and-dispatch.md#handoffs) from another agent. A recipe's instructions are
 free text, so writing a new recipe is how you ask for something new.
@@ -148,11 +148,11 @@ local models the cost is the machine's time.
 
 ### How do I see what an agent did?
 
-- [`harness workers status`](harness-cli.md#harness-workers) says whether an orchestrator
+- [`bjorn workers status`](bjorn-cli.md#bjorn-workers) says whether an orchestrator
   serves the shot and how each worker is.
 - The [audit log](security.md#audit-log), `logs/audit.jsonl`, has a line for every event,
   call, rollback, approval and dead letter, joined by a trace id.
-- [`harness sessions`](harness-cli.md#harness-sessions) lists the sessions and their state.
+- [`bjorn sessions`](bjorn-cli.md#bjorn-sessions) lists the sessions and their state.
 - In Blender, the cockpit's Activity part shows the shot's latest audit lines.
 
 !!! note "Not there yet"
@@ -203,7 +203,7 @@ running twice, and a worker that dies is started again with its latest checkpoin
 
 That is the recipe's choice. On an event marked `requires_approval`, an export, a queued
 workflow and a final render [are held](approvals.md#when-a-call-is-held) until someone runs
-`harness approve`, and a request nobody decides expires. On an event without the mark nothing
+`bjorn approve`, and a request nobody decides expires. On an event without the mark nothing
 is held: validation, the path jail and write-once publish still apply. Of the shipped recipes,
 `nightly_slapcomp` and `nuke_shot_comp` ask for approval, and the layout and plate recipes do
 not.

@@ -18,7 +18,7 @@ server beside it; a copy of the script saved before each batch is the failed bat
 and the checkpoint; a render cannot be stopped, so a cancelled one ends the worker; its tests
 run inside a real Nuke and CI skips them), the orchestrator (`packages/orchestrator`, TypeScript:
 it supervises the sidecars, runs the agents' sessions and writes `logs/audit.jsonl`, every line
-through a redactor), the `harness` command (`packages/cli`), the cockpit
+through a redactor), the `bjorn` command (`packages/cli`), the cockpit
 (`packages/cockpit/blender`: an add-on that is a panel in the artist's own Blender), the
 recipes (`recipes/`: the YAML an agent follows, and `recipes/nuke/shot_comp.py`, which runs
 inside Nuke and writes a shot's comp script), the local bus topology (`infra/`) and the tests
@@ -63,7 +63,7 @@ Also check the project's own rules, where the change breaks one:
   and messages only, never the values sent;
 - a sidecar never writes to the socket itself except through `CallContext.progress`;
 - the cockpit holds no API key and changes no scene. Its `core.py` imports no `bpy`; it runs
-  the `harness` command as Node on the source, never through a shell, with `--json --via
+  the `bjorn` command as Node on the source, never through a shell, with `--json --via
   cockpit` and an environment without anything named like a secret, and reads `audit.jsonl`.
   Its `ui.py` draws the snapshot `core.Cockpit` leaves and queues work on the cockpit's
   thread: the command never runs while Blender draws. It opens an approval request's preview

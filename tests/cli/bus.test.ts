@@ -1,7 +1,7 @@
-// The harness CLI on a live JetStream (spec 5.8, 5.10, ADR-025): `harness run` publishes the
-// recipe's envelope to VFX_EVENTS, `harness approve` finds an open request on VFX_APPROVALS and
+// The bjorn CLI on a live JetStream (spec 5.8, 5.10, ADR-025): `bjorn run` publishes the
+// recipe's envelope to VFX_EVENTS, `bjorn approve` finds an open request on VFX_APPROVALS and
 // answers it, and the orchestrator's consumer on VFX_APPROVALS hands the decision on; a tool asks
-// with `harness approval request` and learns the decision with `harness approval wait` (ADR-046).
+// with `bjorn approval request` and learns the decision with `bjorn approval wait` (ADR-046).
 //
 // Needs `pnpm bus:up`; SKIP_NATS_TESTS=1 skips it (see tests/contract/jetstream.test.ts).
 import { randomUUID } from "node:crypto";
@@ -13,7 +13,7 @@ import { type NatsConnection, connect } from "@nats-io/transport-node";
 import { AuditEntry, EventEnvelope } from "@vfx-harness/contracts";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { readApprovals } from "../../packages/cli/src/approve.ts";
-import { type Io, harness } from "../../packages/cli/src/cli.ts";
+import { type Io, bjorn } from "../../packages/cli/src/cli.ts";
 import { printableNatsUrl } from "../../packages/cron-bridge/src/index.ts";
 import { approvalMessages } from "../orchestrator/envelopes.ts";
 import {
@@ -32,7 +32,7 @@ const consumerDefaults: Partial<ConsumerConfig> = JSON.parse(
 );
 const SLAPCOMP = new URL("../../recipes/nightly_slapcomp.yaml", import.meta.url);
 
-describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live bus", { timeout: 30_000 }, () => {
+describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the bjorn CLI on a live bus", { timeout: 30_000 }, () => {
   let nc: NatsConnection;
   let js: JetStreamClient;
   let jsm: JetStreamManager;
@@ -58,7 +58,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
   const streams = () => {
     const out: string[] = [];
     const err: string[] = [];
-    const io: Io = { out: (line) => out.push(line), err: (line) => err.push(line), env: { NATS_URL: url, HARNESS_USER: "tester" }, now: () => new Date() };
+    const io: Io = { out: (line) => out.push(line), err: (line) => err.push(line), env: { NATS_URL: url, BJORN_USER: "tester" }, now: () => new Date() };
     return { io, out, err };
   };
 
@@ -83,15 +83,15 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
-  test("harness run publishes the recipe's envelope once, with its key as Nats-Msg-Id", async () => {
+  test("bjorn run publishes the recipe's envelope once, with its key as Nats-Msg-Id", async () => {
     const recipe = join(dir, "slapcomp.yaml");
     writeFileSync(recipe, readFileSync(SLAPCOMP, "utf8").replace("topic: \"schedule.nuke.dailies_slapcomp\"", `topic: "${topic}"`));
     const { io, out, err } = streams();
     const argv = ["run", "--recipe", recipe, "--param", "show=TEST_SHOW", "--param", "sequence=sq010", "--param", "shot=sh010", "--param", "frame_range=1001-1010"];
-    expect(await harness(argv, io)).toBe(0);
+    expect(await bjorn(argv, io)).toBe(0);
     expect(err).toEqual([]);
     expect(out[0]).toMatch(new RegExp(`^published evt_[0-9a-f]{26} on ${topic.replaceAll(".", "\\.")}$`));
-    expect(out.join("\n")).toContain("waits for approval: harness approve trc_nightly_slapcomp_TEST_SHOW_sq010_sh010_");
+    expect(out.join("\n")).toContain("waits for approval: bjorn approve trc_nightly_slapcomp_TEST_SHOW_sq010_sh010_");
 
     const stored = await jsm.streams.getMessage("VFX_EVENTS", { last_by_subj: topic });
     const envelope = EventEnvelope.parse(JSON.parse(new TextDecoder().decode(stored!.data)));
@@ -106,7 +106,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
 
     // With --json the answer is one document, and --via signs the run (ADR-040).
     const panel = streams();
-    expect(await harness([...argv, "--json", "--via", "cockpit"], panel.io)).toBe(0);
+    expect(await bjorn([...argv, "--json", "--via", "cockpit"], panel.io)).toBe(0);
     expect(panel.out).toHaveLength(1);
     const sent = EventEnvelope.parse(JSON.parse(new TextDecoder().decode((await jsm.streams.getMessage("VFX_EVENTS", { last_by_subj: topic }))!.data)));
     expect(JSON.parse(panel.out[0]!)).toEqual({
@@ -135,7 +135,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
     });
     try {
       const { io, out, err } = streams();
-      expect(await harness(["workers", "restart", "usd", "--target", `TEST_SHOW/sq010/${shot}`, "--json"], io)).toBe(1);
+      expect(await bjorn(["workers", "restart", "usd", "--target", `TEST_SHOW/sq010/${shot}`, "--json"], io)).toBe(1);
       expect(out.map((line) => JSON.parse(line))).toEqual([{ replies: [], malformed: 1 }]);
       expect(err.join("\n")).toContain("1 answer was not a harness_control.v1 reply");
     } finally {
@@ -148,10 +148,10 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
     writeFileSync(recipe, readFileSync(SLAPCOMP, "utf8").replace("topic: \"schedule.nuke.dailies_slapcomp\"", `topic: "nowhere.cli_test_${run}.slapcomp"`));
     const { io, out, err } = streams();
     const argv = ["run", "--recipe", recipe, "--param", "show=TEST_SHOW", "--param", "sequence=sq010", "--param", "shot=sh010", "--param", "frame_range=1001-1010"];
-    expect(await harness(argv, io)).toBe(2);
+    expect(await bjorn(argv, io)).toBe(2);
     expect(out).toEqual([]);
     expect(err).toHaveLength(1);
-    expect(err[0]).toMatch(/^harness: the bus refused it: .*pnpm bus:up/);
+    expect(err[0]).toMatch(/^bjorn: the bus refused it: .*pnpm bus:up/);
   });
 
   test("schedule run-now publishes the minute's envelopes with the bridge's keys, once", async () => {
@@ -180,11 +180,11 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
     );
     writeFileSync(recipe, readFileSync(SLAPCOMP, "utf8").replace("topic: \"schedule.nuke.dailies_slapcomp\"", `topic: "${topic}"`));
     const first = streams();
-    expect(await harness(["schedule", "run-now", `cli_test_${run}`, "--schedules", schedulesPath], first.io)).toBe(0);
+    expect(await bjorn(["schedule", "run-now", `cli_test_${run}`, "--schedules", schedulesPath], first.io)).toBe(0);
     expect(first.out[0]).toMatch(new RegExp(`^published: sh020:cli_test_${run}:[0-9]{4}-[0-9]{2}-[0-9]{2} \\(trace trc_cli_test_${run}_`));
     expect(first.out.join("\n")).toContain("the session drops it as a duplicate");
     const second = streams();
-    expect(await harness(["schedule", "run-now", `cli_test_${run}`, "--schedules", schedulesPath], second.io)).toBe(0);
+    expect(await bjorn(["schedule", "run-now", `cli_test_${run}`, "--schedules", schedulesPath], second.io)).toBe(0);
     expect(second.out[0]).toMatch(/^already on the bus: sh020:/);
     const stored = await jsm.streams.getMessage("VFX_EVENTS", { last_by_subj: topic });
     const envelope = EventEnvelope.parse(JSON.parse(new TextDecoder().decode(stored!.data)));
@@ -195,7 +195,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
     });
   });
 
-  test("harness approve lists the open request, answers it, and the orchestrator's consumer gets the answer", async () => {
+  test("bjorn approve lists the open request, answers it, and the orchestrator's consumer gets the answer", async () => {
     const trace = `trc_cli_test_${run}`;
     const approval = `apr_${run}${"0".repeat(14)}`;
     // The preview the agent rendered before its call was held, as the Nuke worker names one.
@@ -224,14 +224,14 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
 
     // The request, then where its preview is: the line a person opens before deciding.
     const listed = streams();
-    expect(await harness(["approve"], listed.io)).toBe(0);
+    expect(await bjorn(["approve"], listed.io)).toBe(0);
     const line = listed.out.findIndex((text) => text.startsWith(`  ${approval}  ${trace}  nuke_agent on TEST_SHOW/sq010/sh010: render /Write1 (1001-1010)`));
     expect(line).toBeGreaterThan(0);
     expect(listed.out[line + 1]).toBe(`      preview: ${preview}`);
     expect(listed.err).toEqual([]);
 
     const document = streams();
-    expect(await harness(["approve", "--json"], document.io)).toBe(0);
+    expect(await bjorn(["approve", "--json"], document.io)).toBe(0);
     expect(document.out).toHaveLength(1);
     expect((JSON.parse(document.out[0]!) as { open: unknown[] }).open).toContainEqual({
       approval_id: approval,
@@ -278,14 +278,14 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
     const map = join(dir, "path_map.json");
     writeFileSync(map, JSON.stringify({ roots: { shows: { [currentPlatform()]: shows } } }));
     const mapped = streams();
-    expect(await harness(["approve", "--path-map", map], mapped.io)).toBe(0);
+    expect(await bjorn(["approve", "--path-map", map], mapped.io)).toBe(0);
     const at = (suffix: string) => mapped.out.findIndex((text) => text.startsWith(`  apr_${run}${suffix.repeat(14)}  `) && text.includes(`: render /Other${suffix} (1001-1010)`));
     // Through the path map, the URI is the file on this machine; the request with none has no line.
     expect(mapped.out[at("1") + 1]).toBe(`      preview: ${shows}/TEST_SHOW/sq010/sh010/preview/sh010_${run}.mov`);
     expect(at("2")).toBeGreaterThan(0);
     expect(mapped.out[at("2") + 1] ?? "").not.toContain("preview:");
     const mappedDocument = streams();
-    expect(await harness(["approve", "--json", "--path-map", map], mappedDocument.io)).toBe(0);
+    expect(await bjorn(["approve", "--json", "--path-map", map], mappedDocument.io)).toBe(0);
     const open = (JSON.parse(mappedDocument.out[0]!) as { open: { trace_id: string; preview_uri: string | null; preview_path?: string }[] }).open;
     expect(open.find((item) => item.trace_id === `${trace}_1`)).toMatchObject({ preview_uri: uri, preview_path: `${shows}/TEST_SHOW/sq010/sh010/preview/sh010_${run}.mov` });
     const bare2 = open.find((item) => item.trace_id === `${trace}_2`);
@@ -293,18 +293,18 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
     expect(bare2).not.toHaveProperty("preview_path");
     // A path map that cannot be read costs the listing nothing but the path: the URI is listed, and stderr says why.
     const unmapped = streams();
-    expect(await harness(["approve", "--path-map", join(dir, "no_such_map.json")], unmapped.io)).toBe(0);
+    expect(await bjorn(["approve", "--path-map", join(dir, "no_such_map.json")], unmapped.io)).toBe(0);
     expect(unmapped.out).toContain(`      preview: ${uri}`);
     expect(unmapped.err).toHaveLength(1);
-    expect(unmapped.err[0]).toMatch(/^harness: cannot read .*no_such_map\.json .*: a preview is listed as its request names it$/);
+    expect(unmapped.err[0]).toMatch(/^bjorn: cannot read .*no_such_map\.json .*: a preview is listed as its request names it$/);
 
     // A rejection without a reason is refused before anything is published.
     const bare = streams();
-    expect(await harness(["reject", trace], bare.io)).toBe(2);
-    expect(bare.err[0]).toBe("harness: a rejection needs --reason");
+    expect(await bjorn(["reject", trace], bare.io)).toBe(2);
+    expect(bare.err[0]).toBe("bjorn: a rejection needs --reason");
 
     const approved = streams();
-    expect(await harness(["approve", trace, "--reason", "looks right"], approved.io)).toBe(0);
+    expect(await bjorn(["approve", trace, "--reason", "looks right"], approved.io)).toBe(0);
     expect(approved.out).toEqual([`approved ${approval} for trace ${trace}: render /Write1 (1001-1010)`]);
     const stored = await jsm.streams.getMessage("VFX_APPROVALS", { last_by_subj: "workflow.approved" });
     const decision = EventEnvelope.parse(JSON.parse(new TextDecoder().decode(stored!.data)));
@@ -320,7 +320,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
 
     // Decided: no longer open, and a second approve is refused.
     const again = streams();
-    expect(await harness(["approve", trace], again.io)).toBe(2);
+    expect(await bjorn(["approve", trace], again.io)).toBe(2);
     expect(again.err[0]).toContain("decided already, or expired");
 
     // The orchestrator consumes the decisions from VFX_APPROVALS, as it does events.
@@ -358,7 +358,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
     /** The command, with the tool's shot and folders; `later` moves its clock on. */
     const harnessAt = async (argv: string[], later = 0) => {
       const { io, out, err } = streams();
-      const code = await harness([...argv, "--path-map", map, "--logs", logs], { ...io, now: () => new Date(Date.now() + later) });
+      const code = await bjorn([...argv, "--path-map", map, "--logs", logs], { ...io, now: () => new Date(Date.now() + later) });
       return { code, out, err, document: () => JSON.parse(out[0] ?? "null") as Record<string, unknown> };
     };
     const ask = (subject: string, ...more: string[]) =>
@@ -491,7 +491,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
     test("a secret of the environment in the summary reaches neither the bus nor the audit log", async () => {
       const secret = `sk-or-${run}-not-a-real-key`;
       const { io, out } = streams();
-      const code = await harness([...ask("track_v006"), "--summary", `track v006 ${secret}`, "--path-map", map, "--logs", logs, "--json"], {
+      const code = await bjorn([...ask("track_v006"), "--summary", `track v006 ${secret}`, "--path-map", map, "--logs", logs, "--json"], {
         ...io,
         env: { ...io.env, OPENROUTER_API_KEY: secret },
       });

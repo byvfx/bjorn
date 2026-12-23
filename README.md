@@ -44,7 +44,7 @@ routing and the audit trail.
 ```mermaid
 flowchart LR
   cron["cron bridge<br/>schedules.json"] --> bus
-  cli["harness CLI<br/>recipes"] --> bus
+  cli["bjorn CLI<br/>recipes"] --> bus
   bus(["NATS JetStream<br/>events · approvals · dead letters"]) --> host
   subgraph host ["Pi Durable host"]
     direction TB
@@ -61,7 +61,7 @@ flowchart LR
 - **A checkpoint before every mutation.** A scene is never changed without a verified checkpoint
   to roll back to.
 - **A person on the gate.** In an event that requires approval, a gated call (an export, a
-  queued workflow, a final render) waits for `harness approve`.
+  queued workflow, a final render) waits for `bjorn approve`.
 - **Every mutation is idempotent.** A replayed event is dropped and a replayed call returns the
   first result. Neither changes anything.
 - **No agent touches another's sidecar.** Work crosses between agents only as events on the bus,
@@ -81,7 +81,7 @@ flowchart LR
 | Supervisor, dispatcher, Pi Durable host, model routing, audit log, approval gate | `packages/orchestrator` | Built |
 | The orchestrator's entry point, one process per shot (`pnpm orchestrator`) | `packages/orchestrator` | Built |
 | Schedules as deterministic bus events | `packages/cron-bridge` | Built |
-| `harness run`, `schedule`, `sessions`, `approve`, `reject`, `workers`, and YAML recipes | `packages/cli`, `recipes/` | Built |
+| `bjorn run`, `schedule`, `sessions`, `approve`, `reject`, `workers`, and YAML recipes | `packages/cli`, `recipes/` | Built |
 | NATS JetStream in Docker Compose, its three streams as files | `infra/` | Built |
 | End-to-end acceptance of Phase 1, on a live bus with the mock worker | `tests/e2e` | Built |
 | The OpenUSD worker, on the `usd-core` wheel | `packages/sidecars/usd-worker` | Built |
@@ -116,7 +116,7 @@ uv run pytest -q
 ```
 
 [Getting started](https://byvfx.github.io/bjorn/getting-started/) goes on from there: the mock
-worker by hand, a recipe through the `harness` CLI, one shot's orchestrator against the mock
+worker by hand, a recipe through the `bjorn` CLI, one shot's orchestrator against the mock
 worker, and where to look when something breaks. The orchestrator is not in the block above
 because the Blender, ComfyUI and Nuke workers it starts need their applications installed (to try
 it without them, give it an agents file that starts the mock worker), and running an event needs

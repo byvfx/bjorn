@@ -1,4 +1,4 @@
-"""The cockpit's logic (ADR-040) under plain Python: what it asks of the harness command, what it
+"""The cockpit's logic (ADR-040) under plain Python: what it asks of the bjorn command, what it
 makes of the answers and of the audit log, and what it hands the command's process.
 
 The last tests run the real command with Node (skipped where there is none, or one older than
@@ -40,7 +40,7 @@ def checkout(tmp_path: Path) -> core.Settings:
 
 class TestTheCommandsProcess:
     def test_the_command_is_node_on_the_source_with_json_and_via_and_no_shell(self) -> None:
-        argv = core.harness_argv(core.Settings(repo="/b", node="/opt/node"), ["where", "a file & more.blend"])
+        argv = core.bjorn_argv(core.Settings(repo="/b", node="/opt/node"), ["where", "a file & more.blend"])
         assert argv == ["/opt/node", "--import", "./tools/workspace-packages.mjs", "packages/cli/src/main.ts", "where", "a file & more.blend", "--json", "--via", "cockpit"]
 
     def test_nothing_named_like_a_secret_reaches_the_command_but_the_bus_address_does(self) -> None:
@@ -53,7 +53,7 @@ class TestTheCommandsProcess:
             "AWS_SECRET_ACCESS_KEY": "a",
             "NATS_URL": "nats://u:pw@host:4222",
             "NATS_PORT": "4223",
-            "HARNESS_USER": "maya",
+            "BJORN_USER": "maya",
             "INIT_CWD": "/elsewhere",
         }
         env = core.child_env(environ, core.Settings(repo="/b", agents="live/agents.json"))
@@ -61,8 +61,8 @@ class TestTheCommandsProcess:
             "PATH": "/bin",
             "NATS_URL": "nats://u:pw@host:4222",
             "NATS_PORT": "4223",
-            "HARNESS_USER": "maya",
-            "HARNESS_AGENTS": os.path.abspath("live/agents.json"),
+            "BJORN_USER": "maya",
+            "BJORN_AGENTS": os.path.abspath("live/agents.json"),
         }
 
     def test_a_run_reads_the_last_document_and_the_harness_line(self, tmp_path: Path) -> None:
@@ -71,9 +71,9 @@ class TestTheCommandsProcess:
 
         def run(argv, **kwargs):
             seen.update(kwargs, argv=argv)
-            return subprocess.CompletedProcess(argv, 1, stdout='$ node x\n{"old": 1}\nnot json {\n{"replies": [], "malformed": 0}\n', stderr="(node:1) Warning: SQLite\nharness: no orchestrator is running: start one\n")
+            return subprocess.CompletedProcess(argv, 1, stdout='$ node x\n{"old": 1}\nnot json {\n{"replies": [], "malformed": 0}\n', stderr="(node:1) Warning: SQLite\nbjorn: no orchestrator is running: start one\n")
 
-        answer = core.run_harness(settings, ["workers", "status"], 7.0, environ={"A_KEY": "x", "PATH": "p"}, run=run)
+        answer = core.run_bjorn(settings, ["workers", "status"], 7.0, environ={"A_KEY": "x", "PATH": "p"}, run=run)
         assert answer == core.Answer(1, {"replies": [], "malformed": 0}, "no orchestrator is running: start one")
         assert seen["cwd"] == settings.repo and seen["timeout"] == 7.0 and seen["env"] == {"PATH": "p"}
         assert seen["stdin"] == subprocess.DEVNULL and "shell" not in seen
@@ -87,16 +87,16 @@ class TestTheCommandsProcess:
 
             return run
 
-        assert "is not set" in core.run_harness(core.Settings(), ["recipes"]).error
-        assert "is not a Bjorn checkout" in core.run_harness(core.Settings(repo=str(tmp_path)), ["recipes"]).error
-        assert "Node was not found (node)" in core.run_harness(settings, ["recipes"], run=raising(FileNotFoundError())).error
-        assert "did not answer in 3 s" in core.run_harness(settings, ["recipes"], 3, run=raising(subprocess.TimeoutExpired("node", 3))).error
-        assert "could not start" in core.run_harness(settings, ["recipes"], run=raising(PermissionError("denied"))).error
+        assert "is not set" in core.run_bjorn(core.Settings(), ["recipes"]).error
+        assert "is not a Bjorn checkout" in core.run_bjorn(core.Settings(repo=str(tmp_path)), ["recipes"]).error
+        assert "Node was not found (node)" in core.run_bjorn(settings, ["recipes"], run=raising(FileNotFoundError())).error
+        assert "did not answer in 3 s" in core.run_bjorn(settings, ["recipes"], 3, run=raising(subprocess.TimeoutExpired("node", 3))).error
+        assert "could not start" in core.run_bjorn(settings, ["recipes"], run=raising(PermissionError("denied"))).error
         # No harness line: the last thing it said, as one line; and silence is still an error.
         crashed = lambda argv, **kwargs: subprocess.CompletedProcess(argv, 13, stdout="", stderr="Error: boom\n    at x\n")  # noqa: E731
-        assert core.run_harness(settings, ["recipes"], run=crashed) == core.Answer(13, None, "at x")
+        assert core.run_bjorn(settings, ["recipes"], run=crashed) == core.Answer(13, None, "at x")
         silent = lambda argv, **kwargs: subprocess.CompletedProcess(argv, 9, stdout=None, stderr=None)  # noqa: E731
-        assert core.run_harness(settings, ["recipes"], run=silent).error == "the harness command ended with code 9"
+        assert core.run_bjorn(settings, ["recipes"], run=silent).error == "the bjorn command ended with code 9"
 
 
 class TestReadingTheAnswers:
@@ -127,7 +127,7 @@ class TestReadingTheAnswers:
         assert part.workers == (core.Worker("blender", "warm", True),) and part.refused
         assert part.message == "2 answers could not be read: this may not be every worker" and core.status_note(part)[1] == "error"
         # No answer from the command is not an answer that nobody serves the shot.
-        assert not core.status_of(core.Answer(2, None, "the harness command did not answer in 20 s")).absent
+        assert not core.status_of(core.Answer(2, None, "the bjorn command did not answer in 20 s")).absent
         assert core.status_of(core.Answer(2, None, "NATS is not reachable")).message == "NATS is not reachable"
         workers = [
             {"dcc": "blender", "halted": False, "sidecar": {"status": "warm"}},
@@ -417,7 +417,7 @@ class TestThePreview:
         own = str(tmp_path / "vfx-harness-scratch")
         assert core.preview_roots(mapped, {}) == ((shows.as_posix(), own), "")
         # The setting, else the variable the command reads too, else the checkout's own file.
-        assert core.preview_roots(core.Settings(repo=str(tmp_path)), {"HARNESS_PATH_MAP": mapped.path_map})[0] == (shows.as_posix(), own)
+        assert core.preview_roots(core.Settings(repo=str(tmp_path)), {"BJORN_PATH_MAP": mapped.path_map})[0] == (shows.as_posix(), own)
         assert core.preview_roots(core.Settings(repo=str(REPO)), {})[0]
         # A root with no mount on this machine, or a mount that is no path, is no folder.
         (tmp_path / "path_map.json").write_text(json.dumps({"roots": {"shows": {"remote_serverless": "/mnt"}, "x": {here: 5}, "scratch": {here: "relative"}}}))
@@ -737,7 +737,7 @@ class TestTheCockpit:
         # A recipe that needs what the panel cannot give is not sent.
         del harness.calls[:]
         assert not cockpit.send(settings, stage, SHOT) and harness.calls == []
-        assert cockpit.snapshot.message == "stage needs artifact_uri: run it with harness run"
+        assert cockpit.snapshot.message == "stage needs artifact_uri: run it with bjorn run"
         harness.fail.add("run")
         assert not cockpit.send(settings, sweep, SHOT)
         assert cockpit.snapshot.message == "sweep was not sent for SYNTH/s000/sh000: the bus refused it" and cockpit.snapshot.message_is_error
@@ -991,7 +991,7 @@ class TestWithTheRealCommand:
         scene = tmp_path / "shows" / "SYNTH" / "s000" / "sh000" / "layout" / "sh000_layout.blend"
         # No orchestrator and no bus: the panel still knows the shot and what it could send.
         environ = {**os.environ, "NATS_URL": "nats://127.0.0.1:1", "OPENROUTER_API_KEY": "not-for-the-command"}
-        cockpit = core.Cockpit(lambda s, args, timeout: core.run_harness(s, args, timeout, environ=environ))
+        cockpit = core.Cockpit(lambda s, args, timeout: core.run_bjorn(s, args, timeout, environ=environ))
         shown = cockpit.refresh(settings, str(scene))
         assert shown.shot == dataclasses.replace(SHOT, workfile="shows://SYNTH/s000/sh000/layout/sh000_layout.blend"), shown
         assert [(recipe.name, recipe.needs) for recipe in shown.recipes] == [("blender_layout_sweep", ())]
@@ -1009,16 +1009,16 @@ class TestWithTheRealCommand:
         settings = self.settings(tmp_path)
         scene = tmp_path / "shows" / "SYNTH" / "s000" / "sh000" / "layout" / "sh000_layout.blend"
         environ = {**os.environ, "NATS_URL": "nats://127.0.0.1:1"}
-        cockpit = core.Cockpit(lambda s, args, timeout: core.run_harness(s, args, timeout, environ=environ))
+        cockpit = core.Cockpit(lambda s, args, timeout: core.run_bjorn(s, args, timeout, environ=environ))
         shown = cockpit.refresh(settings, str(scene))
         args = core.send_args(shown.recipes[0].path, shown.shot)
         assert args[-1] == "--workfile=shows://SYNTH/s000/sh000/layout/sh000_layout.blend"
-        answer = core.run_harness(settings, args, 60.0, environ=environ)
+        answer = core.run_bjorn(settings, args, 60.0, environ=environ)
         assert answer.code == 2 and answer.error.startswith("NATS is not reachable"), answer
 
     def test_a_path_with_a_shells_characters_is_one_argument(self, tmp_path: Path) -> None:
         settings = self.settings(tmp_path)
         odd = tmp_path / "shows" / "S&echo pwned" / "q" / 'sh"1' / "layout" / 'sh"1_layout.blend'
-        answer = core.run_harness(settings, ["where", str(odd)], 60.0)
+        answer = core.run_bjorn(settings, ["where", str(odd)], 60.0)
         assert answer.document is not None and answer.document["file"] == str(odd)
         assert "pwned" not in (answer.error or "") or "is no agent's workfile" in answer.error

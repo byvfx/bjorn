@@ -1610,7 +1610,7 @@ export class PiHost implements SessionHost {
         action_summary: summary,
         // A replayed turn asks with the preview the event has by then, which counts only if
         // this is the request's first send: one sent before stands as it was (the bus drops a
-        // second within its duplicate window, and `harness approve` lists an approval id's first).
+        // second within its duplicate window, and `bjorn approve` lists an approval id's first).
         preview_uri: this.#previewOf(session, event) ?? null,
         expires_at: expiresAt,
       },

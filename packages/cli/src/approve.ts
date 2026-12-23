@@ -1,4 +1,4 @@
-// `harness approve <trace_id> [--reason ...]` and `harness reject <trace_id> --reason ...` (spec
+// `bjorn approve <trace_id> [--reason ...]` and `bjorn reject <trace_id> --reason ...` (spec
 // 5.8, 3.2, ADR-025): read VFX_APPROVALS, find the trace's open request, publish the decision.
 import type { JetStreamClient, JetStreamManager } from "@nats-io/jetstream";
 import { type ApprovalGatePayload, EventEnvelope, LogicalUri } from "@vfx-harness/contracts";

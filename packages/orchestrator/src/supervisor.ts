@@ -353,7 +353,7 @@ export class SidecarSupervisor {
     return true;
   }
 
-  /** Kill a session's sidecar and start it again now (`harness workers restart`), without the backoff. */
+  /** Kill a session's sidecar and start it again now (`bjorn workers restart`), without the backoff. */
   async restart(sessionId: string): Promise<void> {
     // A first start under way is waited for, not killed from under its caller: then the sidecar
     // is up and is restarted, or its start failed and there is none to restart.

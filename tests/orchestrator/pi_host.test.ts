@@ -1493,7 +1493,7 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     let state = await host.state(SESSION);
     expect(state?.in_flight).toMatchObject([{ kind: "export", status: "awaiting_approval", trace_id: "trc_test_sh010" }]);
     expect(state?.processed_keys[KEY]?.status).toBe("completed");
-    // `harness sessions` reads the same from disk, read-only, while the host has the store open.
+    // `bjorn sessions` reads the same from disk, read-only, while the host has the store open.
     const onDisk = await readSession(join(run.root, "sessions"), SESSION);
     expect(onDisk?.in_flight).toMatchObject([{ kind: "export", status: "awaiting_approval" }]);
     expect(sessionLine(SESSION, onDisk, new Date())).toContain("1 in flight (1 awaiting approval)");
@@ -2076,7 +2076,7 @@ describe("handoffs (6.9, ADR-029)", { timeout: 120_000 }, () => {
       ],
     });
   const said = (text: string) => () => fauxAssistantMessage(fauxText(text));
-  /** The session's cycle records, read from its store as `harness sessions` reads the state. */
+  /** The session's cycle records, read from its store as `bjorn sessions` reads the state. */
   const cycles = async (run: Run, sessionId = SESSION) => {
     const viewer = await Harness.open(
       await openNodeSqliteStorage(join(run.root, "sessions", `${sessionId}.sqlite`)),
@@ -2348,7 +2348,7 @@ describe("the header on the host's messages to an agent", { timeout: 120_000 }, 
       event.governance.initiator = "cli:maya";
       event.routing.source_agent = "harness_cli";
     });
-    expect(run.split("\n")[0]).toBe(`${WRITTEN_BY_HOST} Cause: the person "maya" with harness run, published by "harness_cli".`);
+    expect(run.split("\n")[0]).toBe(`${WRITTEN_BY_HOST} Cause: the person "maya" with bjorn run, published by "harness_cli".`);
 
     const handoff = await sent((event) => {
       event.governance.initiator = "schedule:nightly_layout";

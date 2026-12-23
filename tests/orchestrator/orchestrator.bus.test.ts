@@ -1,5 +1,5 @@
 // One shot's orchestrator on a live JetStream (spec 5.10, ADR-026): it runs its shot's events and
-// acks another shot's unrun and unrecorded, as it does a tool's decision (ADR-046), and `harness
+// acks another shot's unrun and unrecorded, as it does a tool's decision (ADR-046), and `bjorn
 // workers` reaches it over core NATS request/reply: status, ping and restart, with silence for a
 // shot it does not serve.
 //
@@ -13,7 +13,7 @@ import { fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi
 import { type ConsumerConfig, type JetStreamClient, type JetStreamManager, jetstream, jetstreamManager } from "@nats-io/jetstream";
 import { type NatsConnection, NoRespondersError, connect } from "@nats-io/transport-node";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
-import { type Io, harness } from "../../packages/cli/src/cli.ts";
+import { type Io, bjorn } from "../../packages/cli/src/cli.ts";
 import { listSessionIds } from "../../packages/cli/src/sessions.ts";
 import { askWorkers, workersRequest } from "../../packages/cli/src/workers.ts";
 import { printableNatsUrl } from "../../packages/cron-bridge/src/index.ts";
@@ -45,7 +45,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("one shot's orchestrator on
   const streams = () => {
     const out: string[] = [];
     const err: string[] = [];
-    const io: Io = { out: (line) => out.push(line), err: (line) => err.push(line), env: { NATS_URL: url, HARNESS_USER: "tester" }, now: () => new Date() };
+    const io: Io = { out: (line) => out.push(line), err: (line) => err.push(line), env: { NATS_URL: url, BJORN_USER: "tester" }, now: () => new Date() };
     return { io, out, err };
   };
 
@@ -155,12 +155,12 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("one shot's orchestrator on
     const cliLogs = join(dir, "cli_logs");
     const ask = streams();
     const asking = ["approval", "request", "--target", shot, "--tool", `orch_test_${run}`, "--subject", "track_v001", "--summary", "track v001"];
-    expect(await harness([...asking, "--shot-record", record, "--logs", cliLogs, "--json"], ask.io)).toBe(0);
+    expect(await bjorn([...asking, "--shot-record", record, "--logs", cliLogs, "--json"], ask.io)).toBe(0);
     const { approval_id: id, trace_id: trace } = JSON.parse(ask.out[0]!) as { approval_id: string; trace_id: string };
     toolIds.add(id);
     const sessions = listSessionIds(join(dir, "sessions"));
     const delivered = (await jsm.consumers.info("VFX_APPROVALS", durableNames(target).decisions)).delivered.consumer_seq;
-    expect(await harness(["approve", trace, "--logs", cliLogs], streams().io)).toBe(0);
+    expect(await bjorn(["approve", trace, "--logs", cliLogs], streams().io)).toBe(0);
     // Handled once the decisions consumer delivered it and nothing waits: delivered, and answered.
     await vi.waitFor(
       async () => {
@@ -175,28 +175,28 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("one shot's orchestrator on
     expect(lines.filter((line) => line.trace_id === trace || line.idempotency_key === `${id}:approved`)).toEqual([]);
     expect(listSessionIds(join(dir, "sessions"))).toEqual(sessions);
     // The tool reads its decision off the stream all the same.
-    expect(await harness(["approval", "wait", id], streams().io)).toBe(0);
+    expect(await bjorn(["approval", "wait", id], streams().io)).toBe(0);
   });
 
-  test("harness workers status, ping and restart reach it; a shot it does not serve gets silence", async () => {
+  test("bjorn workers status, ping and restart reach it; a shot it does not serve gets silence", async () => {
     const status = streams();
-    expect(await harness(["workers", "status", "--target", shot], status.io)).toBe(0);
+    expect(await bjorn(["workers", "status", "--target", shot], status.io)).toBe(0);
     expect(status.err).toEqual([]);
     const own = shotSessionId("usd", target);
     expect(status.out).toEqual([expect.stringMatching(new RegExp(`^${shot} \\(test:${run}\\) usd \\(${own}\\): warm, pid [0-9]+, last ping `))]);
     const pid = /pid ([0-9]+)/.exec(status.out[0]!)![1];
 
     const pinged = streams();
-    expect(await harness(["workers", "ping", "--target", shot], pinged.io)).toBe(0);
+    expect(await bjorn(["workers", "ping", "--target", shot], pinged.io)).toBe(0);
     // Without a target every orchestrator answers: this one among them. The exit code is then
     // every answerer's, another test file's orchestrator with a sidecar down included (the e2e
     // tests kill theirs while this runs), so it is not judged here.
     const everyone = streams();
-    await harness(["workers", "ping"], everyone.io);
+    await bjorn(["workers", "ping"], everyone.io);
     expect(everyone.out.filter((line) => line.startsWith(`${shot} `))).toEqual([expect.stringMatching(/usd \(pi_sess_usd_[^)]+\): warm, .*, ping ok in [0-9]+ ms$/)]);
 
     const restart = streams();
-    expect(await harness(["workers", "restart", "usd", "--target", shot], restart.io)).toBe(0);
+    expect(await bjorn(["workers", "restart", "usd", "--target", shot], restart.io)).toBe(0);
     expect(restart.out).toEqual([expect.stringMatching(new RegExp(`^${shot} \\(test:${run}\\) usd \\(${own}\\): warm, pid [0-9]+`))]);
     expect(restart.out[0]).not.toContain(`pid ${pid},`);
 
@@ -204,40 +204,40 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("one shot's orchestrator on
     const alt = "pi_sess_usd_lookdev_alt";
     await orchestrator.supervisor.start({ dcc: "usd", command: [python, "-m", "vfx_mock_worker"], sessionId: alt });
     const both = streams();
-    expect(await harness(["workers", "status", "usd", "--target", shot], both.io)).toBe(0);
+    expect(await bjorn(["workers", "status", "usd", "--target", shot], both.io)).toBe(0);
     expect(both.out.map((line) => /usd \(([^)]+)\)/.exec(line)?.[1])).toEqual([own, alt]);
     const pids = both.out.map((line) => /pid ([0-9]+)/.exec(line)![1]);
     const unnamed = streams();
-    expect(await harness(["workers", "restart", "usd", "--target", shot], unnamed.io)).toBe(2);
+    expect(await bjorn(["workers", "restart", "usd", "--target", shot], unnamed.io)).toBe(2);
     expect(unnamed.out).toHaveLength(2); // the two it could mean
-    expect(unnamed.err).toEqual([`harness: ${shot} has several usd sidecars: name one with --session <id>`]);
+    expect(unnamed.err).toEqual([`bjorn: ${shot} has several usd sidecars: name one with --session <id>`]);
     const named = streams();
-    expect(await harness(["workers", "restart", "usd", "--target", shot, "--session", alt], named.io)).toBe(0);
+    expect(await bjorn(["workers", "restart", "usd", "--target", shot, "--session", alt], named.io)).toBe(0);
     expect(named.out).toEqual([expect.stringMatching(new RegExp(`usd \\(${alt}\\): warm, pid [0-9]+`))]);
     expect(named.out[0]).not.toContain(`pid ${pids[1]},`);
     // The other session's was left alone, and --session narrows status and ping too.
     const one = streams();
-    expect(await harness(["workers", "ping", "--target", shot, "--session", own], one.io)).toBe(0);
+    expect(await bjorn(["workers", "ping", "--target", shot, "--session", own], one.io)).toBe(0);
     expect(one.out).toEqual([expect.stringMatching(new RegExp(`usd \\(${own}\\): warm, pid ${pids[0]}, .*ping ok`))]);
     const nobody = streams();
-    expect(await harness(["workers", "status", "--target", shot, "--session", "pi_sess_usd_nobody"], nobody.io)).toBe(1);
+    expect(await bjorn(["workers", "status", "--target", shot, "--session", "pi_sess_usd_nobody"], nobody.io)).toBe(1);
     expect(nobody.out).toEqual([`${shot} (test:${run}): INVALID_PARAMS NO_SUCH_WORKER`]);
 
     const missing = streams();
-    expect(await harness(["workers", "status", "nuke", "--target", shot], missing.io)).toBe(1);
+    expect(await bjorn(["workers", "status", "nuke", "--target", shot], missing.io)).toBe(1);
     expect(missing.out).toEqual([`${shot} (test:${run}): INVALID_PARAMS NO_SUCH_WORKER`]);
 
     const elsewhere = streams();
-    expect(await harness(["workers", "status", "--target", `${target.show}/sq010/sh999`], elsewhere.io)).toBe(1);
+    expect(await bjorn(["workers", "status", "--target", `${target.show}/sq010/sh999`], elsewhere.io)).toBe(1);
     expect(elsewhere.out).toEqual([]);
-    expect(elsewhere.err).toEqual([`harness: no orchestrator serves ${target.show}/sq010/sh999`]);
+    expect(elsewhere.err).toEqual([`bjorn: no orchestrator serves ${target.show}/sq010/sh999`]);
 
     // A restart for a shot no orchestrator serves is refused after the quick status, not after
     // the two minutes a restart may take.
     const started = Date.now();
     const unserved = streams();
-    expect(await harness(["workers", "restart", "usd", "--target", `${target.show}/sq010/sh999`], unserved.io)).toBe(1);
-    expect(unserved.err).toEqual([`harness: no orchestrator serves ${target.show}/sq010/sh999`]);
+    expect(await bjorn(["workers", "restart", "usd", "--target", `${target.show}/sq010/sh999`], unserved.io)).toBe(1);
+    expect(unserved.err).toEqual([`bjorn: no orchestrator serves ${target.show}/sq010/sh999`]);
     expect(Date.now() - started).toBeLessThan(10_000);
   });
 

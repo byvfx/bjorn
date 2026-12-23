@@ -7,10 +7,10 @@ who reads each one. The last section says where secrets may and may not live.
 
 | File | Format | Read by |
 | :--- | :--- | :--- |
-| `packages/orchestrator/config/agents.json` | `agents_config.v1` contract | The orchestrator, for its agents, their models and the sidecars it starts, and the `harness` CLI to find an agent's DCC |
+| `packages/orchestrator/config/agents.json` | `agents_config.v1` contract | The orchestrator, for its agents, their models and the sidecars it starts, and the `bjorn` CLI to find an agent's DCC |
 | `packages/orchestrator/config/path_map.json` | `path_map.v1` contract | The orchestrator's `PathResolver`, for each sidecar's jail flags and scratch folder |
-| `packages/cron-bridge/schedules.json` | zod model in the cron bridge | The cron bridge, `harness schedule`, and the orchestrator for each schedule's overlap policy |
-| `recipes/*.yaml` | `recipe.v1` contract | `harness run`, and a schedule that names a recipe |
+| `packages/cron-bridge/schedules.json` | zod model in the cron bridge | The cron bridge, `bjorn schedule`, and the orchestrator for each schedule's overlap policy |
+| `recipes/*.yaml` | `recipe.v1` contract | `bjorn run`, and a schedule that names a recipe |
 | `infra/docker-compose.yml` | Docker Compose | `pnpm bus:up` and `pnpm bus:down` |
 | `infra/nats/streams/*.json` | JetStream stream config | The `nats-init` container, and the tests |
 | `infra/nats/consumer-defaults.json` | JetStream consumer config | The orchestrator, for its two durable consumers, and the tests |
@@ -66,7 +66,7 @@ path needs. A single brace, another name in braces, an empty string, or the word
 shipped file gives the USD agent `shows://{{show}}/{{sequence}}/{{shot}}/usd/{{shot}}.usda`
 and the Blender agent `shows://{{show}}/{{sequence}}/{{shot}}/layout/{{shot}}_layout.blend`:
 change them to where your show keeps those files. A template names one file per shot, with no
-version in it; `harness run --workfile` names another file for a run.
+version in it; `bjorn run --workfile` names another file for a run.
 
 The shipped Blender agent hands its exports to the USD agent with
 `recipes/usd_stage_layout.yaml`. A handoff's recipe is read when the orchestrator starts, and a fault in one stops it there with
@@ -160,7 +160,7 @@ pnpm orchestrator --target <show>/<sequence>/<shot> [--agents <path>] [--path-ma
   [--schedules <path>] [--sessions <dir>] [--logs <dir>]
 ```
 
-One process serves one shot. Like `harness`, it is a pnpm script that runs the TypeScript
+One process serves one shot. Like `bjorn`, it is a pnpm script that runs the TypeScript
 source (`packages/orchestrator/src/main.ts`) with Node.
 
 | Flag | Default | Meaning |
@@ -192,7 +192,7 @@ the `HARNESS_*` variables: its files are set by flags only. The path map reads
    where it listens.
 3. A sidecar that does not start is reported on stderr and left out until the orchestrator is
    started again. If none starts, the orchestrator exits.
-4. It opens the Pi Durable host on the sessions folder and answers `harness workers` on
+4. It opens the Pi Durable host on the sessions folder and answers `bjorn workers` on
    `harness.control.workers.*`.
 5. It creates, or updates, two durable consumers from `infra/nats/consumer-defaults.json`: one
    on `VFX_EVENTS`, and one on `VFX_APPROVALS` filtered to `workflow.approved` and
@@ -219,7 +219,7 @@ served for the first time gets what the streams still hold.
 
 Once it is serving, the orchestrator prints three lines on stdout: its id (`<host>:<pid>`),
 the shot and the DCCs whose sidecars started; the names of its two consumers; and the
-`harness workers status --target ...` command that asks it how its sidecars are. Everything
+`bjorn workers status --target ...` command that asks it how its sidecars are. Everything
 else goes to stderr as lines starting `orchestrator:`, such as a sidecar that did not start or
 one whose circuit has opened.
 
@@ -243,14 +243,14 @@ console stops it cleanly, and a `taskkill` without `/T` leaves its sidecars runn
 
 | Variable | Read by | Default | Meaning |
 | :--- | :--- | :--- | :--- |
-| `NATS_URL` | `harness` CLI, orchestrator, cron bridge, live-bus tests | `nats://127.0.0.1:<NATS_PORT>` | Where the bus is. May carry a user and password, which are never printed. |
-| `NATS_PORT` | Compose, `harness` CLI, orchestrator, cron bridge, live-bus tests | `4222` | The bus port on the host. |
+| `NATS_URL` | `bjorn` CLI, orchestrator, cron bridge, live-bus tests | `nats://127.0.0.1:<NATS_PORT>` | Where the bus is. May carry a user and password, which are never printed. |
+| `NATS_PORT` | Compose, `bjorn` CLI, orchestrator, cron bridge, live-bus tests | `4222` | The bus port on the host. |
 | `NATS_MONITOR_PORT` | Compose | `8222` | The NATS monitoring port on the host. |
-| `HARNESS_AGENTS` | `harness` CLI | `packages/orchestrator/config/agents.json` | The agents file. `--agents` wins. The orchestrator takes `--agents` only. |
-| `HARNESS_SCHEDULES` | `harness` CLI | `packages/cron-bridge/schedules.json` | The schedules file. `--schedules` wins. The orchestrator takes `--schedules` only. |
-| `HARNESS_SESSIONS` | `harness` CLI | `data/sessions` | The session stores. `--sessions` wins. The orchestrator takes `--sessions` only. |
-| `HARNESS_USER` | `harness` CLI | The login name | Who is acting, as `cli:<user>`. |
-| `INIT_CWD` | `harness` CLI, orchestrator | The working directory | Set by pnpm to the folder the command was typed in. Relative paths resolve against it. |
+| `BJORN_AGENTS` | `bjorn` CLI | `packages/orchestrator/config/agents.json` | The agents file. `--agents` wins. The orchestrator takes `--agents` only. |
+| `BJORN_SCHEDULES` | `bjorn` CLI | `packages/cron-bridge/schedules.json` | The schedules file. `--schedules` wins. The orchestrator takes `--schedules` only. |
+| `BJORN_SESSIONS` | `bjorn` CLI | `data/sessions` | The session stores. `--sessions` wins. The orchestrator takes `--sessions` only. |
+| `BJORN_USER` | `bjorn` CLI | The login name | Who is acting, as `cli:<user>`. |
+| `INIT_CWD` | `bjorn` CLI, orchestrator | The working directory | Set by pnpm to the folder the command was typed in. Relative paths resolve against it. |
 | `VFX_SIDECAR_AUTH_TOKEN` | Every sidecar on TCP | None: the sidecar does not start without it | The bearer token requests must carry in `meta.auth_token`. The supervisor generates one per process. By hand, any string you make up. |
 | `MOCK_WORKER_FAULTS` | Mock worker | Empty | Fault specs, comma-separated. See [The mock worker](mock-worker.md#fault-injection). |
 | `OPENROUTER_API_KEY` | Orchestrator's model catalog | None | The key for the `openrouter` provider, read when a request is made. |
@@ -268,7 +268,7 @@ review. It is a development tool, not part of the harness.
 
 | Path | Written by | Notes |
 | :--- | :--- | :--- |
-| `<sessions dir>/<session_id>.sqlite` | The orchestrator's Pi host | One store per session. `pnpm orchestrator` writes them to `data/sessions` unless `--sessions` names another folder, and `harness sessions` reads them, by default from the same place. |
+| `<sessions dir>/<session_id>.sqlite` | The orchestrator's Pi host | One store per session. `pnpm orchestrator` writes them to `data/sessions` unless `--sessions` names another folder, and `bjorn sessions` reads them, by default from the same place. |
 | `<audit dir>/audit.jsonl` | The orchestrator's `AuditLog` | `pnpm orchestrator` writes it to `logs/`, which is git-ignored, unless `--logs` names another folder. Rotated at the first line of a new UTC day to `audit-YYYY-MM-DD.jsonl`. Several orchestrators append to the one file. |
 | `<scratch root>/<session_id>_<hash>/` | The orchestrator's supervisor | Each supervised sidecar's `--scratch-dir`, created before the sidecar starts. |
 | `<scratch dir>/mock-checkpoints.json` | The mock worker | Its checkpoints and their idempotency keys. |

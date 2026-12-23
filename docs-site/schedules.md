@@ -136,7 +136,7 @@ The loader enforces these rules:
 flight. The dispatcher applies it: `skip` records the tick's key as skipped and acknowledges
 the message, and `queue` asks the bus to redeliver it after 15 seconds. The policy applies to
 events on a `schedule.` topic only. One of those that did not come from a schedule, such as a
-`harness run` of a recipe, is treated as `skip`. A call held for approval does not count as
+`bjorn run` of a recipe, is treated as `skip`. A call held for approval does not count as
 work in flight.
 
 The orchestrator learns the policies from the schedules file. It reads the file once at start
@@ -166,8 +166,8 @@ pnpm cron-bridge [--schedules <path>] [--interval-ms <ms>] [--once]
 | `--once` | off | Run one tick and exit |
 
 A relative `--schedules` path is read from the process's working directory, which is the
-repository root under pnpm. Unlike the `harness` CLI, the bridge does not resolve it against
-`INIT_CWD`, and it does not read `HARNESS_SCHEDULES`.
+repository root under pnpm. Unlike the `bjorn` CLI, the bridge does not resolve it against
+`INIT_CWD`, and it does not read `BJORN_SCHEDULES`.
 
 `NATS_URL`, or `NATS_PORT` with the default host `127.0.0.1`, says where the bus is. For each
 fire the bridge prints `published:` or `already on the bus:` with the schedule id, the key and
@@ -191,7 +191,7 @@ a recipe, and `allow_cloud_escalation` otherwise. See
 
 ## Running a recipe on a schedule
 
-The `recipe` key makes each tick carry what `harness run` would: the [recipe's](recipes.md)
+The `recipe` key makes each tick carry what `bjorn run` would: the [recipe's](recipes.md)
 name, its filled instructions, its parameters and its validation rules.
 
 - `path` is relative to the schedules file.
@@ -202,6 +202,6 @@ name, its filled instructions, its parameters and its validation rules.
 - Routing joins the target's: `local_only` from either the recipe or the target wins, and the
   content flags are the two lists together.
 
-`pnpm harness schedule add` writes such an entry, `schedule list` prints every schedule with
+`pnpm bjorn schedule add` writes such an entry, `schedule list` prints every schedule with
 its next fire, and `schedule run-now` publishes a schedule's envelopes for the current minute.
-See [The harness CLI](harness-cli.md#harness-schedule).
+See [The bjorn CLI](bjorn-cli.md#bjorn-schedule).

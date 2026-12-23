@@ -30,7 +30,7 @@ frame of them goes to a cloud model.
 
 ```mermaid
 flowchart LR
-  you([You, in an MCP client]) --> front[MCP over the harness command]
+  you([You, in an MCP client]) --> front[MCP over the bjorn command]
   client[Client's folder and email] --> bio[BjornIO]
   front --> bio
   bio --> ok1{{You approve what came in}}
@@ -57,7 +57,7 @@ flowchart LR
 | 6 | "Render it" | `C:\BjornLive\tools\render_shot.ps1`: renders the saved scene to the next `render/lighting/<version>` | Works, by hand (12-21). The Blender worker refuses to render |
 | 7 | "Misty forest at dawn" becomes a background picture | ComfyUI agent | Works, one frame only |
 | 8 | Plate, render and background come together in Nuke, checked for missing files and layers | Nuke agent, `recipes/nuke_shot_comp.yaml` | Works on `sh000` (#75). Approved and published 12-21: Gemma 4 12B's (`publish/comp/v001`) and Haiku 5.5's (`v002`) |
-| 9 | The run stops and waits. You look at the preview and approve | `harness approve`, typed by you | Works. The request names the preview, and the cockpit opens it (#77, #79) |
+| 9 | The run stops and waits. You look at the preview and approve | `bjorn approve`, typed by you | Works. The request names the preview, and the cockpit opens it (#77, #79) |
 | 10 | The comp goes back under the client's name, and one question traces it to the clip they sent | `bjornio.py send`, `trace` | Works for one file, so send a movie. **The trace stops at our own work** |
 
 Steps 5 to 8 are the part no chat with an application does: nobody is watching, a bad scene is
@@ -75,7 +75,7 @@ Renew before rehearsing if it has come round.
      it (three Reads, two Keymixes, one H.264 Write), and `recipes/nuke_shot_comp.yaml` sets
      the Reads, validates with `read_files`, `expected_aovs` and `frame_range`, renders a
      preview and holds the export for approval. `tests/e2e/nuke_comp.bus.test.ts` publishes
-     it after `harness approve` with a scripted model. The request names the preview and the
+     it after `bjorn approve` with a scripted model. The request names the preview and the
      cockpit opens it (#77, #79).
    - Done 12-21: Gemma 4 12B's comp of render `v001` (18 requests, run
      `2026-12-21_121519_live-run`) was approved with `comp_run.ps1 -Approve`, which plays the
@@ -100,7 +100,7 @@ Renew before rehearsing if it has come round.
      exported is a change to `agents.json`'s contract, so a decision row.
    - *Done when* a saved change shows in the next comp.
 3. **The delivery, the shot and its track.** Built 12-22, outside the repo in `C:\BjornLive\tools`
-   (Blender 5.2), a trial of `harness shot create` (ADR-036) and of a tracking step:
+   (Blender 5.2), a trial of `bjorn shot create` (ADR-036) and of a tracking step:
    - `make_sh010_delivery.py`: the client's plate (`A007C004_261222_R1XX`, 24 RGB EXRs) and roto
      (`A007C004_bg_roto_v2`, 1 on the background) of SYNTH's set (`synth_set.py`: the checker floor
      with a fine noise on it, crate, ball, box, post), on a small dolly; the email; and the camera
@@ -186,7 +186,7 @@ Pieces 1 and 2 already make a shorter demo: adjust, render, comp, approve.
 
 | Idea | In the demo |
 | :-- | :-- |
-| MCP on top, a chat over `harness` (ask and send) | Yes, steps 1, 5 and 6 |
+| MCP on top, a chat over `bjorn` (ask and send) | Yes, steps 1, 5 and 6 |
 | AI ingest | Yes, steps 1 and 2. Comparing two cuts is left out: the local models got 0 of 5 right |
 | Local models | BjornIO yes. The agents as a second take |
 | Pictures early | Partly: BjornIO's review page has them, the approval does not |

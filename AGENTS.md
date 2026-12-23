@@ -96,7 +96,7 @@ first, agreed with the user, then the schema, then the code.
   `VFX_COMFYUI_PYTHON` name it.
 - `packages/cockpit/blender` (ADR-040): the cockpit, an add-on that is a panel in the artist's
   own Blender (`bjorn_cockpit`, packed by `make_zip.py`). Not a uv workspace member. `core.py`
-  has the logic and no `bpy`: it runs the `harness` command (Node on the source, never a
+  has the logic and no `bpy`: it runs the `bjorn` command (Node on the source, never a
   shell, `--json --via cockpit`, an environment without anything named like a secret) and
   reads `audit.jsonl`; `ui.py` draws the snapshot `core.Cockpit` leaves and queues work on its
   thread, never running the command while Blender draws. It holds no API key and changes no
@@ -124,7 +124,7 @@ first, agreed with the user, then the schema, then the code.
   keyword of the schema it has no rule for stops the build.
   `startOrchestrator` (`src/orchestrator.ts`) puts one shot's pieces
   together and `src/main.ts` runs it: `pnpm orchestrator --target show/sequence/shot`, one process
-  per shot (ADR-026), which also answers `harness workers` (`src/control.ts`) over core NATS.
+  per shot (ADR-026), which also answers `bjorn workers` (`src/control.ts`) over core NATS.
   Its tests are in `tests/orchestrator`; `*.bus.test.ts` there need the bus.
 - `tests/e2e`: Phase 1's acceptance on the assembled system (`phase1.bus.test.ts`, needs the
   bus): orchestrators in process, and in a process of their own (`orchestrator_child.ts`) where
@@ -132,7 +132,7 @@ first, agreed with the user, then the schema, then the code.
   (`phase2.bus.test.ts`, needs the bus and `VFX_BLENDER`) runs the cron bridge's tick, the
   orchestrator, the Blender worker and the USD worker with the shipped layout recipes
   (`recipes/blender_layout_sweep.yaml`, `recipes/usd_stage_layout.yaml`) and faux models.
-  Phase 3's (`phase3.bus.test.ts`, needs the bus) sends `harness run`'s envelope of
+  Phase 3's (`phase3.bus.test.ts`, needs the bus) sends `bjorn run`'s envelope of
   `recipes/comfyui_plate_generate.yaml` to the orchestrator and the ComfyUI worker on the fake
   ComfyUI, with the shipped template (`recipes/comfyui/plate_img2img.json` and its
   `.bjorn.json`) and a show OCIO config `comfyui_shot.py` writes beside a Blender-style
@@ -211,7 +211,7 @@ first, agreed with the user, then the schema, then the code.
   `VFX_COMFYUI_MODELS` and `VFX_COMFYUI_CHECKPOINT`; CI has no GPU and skips them.
 - The orchestrator by hand: `pnpm orchestrator --target <show>/<sequence>/<shot>` starts what
   it can of `config/agents.json` (pass `--agents <path>` with a mock-worker `sidecar_cmd` where
-  no DCC is installed); `pnpm harness workers status` then lists its sidecars. On Windows Ctrl+C
+  no DCC is installed); `pnpm bjorn workers status` then lists its sidecars. On Windows Ctrl+C
   in its console stops it cleanly; ending it any other way leaves its sidecars to the OS.
 - This checkout may be on a network share, which has no symlinks and which Docker Desktop
   cannot bind-mount. That is why `pnpm-workspace.yaml` uses `nodeLinker: hoisted` without linking

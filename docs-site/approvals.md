@@ -1,7 +1,7 @@
 # Approvals
 
 The approval gate as built: which calls are held, what is stored while they wait, the three
-bus subjects, the preview a request names, expiry, how `harness approve` and `harness reject`
+bus subjects, the preview a request names, expiry, how `bjorn approve` and `bjorn reject`
 decide, what happens to previews on content-flagged shots, and how a tool outside any agent
 session asks. The code is
 [`approvals.ts`](https://github.com/byvfx/bjorn/blob/main/packages/orchestrator/src/approvals.ts),
@@ -79,8 +79,8 @@ All three live on the `VFX_APPROVALS` stream and carry the same payload:
 | Subject | Published by | Meaning |
 | :--- | :--- | :--- |
 | `workflow.approval_requested` | the host, or [a tool](#a-tools-own-request) | A call is held, or a tool's step waits, for a person. |
-| `workflow.approved` | `harness approve` | Run the held call. |
-| `workflow.rejected` | `harness reject` | Drop the held call. |
+| `workflow.approved` | `bjorn approve` | Run the held call. |
+| `workflow.rejected` | `bjorn reject` | Drop the held call. |
 
 The payload, from a contract fixture:
 
@@ -138,7 +138,7 @@ is as a rule in the sidecar's scratch dir, which no root holds unless the path m
 so it is as a rule a path of the machine the sidecar runs on. A preview that is an image
 sequence is named with its frame token (`out.%04d.exr`), as the worker reports it.
 
-`harness approve` lists it under its request, and [the cockpit](cockpit.md#the-preview-of-a-request)
+`bjorn approve` lists it under its request, and [the cockpit](cockpit.md#the-preview-of-a-request)
 shows it there with a button that opens it.
 
 Four limits, as built:
@@ -149,7 +149,7 @@ Four limits, as built:
 - A request that was sent stands as it was sent. When the scene is rolled back afterwards, the
   open request still names the preview it had. A turn replayed after a crash may send the
   request again under the same approval id, without the preview: the bus drops it within its
-  15-minute duplicate window, and `harness approve` lists the first whenever it comes.
+  15-minute duplicate window, and `bjorn approve` lists the first whenever it comes.
 - The file is the sidecar's, in its scratch dir. The Nuke worker keeps one preview per Write:
   a later preview of the same Write, in the same worker process, removes the file an open
   request names.
@@ -159,27 +159,27 @@ Four limits, as built:
 ## Deciding with the CLI
 
 ```sh
-harness approve [<trace_id>] [--approval <id>] [--reason "..."]
-harness reject <trace_id> --reason "..." [--approval <id>]
+bjorn approve [<trace_id>] [--approval <id>] [--reason "..."]
+bjorn reject <trace_id> --reason "..." [--approval <id>]
 ```
 
 Both commands read `VFX_APPROVALS` from the start with a temporary consumer, find the trace's
 open request (not decided, not expired), and publish the decision back to the same stream.
 
-- `harness approve` with no trace id lists the open requests and decides nothing. Under a
+- `bjorn approve` with no trace id lists the open requests and decides nothing. Under a
   request that names a preview it prints a `preview:` line with the file to open: the path on
   this machine for a logical URI the path map (`--path-map`) mounts here, else what the request
   names.
 - A rejection needs `--reason`.
 - A trace with several open requests needs `--approval <id>` to name one.
 - The decision is addressed to the agent that asked, in the same session and trace, with
-  `decision_by: "cli:<user>"` (`"<name>:<user>"` when the command is run with `--via <name>`, as the panel in a DCC does). The user is `HARNESS_USER`, or the login name.
+  `decision_by: "cli:<user>"` (`"<name>:<user>"` when the command is run with `--via <name>`, as the panel in a DCC does). The user is `BJORN_USER`, or the login name.
 - The decision's publish id is `<approval_id>:approved` or `<approval_id>:rejected`, so a
   second approve of the same request is a duplicate on the bus inside its duplicate window.
   After the first decision the CLI refuses another for that request as decided already.
 
-`harness run` prints the trace id to approve when the recipe it ran has
-`requires_approval: true`. Full syntax is in [The harness CLI](harness-cli.md).
+`bjorn run` prints the trace id to approve when the recipe it ran has
+`requires_approval: true`. Full syntax is in [The bjorn CLI](bjorn-cli.md).
 
 ## What a decision does
 
@@ -209,7 +209,7 @@ stored. Expiry is judged by the decision's own `timestamp`, so a timely decision
 a busy host late still counts.
 
 A request nobody decides is dropped at the session's next event after `expires_at`: the stored
-call and its `in_flight` entry go, and the call never runs. `harness approve` no longer lists
+call and its `in_flight` entry go, and the call never runs. `bjorn approve` no longer lists
 it.
 
 ## The audit trail
@@ -227,9 +227,9 @@ approval id and one of four values in `data.decision`:
 Decision lines also carry `decision_by` and the reason.
 
 The host writes these lines for an agent's held call. For [a tool's request](#a-tools-own-request)
-the CLI writes them, to the audit log of the machine it runs on: `harness approval request`
-writes `requested` when it published the request, `harness approve` and `harness reject` write
-the decision, and `harness approval wait` writes `expired` when it finds the request expired
+the CLI writes them, to the audit log of the machine it runs on: `bjorn approval request`
+writes `requested` when it published the request, `bjorn approve` and `bjorn reject` write
+the decision, and `bjorn approval wait` writes `expired` when it finds the request expired
 with no decision.
 
 ## Previews on content-flagged shots
@@ -240,7 +240,7 @@ to a person outside the studio network knows not to show the media.
 `webhookMessage` builds what an external adapter may post about an approval message. It
 includes `preview_uri` only when `content_flags` is empty and the envelope's `routing_policy`
 is not `local_only`. Otherwise the message has no preview, and its text names the flags (or
-says the shot is local-only) and says to review locally. `harness approve` marks a flagged
+says the shot is local-only) and says to review locally. `bjorn approve` marks a flagged
 request with its flags when it lists open requests, and still lists its preview: the command
 runs inside the studio, and the file it names is opened where it lies.
 
@@ -256,8 +256,8 @@ runs inside the studio, and the file it names is opened where it lies.
 Some work that needs a person runs outside any agent session. The first is a shot's camera
 track, whose playblast a person looks at before the track goes into the shot's layout
 (ADR-046, spec section 5.13). Such a tool asks through this same gate with
-[`harness approval request`](harness-cli.md#harness-approval), and learns the answer with
-`harness approval wait`, whose exit code is `0` approved, `1` rejected and `2` expired, timed
+[`bjorn approval request`](bjorn-cli.md#bjorn-approval), and learns the answer with
+`bjorn approval wait`, whose exit code is `0` approved, `1` rejected and `2` expired, timed
 out or not there.
 
 The request is `workflow.approval_requested` with the payload above, from `tool:<name>`, in the
@@ -269,7 +269,7 @@ of the path map, its content flags are the shot record's, and it is routed `loca
 webhook adapter sends no media whatever the flags. It stays open for 24 hours by default and
 for 7 days at most, the time `VFX_APPROVALS` keeps it.
 
-`harness approve` lists it among the open requests and the cockpit shows it with its preview.
+`bjorn approve` lists it among the open requests and the cockpit shows it with its preview.
 It is decided like any other, and its decision goes back to `tool:<name>`. Every orchestrator
 acknowledges such a decision without a turn and without recording it, as it does another
 shot's event: no session holds a call for it. The tool reads the decision off the stream.

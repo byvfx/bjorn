@@ -3,7 +3,7 @@
 Every error code a sidecar can answer with, what each means, the `data.detail` tokens the code
 on this checkout produces, and whether sending the call again makes sense. Then the shape of an
 error object and the rule for `-32006`. The last section covers the separate, smaller set of
-errors an orchestrator answers `harness workers` with.
+errors an orchestrator answers `bjorn workers` with.
 
 ## The codes
 
@@ -137,11 +137,11 @@ See [Model routing and content flags](routing-and-content-flags.md) for what a t
 [Sidecar protocol](sidecar-protocol.md) for the methods, and
 [The mock worker](mock-worker.md#fault-injection) for producing these errors on demand.
 
-## Control errors of harness workers
+## Control errors of bjorn workers
 
 These are not sidecar answers. They belong to another contract,
 [`harness_control.v1`](contracts.md#the-harness-control-contract): an orchestrator that
-cannot do what `harness workers` asked answers with a `WorkersReply` whose `error` is a
+cannot do what `bjorn workers` asked answers with a `WorkersReply` whose `error` is a
 `ControlError`. That contract adds no code of its own. It allows only two of JSON-RPC's
 standard codes and refuses every other, the harness codes `-32001` to `-32008` included.
 
@@ -154,7 +154,7 @@ standard codes and refuses every other, the harness codes `-32001` to `-32008` i
 
 The error is `{ code, message, data? }`. `message` is the code's name, and `data`, when
 present, holds only `detail`, an uppercase token. The CLI prints the name and the token and
-exits 1: see [The harness CLI](harness-cli.md#harness-workers).
+exits 1: see [The bjorn CLI](bjorn-cli.md#bjorn-workers).
 
 Two cases get no answer at all, so there is no error to read: a request that is not a valid
 `WorkersRequest`, which has no id to answer, and a request whose `target` is a shot the

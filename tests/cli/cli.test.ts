@@ -1,5 +1,5 @@
-// The harness CLI without a bus (spec 5.8, 5.10, ADR-025): recipes read and resolved, the
-// envelope `harness run` publishes, schedules.json entries that run a recipe, and the choice of
+// The bjorn CLI without a bus (spec 5.8, 5.10, ADR-025): recipes read and resolved, the
+// envelope `bjorn run` publishes, schedules.json entries that run a recipe, and the choice of
 // approval request a decision answers.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -17,7 +17,7 @@ import {
   previewPath,
   requestSummary,
 } from "../../packages/cli/src/approve.ts";
-import { type Io, USAGE, harness } from "../../packages/cli/src/cli.ts";
+import { type Io, USAGE, bjorn } from "../../packages/cli/src/cli.ts";
 import { listRecipes, recipeLine } from "../../packages/cli/src/recipes.ts";
 import { parseParams, recipeEnvelope } from "../../packages/cli/src/run.ts";
 import { whereIs } from "../../packages/cli/src/where.ts";
@@ -139,7 +139,7 @@ describe("recipes (recipe.v1)", () => {
   });
 });
 
-describe("harness run", () => {
+describe("bjorn run", () => {
   const recipe = (): Recipe => loadRecipe(SLAPCOMP);
   const values = () => resolveParameters(recipe(), { show: "TEST_SHOW", sequence: "sq010", shot: "sh010" });
 
@@ -241,7 +241,7 @@ describe("scheduled recipes (schedules.json `recipe`)", () => {
     return [];
   };
 
-  test("a tick carries what `harness run` would, for each target's shot", () => {
+  test("a tick carries what `bjorn run` would, for each target's shot", () => {
     const [schedule] = compileSchedules({ schedules: [scheduleEntry()] }, "schedules.json", REPO);
     expect(schedule?.definition?.name).toBe("nightly_slapcomp");
     const envelope = envelopeFor({ schedule: schedule!, target: schedule!.targets[0]!, fireTimeMs: Date.parse("2026-12-08T10:00:00Z") });
@@ -361,7 +361,7 @@ describe("scheduled recipes (schedules.json `recipe`)", () => {
   });
 });
 
-describe("harness approve / reject: which request a decision answers", () => {
+describe("bjorn approve / reject: which request a decision answers", () => {
   const source = (approval: string, trace: string, expires = "2026-12-09T20:00:00Z", flags: string[] = []): ApprovalSource => ({
     approval_id: approval,
     agent: "nuke_agent",
@@ -469,7 +469,7 @@ describe("harness approve / reject: which request a decision answers", () => {
   });
 });
 
-describe("the harness command", () => {
+describe("the bjorn command", () => {
   function io(env: Record<string, string> = {}) {
     const out: string[] = [];
     const err: string[] = [];
@@ -480,29 +480,29 @@ describe("the harness command", () => {
   test("no command, an unknown one, or an unknown flag: the usage and exit 2", async () => {
     for (const argv of [[], ["frobnicate"], ["run", "--nope"], ["schedule", "teleport"], ["run"]]) {
       const { io: streams, err } = io();
-      expect(await harness(argv, streams)).toBe(2);
+      expect(await bjorn(argv, streams)).toBe(2);
       expect(err.join("\n")).toContain("usage:");
     }
     const { io: streams, out } = io();
-    expect(await harness(["--help"], streams)).toBe(0);
-    expect(out.join("\n")).toContain("harness approve");
+    expect(await bjorn(["--help"], streams)).toBe(0);
+    expect(out.join("\n")).toContain("bjorn approve");
   });
 
   test("schedule list reads schedules.json; a recipe it cannot read is one line and exit 2", async () => {
     const { io: streams, out } = io();
-    expect(await harness(["schedule", "list"], streams)).toBe(0);
+    expect(await bjorn(["schedule", "list"], streams)).toBe(0);
     expect(out.length).toBeGreaterThan(0);
     expect(out.every((line) => /next /.test(line))).toBe(true);
     const bad = io();
-    expect(await harness(["run", "--recipe", join(REPO, "recipes", "none.yaml")], bad.io)).toBe(2);
+    expect(await bjorn(["run", "--recipe", join(REPO, "recipes", "none.yaml")], bad.io)).toBe(2);
     expect(bad.err).toHaveLength(1);
-    expect(bad.err[0]).toMatch(/^harness: .*none\.yaml/);
+    expect(bad.err[0]).toMatch(/^bjorn: .*none\.yaml/);
   });
 
   test("a bus it cannot reach is one line, exit 2, with the password hidden", async () => {
-    const { io: streams, err } = io({ NATS_URL: "nats://user:s3cret@127.0.0.1:1", HARNESS_USER: "tester" });
+    const { io: streams, err } = io({ NATS_URL: "nats://user:s3cret@127.0.0.1:1", BJORN_USER: "tester" });
     const argv = ["run", "--recipe", SLAPCOMP, "--param", "show=TEST_SHOW", "--param", "sequence=sq010", "--param", "shot=sh010"];
-    expect(await harness(argv, streams)).toBe(2);
+    expect(await bjorn(argv, streams)).toBe(2);
     expect(err.join("\n")).toContain("NATS is not reachable at nats://***@127.0.0.1:1");
     expect(err.join("\n")).not.toContain("s3cret");
   });
@@ -511,51 +511,51 @@ describe("the harness command", () => {
     // A missing recipe names the path it looked for: resolved from INIT_CWD.
     const dir = scratch();
     const { io: streams, err } = io({ INIT_CWD: dir });
-    expect(await harness(["run", "--recipe", "mine.yaml"], streams)).toBe(2);
+    expect(await bjorn(["run", "--recipe", "mine.yaml"], streams)).toBe(2);
     expect(err[0]).toContain(join(dir, "mine.yaml"));
     const listed = io({ INIT_CWD: join(REPO, "packages", "cron-bridge") });
-    expect(await harness(["schedule", "list", "--schedules", "schedules.json"], listed.io)).toBe(0);
+    expect(await bjorn(["schedule", "list", "--schedules", "schedules.json"], listed.io)).toBe(0);
     expect(listed.out.some((line) => line.startsWith("morning_nuke_slapcomp"))).toBe(true);
   });
 
   test("--approval without a trace id is refused, not taken as a list", async () => {
     const { io: streams, err } = io();
-    expect(await harness(["approve", "--approval", "apr_x"], streams)).toBe(2);
-    expect(err[0]).toBe("harness: --approval goes with a trace id");
+    expect(await bjorn(["approve", "--approval", "apr_x"], streams)).toBe(2);
+    expect(err[0]).toBe("bjorn: --approval goes with a trace id");
   });
 
   test("sessions list in an empty folder says so", async () => {
     const dir = scratch();
     const { io: streams, out } = io();
-    expect(await harness(["sessions", "list", "--sessions", dir], streams)).toBe(0);
+    expect(await bjorn(["sessions", "list", "--sessions", dir], streams)).toBe(0);
     expect(out).toEqual([`no sessions in ${dir}`]);
     const missing = io();
-    expect(await harness(["sessions", "inspect", "pi_sess_nuke_sh010", "--sessions", dir], missing.io)).toBe(2);
+    expect(await bjorn(["sessions", "inspect", "pi_sess_nuke_sh010", "--sessions", dir], missing.io)).toBe(2);
     expect(missing.err[0]).toContain("no session pi_sess_nuke_sh010");
   });
 
   test("workers: a restart needs a dcc and one --target, and a bad verb, dcc or target is refused before the bus", async () => {
     // NATS_URL points nowhere: each of these is refused before the CLI connects.
-    const env = { NATS_URL: "nats://127.0.0.1:1", HARNESS_USER: "tester" };
+    const env = { NATS_URL: "nats://127.0.0.1:1", BJORN_USER: "tester" };
     const cases: [string[], string][] = [
-      [["workers", "restart", "usd"], "harness: workers restart needs a dcc and --target show/sequence/shot"],
-      [["workers", "restart", "--target", "TEST_SHOW/sq010/sh010"], "harness: workers restart needs a dcc and --target show/sequence/shot"],
-      [["workers", "reboot"], "harness: workers reboot: status, ping or restart"],
-      [["workers", "status", "--session", ""], 'harness: workers --session "": a session id holds only letters, digits, _ . -'],
-      [["workers", "ping", "--session", "a/b"], 'harness: workers --session "a/b": a session id holds only letters, digits, _ . -'],
-      [["workers", "status", "maya"], "harness: workers: maya is not a dcc (houdini, blender, nuke, usd, comfyui)"],
-      [["workers", "status", "--target", "TEST_SHOW/sh010"], "harness: --target TEST_SHOW/sh010: write it as show/sequence/shot"],
-      [["workers", "ping", "--target", "a/b/c", "--target", "d/e/f"], "harness: workers takes one --target"],
+      [["workers", "restart", "usd"], "bjorn: workers restart needs a dcc and --target show/sequence/shot"],
+      [["workers", "restart", "--target", "TEST_SHOW/sq010/sh010"], "bjorn: workers restart needs a dcc and --target show/sequence/shot"],
+      [["workers", "reboot"], "bjorn: workers reboot: status, ping or restart"],
+      [["workers", "status", "--session", ""], 'bjorn: workers --session "": a session id holds only letters, digits, _ . -'],
+      [["workers", "ping", "--session", "a/b"], 'bjorn: workers --session "a/b": a session id holds only letters, digits, _ . -'],
+      [["workers", "status", "maya"], "bjorn: workers: maya is not a dcc (houdini, blender, nuke, usd, comfyui)"],
+      [["workers", "status", "--target", "TEST_SHOW/sh010"], "bjorn: --target TEST_SHOW/sh010: write it as show/sequence/shot"],
+      [["workers", "ping", "--target", "a/b/c", "--target", "d/e/f"], "bjorn: workers takes one --target"],
     ];
     for (const [argv, message] of cases) {
       const { io: streams, err } = io(env);
-      expect(await harness(argv, streams)).toBe(2);
+      expect(await bjorn(argv, streams)).toBe(2);
       expect(err[0]).toBe(message);
     }
   });
 });
 
-describe("harness workers' lines", () => {
+describe("bjorn workers' lines", () => {
   const sidecar = { endpoint: "tcp://127.0.0.1:9400", pid: 4242, status: "warm", last_ping_at: "2026-12-08T10:00:00Z" } as const;
   const base = { spec_version: "1.0", request_id: `ctl_${"a".repeat(26)}`, orchestrator: "host:7", target: { show: "S", sequence: "q", shot: "h" } } as const;
 
@@ -591,7 +591,7 @@ describe("harness workers' lines", () => {
   });
 });
 
-describe("harness where: the shot a file is an agent's workfile of (ADR-040)", () => {
+describe("bjorn where: the shot a file is an agent's workfile of (ADR-040)", () => {
   const llm = { provider: "ollama", model: "m" };
   const agent = (dcc: string, workfile?: string) => ({
     dcc,
@@ -709,7 +709,7 @@ describe("harness where: the shot a file is an agent's workfile of (ADR-040)", (
     const run = async (argv: string[]) => {
       const out: string[] = [];
       const err: string[] = [];
-      const code = await harness([...argv, "--agents", agentsPath, "--path-map", mapPath], { out: (line) => out.push(line), err: (line) => err.push(line), env: {}, now: () => NOW });
+      const code = await bjorn([...argv, "--agents", agentsPath, "--path-map", mapPath], { out: (line) => out.push(line), err: (line) => err.push(line), env: {}, now: () => NOW });
       return { code, out, err };
     };
     const file = join(shows, "S", "q", "h", "usd", "h.usda");
@@ -761,12 +761,12 @@ describe("harness where: the shot a file is an agent's workfile of (ADR-040)", (
     expect((await run(["where"])).code).toBe(2);
     const out: string[] = [];
     const err: string[] = [];
-    expect(await harness(["where", file, "--agents", agentsPath, "--path-map", join(dir, "nope.json")], { out: (line) => out.push(line), err: (line) => err.push(line), env: {}, now: () => NOW })).toBe(2);
+    expect(await bjorn(["where", file, "--agents", agentsPath, "--path-map", join(dir, "nope.json")], { out: (line) => out.push(line), err: (line) => err.push(line), env: {}, now: () => NOW })).toBe(2);
     expect(err[0]).toContain("cannot read");
   });
 });
 
-describe("harness recipes: the recipes of a folder (ADR-040)", () => {
+describe("bjorn recipes: the recipes of a folder (ADR-040)", () => {
   test("the shipped recipes, by name, each with its agent, its gate and what a run must give", () => {
     const list = listRecipes(join(REPO, "recipes"));
     expect(list.unreadable).toEqual([]);
@@ -803,7 +803,7 @@ describe("harness recipes: the recipes of a folder (ADR-040)", () => {
     const run = async (argv: string[]) => {
       const out: string[] = [];
       const err: string[] = [];
-      const code = await harness(argv, { out: (line) => out.push(line), err: (line) => err.push(line), env: {}, now: () => NOW });
+      const code = await bjorn(argv, { out: (line) => out.push(line), err: (line) => err.push(line), env: {}, now: () => NOW });
       return { code, out, err };
     };
     const listed = await run(["recipes", "--dir", dir, "--json"]);
@@ -819,7 +819,7 @@ describe("--json and --via (ADR-040)", () => {
   const run = async (argv: string[]) => {
     const out: string[] = [];
     const err: string[] = [];
-    const code = await harness(argv, { out: (line) => out.push(line), err: (line) => err.push(line), env: { NATS_URL: "nats://127.0.0.1:1" }, now: () => NOW });
+    const code = await bjorn(argv, { out: (line) => out.push(line), err: (line) => err.push(line), env: { NATS_URL: "nats://127.0.0.1:1" }, now: () => NOW });
     return { code, out, err };
   };
 
@@ -827,7 +827,7 @@ describe("--json and --via (ADR-040)", () => {
     for (const argv of [["sessions", "list", "--json"], ["schedule", "list", "--json"]]) {
       const refused = await run(argv);
       expect(refused.code).toBe(2);
-      expect(refused.err[0]).toBe("harness: --json is for run, approve, reject, approval, workers, where, recipes");
+      expect(refused.err[0]).toBe("bjorn: --json is for run, approve, reject, approval, workers, where, recipes");
     }
   });
 

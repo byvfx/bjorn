@@ -148,7 +148,7 @@ Content flags are open lowercase tokens (`^[a-z0-9_]+$`), not a fixed list. The 
 are `nudity`, `gore` and `talent_nda`. They are set where the work is defined:
 
 - A [recipe](recipes.md) sets `routing_policy` and `content_flags` in its `governance` block,
-  and `harness run` copies them into the envelope.
+  and `bjorn run` copies them into the envelope.
 - A [schedule](schedules.md) target may set `routing_policy` and `content_flags` for one shot.
   When the schedule runs a recipe, the two join: `local_only` from either side wins, and the
   flags are both lists together.

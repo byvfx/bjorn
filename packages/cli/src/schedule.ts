@@ -1,4 +1,4 @@
-// `harness schedule list | add <recipe> --cron "<expr>" | run-now <schedule_id>` (spec 5.8,
+// `bjorn schedule list | add <recipe> --cron "<expr>" | run-now <schedule_id>` (spec 5.8,
 // ADR-025): schedules.json read, a recipe added as an entry, and a schedule fired by hand.
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve, sep } from "node:path";
@@ -60,7 +60,7 @@ export interface AddOptions {
 
 /**
  * A schedules.json entry that runs the recipe: its topic, agent and governance copied, a session
- * per agent and shot (`pi_sess_<dcc>_{{show}}_{{sequence}}_{{shot}}`, the same as `harness run`'s,
+ * per agent and shot (`pi_sess_<dcc>_{{show}}_{{sequence}}_{{shot}}`, the same as `bjorn run`'s,
  * so sh010 of two shows are two sessions), and a key per shot, schedule and minute, so it never
  * collides with another schedule's or another show's.
  */

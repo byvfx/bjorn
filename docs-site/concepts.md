@@ -36,7 +36,7 @@ and the path jail behave the same for every DCC. See [Sidecar protocol](sidecar-
 
 One Pi Durable session per `durability.session_id`, stored in its own SQLite file. It holds
 the agent's conversation and one typed state object, `PiDccAppState`, committed together. The
-`harness` CLI names a session `pi_sess_<dcc>_<show>_<sequence>_<shot>` by default, which gives
+`bjorn` CLI names a session `pi_sess_<dcc>_<show>_<sequence>_<shot>` by default, which gives
 one session per DCC per shot. See [Sessions and dispatch](sessions-and-dispatch.md).
 
 ### Lease
@@ -52,7 +52,7 @@ heartbeat is older than its time to live can be taken over. See
 The long-running process of the control plane, one per shot. Started with
 `pnpm orchestrator --target <show>/<sequence>/<shot>`, it starts the shot's sidecars under a
 supervisor, runs the Pi Durable host and the dispatcher, consumes the bus for that shot's
-events and approval decisions, and answers `harness workers`. See
+events and approval decisions, and answers `bjorn workers`. See
 [the orchestrator process](sessions-and-dispatch.md#the-orchestrator-process).
 
 ## Events
@@ -110,7 +110,7 @@ checkpoint, and the supervisor rolls a respawned sidecar back to the latest veri
 
 The rule that an event marked `requires_approval` cannot export, queue a workflow or run a
 final render until a person says so. The host stores the call instead of sending it, publishes
-a request, and runs the call once when the approval that `harness approve` publishes reaches
+a request, and runs the call once when the approval that `bjorn approve` publishes reaches
 it. See
 [Approvals](approvals.md).
 
@@ -134,7 +134,7 @@ checked against its contract before it is written. See [the audit log](security.
 
 A named, parameterised task in YAML under `recipes/`: the agent it is for, the topic it is
 published on, its parameters, the instructions the agent receives, the validation rules and
-its governance. `harness run --recipe` compiles a recipe into one envelope, and a schedule can
+its governance. `bjorn run --recipe` compiles a recipe into one envelope, and a schedule can
 run the same recipe on a timer. See [Recipes](recipes.md).
 
 ### Schedule

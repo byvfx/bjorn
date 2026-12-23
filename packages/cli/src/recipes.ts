@@ -1,4 +1,4 @@
-// `harness recipes` (ADR-040): the recipes of a folder, for a person or a panel to choose from.
+// `bjorn recipes` (ADR-040): the recipes of a folder, for a person or a panel to choose from.
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Recipe } from "@vfx-harness/contracts";

@@ -1,4 +1,4 @@
-// `harness run --recipe <path> [--param key=value ...] [--workfile <uri>]` (spec 5.8, ADR-025):
+// `bjorn run --recipe <path> [--param key=value ...] [--workfile <uri>]` (spec 5.8, ADR-025):
 // a recipe and its parameters compiled into one EventEnvelope v1 for VFX_EVENTS.
 import { randomBytes } from "node:crypto";
 import { type DccKind, EventEnvelope } from "@vfx-harness/contracts";

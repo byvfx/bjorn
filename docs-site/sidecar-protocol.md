@@ -91,8 +91,8 @@ Details the table leaves out:
   with detail `CHECKPOINT_NOT_FOUND`.
 - **`worker.ping`** reports `status` `warm` or `busy`. Every DCC answers the same shape, and
   the server answers it itself: the DCC adapter only supplies its version and VRAM figures.
-  `harness workers ping` has the orchestrator send one to each sidecar it supervises and
-  reports how long the answer took; see [The harness CLI](harness-cli.md).
+  `bjorn workers ping` has the orchestrator send one to each sidecar it supervises and
+  reports how long the answer took; see [The bjorn CLI](bjorn-cli.md).
 
 A `scene.mutate` request, trimmed from a contract fixture:
 

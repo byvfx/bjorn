@@ -50,14 +50,14 @@ first").
   holds the local-only lock; not in a virtual model. A change to the spec's tiers.
 - **The user (2026-12-12):** "Let's explore this later."
 
-## One place to talk to the harness: a chat over the `harness` command
+## One place to talk to the harness: a chat over the `bjorn` command
 
 For after Phase 4 (the user, 2026-12-14). The user's words: "less surfaces the better unless
 it adds value", and "honestly how pi works would be good": a command line where you pick a
 model, chat with it and give it instructions, and a desktop app later.
 
 - **What:** one front agent that has no DCC. Its tools are the commands that exist
-  (`harness recipes`, `run`, `where`, `workers status`, the audit log, with `--json` and
+  (`bjorn recipes`, `run`, `where`, `workers status`, the audit log, with `--json` and
   `--via`), which the cockpit already drives. It sends events through the same door as
   everything else and never talks to a sidecar, so the approvals, the audit log, the
   idempotency keys and the rules the workers enforce hold without new code.
@@ -67,7 +67,7 @@ model, chat with it and give it instructions, and a desktop app later.
 - **Not MCP in the middle.** The agents reach the DCCs by the sidecar protocol (spec 6),
   whose server holds what MCP does not define: one mutation at a time, idempotency,
   checkpoints and rollback, timeouts, the path jail, write-once publishing. MCP could be
-  the front: the `harness` commands offered as an MCP server, so that any client (pi, a
+  the front: the `bjorn` commands offered as an MCP server, so that any client (pi, a
   desktop app) lists recipes, sends work and reads status. Not designed.
 - **Stages, each a decision of its own:**
   1. *Ask.* Read only: "what happened on sh000 last night, and why did it fail?", answered
@@ -134,7 +134,7 @@ tried. Search again before a design: this moves fast.
 
 Taken from these, none decided:
 
-- **MCP as the front weighs more than it did:** with the vendors on it, the `harness`
+- **MCP as the front weighs more than it did:** with the vendors on it, the `bjorn`
   commands as an MCP server let a studio use the client it has, before any chat of ours.
 - **A readiness check as a recipe:** between two agents, ending in a report and not a
   publish. Bjorn's handoff fires only on an export today.
@@ -172,7 +172,7 @@ effiecient". What was said back, none of it decided:
   - *Into a DCC agent's own tools: no.* An agent has four tools and every guarantee
     hangs on that. A fifth from outside changes a scene with no checkpoint, writes
     outside the jail, leaves no audit line and has no idempotency key.
-- **"Something more efficient" is mostly there:** the `harness` command with `--json`,
+- **"Something more efficient" is mostly there:** the `bjorn` command with `--json`,
   which the cockpit drives. An agent with a shell uses it with no tool schemas in every
   request. So one core, the command, and MCP a thin adapter over it; not a third
   protocol. That pi's coding agent leaves MCP out for this reason is from memory: check
@@ -403,10 +403,10 @@ Would be replaced by the chat above, if that is built.
   OpenCode or Codex; ours is pi under a TypeScript orchestrator, and Nuke runs only on
   this Windows machine. Its `Substrate` protocol (`harness2/substrate/base.py`: materialise
   a harness, execute a task, read a trajectory, preflight) is small enough that a Bjorn one
-  driving `harness run` against the mock or a DCC worker is worth costing before taking the
+  driving `bjorn run` against the mock or a DCC worker is worth costing before taking the
   method alone.
 
 ## Elsewhere
 
-- The `harness` command named after the product: HANDOFF.md, "For later".
+- The `bjorn` command named after the product: HANDOFF.md, "For later".
 - Ingest, shot creation and show setup: ADR-036.

@@ -5,7 +5,7 @@
 // and the host hands `comfyui.plate.ready` on; a solid black frame fails validation with
 // -32002 before anything is published or handed on.
 //
-// Real: `harness run`'s envelope, JetStream, the orchestrator, the `comfyui-worker` with its
+// Real: `bjorn run`'s envelope, JetStream, the orchestrator, the `comfyui-worker` with its
 // colour boundary and the show's OCIO config, the shipped recipes, the shipped workflow
 // template and the agent's workfile template. Stand-ins: ComfyUI is the fake of the worker's
 // own tests (no GPU in CI), the Nuke agent (Phase 4) is the mock worker, and the models are
@@ -109,7 +109,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 3 acceptance on a li
   };
   const comfyCalls = (traceId: string, method: string) =>
     lines().filter((line) => line.kind === "rpc_call" && line.session_id === comfy && line.trace_id === traceId && line.method === method);
-  /** The ComfyUI agent's run of the shipped recipe, as `harness run` sends it. */
+  /** The ComfyUI agent's run of the shipped recipe, as `bjorn run` sends it. */
   const generate = async (): Promise<EventEnvelope> => {
     const recipe = loadRecipe(join(dir, "comfyui_plate_generate.yaml"));
     const values = resolveParameters(recipe, {

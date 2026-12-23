@@ -30,7 +30,7 @@ const SafeInt = z.number().int().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SA
 /**
  * The recipe a schedule runs (ADR-025): its path, relative to schedules.json, and the values of
  * its parameters other than show, sequence and shot, which each target gives. Each tick then
- * carries what `harness run` would: the recipe's name, its filled instructions, its parameters
+ * carries what `bjorn run` would: the recipe's name, its filled instructions, its parameters
  * and its validation rules.
  */
 export const ScheduleRecipe = z.strictObject({
