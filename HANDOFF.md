@@ -609,6 +609,15 @@ user, 12-14, and the docs' FAQ says so). The spec,
 
 ## Waiting on the user
 
+- **ADR-047, the `bjorn` command and its page, is accepted (user, 12-23: "accept adr
+  -047"), not built yet (spec 5.14).** `harness` is renamed outright to `bjorn` (OQ-017: "rename
+  out right"): script, usage, `HARNESS_*` as `BJORN_*` with no fallback, the cockpit, the docs
+  site, AGENTS.md, `codereview_v2.md`, and `C:\BjornLive\tools`'s scripts; the wire's names
+  stay (`harness.control.workers.*`, `harness_control.v1`, `source_agent` `harness_cli`). The
+  page is local, one person on one machine, for now (OQ-018). OQ-019 and OQ-020 left to "the
+  most pragmatic approach": a release brings `nats-server` (Docker stays for development and
+  CI), and `bjorn_cli.v1` comes with the first page that reads `--json`. Pi Roam, the model,
+  is in `C:\Users\brand\AppData\Local\Pi\install`; not forked.
 - **Plates with camera info (user, 12-22: "i should have some plates with camera info around
   we could test").** Where they are, so their EXR headers can be read (Nuke's Read metadata
   and the `OpenEXR` package both work here) and `track_shot.py` can take the lens and sensor
