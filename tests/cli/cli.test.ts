@@ -406,6 +406,16 @@ describe("harness approve / reject: which request a decision answers", () => {
     expect(() => chooseRequest([decided, envelopes[4]!], "trc_a", NOW)).toThrow("decided already, or expired");
   });
 
+  test("a decision answers the request before it on the stream; a request asked again once expired is open again", () => {
+    const first = request("apr_again", "trc_a", "2026-12-08T20:00:00Z"); // expired at NOW
+    const answeredOff = approvalDecision(first, "approved", "cli:u", null, NOW);
+    // The first request aged off the stream; its decision is still there, then the id is asked again.
+    const again = request("apr_again", "trc_a");
+    expect(openRequests([answeredOff, again], NOW)).toEqual([again]);
+    expect(openRequests([first, again], NOW)).toEqual([again]);
+    expect(chooseRequest([first, again], "trc_a", NOW)).toBe(again);
+  });
+
   test("a trace with two open requests needs --approval", () => {
     const envelopes = [request("apr_1", "trc_a"), request("apr_2", "trc_a", undefined, ["client_nda"])];
     expect(() => chooseRequest(envelopes, "trc_a", NOW)).toThrow(ApprovalError);

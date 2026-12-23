@@ -52,20 +52,43 @@ export async function readApprovals(js: JetStreamClient, jsm: JetStreamManager, 
   return envelopes;
 }
 
+/** An approval id's request as the stream holds it, and its decision once there is one. */
+export interface Asked {
+  request: EventEnvelope;
+  decision: EventEnvelope | null;
+}
+
+/**
+ * Each approval id's request and decision among the stream's envelopes, oldest first, judged by
+ * their order on the stream and not by any clock. The request is the first one, or a later one
+ * asked once the one before it had expired undecided, or decided only at or after its
+ * expiry (a tool asks again, ADR-046); the same
+ * request again is a replay. A decision counts only after its request: one with no request before
+ * it answered a request that has aged off the stream, and answers no later one with its id.
+ */
+export function askedById(envelopes: readonly EventEnvelope[]): Map<string, Asked> {
+  const byId = new Map<string, Asked>();
+  for (const envelope of envelopes) {
+    const id = payloadOf(envelope).approval_id;
+    const known = byId.get(id);
+    if (envelope.topic === "workflow.approval_requested") {
+      const expiresAt = known === undefined ? 0 : Date.parse(payloadOf(known.request).expires_at);
+      const lapsed =
+        known !== undefined && expiresAt <= Date.parse(envelope.timestamp) && (known.decision === null || expiresAt <= Date.parse(known.decision.timestamp));
+      if (known === undefined || lapsed) byId.set(id, { request: envelope, decision: null });
+    } else if ((envelope.topic === "workflow.approved" || envelope.topic === "workflow.rejected") && known !== undefined && known.decision === null) {
+      known.decision = envelope;
+    }
+  }
+  return byId;
+}
+
 /** Requests with no decision yet, still open at `now`; for one trace when it is given. */
 export function openRequests(envelopes: readonly EventEnvelope[], now: Date, traceId?: string): EventEnvelope[] {
-  const decided = new Set(
-    envelopes.filter((envelope) => envelope.topic !== "workflow.approval_requested").map((envelope) => payloadOf(envelope).approval_id),
-  );
-  const seen = new Set<string>();
-  return envelopes.filter((envelope) => {
-    if (envelope.topic !== "workflow.approval_requested") return false;
-    const payload = payloadOf(envelope);
-    if (traceId !== undefined && payload.trace_id !== traceId) return false;
-    if (decided.has(payload.approval_id) || seen.has(payload.approval_id)) return false;
-    seen.add(payload.approval_id);
-    return Date.parse(payload.expires_at) > now.getTime();
-  });
+  return [...askedById(envelopes).values()]
+    .filter(({ request, decision }) => decision === null && (traceId === undefined || payloadOf(request).trace_id === traceId))
+    .map(({ request }) => request)
+    .filter((request) => Date.parse(payloadOf(request).expires_at) > now.getTime());
 }
 
 /** Whether a request's preview is named as a logical URI (`shows://...`), which no program opens as it is. */

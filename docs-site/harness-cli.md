@@ -243,7 +243,11 @@ approval through the [same gate](approvals.md#a-tools-own-request) and waits for
 The approval id is `apr_` and 26 hex digits of a hash of the tool, the shot and the subject.
 The trace id is `trc_` and the same digits. Asking again about the same subject is the same
 request: when a request with that id is on `VFX_APPROVALS`, the command publishes nothing
-and prints that request, with its own expiry and its decision if it has one. The request
+and prints that request, with its own expiry and its decision if it has one. A request that
+expired is asked again, with a new expiry; within 15 minutes of the first, the bus's duplicate
+window, it is dropped as the same message and the command says the request expired. A decision
+answers the request before it on the stream: one left by a request that has aged off the stream
+answers no request asked after it. The request
 comes from `tool:<name>` in the session `tool_sess_<name>_<show>_<sequence>_<shot>`, is routed
 `local_only`, and has an empty `auth_scope`. The command prints the approval id, the trace id
 and the expiry, and how to decide the request and wait for it.

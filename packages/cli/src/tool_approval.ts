@@ -5,6 +5,7 @@
 import { createHash } from "node:crypto";
 import type { ApprovalGatePayload, ControlTarget, EventEnvelope, JsonObject } from "@vfx-harness/contracts";
 import { type AuditInput, TOOL_AGENT_PREFIX, approvalRequest, flat, utcTimestamp } from "@vfx-harness/orchestrator";
+import { askedById } from "./approve.ts";
 
 /** What a tool's name and the thing it asks about are made of: `track_shot`, `track_v003`. */
 export const TOKEN = /^[a-z0-9_]+$/;
@@ -83,24 +84,16 @@ export type ApprovalState =
   | { state: "expired"; request: EventEnvelope; decision: EventEnvelope | null };
 
 /**
- * The state of `approvalId` among the stream's envelopes, oldest first, at `now`: its first
- * request and its first decision, judged as the host judges one (5.10), by the decision's own
- * `timestamp`, so a decision at or after `expires_at` is an expiry, and one before the request's
- * own `timestamp` is not its decision.
+ * The state of `approvalId` among the stream's envelopes, oldest first, at `now`: its request and
+ * the decision after it on the stream (`askedById`), judged as the host judges one (5.10), by the
+ * decision's own `timestamp`, so a decision at or after `expires_at` is an expiry.
  */
 export function approvalState(envelopes: readonly EventEnvelope[], approvalId: string, now: Date): ApprovalState {
-  const own = envelopes.filter((envelope) => payloadOf(envelope).approval_id === approvalId);
-  const request = own.find((envelope) => envelope.topic === "workflow.approval_requested");
-  if (request === undefined) return { state: "unknown" };
+  const asked = askedById(envelopes).get(approvalId);
+  if (asked === undefined) return { state: "unknown" };
+  const { request, decision } = asked;
   const expiresAt = Date.parse(payloadOf(request).expires_at);
-  // A decision older than the request answers an earlier one: its request aged off the stream
-  // (7 days) before it did, and the same id was asked again.
-  const askedAt = Date.parse(request.timestamp);
-  const decision = own.find(
-    (envelope) =>
-      (envelope.topic === "workflow.approved" || envelope.topic === "workflow.rejected") && Date.parse(envelope.timestamp) >= askedAt,
-  );
-  if (decision === undefined) {
+  if (decision === null) {
     return expiresAt <= now.getTime() ? { state: "expired", request, decision: null } : { state: "pending", request };
   }
   if (expiresAt <= Date.parse(decision.timestamp)) return { state: "expired", request, decision };

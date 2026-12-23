@@ -118,6 +118,26 @@ describe("what became of a request (as the host judges one, 5.10)", () => {
     expect(approvalState([firstAnswer, request, answer], id, NOW)).toEqual({ state: "rejected", request, decision: answer });
   });
 
+  test("a decision counts by its place on the stream, not by its clock", () => {
+    // Stamped before the request by a machine whose clock is behind, but published after it.
+    const behind = decided("approved", "2026-12-08T20:15:30Z");
+    expect(approvalState([request, behind], id, NOW)).toEqual({ state: "approved", request, decision: behind });
+  });
+
+  test("asked again once expired: the new request stands, and an answer to the old one does not count for it", () => {
+    const again = toolApprovalRequest(ASK, at("2026-12-10T08:00:00Z")); // open until 2026-12-11T08:00:00Z
+    const later = at("2026-12-10T09:00:00Z");
+    expect(approvalState([request, again], id, later)).toEqual({ state: "pending", request: again });
+    const late = decided("approved", "2026-12-09T21:00:00Z"); // after the first one's expiry
+    expect(approvalState([request, late, again], id, later)).toEqual({ state: "pending", request: again });
+    const answer = approvalDecision(again, "rejected", "cli:maya", "the floor slides", at("2026-12-10T08:30:00Z"));
+    expect(approvalState([request, late, again, answer], id, later)).toEqual({ state: "rejected", request: again, decision: answer });
+    // Asked again while the first is open, or once it was decided in time: a replay of the first.
+    expect(approvalState([request, toolApprovalRequest(ASK, at("2026-12-09T08:00:00Z"))], id, NOW)).toMatchObject({ state: "pending", request });
+    const timely = decided("approved", "2026-12-08T21:00:00Z");
+    expect(approvalState([request, timely, again], id, later)).toEqual({ state: "approved", request, decision: timely });
+  });
+
   test("a decision made at or after expires_at is an expiry, whatever it says", () => {
     const late = decided("approved", "2026-12-09T20:15:42Z");
     expect(approvalState([request, late], id, at("2026-12-09T20:15:43Z"))).toEqual({ state: "expired", request, decision: late });

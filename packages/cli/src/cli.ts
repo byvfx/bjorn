@@ -460,9 +460,10 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
           return 0;
         };
         return withBus(io, async ({ js, jsm }) => {
-          // Asked already, maybe after the bus's duplicate window: that request stands, with its expiry.
+          // Asked already, maybe after the bus's duplicate window: that request stands, with its
+          // expiry. One that expired is asked again, with a new expiry.
           const before = approvalState(await readApprovals(js, jsm), id, io.now());
-          if (before.state !== "unknown") return answer(before, false);
+          if (before.state !== "unknown" && before.state !== "expired") return answer(before, false);
           const { duplicate } = await jetStreamApprovals(js).publish(request);
           if (!duplicate) {
             record(auditLines.requested(request));
@@ -481,8 +482,9 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
         const timeout = seconds("timeout", option("timeout"), 0, MAX_TTL_SEC);
         return withBus(io, async ({ js, jsm }) => {
           const deadline = timeout === undefined ? Number.POSITIVE_INFINITY : io.now().getTime() + timeout * 1000;
-          let found = approvalState(await readApprovals(js, jsm), id, io.now());
+          let found: ApprovalState = { state: "unknown" };
           try {
+            found = approvalState(await readApprovals(js, jsm), id, io.now());
             while (found.state === "pending") {
               const now = io.now().getTime();
               if (now >= deadline) break;

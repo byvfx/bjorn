@@ -471,6 +471,13 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
       ]);
       // Expired, it is no longer open: neither listed nor decided.
       expect((await harnessAt(["approve", request.trace_id])).code).toBe(2);
+      // Asked again at once, it is sent with the same Nats-Msg-Id inside the bus's 15-minute
+      // window: the bus drops it, and the command says the request expired. (Asked again later,
+      // a new request is published; tests/cli/tool_approval.test.ts has how it is judged.)
+      const again = await harnessAt([...ask("track_v005", "--ttl", "60"), "--json"]);
+      expect(again.document()).toMatchObject({ state: "expired", published: false, expires_at: request.expires_at });
+      expect((await readApprovals(js, jsm)).filter((envelope) => envelope.payload.approval_id === request.approval_id)).toHaveLength(1);
+      expect(decisionLines(request.approval_id).map((line) => line.data?.decision)).toEqual(["requested", "expired"]);
     });
   });
 });
