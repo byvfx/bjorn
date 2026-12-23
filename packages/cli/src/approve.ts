@@ -52,20 +52,45 @@ export async function readApprovals(js: JetStreamClient, jsm: JetStreamManager, 
   return envelopes;
 }
 
+/** An approval id's request as the stream holds it, and its decision once there is one. */
+export interface Asked {
+  request: EventEnvelope;
+  decision: EventEnvelope | null;
+}
+
+/**
+ * Each approval id's request and decision among the stream's envelopes, oldest first. The request
+ * is the first one with the id; the same request again is a replay. A decision counts when it
+ * comes after its request on the stream, by order and not by any clock, and answers that request
+ * by name (`trace.parent_event_id`) and by the expiry it repeats: one whose request aged off the
+ * stream answers no request asked with the id since, even one with the same event id (ADR-046).
+ */
+export function askedById(envelopes: readonly EventEnvelope[]): Map<string, Asked> {
+  const byId = new Map<string, Asked>();
+  for (const envelope of envelopes) {
+    const id = payloadOf(envelope).approval_id;
+    const known = byId.get(id);
+    if (envelope.topic === "workflow.approval_requested") {
+      if (known === undefined) byId.set(id, { request: envelope, decision: null });
+    } else if (
+      (envelope.topic === "workflow.approved" || envelope.topic === "workflow.rejected") &&
+      known !== undefined &&
+      known.decision === null &&
+      envelope.trace.parent_event_id === known.request.event_id &&
+      payloadOf(envelope).expires_at === payloadOf(known.request).expires_at
+    ) {
+      known.decision = envelope;
+    }
+  }
+  return byId;
+}
+
 /** Requests with no decision yet, still open at `now`; for one trace when it is given. */
 export function openRequests(envelopes: readonly EventEnvelope[], now: Date, traceId?: string): EventEnvelope[] {
-  const decided = new Set(
-    envelopes.filter((envelope) => envelope.topic !== "workflow.approval_requested").map((envelope) => payloadOf(envelope).approval_id),
-  );
-  const seen = new Set<string>();
-  return envelopes.filter((envelope) => {
-    if (envelope.topic !== "workflow.approval_requested") return false;
-    const payload = payloadOf(envelope);
-    if (traceId !== undefined && payload.trace_id !== traceId) return false;
-    if (decided.has(payload.approval_id) || seen.has(payload.approval_id)) return false;
-    seen.add(payload.approval_id);
-    return Date.parse(payload.expires_at) > now.getTime();
-  });
+  return [...askedById(envelopes).values()]
+    .filter(({ request, decision }) => decision === null && (traceId === undefined || payloadOf(request).trace_id === traceId))
+    .map(({ request }) => request)
+    .filter((request) => Date.parse(payloadOf(request).expires_at) > now.getTime());
 }
 
 /** Whether a request's preview is named as a logical URI (`shows://...`), which no program opens as it is. */
@@ -159,7 +184,10 @@ export function chooseRequest(
   );
 }
 
-/** Publish the decision to VFX_APPROVALS; the orchestrator runs or drops the held call. */
+/**
+ * Publish the decision to VFX_APPROVALS; the orchestrator runs or drops the held call. Says
+ * whether the bus took it as a duplicate: the same decision sent once already, within its window.
+ */
 export async function decide(
   js: JetStreamClient,
   request: EventEnvelope,
@@ -167,11 +195,11 @@ export async function decide(
   decisionBy: string,
   reason: string | null,
   now: Date,
-): Promise<EventEnvelope> {
+): Promise<{ sent: EventEnvelope; duplicate: boolean }> {
   if (decision === "rejected" && (reason === null || reason.trim() === "")) {
     throw new ApprovalError("a rejection needs --reason");
   }
-  const envelope = approvalDecision(request, decision, decisionBy, reason, now);
-  await jetStreamApprovals(js).publish(envelope);
-  return envelope;
+  const sent = approvalDecision(request, decision, decisionBy, reason, now);
+  const { duplicate } = await jetStreamApprovals(js).publish(sent);
+  return { sent, duplicate };
 }

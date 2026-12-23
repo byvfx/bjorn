@@ -1,4 +1,6 @@
-// A valid EventEnvelope v1 for the orchestrator tests, changed per test through `overrides`.
+// A valid EventEnvelope v1 for the orchestrator tests, changed per test through `overrides`; and
+// the messages of VFX_APPROVALS a test on the live bus wrote, to delete them after.
+import type { JetStreamClient, JetStreamManager } from "@nats-io/jetstream";
 import { type EventEnvelope, EventEnvelope as Model } from "@vfx-harness/contracts";
 
 export interface EnvelopeOverrides {
@@ -75,3 +77,27 @@ export function envelope(overrides: EnvelopeOverrides = {}): EventEnvelope {
 }
 
 export const bytes = (value: unknown): Uint8Array => new TextEncoder().encode(JSON.stringify(value));
+
+/**
+ * The sequence numbers of the VFX_APPROVALS messages whose approval id `mine` says is the
+ * test's: a request or a decision the CLI published, whose number the test never saw. The
+ * stream is shared, so a test deletes these and nothing else.
+ */
+export async function approvalMessages(js: JetStreamClient, jsm: JetStreamManager, mine: (approvalId: string) => boolean): Promise<number[]> {
+  if ((await jsm.streams.info("VFX_APPROVALS")).state.messages === 0) return [];
+  const messages = await (await js.consumers.get("VFX_APPROVALS")).consume();
+  const seqs: number[] = [];
+  try {
+    for await (const message of messages) {
+      try {
+        if (mine(String(JSON.parse(new TextDecoder().decode(message.data))?.payload?.approval_id))) seqs.push(message.seq);
+      } catch {
+        // not JSON: not the test's
+      }
+      if (message.info.pending === 0) break;
+    }
+  } finally {
+    await messages.close();
+  }
+  return seqs;
+}

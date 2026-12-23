@@ -2,7 +2,8 @@
 // dead-letter queue, and the pull-consumer loop that feeds VFX_EVENTS to the dispatcher.
 import { createHash } from "node:crypto";
 import type { ConsumerConfig, JetStreamClient, JetStreamManager, JsMsg } from "@nats-io/jetstream";
-import { EventEnvelope, type JsonObject } from "@vfx-harness/contracts";
+import { DECISION_TOPICS, EventEnvelope, type JsonObject } from "@vfx-harness/contracts";
+import { TOOL_AGENT_PREFIX } from "./approvals.ts";
 import type { BusMessage, DeadLetterQueue } from "./dispatcher.ts";
 
 export function busMessage(message: JsMsg): BusMessage {
@@ -44,8 +45,10 @@ export interface MessageHandler {
 /**
  * One shot's orchestrator in front of its dispatcher (ADR-026). Every orchestrator's durable
  * consumer gets every event, since a subject names no shot: an event for another shot is acked
- * here without running or recording it, as its own orchestrator gets it too. A message that is
- * not an envelope goes on to the dispatcher, which dead-letters it (VFX_DLQ keeps one copy).
+ * here without running or recording it, as its own orchestrator gets it too. So is a decision
+ * for a tool (ADR-046): it holds no call in any session, and the tool reads it from the stream.
+ * A message that is not an envelope goes on to the dispatcher, which dead-letters it (VFX_DLQ
+ * keeps one copy).
  */
 export function forShot(dispatcher: MessageHandler, target: { show: string; sequence: string; shot: string }): MessageHandler {
   return {
@@ -62,6 +65,11 @@ export function forShot(dispatcher: MessageHandler, target: { show: string; sequ
         if (show !== target.show || sequence !== target.sequence || shot !== target.shot) {
           message.ack();
           return "other_shot" as const;
+        }
+        const { topic, routing } = parsed.data;
+        if (DECISION_TOPICS.some((decision) => decision === topic) && routing.target_agent?.startsWith(TOOL_AGENT_PREFIX)) {
+          message.ack();
+          return "tool_decision" as const;
         }
       }
       return dispatcher.handle(message);

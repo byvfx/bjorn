@@ -406,6 +406,15 @@ describe("harness approve / reject: which request a decision answers", () => {
     expect(() => chooseRequest([decided, envelopes[4]!], "trc_a", NOW)).toThrow("decided already, or expired");
   });
 
+  test("a decision answers the request before it on the stream, not one asked since with its id", () => {
+    const first = request("apr_again", "trc_a");
+    const answeredOff = approvalDecision(first, "approved", "cli:u", null, NOW);
+    // The first request aged off the stream; its decision is still there, then the id is asked again.
+    const again = request("apr_again", "trc_a");
+    expect(openRequests([answeredOff, again], NOW)).toEqual([again]);
+    expect(chooseRequest([answeredOff, again], "trc_a", NOW)).toBe(again);
+  });
+
   test("a trace with two open requests needs --approval", () => {
     const envelopes = [request("apr_1", "trc_a"), request("apr_2", "trc_a", undefined, ["client_nda"])];
     expect(() => chooseRequest(envelopes, "trc_a", NOW)).toThrow(ApprovalError);
@@ -818,7 +827,7 @@ describe("--json and --via (ADR-040)", () => {
     for (const argv of [["sessions", "list", "--json"], ["schedule", "list", "--json"]]) {
       const refused = await run(argv);
       expect(refused.code).toBe(2);
-      expect(refused.err[0]).toBe("harness: --json is for run, approve, reject, workers, where, recipes");
+      expect(refused.err[0]).toBe("harness: --json is for run, approve, reject, approval, workers, where, recipes");
     }
   });
 

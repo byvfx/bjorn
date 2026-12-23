@@ -19,6 +19,11 @@ export const APPROVALS_STREAM = "VFX_APPROVALS";
 export const APPROVAL_TTL_SEC = 24 * 60 * 60;
 /** Who `harness approve|reject` publishes as (`routing.source_agent`). */
 export const CLI_AGENT = "harness_cli";
+/**
+ * How a tool outside any agent session names itself when it asks (`tool:<name>`, ADR-046): its
+ * decision goes back to that name, which no host serves.
+ */
+export const TOOL_AGENT_PREFIX = "tool:";
 
 /**
  * Guardrail 4's "final publish, farm submission, or high-cost remote GPU batch run": an export,
@@ -66,12 +71,13 @@ export function approvalId(idempotencyKey: string, taskId: string): string {
   return `apr_${hex(`${idempotencyKey}\n${taskId}`)}`;
 }
 
-/** What a request is built from: the held call and the event it belongs to. */
+/** What a request is built from: the held call and the event it belongs to, or a tool's ask. */
 export interface ApprovalSource {
   approval_id: string;
   /** The agent asking (`routing.source_agent`); a decision goes back to it. */
   agent: string;
-  parent_event_id: string;
+  /** The event the call was held in; a tool's request comes from no event. */
+  parent_event_id?: string;
   trace_id: string;
   hop_count: number;
   max_hops: number;
@@ -114,7 +120,7 @@ export function approvalRequest(source: ApprovalSource, now: Date): EventEnvelop
     routing: { source_agent: source.agent, mode: "pubsub" },
     trace: {
       trace_id: source.trace_id,
-      parent_event_id: source.parent_event_id,
+      ...(source.parent_event_id === undefined ? {} : { parent_event_id: source.parent_event_id }),
       hop_count: source.hop_count,
       max_hops: source.max_hops,
     },
@@ -167,19 +173,24 @@ export function approvalDecision(
   });
 }
 
-/** Where the host's requests go. */
+/** Where the host's requests go; what the publish answers is not the host's concern. */
 export interface ApprovalPublisher {
-  publish(envelope: EventEnvelope): Promise<void>;
+  publish(envelope: EventEnvelope): Promise<unknown>;
 }
 
-/** Publish to VFX_APPROVALS with the idempotency key as `Nats-Msg-Id`, and nowhere else. */
-export function jetStreamApprovals(js: JetStreamClient): ApprovalPublisher {
+/**
+ * Publish to VFX_APPROVALS with the idempotency key as `Nats-Msg-Id`, and nowhere else. Says
+ * whether the bus took it as a duplicate (the same key within its window), for a caller that
+ * must not record a request it did not send.
+ */
+export function jetStreamApprovals(js: JetStreamClient): { publish(envelope: EventEnvelope): Promise<{ duplicate: boolean }> } {
   return {
     async publish(envelope) {
-      await js.publish(envelope.topic, new TextEncoder().encode(JSON.stringify(envelope)), {
+      const ack = await js.publish(envelope.topic, new TextEncoder().encode(JSON.stringify(envelope)), {
         msgID: envelope.durability.idempotency_key,
         expect: { streamName: APPROVALS_STREAM },
       });
+      return { duplicate: ack.duplicate };
     },
   };
 }

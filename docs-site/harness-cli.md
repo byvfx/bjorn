@@ -25,6 +25,7 @@ folder the command was typed in: the CLI resolves paths against pnpm's `INIT_CWD
 | `harness schedule run-now` | Publishes a schedule's envelopes for the current minute | Yes |
 | `harness sessions list` and `inspect` | Reads session state from disk | No |
 | `harness approve` and `harness reject` | Lists open approval requests, or decides one | Yes |
+| `harness approval request` and `wait` | Asks for approval for a tool outside any agent session, and waits for the decision | Yes |
 | `harness workers status`, `ping` and `restart` | Asks the running orchestrators about their sidecars, or restarts one | Yes |
 | `harness where` | Says which agent's workfile of which shot a file is | No |
 | `harness recipes` | Lists the recipes of a folder | No |
@@ -43,8 +44,9 @@ These apply to every command that uses the file or service in question.
 | `--agents <path>` | `HARNESS_AGENTS` | `packages/orchestrator/config/agents.json` | The agents file, used to find the DCC of a recipe's `target_agent` |
 | `--schedules <path>` | `HARNESS_SCHEDULES` | `packages/cron-bridge/schedules.json` | The schedules file |
 | `--sessions <dir>` | `HARNESS_SESSIONS` | `data/sessions` | The folder of the orchestrator's session stores |
-| `--path-map <path>` | `HARNESS_PATH_MAP` | `packages/orchestrator/config/path_map.json` | The path map, for `harness where` and for the preview `harness approve` lists |
+| `--path-map <path>` | `HARNESS_PATH_MAP` | `packages/orchestrator/config/path_map.json` | The path map, for `harness where`, for the preview `harness approve` lists, and for a tool's preview and shot record |
 | `--dir <folder>` | `HARNESS_RECIPES` | `recipes` | The folder `harness recipes` lists |
+| `--logs <dir>` | `HARNESS_LOGS` | `logs` | The audit log folder that gets the lines of a tool's request: see [harness approval](#harness-approval) |
 | `--json` | | | One JSON document on stdout in place of the lines: see [Output for a program](#output-for-a-program) |
 | `--via <name>` | | `cli` | What you act through, when it is not the command typed by hand: see [Output for a program](#output-for-a-program) |
 | | `NATS_URL` | `nats://127.0.0.1:<NATS_PORT>` | Where the bus is |
@@ -59,8 +61,8 @@ A flag wins over its environment variable.
 | Code | When |
 | :--- | :--- |
 | `0` | The command did what was asked. |
-| `1` | `harness workers`: no orchestrator answered, one answered with an error, an answer was not a valid reply, or a ping failed. `harness where`: the file is no agent's workfile of a shot. `harness recipes`: a file of the folder is not a recipe. |
-| `2` | An error a person can act on, printed as one line starting `harness:`. That covers a usage error (followed by the usage text), a recipe, schedules or agents file that does not load, an approval or session that cannot be found, a bus that cannot be reached, and a bus that refuses the request. |
+| `1` | `harness workers`: no orchestrator answered, one answered with an error, an answer was not a valid reply, or a ping failed. `harness where`: the file is no agent's workfile of a shot. `harness recipes`: a file of the folder is not a recipe. `harness approval wait`: the request was rejected. |
+| `2` | An error a person can act on, printed as one line starting `harness:`. That covers a usage error (followed by the usage text), a recipe, schedules or agents file that does not load, an approval or session that cannot be found, a bus that cannot be reached, and a bus that refuses the request. `harness approval wait` also exits 2 when the request expired, the wait timed out, or there is no such request. |
 
 Any other failure is a bug: it is thrown, not caught. A NATS URL that carries a password is
 printed with the credentials replaced by `***`.
@@ -70,14 +72,15 @@ printed with the credentials replaced by `***`.
 A program that runs the command (the panel in a DCC is the one it was made for, ADR-040) passes
 `--json` and reads one JSON document, on one line of stdout, in place of the lines a person
 reads. The exit code means the same, and an error is still a line starting `harness:` on
-stderr. `--json` is taken by `run`, `approve`, `reject`, `workers`, `where` and `recipes`;
-with another command it is a usage error.
+stderr. `--json` is taken by `run`, `approve`, `reject`, `approval`, `workers`, `where` and
+`recipes`; with another command it is a usage error.
 
 | Command | The document |
 | :--- | :--- |
 | `run` | `event_id`, `topic`, `trace_id`, `session_id`, `idempotency_key`, `requires_approval` |
 | `approve` with no trace id | `open`: a list of `approval_id`, `trace_id`, `agent`, `show`, `sequence`, `shot`, `action_summary`, `expires_at`, `content_flags`, `preview_uri` (as the request has it, `null` for none), and `preview_path` where that is a logical URI the path map mounts on this machine |
 | `approve <trace_id>`, `reject <trace_id>` | `decision` (`approved` or `rejected`), `approval_id`, `trace_id`, `action_summary`, `decision_by` |
+| `approval request`, `approval wait` | `approval_id` and `state` (`pending`, `approved`, `rejected`, `expired`, or for `wait` `unknown`); for a request that is there, `trace_id`, `action_summary` and `expires_at`; once decided, `decision_by`, `reason` and `decided_at`. `approval request` adds `published`: `false` when the request was there already |
 | `workers` | `replies`: the [`WorkersReply`](contracts.md) of each orchestrator as it came, and `malformed`: how many answers were not one (of a restart that went no further than asking who serves the shot, the answers to that asking). Both are there when no orchestrator answered (`replies` is then empty and the exit code 1) |
 | `where` | `file` and `matches`: see [harness where](#harness-where) |
 | `recipes` | `recipes` and `unreadable`: see [harness recipes](#harness-recipes) |
@@ -85,12 +88,13 @@ with another command it is a usage error.
 These documents are the command's own output, not a contract of the wire: no schema in
 `packages/contracts` describes them.
 
-`--via <name>` says what the command was run through. A run, a decision and a workers request
-are signed `<name>:<user>` in place of `cli:<user>`: the panel passes `--via cockpit`, so the
-audit log and the agent's own account of an event tell a run sent from a panel from one typed
-in a terminal. The name is lowercase letters, digits and `_`, 32 characters at most, starting
-with a letter, and not `schedule`, which is the cron bridge's word. It is a label, not a
-credential: like `HARNESS_USER`, the command takes the caller's word for it.
+`--via <name>` says what the command was run through. A run, a decision, a tool's approval
+request and a workers request are signed `<name>:<user>` in place of `cli:<user>`: the panel
+passes `--via cockpit`, so the audit log and the agent's own account of an event tell a run
+sent from a panel from one typed in a terminal. The name is lowercase letters, digits and
+`_`, 32 characters at most, starting with a letter, and not `schedule`, which is the cron
+bridge's word. It is a label, not a credential: like `HARNESS_USER`, the command takes the
+caller's word for it.
 
 ## harness run
 
@@ -207,6 +211,74 @@ command ends, and work out which requests are open: not decided yet and not past
 The decision's `Nats-Msg-Id` is `<approval_id>:<decision>`, so approving the same request twice
 is a duplicate on the bus. The command publishes the decision and exits: resuming or dropping
 the held call is the orchestrator's job. [Approvals](approvals.md) describes the gate.
+
+After it publishes, the command reads `VFX_APPROVALS` again. When another decision for the
+request came first, or the bus dropped this one as the same as an older one, it says so and
+exits 2.
+
+A request a tool made with [`harness approval request`](#harness-approval) is decided the same
+way. No host writes its audit lines, so for such a request the command writes the decision's
+`approval_decision` line itself, to the [`--logs`](#options-and-environment) folder. An
+agent's decision line stays the host's to write.
+
+## harness approval
+
+```sh
+pnpm harness approval request --target show/sequence/shot --tool <name> --subject <what> --summary "..." \
+  [--preview <file or uri>] [--ttl <sec>] [--shot-record <path>]
+pnpm harness approval wait <approval_id> [--timeout <sec>]
+```
+
+A tool that runs outside any agent session, such as a shot's camera track, asks a person for
+approval through the [same gate](approvals.md#a-tools-own-request) and waits for the answer.
+
+**`request`** publishes one `workflow.approval_requested` to `VFX_APPROVALS`.
+
+| Flag | Default | Meaning |
+| :--- | :--- | :--- |
+| `--target show/sequence/shot` | | The shot the request is about. Required, given once. |
+| `--tool <name>` | | Who asks. Lowercase letters, digits and `_`, such as `track_shot`. Required. |
+| `--subject <what>` | | What is asked about, in the same characters, such as `track_v003`. Required. |
+| `--summary "..."` | | What a person approves, on one line. Required. |
+| `--preview <file or uri>` | none | The file to look at before deciding. A path must lie under a root of the path map and is sent as its logical URI. A logical URI must name a root of the path map. Anything else is refused, since the cockpit opens nothing else, and so is a name that holds the value of a secret of the environment. |
+| `--ttl <sec>` | `86400` | How long the request stays open: 1 to 604800 seconds, the 7 days `VFX_APPROVALS` keeps a message. |
+| `--shot-record <path>` | `shows://<show>/<sequence>/<shot>/shot.json` through the path map | The shot record whose `content_flags` the request carries. A record that cannot be read, or has no list of lowercase tokens there, is refused. |
+
+The approval id is `apr_` and 26 hex digits of a hash of the tool, the shot and the subject.
+The trace id is `trc_` and the same digits. Asking again about the same subject is the same
+request: when the latest request of that trace is on `VFX_APPROVALS`, the command publishes
+nothing and prints that request, with its own expiry and its decision if it has one. A request
+that expired is asked again as a request of its own, in the same trace, with a new expiry and
+a new approval id, so a decision made on the one before, or a wait for it, is never taken for
+it. A decision answers the request it names, after it on the stream: one left by a request
+that has aged off the stream answers no request asked after it. The summary has any secret of
+the environment redacted before it is sent, and a tool, subject or preview name that holds one
+is refused. The request
+comes from `tool:<name>` in the session `tool_sess_<name>_<show>_<sequence>_<shot>`, is routed
+`local_only`, and has an empty `auth_scope`. The command prints the approval id, the trace id
+and the expiry, and how to decide the request and wait for it.
+
+**`wait`** reads `VFX_APPROVALS` every 3 seconds until the request is decided or expires, or
+until `--timeout` seconds have passed (0 to 604800; default: until it expires). It prints the
+outcome and exits by it.
+
+| Exit | Outcome |
+| :--- | :--- |
+| `0` | Approved. |
+| `1` | Rejected. |
+| `2` | Expired, timed out, or no request with that id. A decision made at or after `expires_at` counts as an expiry, as the host judges one. |
+
+Both commands write `approval_decision` lines to the audit log of the machine they run on, in
+the `--logs` folder (`HARNESS_LOGS`, default `logs`, the orchestrator's own default).
+
+| `data.decision` | Written by |
+| :--- | :--- |
+| `requested` | `approval request`, when it published the request. Not for a request that was there already. |
+| `approved`, `rejected` | `harness approve` and `harness reject`, for a tool's request. |
+| `expired` | `approval wait`, when it finds the request expired with no decision: each wait that does writes one. |
+
+The lines carry the request's trace and session ids. A line that cannot be written is said on
+stderr, and the exit code stays what it was: the step it records has happened.
 
 ## harness workers
 

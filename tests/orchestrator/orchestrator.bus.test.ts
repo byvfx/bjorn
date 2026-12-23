@@ -1,10 +1,11 @@
 // One shot's orchestrator on a live JetStream (spec 5.10, ADR-026): it runs its shot's events and
-// acks another shot's unrun and unrecorded, and `harness workers` reaches it over core NATS
-// request/reply: status, ping and restart, with silence for a shot it does not serve.
+// acks another shot's unrun and unrecorded, as it does a tool's decision (ADR-046), and `harness
+// workers` reaches it over core NATS request/reply: status, ping and restart, with silence for a
+// shot it does not serve.
 //
 // Needs `pnpm bus:up`; SKIP_NATS_TESTS=1 skips it (see tests/contract/jetstream.test.ts).
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createModels } from "@earendil-works/pi-ai/models";
@@ -17,7 +18,7 @@ import { listSessionIds } from "../../packages/cli/src/sessions.ts";
 import { askWorkers, workersRequest } from "../../packages/cli/src/workers.ts";
 import { printableNatsUrl } from "../../packages/cron-bridge/src/index.ts";
 import { Agents, AuditLog, type RunningOrchestrator, durableNames, shotSessionId, startOrchestrator } from "../../packages/orchestrator/src/index.ts";
-import { bytes, envelope } from "./envelopes.ts";
+import { approvalMessages, bytes, envelope } from "./envelopes.ts";
 
 const url = process.env.NATS_URL ?? `nats://127.0.0.1:${process.env.NATS_PORT || "4222"}`;
 const consumerDefaults: Partial<ConsumerConfig> = JSON.parse(
@@ -37,6 +38,8 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("one shot's orchestrator on
   let jsm: JetStreamManager;
   let dir: string;
   let orchestrator: RunningOrchestrator;
+  /** The approval ids of the tools' requests published here, deleted afterwards (the stream is shared). */
+  const toolIds = new Set<string>();
   const ollama = fauxProvider({ provider: "ollama", models: [{ id: "primary-14b" }, { id: "fallback-32b" }] });
 
   const streams = () => {
@@ -104,6 +107,9 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("one shot's orchestrator on
     await jsm?.consumers.delete("VFX_EVENTS", durables.events).catch(() => {});
     await jsm?.consumers.delete("VFX_APPROVALS", durables.decisions).catch(() => {});
     await jsm?.streams.purge("VFX_EVENTS", { filter: topic }).catch(() => {});
+    if (jsm !== undefined) {
+      for (const seq of await approvalMessages(js, jsm, (id) => toolIds.has(id))) await jsm.streams.deleteMessage("VFX_APPROVALS", seq).catch(() => {});
+    }
     await nc?.close();
     if (dir) rmSync(dir, { recursive: true, force: true });
   }, 60_000);
@@ -141,6 +147,35 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("one shot's orchestrator on
       interval: 100,
     });
     expect(listSessionIds(join(dir, "sessions"))).toEqual([own.durability.session_id]);
+  });
+
+  test("a tool's decision for its shot is acked without a turn, and never dead-lettered (ADR-046)", async () => {
+    const record = join(dir, "shot.json");
+    writeFileSync(record, JSON.stringify({ content_flags: [] }));
+    const cliLogs = join(dir, "cli_logs");
+    const ask = streams();
+    const asking = ["approval", "request", "--target", shot, "--tool", `orch_test_${run}`, "--subject", "track_v001", "--summary", "track v001"];
+    expect(await harness([...asking, "--shot-record", record, "--logs", cliLogs, "--json"], ask.io)).toBe(0);
+    const { approval_id: id, trace_id: trace } = JSON.parse(ask.out[0]!) as { approval_id: string; trace_id: string };
+    toolIds.add(id);
+    const sessions = listSessionIds(join(dir, "sessions"));
+    const delivered = (await jsm.consumers.info("VFX_APPROVALS", durableNames(target).decisions)).delivered.consumer_seq;
+    expect(await harness(["approve", trace, "--logs", cliLogs], streams().io)).toBe(0);
+    // Handled once the decisions consumer delivered it and nothing waits: delivered, and answered.
+    await vi.waitFor(
+      async () => {
+        const info = await jsm.consumers.info("VFX_APPROVALS", durableNames(target).decisions);
+        expect(info.delivered.consumer_seq).toBeGreaterThan(delivered);
+        expect([info.num_pending, info.num_ack_pending]).toEqual([0, 0]);
+      },
+      { timeout: 15_000, interval: 100 },
+    );
+    // No turn, no session, nothing recorded or dead-lettered: the orchestrator wrote no line of it.
+    const lines = readFileSync(join(dir, "logs", "audit.jsonl"), "utf8").split("\n").filter(Boolean).map((text) => JSON.parse(text) as { kind: string; idempotency_key?: string; trace_id?: string });
+    expect(lines.filter((line) => line.trace_id === trace || line.idempotency_key === `${id}:approved`)).toEqual([]);
+    expect(listSessionIds(join(dir, "sessions"))).toEqual(sessions);
+    // The tool reads its decision off the stream all the same.
+    expect(await harness(["approval", "wait", id], streams().io)).toBe(0);
   });
 
   test("harness workers status, ping and restart reach it; a shot it does not serve gets silence", async () => {

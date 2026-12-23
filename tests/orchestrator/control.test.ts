@@ -235,6 +235,42 @@ describe("one shot's orchestrator", () => {
     expect(handled).toEqual([own.data, junk.data]);
   });
 
+  test("acks a decision for a tool unrun (ADR-046), and hands on an agent's decision of the same shot", async () => {
+    const handled: Uint8Array[] = [];
+    const gate = forShot({ handle: async (message) => void handled.push(message.data) }, TARGET);
+    const decision = (topic: string, agent: string) =>
+      new Message(
+        bytes(
+          envelope({
+            topic,
+            target_agent: agent,
+            payload: {
+              approval_id: "apr_0123456789abcdef0123456789",
+              trace_id: "trc_test_sh010",
+              session_id: "tool_sess_track_shot_TEST_SHOW_sq010_sh010",
+              action_summary: "track v003",
+              preview_uri: null,
+              content_flags: [],
+              expires_at: "2026-12-09T10:00:00Z",
+              decision_by: "cli:tester",
+              reason: null,
+            },
+          }),
+        ),
+      );
+    const approved = decision("workflow.approved", "tool:track_shot");
+    const rejected = decision("workflow.rejected", "tool:track_shot");
+    const agents = decision("workflow.approved", "usd_agent");
+    // A tool's name on an event that is no decision is not this gate's to pass over.
+    const event = new Message(bytes(envelope({ target_agent: "tool:track_shot" })));
+    expect(await gate.handle(approved)).toBe("tool_decision");
+    expect(await gate.handle(rejected)).toBe("tool_decision");
+    for (const message of [agents, event]) await gate.handle(message);
+    expect(approved.calls).toEqual(["ack"]);
+    expect(rejected.calls).toEqual(["ack"]);
+    expect(handled).toEqual([agents.data, event.data]);
+  });
+
   test("durable names are readable, unique per target, and hold no character NATS refuses", () => {
     const names = durableNames(TARGET);
     expect(names.events).toMatch(/^orchestrator_TEST_SHOW_sq010_sh010_[0-9a-f]{8}_events$/);

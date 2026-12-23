@@ -43,10 +43,13 @@ user, 12-14, and the docs' FAQ says so). The spec,
   `ESTU0001` all 156 at 1.45 px in 2.9 hours, `TNIS0011` all 360 at 37 px in 5.1 hours, all
   refused by its gates; Nuke Indie's CameraTracker, headless, solved all three at 1.6 to 1.9
   px in under 3 minutes (focal lengths not checked). Every track version now carries a
-  playblast and per-frame numbers (`playblast_track.py`). Next for the track: ADR-046
-  (accepted 12-22, not built): a track that passes its checks waits for the user's approval
-  in the cockpit, the playblast as the preview, before `import_track.py` brings it in; and the
-  camera's own data (vendor reports, EXR headers) in the solve, on plates of the user's. (4) The MCP front. Houdini waits for a heavy scene
+  playblast and per-frame numbers (`playblast_track.py`). ADR-046 (accepted 12-22) is built
+  on `adr-046/tool-approvals`, in review: `harness approval request` and `wait`, and
+  `C:\BjornLive\tools\track_run.ps1`, which tracks, asks with the playblast as the preview, waits
+  for the user's decision in the cockpit and only then runs `import_track.py`, which now
+  refuses a track without an approval and writes its id and `decision_by` on `shotcam`. Next
+  for the track: the camera's own data (vendor reports, EXR headers) in the solve, on plates
+  of the user's. (4) The MCP front. Houdini waits for a heavy scene
   from the user.
 - **The Nuke worker (12-14) is merged; `houdini-worker` follows the demo.** Phase 4's
   first two pull requests are in `main` on the user's word: the decisions (#68) and the Nuke
