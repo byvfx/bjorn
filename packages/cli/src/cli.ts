@@ -133,6 +133,8 @@ const KNOWN = [UsageError, RecipeError, ScheduleConfigError, AgentsConfigError, 
 const JSON_COMMANDS = ["run", "approve", "reject", "approval", "workers", "where", "recipes"];
 /** How often `approval wait` reads VFX_APPROVALS again. */
 const WAIT_POLL_MS = 3000;
+/** The variables `harness` read before ADR-047 renamed them `BJORN_*`. */
+const OLD_VARIABLES = ["AGENTS", "SCHEDULES", "SESSIONS", "PATH_MAP", "LOGS", "RECIPES", "USER"] as const;
 /** What `--via` may name: short and lowercase, and not the cron bridge's own word. */
 const VIA = /^[a-z][a-z0-9_]{0,31}$/;
 
@@ -222,6 +224,11 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
   const sessionsDir = given("sessions", "BJORN_SESSIONS") ?? repo("data/sessions");
   const mapPath = given("path-map", "BJORN_PATH_MAP") ?? repo("packages/orchestrator/config/path_map.json");
   const user = io.env.BJORN_USER ?? userInfo().username;
+  // ADR-047 renamed the variables with the command and reads none of the old names: one still
+  // set (an older cockpit, a script, a profile) is said, so a default is never taken in silence.
+  for (const name of OLD_VARIABLES) {
+    if (io.env[`HARNESS_${name}`] !== undefined) io.err(`bjorn: HARNESS_${name} is no longer read: set BJORN_${name} (ADR-047)`);
+  }
   /**
    * A line in the orchestrator's audit log (its default folder too), for what no host writes: a
    * tool's request, its decision, its expiry (ADR-046). The step it records has happened, so a

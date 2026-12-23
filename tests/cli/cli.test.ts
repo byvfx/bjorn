@@ -488,6 +488,18 @@ describe("the bjorn command", () => {
     expect(out.join("\n")).toContain("bjorn approve");
   });
 
+  test("an old HARNESS_ variable is not read, and says so: the default is used and BJORN_ named (ADR-047)", async () => {
+    const stale = io({ HARNESS_PATH_MAP: "/nowhere/path_map.json", HARNESS_USER: "old" });
+    expect(await bjorn(["schedule", "list"], stale.io)).toBe(0);
+    expect(stale.err).toEqual([
+      "bjorn: HARNESS_PATH_MAP is no longer read: set BJORN_PATH_MAP (ADR-047)",
+      "bjorn: HARNESS_USER is no longer read: set BJORN_USER (ADR-047)",
+    ]);
+    const current = io({ BJORN_USER: "new" });
+    expect(await bjorn(["schedule", "list"], current.io)).toBe(0);
+    expect(current.err).toEqual([]);
+  });
+
   test("schedule list reads schedules.json; a recipe it cannot read is one line and exit 2", async () => {
     const { io: streams, out } = io();
     expect(await bjorn(["schedule", "list"], streams)).toBe(0);
