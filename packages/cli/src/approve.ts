@@ -59,12 +59,12 @@ export interface Asked {
 }
 
 /**
- * Each approval id's request and decision among the stream's envelopes, oldest first, judged by
- * their order on the stream and not by any clock. The request is the first one, or a later one
- * asked once the one before it had expired undecided, or decided only at or after its
- * expiry (a tool asks again, ADR-046); the same
- * request again is a replay. A decision counts only after its request: one with no request before
- * it answered a request that has aged off the stream, and answers no later one with its id.
+ * Each approval id's request and decision among the stream's envelopes, oldest first. The request
+ * is the first one, or a later one asked once the one before it had expired undecided, or
+ * decided only at or after its expiry (a tool asks again, ADR-046); the same request again is a
+ * replay. A decision counts when it comes after its request on the stream, by order and not by
+ * any clock, and answers that request by name (`trace.parent_event_id`): one whose request aged
+ * off the stream, or that answers the request a later one stands in place of, answers neither.
  */
 export function askedById(envelopes: readonly EventEnvelope[]): Map<string, Asked> {
   const byId = new Map<string, Asked>();
@@ -76,7 +76,12 @@ export function askedById(envelopes: readonly EventEnvelope[]): Map<string, Aske
       const lapsed =
         known !== undefined && expiresAt <= Date.parse(envelope.timestamp) && (known.decision === null || expiresAt <= Date.parse(known.decision.timestamp));
       if (known === undefined || lapsed) byId.set(id, { request: envelope, decision: null });
-    } else if ((envelope.topic === "workflow.approved" || envelope.topic === "workflow.rejected") && known !== undefined && known.decision === null) {
+    } else if (
+      (envelope.topic === "workflow.approved" || envelope.topic === "workflow.rejected") &&
+      known !== undefined &&
+      known.decision === null &&
+      envelope.trace.parent_event_id === known.request.event_id
+    ) {
       known.decision = envelope;
     }
   }

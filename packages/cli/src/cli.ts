@@ -41,6 +41,7 @@ import {
 } from "@vfx-harness/orchestrator";
 import {
   ApprovalError,
+  askedById,
   chooseRequest,
   decide,
   describeRequest,
@@ -63,6 +64,7 @@ import {
   approvalState,
   auditLines,
   isToolRequest,
+  toolApprovalId,
   toolApprovalRequest,
 } from "./tool_approval.ts";
 import { whereLine, whereOnDisk } from "./where.ts";
@@ -382,6 +384,16 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
         const now = io.now();
         const request = chooseRequest(envelopes, trace, now, option("approval"));
         const { sent, duplicate } = await decide(js, request, decision, `${via}:${user}`, reason, now);
+        // What counts is the first decision after the request on the stream: another sent at the
+        // same moment, or one the bus dropped as a duplicate of an older one, is not this one.
+        const counted = askedById(await readApprovals(js, jsm)).get(String(request.payload.approval_id))?.decision ?? null;
+        if (counted === null || counted.event_id !== sent.event_id) {
+          throw new ApprovalError(
+            counted === null
+              ? `the bus took the ${decision} decision for ${String(request.payload.approval_id)} as one it had already: nothing was sent; try again in 15 minutes`
+              : `${String(request.payload.approval_id)} was ${counted.topic === "workflow.approved" ? "approved" : "rejected"} by ${flat(String(counted.payload.decision_by))} first: that decision stands`,
+          );
+        }
         // An agent's decision line is its host's to write; a tool's has no host (ADR-046).
         if (isToolRequest(request) && !duplicate) record(auditLines.decided(request, sent));
         say(
@@ -444,13 +456,20 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
             throw new UsageError(`the shot record ${uri} has no path here (${error.message}): name it with --shot-record <path>`);
           }
         }
-        const request = toolApprovalRequest(
-          { tool, target, subject, summary: flat(summary), preview_uri: preview, ttl_sec: ttl, content_flags: shotFlags(recordPath), initiator: `${via}:${user}` },
-          io.now(),
-        );
-        const id = String(request.payload.approval_id);
+        // A secret of the environment never reaches the bus in the text a person approves (6.6).
+        const ask = {
+          tool,
+          target,
+          subject,
+          summary: new Redactor(io.env).redact(flat(summary)),
+          preview_uri: preview,
+          ttl_sec: ttl,
+          content_flags: shotFlags(recordPath),
+          initiator: `${via}:${user}`,
+        };
+        const id = toolApprovalId(tool, target, subject);
         const answer = (found: Exclude<ApprovalState, { state: "unknown" }>, published: boolean) => {
-          const trace = request.trace.trace_id;
+          const trace = found.request.trace.trace_id;
           say({ ...approvalReport(id, found), published }, [
             `${published ? "asked" : "asked already"}: ${approvalLine(id, found)}`,
             ...(found.state === "pending"
@@ -462,8 +481,12 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
         return withBus(io, async ({ js, jsm }) => {
           // Asked already, maybe after the bus's duplicate window: that request stands, with its
           // expiry. One that expired is asked again, with a new expiry.
-          const before = approvalState(await readApprovals(js, jsm), id, io.now());
+          // Built at the moment it was judged, so one asked in place of an expired request is
+          // stamped at or after that one's expiry, and stands in its place (askedById).
+          const now = io.now();
+          const before = approvalState(await readApprovals(js, jsm), id, now);
           if (before.state !== "unknown" && before.state !== "expired") return answer(before, false);
+          const request = toolApprovalRequest(ask, now, before.state === "expired" ? before.request : undefined);
           const { duplicate } = await jetStreamApprovals(js).publish(request);
           if (!duplicate) {
             record(auditLines.requested(request));

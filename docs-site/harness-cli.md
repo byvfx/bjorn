@@ -212,6 +212,10 @@ The decision's `Nats-Msg-Id` is `<approval_id>:<decision>`, so approving the sam
 is a duplicate on the bus. The command publishes the decision and exits: resuming or dropping
 the held call is the orchestrator's job. [Approvals](approvals.md) describes the gate.
 
+After it publishes, the command reads `VFX_APPROVALS` again. When another decision for the
+request came first, or the bus dropped this one as the same as an older one, it says so and
+exits 2.
+
 A request a tool made with [`harness approval request`](#harness-approval) is decided the same
 way. No host writes its audit lines, so for such a request the command writes the decision's
 `approval_decision` line itself, to the [`--logs`](#options-and-environment) folder. An
@@ -244,10 +248,10 @@ The approval id is `apr_` and 26 hex digits of a hash of the tool, the shot and 
 The trace id is `trc_` and the same digits. Asking again about the same subject is the same
 request: when a request with that id is on `VFX_APPROVALS`, the command publishes nothing
 and prints that request, with its own expiry and its decision if it has one. A request that
-expired is asked again, with a new expiry; within 15 minutes of the first, the bus's duplicate
-window, it is dropped as the same message and the command says the request expired. A decision
-answers the request before it on the stream: one left by a request that has aged off the stream
-answers no request asked after it. The request
+expired is asked again, with a new expiry and an idempotency key of its own, so the bus does
+not drop it as the first. A decision answers the request it names, after it on the stream: one
+left by a request that has aged off the stream answers no request asked after it. The summary
+has any secret of the environment redacted before it is sent. The request
 comes from `tool:<name>` in the session `tool_sess_<name>_<show>_<sequence>_<shot>`, is routed
 `local_only`, and has an empty `auth_scope`. The command prints the approval id, the trace id
 and the expiry, and how to decide the request and wait for it.
@@ -269,7 +273,7 @@ the `--logs` folder (`HARNESS_LOGS`, default `logs`, the orchestrator's own defa
 | :--- | :--- |
 | `requested` | `approval request`, when it published the request. Not for a request that was there already. |
 | `approved`, `rejected` | `harness approve` and `harness reject`, for a tool's request. |
-| `expired` | `approval wait`, when it finds the request expired with no decision. |
+| `expired` | `approval wait`, when it finds the request expired with no decision: each wait that does writes one. |
 
 The lines carry the request's trace and session ids. A line that cannot be written is said on
 stderr, and the exit code stays what it was: the step it records has happened.

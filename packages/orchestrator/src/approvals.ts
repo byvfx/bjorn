@@ -78,6 +78,12 @@ export interface ApprovalSource {
   agent: string;
   /** The event the call was held in; a tool's request comes from no event. */
   parent_event_id?: string;
+  /**
+   * The request's idempotency key (its `Nats-Msg-Id`), `<approval_id>:requested` when left out:
+   * a tool's request asked again once the one before expired has a key of its own (ADR-046), so
+   * the bus does not drop it as that one, and its decision is told apart from that one's.
+   */
+  idempotency_key?: string;
   trace_id: string;
   hop_count: number;
   max_hops: number;
@@ -100,7 +106,7 @@ export interface ApprovalSource {
 
 /** `workflow.approval_requested` for a held call (3.2: no decision yet). */
 export function approvalRequest(source: ApprovalSource, now: Date): EventEnvelope {
-  const key = `${source.approval_id}:requested`;
+  const key = source.idempotency_key ?? `${source.approval_id}:requested`;
   const payload: ApprovalGatePayload = {
     approval_id: source.approval_id,
     trace_id: source.trace_id,
@@ -153,7 +159,9 @@ export function approvalDecision(
   sourceAgent: string = CLI_AGENT,
 ): EventEnvelope {
   const asked = request.payload as unknown as ApprovalGatePayload;
-  const key = `${asked.approval_id}:${decision}`;
+  // `<approval_id>:<decision>` for the first request of an id; one asked again answers in its own key.
+  const requested = request.durability.idempotency_key;
+  const key = requested === `${asked.approval_id}:requested` ? `${asked.approval_id}:${decision}` : `${requested}:${decision}`;
   return EventEnvelope.parse({
     spec_version: "1.0",
     event_id: `evt_${hex(key)}`,

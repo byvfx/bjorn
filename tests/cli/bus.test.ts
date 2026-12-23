@@ -471,13 +471,34 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the harness CLI on a live 
       ]);
       // Expired, it is no longer open: neither listed nor decided.
       expect((await harnessAt(["approve", request.trace_id])).code).toBe(2);
-      // Asked again at once, it is sent with the same Nats-Msg-Id inside the bus's 15-minute
-      // window: the bus drops it, and the command says the request expired. (Asked again later,
-      // a new request is published; tests/cli/tool_approval.test.ts has how it is judged.)
-      const again = await harnessAt([...ask("track_v005", "--ttl", "60"), "--json"]);
-      expect(again.document()).toMatchObject({ state: "expired", published: false, expires_at: request.expires_at });
-      expect((await readApprovals(js, jsm)).filter((envelope) => envelope.payload.approval_id === request.approval_id)).toHaveLength(1);
-      expect(decisionLines(request.approval_id).map((line) => line.data?.decision)).toEqual(["requested", "expired"]);
+      // Asked again, even at once (inside the bus's 15-minute window), it is a new request with a
+      // key of its own and a new expiry, listed, decided and waited for as the first was.
+      const again = await asked("track_v005", "--ttl", "60");
+      expect(again).toMatchObject({ approval_id: request.approval_id, state: "pending", published: true });
+      expect(again.expires_at > request.expires_at).toBe(true);
+      const requests = (await readApprovals(js, jsm)).filter((envelope) => envelope.payload.approval_id === request.approval_id);
+      expect(requests.map((envelope) => envelope.durability.idempotency_key)).toEqual([
+        `${request.approval_id}:requested`,
+        `${request.approval_id}:requested_after_${requests[0]!.event_id}`,
+      ]);
+      expect((await harnessAt(["approve", again.trace_id])).code).toBe(0);
+      expect((await harnessAt(["approval", "wait", again.approval_id, "--json"])).document()).toMatchObject({ state: "approved", expires_at: again.expires_at });
+      expect(decisionLines(request.approval_id).map((line) => line.data?.decision)).toEqual(["requested", "expired", "requested", "approved"]);
+    });
+
+    test("a secret of the environment in the summary reaches neither the bus nor the audit log", async () => {
+      const secret = `sk-or-${run}-not-a-real-key`;
+      const { io, out } = streams();
+      const code = await harness([...ask("track_v006"), "--summary", `track v006 ${secret}`, "--path-map", map, "--logs", logs, "--json"], {
+        ...io,
+        env: { ...io.env, OPENROUTER_API_KEY: secret },
+      });
+      expect(code).toBe(0);
+      const id = String((JSON.parse(out[0]!) as { approval_id: string }).approval_id);
+      toolIds.add(id);
+      const [sent] = (await readApprovals(js, jsm)).filter((envelope) => envelope.payload.approval_id === id);
+      expect(sent?.payload.action_summary).toBe("track v006 [REDACTED]");
+      expect(JSON.stringify(decisionLines(id))).not.toContain(secret);
     });
   });
 });

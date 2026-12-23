@@ -43,14 +43,17 @@ export interface ToolAsk {
 /**
  * `workflow.approval_requested` for a tool: from `tool:<name>`, in a session no host opens, with
  * the trace id from the approval id's own digits. Routed `local_only` whatever the flags: the
- * preview is the shot's own frames, and nothing in the request calls a model.
+ * preview is the shot's own frames, and nothing in the request calls a model. `expired` is the
+ * request it is asked in place of, when that one ran out.
  */
-export function toolApprovalRequest(ask: ToolAsk, now: Date): EventEnvelope {
+export function toolApprovalRequest(ask: ToolAsk, now: Date, expired?: EventEnvelope): EventEnvelope {
   const approvalId = toolApprovalId(ask.tool, ask.target, ask.subject);
   const { show, sequence, shot } = ask.target;
   return approvalRequest(
     {
       approval_id: approvalId,
+      // Asked again once `expired` ran out: a key of its own, the same for two asking at once.
+      ...(expired === undefined ? {} : { idempotency_key: `${approvalId}:requested_after_${expired.event_id}` }),
       agent: `${TOOL_AGENT_PREFIX}${ask.tool}`,
       trace_id: `trc_${approvalId.slice("apr_".length)}`,
       hop_count: 0,
