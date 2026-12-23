@@ -63,8 +63,9 @@ export interface Asked {
  * is the first one, or a later one asked once the one before it had expired undecided, or
  * decided only at or after its expiry (a tool asks again, ADR-046); the same request again is a
  * replay. A decision counts when it comes after its request on the stream, by order and not by
- * any clock, and answers that request by name (`trace.parent_event_id`): one whose request aged
- * off the stream, or that answers the request a later one stands in place of, answers neither.
+ * any clock, and answers that request by name (`trace.parent_event_id`) and by the expiry it
+ * repeats: one whose request aged off the stream, or that answers the request a later one stands
+ * in place of, answers neither, even where the later one has the same event id.
  */
 export function askedById(envelopes: readonly EventEnvelope[]): Map<string, Asked> {
   const byId = new Map<string, Asked>();
@@ -80,7 +81,8 @@ export function askedById(envelopes: readonly EventEnvelope[]): Map<string, Aske
       (envelope.topic === "workflow.approved" || envelope.topic === "workflow.rejected") &&
       known !== undefined &&
       known.decision === null &&
-      envelope.trace.parent_event_id === known.request.event_id
+      envelope.trace.parent_event_id === known.request.event_id &&
+      payloadOf(envelope).expires_at === payloadOf(known.request).expires_at
     ) {
       known.decision = envelope;
     }

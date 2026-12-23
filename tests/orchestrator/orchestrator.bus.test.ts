@@ -159,11 +159,13 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("one shot's orchestrator on
     const { approval_id: id, trace_id: trace } = JSON.parse(ask.out[0]!) as { approval_id: string; trace_id: string };
     toolIds.add(id);
     const sessions = listSessionIds(join(dir, "sessions"));
+    const delivered = (await jsm.consumers.info("VFX_APPROVALS", durableNames(target).decisions)).delivered.consumer_seq;
     expect(await harness(["approve", trace, "--logs", cliLogs], streams().io)).toBe(0);
-    // Handled once nothing waits for the decisions consumer: delivered, and answered.
+    // Handled once the decisions consumer delivered it and nothing waits: delivered, and answered.
     await vi.waitFor(
       async () => {
         const info = await jsm.consumers.info("VFX_APPROVALS", durableNames(target).decisions);
+        expect(info.delivered.consumer_seq).toBeGreaterThan(delivered);
         expect([info.num_pending, info.num_ack_pending]).toEqual([0, 0]);
       },
       { timeout: 15_000, interval: 100 },

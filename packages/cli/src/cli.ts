@@ -24,7 +24,7 @@ import {
   printableNatsUrl,
   resolveParameters,
 } from "@vfx-harness/cron-bridge";
-import { ContentFlags, DccKind, LogicalUri, Verb, type WorkersReply } from "@vfx-harness/contracts";
+import { ContentFlags, DccKind, type EventEnvelope, LogicalUri, Verb, type WorkersReply } from "@vfx-harness/contracts";
 import {
   APPROVAL_TTL_SEC,
   Agents,
@@ -385,9 +385,17 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
         const request = chooseRequest(envelopes, trace, now, option("approval"));
         const { sent, duplicate } = await decide(js, request, decision, `${via}:${user}`, reason, now);
         // What counts is the first decision after the request on the stream: another sent at the
-        // same moment, or one the bus dropped as a duplicate of an older one, is not this one.
-        const counted = askedById(await readApprovals(js, jsm)).get(String(request.payload.approval_id))?.decision ?? null;
-        if (counted === null || counted.event_id !== sent.event_id) {
+        // same moment, or one the bus dropped as a duplicate (the same decision by someone else,
+        // or an older one's key), is not this one.
+        let counted: EventEnvelope | null;
+        try {
+          counted = askedById(await readApprovals(js, jsm)).get(String(request.payload.approval_id))?.decision ?? null;
+        } catch (error) {
+          // Sent, and not read back: its line is still owed, since no host writes a tool's.
+          if (isToolRequest(request) && !duplicate) record(auditLines.decided(request, sent));
+          throw error;
+        }
+        if (counted === null || counted.event_id !== sent.event_id || duplicate) {
           throw new ApprovalError(
             counted === null
               ? `the bus took the ${decision} decision for ${String(request.payload.approval_id)} as one it had already: nothing was sent; try again in 15 minutes`
@@ -443,6 +451,10 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
           preview = paths().toLogical(here(previewGiven));
           if (preview === null) throw new UsageError(`--preview ${flat(previewGiven)}: no root of ${mapPath} holds it, and the cockpit opens nothing else`);
         }
+        // A name with a secret of the environment in it is refused, not sent or changed (6.6).
+        if (preview !== null && new Redactor(io.env).redact(preview) !== preview) {
+          throw new UsageError("--preview: the name holds the value of a secret of the environment, and it would go on the bus");
+        }
         const recordGiven = option("shot-record");
         let recordPath: string;
         if (recordGiven !== undefined) {
@@ -483,18 +495,18 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
           // expiry. One that expired is asked again, with a new expiry.
           // Built at the moment it was judged, so one asked in place of an expired request is
           // stamped at or after that one's expiry, and stands in its place (askedById).
+          const envelopes = await readApprovals(js, jsm);
           const now = io.now();
-          const before = approvalState(await readApprovals(js, jsm), id, now);
+          const before = approvalState(envelopes, id, now);
           if (before.state !== "unknown" && before.state !== "expired") return answer(before, false);
           const request = toolApprovalRequest(ask, now, before.state === "expired" ? before.request : undefined);
           const { duplicate } = await jetStreamApprovals(js).publish(request);
-          if (!duplicate) {
-            record(auditLines.requested(request));
-            return answer({ state: "pending", request }, true);
-          }
-          // Another asked the same at the same moment: its request is the one, and its line its own.
+          if (!duplicate) record(auditLines.requested(request));
+          // What stands is what the stream says: another asked the same at the same moment, or a
+          // decision for the request this one replaces came in before it, as it may.
           const asked = approvalState(await readApprovals(js, jsm), id, io.now());
-          return answer(asked.state === "unknown" ? { state: "pending", request } : asked, false);
+          const ours = asked.state !== "unknown" && asked.request.event_id === request.event_id;
+          return answer(asked.state === "unknown" ? { state: "pending", request } : asked, ours && !duplicate);
         });
       }
       if (verb === "wait") {

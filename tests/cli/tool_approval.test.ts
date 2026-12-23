@@ -139,6 +139,11 @@ describe("what became of a request (as the host judges one, 5.10)", () => {
     // Its own key, so the bus never takes it for the first request's decision.
     expect(answer.durability.idempotency_key).toBe(`${id}:requested_after_${request.event_id}:rejected`);
     expect(approvalState([request, late, again, answer], id, later)).toEqual({ state: "rejected", request: again, decision: answer });
+    // Asked again with the first's key, its request aged off the stream: an answer to the first
+    // that reached the stream late still repeats the first one's expiry, and answers neither.
+    const fresh = toolApprovalRequest(ASK, at("2026-12-16T00:00:00Z"));
+    expect(fresh.event_id).toBe(request.event_id);
+    expect(approvalState([fresh, late], id, at("2026-12-16T01:00:00Z"))).toEqual({ state: "pending", request: fresh });
     // Asked again while the first is open, or once it was decided in time: a replay of the first.
     expect(approvalState([request, toolApprovalRequest(ASK, at("2026-12-09T08:00:00Z"))], id, NOW)).toMatchObject({ state: "pending", request });
     const timely = decided("approved", "2026-12-08T21:00:00Z");
@@ -206,6 +211,20 @@ describe("harness approval: what is refused before the bus", () => {
       expect(refused.code, argv.join(" ")).toBe(2);
       expect(refused.err[0], argv.join(" ")).toMatch(message);
     }
+  });
+
+  test("a preview whose name holds a secret of the environment is refused, not sent", async () => {
+    const { map } = shotFolder();
+    const secret = "sk-or-in-a-file-name-0000";
+    const err: string[] = [];
+    const code = await harness([...ask(map, "--preview", `shows://SYNTH/s000/sh010/track/${secret}.mov`)], {
+      out: () => {},
+      err: (line) => err.push(line),
+      env: { NATS_URL: "nats://127.0.0.1:1", OPENROUTER_API_KEY: secret },
+      now: () => NOW,
+    });
+    expect(code).toBe(2);
+    expect(err[0]).toBe("harness: --preview: the name holds the value of a secret of the environment, and it would go on the bus");
   });
 
   test("a preview outside every root of the path map, or a URI of a root it lacks", async () => {
