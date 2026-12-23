@@ -482,13 +482,20 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
         return withBus(io, async ({ js, jsm }) => {
           const deadline = timeout === undefined ? Number.POSITIVE_INFINITY : io.now().getTime() + timeout * 1000;
           let found = approvalState(await readApprovals(js, jsm), id, io.now());
-          while (found.state === "pending") {
-            const now = io.now().getTime();
-            if (now >= deadline) break;
-            // Awake at its expiry too, which is then read as one.
-            const expires = Date.parse(String(found.request.payload.expires_at));
-            await sleep(Math.max(0, Math.min(WAIT_POLL_MS, deadline - now, expires - now)));
-            found = approvalState(await readApprovals(js, jsm), id, io.now());
+          try {
+            while (found.state === "pending") {
+              const now = io.now().getTime();
+              if (now >= deadline) break;
+              // Awake at its expiry too, which is then read as one.
+              const expires = Date.parse(String(found.request.payload.expires_at));
+              await sleep(Math.max(0, Math.min(WAIT_POLL_MS, deadline - now, expires - now)));
+              found = approvalState(await readApprovals(js, jsm), id, io.now());
+            }
+          } catch (error) {
+            // The bus gone mid-wait (a restart; the connection does not reconnect) is no decision:
+            // exit 2, never the 1 of a rejection an uncaught error would give.
+            io.err(`harness: lost the bus while waiting for ${id} (${(error as Error).message}): no decision seen`);
+            return 2;
           }
           // An expiry nobody decided has no host to write its line when the request is a tool's.
           if (found.state === "expired" && found.decision === null && isToolRequest(found.request)) record(auditLines.expired(found.request));

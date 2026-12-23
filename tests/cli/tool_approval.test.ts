@@ -109,6 +109,15 @@ describe("what became of a request (as the host judges one, 5.10)", () => {
     expect(approvalState([request, request, rejected], id, NOW)).toMatchObject({ state: "rejected", request });
   });
 
+  test("a decision older than the request is not its decision: the same id asked again after its request aged off", () => {
+    // The first request aged off the 7-day stream; its decision, made later, is still there.
+    const firstAnswer = approvalDecision(toolApprovalRequest(ASK, at("2026-12-01T09:00:00Z")), "approved", "cli:maya", null, at("2026-12-01T10:00:00Z"));
+    expect(String(firstAnswer.payload.approval_id)).toBe(id);
+    expect(approvalState([firstAnswer, request], id, NOW)).toEqual({ state: "pending", request });
+    const answer = decided("rejected", "2026-12-08T21:00:00Z", "the floor slides");
+    expect(approvalState([firstAnswer, request, answer], id, NOW)).toEqual({ state: "rejected", request, decision: answer });
+  });
+
   test("a decision made at or after expires_at is an expiry, whatever it says", () => {
     const late = decided("approved", "2026-12-09T20:15:42Z");
     expect(approvalState([request, late], id, at("2026-12-09T20:15:43Z"))).toEqual({ state: "expired", request, decision: late });

@@ -85,14 +85,21 @@ export type ApprovalState =
 /**
  * The state of `approvalId` among the stream's envelopes, oldest first, at `now`: its first
  * request and its first decision, judged as the host judges one (5.10), by the decision's own
- * `timestamp`, so a decision at or after `expires_at` is an expiry.
+ * `timestamp`, so a decision at or after `expires_at` is an expiry, and one before the request's
+ * own `timestamp` is not its decision.
  */
 export function approvalState(envelopes: readonly EventEnvelope[], approvalId: string, now: Date): ApprovalState {
   const own = envelopes.filter((envelope) => payloadOf(envelope).approval_id === approvalId);
   const request = own.find((envelope) => envelope.topic === "workflow.approval_requested");
   if (request === undefined) return { state: "unknown" };
   const expiresAt = Date.parse(payloadOf(request).expires_at);
-  const decision = own.find((envelope) => envelope.topic === "workflow.approved" || envelope.topic === "workflow.rejected");
+  // A decision older than the request answers an earlier one: its request aged off the stream
+  // (7 days) before it did, and the same id was asked again.
+  const askedAt = Date.parse(request.timestamp);
+  const decision = own.find(
+    (envelope) =>
+      (envelope.topic === "workflow.approved" || envelope.topic === "workflow.rejected") && Date.parse(envelope.timestamp) >= askedAt,
+  );
   if (decision === undefined) {
     return expiresAt <= now.getTime() ? { state: "expired", request, decision: null } : { state: "pending", request };
   }
