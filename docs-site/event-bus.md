@@ -186,7 +186,8 @@ Such an envelope is schema-valid on purpose, so the dispatcher can read it and d
 with both numbers in the audit line. An event at exactly `max_hops` still runs.
 
 The cron bridge and `harness run` publish with `hop_count: 0` and `max_hops: 5`, and an
-approval request or decision carries the counts of the event it belongs to. A
+approval request or decision carries the counts of the event it belongs to. A tool's request,
+which belongs to no event, has `0` and `5` too. A
 [handoff](sessions-and-dispatch.md#handoffs) carries its finished event's `max_hops` and one
 more than its `hop_count`, so a chain of handoffs that loops is dead-lettered at the ceiling.
 

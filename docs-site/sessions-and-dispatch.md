@@ -53,7 +53,9 @@ the platform.
 Every orchestrator's consumers are delivered every event, because a subject names no shot. An
 event whose `pipeline` names another shot is acknowledged without running or recording it:
 that shot's own orchestrator handles it. An approval decision carries the pipeline of the
-request it answers, so it is sorted the same way.
+request it answers, so it is sorted the same way. A decision for a tool (its
+`routing.target_agent` starts with `tool:`) is acknowledged the same way by every
+orchestrator: no session holds a call for it (see [a tool's own request](approvals.md#a-tools-own-request)).
 
 **Stopping.** The first SIGINT or SIGTERM stops the consumers, lets the messages under way
 finish, closes the sessions, shuts the supervisor down and exits with 0. A second signal

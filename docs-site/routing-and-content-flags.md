@@ -152,7 +152,9 @@ are `nudity`, `gore` and `talent_nda`. They are set where the work is defined:
 - A [schedule](schedules.md) target may set `routing_policy` and `content_flags` for one shot.
   When the schedule runs a recipe, the two join: `local_only` from either side wins, and the
   flags are both lists together.
-- An approval request repeats the flags of the event it belongs to.
+- An approval request repeats the flags of the event it belongs to. A
+  [tool's own request](approvals.md#a-tools-own-request) carries the flags of the shot record
+  (`shot.json`) and is always routed `local_only`.
 
 ## What else a flag changes
 

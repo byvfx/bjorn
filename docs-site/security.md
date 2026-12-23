@@ -209,7 +209,7 @@ left out when it does not apply. What is specific to one kind goes in an open `d
 | `checkpoint_rollback` | supervisor, host | A rollback after a sidecar start or respawn, or after a lease takeover. |
 | `llm_escalation` | model router | A turn moved to the escalation model, with the trigger. |
 | `cloud_escalation_blocked` | model router, host | A cloud model refused for a local-only event. See [Model routing and content flags](routing-and-content-flags.md). |
-| `approval_decision` | host | A request, approval, rejection or expiry. See [Approvals](approvals.md). |
+| `approval_decision` | host; the CLI for a tool's request | A request, approval, rejection or expiry. See [Approvals](approvals.md#the-audit-trail). |
 | `sidecar_respawn` | supervisor | A respawn with its attempt and backoff, or a halt. |
 | `dlq_routed` | dispatcher | A dead letter, with its subject and reason. See [Event bus](event-bus.md). |
 
