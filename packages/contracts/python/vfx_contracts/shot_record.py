@@ -7,7 +7,14 @@ from typing import Annotated, Literal
 
 from pydantic import BeforeValidator, Field, StringConstraints, model_validator
 
-from ._base import ContractModel, FrameRange, JsonObject, NonEmptyString, Timestamp
+from ._base import (
+    ContractModel,
+    FrameRange,
+    JsonObject,
+    NonEmptyString,
+    NonNegativeInt,
+    Timestamp,
+)
 from .event_envelope import ContentFlags
 from .path_map import LogicalUri
 from .schemas import pattern_of
@@ -117,12 +124,18 @@ class ShotRecord(ContractModel):
     sequence: NonEmptyString
     shot: NonEmptyString
     frames: FrameRange
+    """The first and the last frame, handles included."""
+    handles: NonNegativeInt | None = None
+    """How many of ``frames`` at each end are handles. 0: there are none. ``None``: nobody has
+    said."""
     fps: Annotated[float, Field(gt=0, le=1000)]
     """Frames a second: 24, 25, 23.976."""
     size: Size
     colour_config: NonEmptyString | None = None
     """The OCIO config, as a path relative to the record or a logical URI."""
-    content_flags: ContentFlags
+    content_flags: ContentFlags | None = None
+    """``[]``: a person said that none applies. ``None``: nobody has said, so the shot is treated
+    as a flagged one."""
     camera: Camera | None = None
     gate: Gate | None = None
 

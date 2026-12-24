@@ -1,7 +1,7 @@
 // shot.json v1 (spec sections 6.11 and 6.14, ADR-048): a shot's facts, its camera data and the
 // tracking gate a person sets. Mirrors shot_record.v1.json definition for definition.
 import { z } from "zod";
-import { FrameRange, JsonObject, NonEmptyString, Timestamp, boundedInt, patternOf } from "./common.ts";
+import { FrameRange, JsonObject, NonEmptyString, NonNegativeInt, Timestamp, boundedInt, patternOf } from "./common.ts";
 import { ContentFlags } from "./event_envelope.ts";
 import { LogicalUri } from "./path_map.ts";
 
@@ -91,13 +91,17 @@ export const ShotRecord = z.strictObject({
   show: NonEmptyString,
   sequence: NonEmptyString,
   shot: NonEmptyString,
+  /** The first and the last frame, handles included. */
   frames: FrameRange,
+  /** How many of `frames` at each end are handles. 0: there are none. Left out: nobody has said. */
+  handles: NonNegativeInt.optional(),
   /** Frames a second: 24, 25, 23.976. */
   fps: z.number().gt(0).max(1000),
   size: Size,
   /** The OCIO config, as a path relative to the record or a logical URI. */
   colour_config: NonEmptyString.optional(),
-  content_flags: ContentFlags,
+  /** `[]`: a person said that none applies. Left out: nobody has said, so the shot is treated as a flagged one. */
+  content_flags: ContentFlags.optional(),
   camera: Camera.optional(),
   gate: Gate.optional(),
 });

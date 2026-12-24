@@ -257,6 +257,11 @@ describe("bjorn approval: what is refused before the bus", () => {
     const bad = await run(ask(map, "--shot-record", flagless));
     expect(bad.code).toBe(2);
     expect(bad.err[0]).toContain("has no content_flags list");
+    // Flags nobody has set (6.14) are not "none": the request never goes out as an unflagged shot's.
+    writeFileSync(flagless, JSON.stringify({ show: "SYNTH" }));
+    const unset = await run(ask(map, "--shot-record", flagless));
+    expect(unset.code).toBe(2);
+    expect(unset.err[0]).toContain("has no content_flags list");
     // The default record is the shot's own, through the path map: one with no `shows` root has none.
     const bare = join(dir, "bare_map.json");
     writeFileSync(bare, JSON.stringify({ roots: { scratch: { [currentPlatform()]: dir.replaceAll("\\", "/") } } }));

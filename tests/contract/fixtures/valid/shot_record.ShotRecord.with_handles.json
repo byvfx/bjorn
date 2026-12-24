@@ -1,0 +1,21 @@
+{
+  "schema": "shot_record.v1.json",
+  "definition": "ShotRecord",
+  "why": "Forty frames with eight of them handles at each end, so the cut uses 1001 to 1024. No flag applies, and a person said so.",
+  "data": {
+    "show": "DEMO",
+    "sequence": "s010",
+    "shot": "sh010",
+    "frames": [
+      993,
+      1032
+    ],
+    "fps": 24,
+    "size": [
+      1920,
+      1080
+    ],
+    "handles": 8,
+    "content_flags": []
+  }
+}

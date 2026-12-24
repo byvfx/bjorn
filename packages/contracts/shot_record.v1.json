@@ -174,7 +174,16 @@
         "show": { "$ref": "#/$defs/NonEmptyString" },
         "sequence": { "$ref": "#/$defs/NonEmptyString" },
         "shot": { "$ref": "#/$defs/NonEmptyString" },
-        "frames": { "$ref": "#/$defs/FrameRange" },
+        "frames": {
+          "description": "The shot's first and last frame, handles included: the range its plate covers, and the one its track, its renders and its comp are made over.",
+          "$ref": "#/$defs/FrameRange"
+        },
+        "handles": {
+          "description": "How many of `frames` at each end are handles: the cut uses frames[0] + handles to frames[1] - handles. 0 says there are none. Left out: nobody has said, which a reader that needs the cut asks about and never takes for 0. That a frame is left between the handles is the reader's to check: a schema cannot.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
         "fps": {
           "description": "Frames a second: 24, 25, 23.976.",
           "type": "number",
@@ -186,11 +195,14 @@
           "description": "The OCIO config, as a path relative to the record or a logical URI.",
           "$ref": "#/$defs/NonEmptyString"
         },
-        "content_flags": { "$ref": "#/$defs/ContentFlags" },
+        "content_flags": {
+          "description": "What a person said of the shot's content. An empty list says that none applies. Left out: nobody has said, and a reader treats the shot as a flagged one until somebody does. A tool never writes an empty list that no person gave it.",
+          "$ref": "#/$defs/ContentFlags"
+        },
         "camera": { "$ref": "#/$defs/Camera" },
         "gate": { "$ref": "#/$defs/Gate" }
       },
-      "required": ["show", "sequence", "shot", "frames", "fps", "size", "content_flags"],
+      "required": ["show", "sequence", "shot", "frames", "fps", "size"],
       "additionalProperties": false
     }
   }

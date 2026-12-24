@@ -1,7 +1,7 @@
 {
   "schema": "shot_record.v1.json",
   "definition": "ShotRecord",
-  "why": "content_flags is required, an empty list when there are none.",
+  "why": "Nobody has said what flags apply or how long the handles are. The record is whole, and a reader treats the shot as a flagged one.",
   "data": {
     "show": "DEMO",
     "sequence": "s010",

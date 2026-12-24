@@ -1,0 +1,21 @@
+{
+  "schema": "shot_record.v1.json",
+  "definition": "ShotRecord",
+  "why": "A shot has no fewer than 0 handles.",
+  "data": {
+    "show": "DEMO",
+    "sequence": "s010",
+    "shot": "sh010",
+    "frames": [
+      993,
+      1032
+    ],
+    "fps": 24,
+    "size": [
+      1920,
+      1080
+    ],
+    "handles": -8,
+    "content_flags": []
+  }
+}
