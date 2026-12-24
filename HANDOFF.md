@@ -621,12 +621,14 @@ user, 12-14, and the docs' FAQ says so). The spec,
 
 ## Waiting on the user
 
-- **ADR-048, the shot record's schema and the tracking gate, is proposed (spec 6.14), on the
-  branch `decisions/adr-048-shot-record`, not pushed.** Added 12-24: `frames` includes the
-  handles and `handles` says how many; `content_flags` left out means nobody has said, and is
-  read as flagged. BjornIO stays a repository of its own for now and will write a shot's facts
-  in this format once it is settled (user, 12-24). `shot_create.py` still writes an empty
-  `content_flags` for every shot, so it has to ask before it makes a client's.
+- **ADR-048, the shot record's schema and the tracking gate, is accepted (user, 12-24: "Accept
+  ADR-048"; spec 6.14); only the schema is built.** On the branch
+  `decisions/adr-048-shot-record`, not pushed: the push, its two reviews and the merge wait on
+  the user's word. `frames` includes the handles and `handles` says how many; `content_flags`
+  left out means nobody has said, and is read as flagged. BjornIO stays a repository of its own
+  for now, and writing a shot's facts in this format is its next step (user, 12-24).
+  `shot_create.py` still writes an empty `content_flags` for every shot, so it has to ask before
+  it makes a client's.
 - **ADR-047, the `bjorn` command and its page, is accepted (user, 12-23: "accept adr
   -047"), not built yet (spec 5.14).** `bjorn` is renamed outright to `bjorn` (OQ-017: "rename
   out right"): script, usage, `HARNESS_*` as `BJORN_*` with no fallback, the cockpit, the docs
