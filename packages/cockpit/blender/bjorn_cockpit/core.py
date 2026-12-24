@@ -69,6 +69,24 @@ class Settings:
         return (self.repo, self.node, self.agents, self.path_map, self.recipes)
 
 
+DEFAULTS_FILE = "defaults.json"
+DEFAULT_FIELDS = ("repo", "node", "agents", "path_map", "recipes", "logs")
+
+
+def read_defaults(path: str) -> dict[str, str]:
+    """The folder settings a fresh install starts with, from the ``defaults.json`` packed beside
+    the add-on. A missing or unreadable file, an unknown name or a value that is not text gives
+    no default for it, never an error: the settings can still be typed in."""
+    try:
+        with open(path, encoding="utf-8") as file:
+            loaded = json.load(file)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(loaded, dict):
+        return {}
+    return {name: value for name, value in loaded.items() if name in DEFAULT_FIELDS and isinstance(value, str) and value}
+
+
 @dataclass(frozen=True)
 class Answer:
     """One run of the command: its exit code (None when it did not run), document and error."""

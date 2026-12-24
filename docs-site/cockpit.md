@@ -93,11 +93,24 @@ own, and nothing is installed into Blender's Python. What follows from that:
 It needs Blender 4.2 or newer, a Bjorn checkout with `pnpm install` done, and Node 22 or newer
 on the `PATH`.
 
-1. Pack the add-on: `uv run python packages/cockpit/blender/make_zip.py --out <folder>`.
-2. In Blender: Edit, Preferences, Add-ons, the arrow at the top right, **Install from Disk**,
-   and pick `bjorn_cockpit.zip`. Enable **Bjorn Cockpit**. Over a version that is enabled, restart
-   Blender afterwards: until then it keeps running the modules it loaded first.
-3. In the add-on's settings, set what applies:
+1. Pack it: `uv run python packages/cockpit/blender/make_zip.py --out <folder>`. The zip is a
+   Blender extension (its `blender_manifest.toml` at the top), and holds the folder settings a
+   fresh install starts with, so a new build need not be told them again. The Bjorn folder is
+   the checkout the script is in; name the others with `--agents`, `--path-map`, `--recipes`,
+   `--logs` and `--node`, the files the orchestrator runs with:
+
+    ```
+    uv run python packages/cockpit/blender/make_zip.py --out <folder> --agents <agents.json> --path-map <path_map.json> --logs <logs folder>
+    ```
+
+2. In Blender: Edit, Preferences, Get Extensions, the arrow at the top right, **Install from
+   Disk**, and pick `bjorn_cockpit.zip` (or drop the zip on Blender's window). It is enabled
+   as it installs. A new build installed over the one there keeps the settings typed in; over
+   a version that is enabled, restart Blender afterwards, since until then it keeps running
+   the modules it loaded first. A cockpit installed before it was an extension shows under
+   Add-ons as **Legacy**: remove that one first.
+3. In the extension's settings (Add-ons, **Bjorn Cockpit**), check what was packed and change
+   what applies. A setting typed in wins over the packed one; a setting left empty means:
 
 | Setting | Meaning | Empty means |
 | :--- | :--- | :--- |
@@ -126,8 +139,9 @@ The files must be the ones the orchestrator runs with: the panel finds the shot 
 
 `tests/cockpit/test_cockpit_core.py` tests the logic under plain Python
 (`packages/cockpit/blender/bjorn_cockpit/core.py` imports no `bpy`), and runs the real command
-where Node 22 is on the `PATH`. `tests/cockpit/test_cockpit_blender.py` installs the zip in a
-real Blender with its user folders pointed at a temporary folder, enables the add-on and
+where Node 22 is on the `PATH`. `tests/cockpit/test_cockpit_blender.py` has Blender validate the zip, installs it as an
+extension in a real Blender with its user folders pointed at a temporary folder, checks the
+packed settings and that a reinstall keeps the typed ones, enables the add-on and
 presses its buttons with the command replaced by a function; it is skipped unless
 `VFX_BLENDER` names a Blender, and `VFX_BLENDER_SMOKE` a newer one.
 
