@@ -1,6 +1,6 @@
-"""Run inside Blender by test_cockpit_blender.py: install the cockpit's zip, enable it, press its buttons.
+"""Run inside Blender by test_cockpit_blender.py: install the cockpit's extension, enable it, press its buttons.
 
-    blender --background --factory-startup --python blender_addon_check.py -- <zip> <work dir>
+    blender --background --factory-startup --python blender_addon_check.py -- <zip> <next build's zip> <work dir> <defaults JSON>
 
 The bjorn command is replaced by a function that records what it was asked, so this checks
 the add-on in Blender (registration, settings, operators, the snapshot they leave), not the
@@ -12,6 +12,8 @@ import os
 import sys
 import time
 import traceback
+
+MODULE = "bl_ext.user_default.bjorn_cockpit"
 
 
 class Drawn:
@@ -37,15 +39,19 @@ class Drawn:
 
 
 def main() -> None:  # noqa: C901 - one check, read from top to bottom
+    import importlib
+
     import addon_utils
     import bpy
 
-    archive, work = sys.argv[sys.argv.index("--") + 1 :]
-    bpy.ops.preferences.addon_install(filepath=archive, overwrite=True)
-    addon_utils.enable("bjorn_cockpit", default_set=True)
-    assert "bjorn_cockpit" in bpy.context.preferences.addons, "not enabled"
+    archive, following, work, packed = sys.argv[sys.argv.index("--") + 1 :]
+    # An extension: installed into the user's own repository, and enabled as Blender's package.
+    assert bpy.ops.extensions.package_install_files(filepath=archive, repo="user_default", enable_on_install=True) == {"FINISHED"}
+    assert MODULE in bpy.context.preferences.addons, ("not enabled", list(bpy.context.preferences.addons.keys()))
 
-    from bjorn_cockpit import core, ui
+    core = importlib.import_module(MODULE + ".core")
+    ui = importlib.import_module(MODULE + ".ui")
+    assert ui.ADDON == MODULE, ui.ADDON
 
     assert os.path.realpath(os.path.dirname(ui.__file__)).startswith(os.path.realpath(os.environ["BLENDER_USER_RESOURCES"])), ui.__file__
     for name in ("BJORN_PT_cockpit",):
@@ -57,9 +63,24 @@ def main() -> None:  # noqa: C901 - one check, read from top to bottom
     assert hasattr(bpy.ops.preferences, "addon_show")
     assert callable(bpy.types.WindowManager.popup_menu)
 
-    # Installed from a zip there is no checkout around it: the panel has no folder until told.
-    assert ui.settings().repo == ""
+    # Installed from a zip there is no checkout around it: the panel has what make_zip.py
+    # packed and nothing more, here a recipes folder and no Bjorn folder.
+    assert ui.DEFAULTS == json.loads(packed), ui.DEFAULTS
     prefs = ui.preferences()
+    assert (prefs.repo, prefs.node, prefs.recipes) == ("", "node", json.loads(packed)["recipes"]), (prefs.repo, prefs.recipes)
+    assert ui.settings().repo == ""
+    # The next build installed over it: its modules are the ones loaded, a setting never typed
+    # in has the new build's default, and the one typed in is kept.
+    prefs.agents = os.path.join(work, "agents.json")
+    old_ui = ui
+    assert bpy.ops.extensions.package_install_files(filepath=following, repo="user_default", enable_on_install=True) == {"FINISHED"}
+    core = importlib.import_module(MODULE + ".core")
+    ui = importlib.import_module(MODULE + ".ui")
+    assert ui is not old_ui and ui.DEFAULTS == {"recipes": os.path.join(work, "next-recipes")}, ui.DEFAULTS
+    prefs = ui.preferences()
+    assert prefs.recipes == os.path.join(work, "next-recipes"), prefs.recipes
+    assert prefs.agents == os.path.join(work, "agents.json"), prefs.agents
+    prefs.agents = ""
     prefs.repo = work
     prefs.logs = os.path.join(work, "logs")
     now = ui.settings()
@@ -246,14 +267,14 @@ def main() -> None:  # noqa: C901 - one check, read from top to bottom
     assert [call[0] for call in calls][:1] == ["where"], calls
     assert cockpit.snapshot.found_with == ui.settings(None).discovery()
 
-    addon_utils.disable("bjorn_cockpit", default_set=True)
+    addon_utils.disable(MODULE, default_set=True)
     assert not hasattr(bpy.types, "BJORN_PT_cockpit") and not bpy.app.timers.is_registered(ui._tick)
     assert not cockpit.submit("refresh", lambda: None), "a closed cockpit took a job"
     # A job still running when the add-on is switched off and on again belongs to the cockpit
     # it was queued on: it must leave the new one's state alone.
     import threading
 
-    addon_utils.enable("bjorn_cockpit", default_set=True)
+    addon_utils.enable(MODULE, default_set=True)
     old = ui.cockpit()
     gate, started = threading.Event(), threading.Event()
 
@@ -269,14 +290,14 @@ def main() -> None:  # noqa: C901 - one check, read from top to bottom
     settle_of = lambda one: [__import__("time").sleep(0.02) for _ in range(1000) if one.busy]  # noqa: E731
     settle_of(old)
     assert bpy.ops.bjorn.cockpit_send(recipe=recipe["path"], mode="AS_IS") == {"FINISHED"} and started.wait(20)
-    addon_utils.disable("bjorn_cockpit", default_set=True)
-    addon_utils.enable("bjorn_cockpit", default_set=True)
+    addon_utils.disable(MODULE, default_set=True)
+    addon_utils.enable(MODULE, default_set=True)
     new = ui.cockpit()
     assert new is not old
     gate.set()
     old.join(20)
     assert new.snapshot.file == "" and new.snapshot.shot is None, new.snapshot
-    addon_utils.disable("bjorn_cockpit", default_set=True)
+    addon_utils.disable(MODULE, default_set=True)
     print("COCKPIT_OK", bpy.app.version_string)
 
 

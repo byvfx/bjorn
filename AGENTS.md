@@ -95,7 +95,8 @@ first, agreed with the user, then the schema, then the code.
   set over HTTP); `test_comfyui_real.py` runs a real one where `VFX_COMFYUI` and
   `VFX_COMFYUI_PYTHON` name it.
 - `packages/cockpit/blender` (ADR-040): the cockpit, an add-on that is a panel in the artist's
-  own Blender (`bjorn_cockpit`, packed by `make_zip.py`). Not a uv workspace member. `core.py`
+  own Blender (`bjorn_cockpit`, a Blender extension with its `blender_manifest.toml`, packed by
+  `make_zip.py` with the folder settings a fresh install starts with). Not a uv workspace member. `core.py`
   has the logic and no `bpy`: it runs the `bjorn` command (Node on the source, never a
   shell, `--json --via cockpit`, an environment without anything named like a secret) and
   reads `audit.jsonl`; `ui.py` draws the snapshot `core.Cockpit` leaves and queues work on its

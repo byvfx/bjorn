@@ -18,6 +18,8 @@ from . import core
 
 ADDON = __package__ or "bjorn_cockpit"
 TICK_S = 1.0
+# What make_zip.py packed: a fresh install's folder settings, so each new build need not be told.
+DEFAULTS = core.read_defaults(os.path.join(os.path.dirname(os.path.abspath(__file__)), core.DEFAULTS_FILE))
 
 _cockpit = core.Cockpit()
 # Nothing is asked until the panel is drawn once: an add-on nobody looks at runs no command.
@@ -46,7 +48,7 @@ def settings(context: bpy.types.Context | None = None) -> core.Settings:
     prefs = preferences(context)
     path = lambda value: bpy.path.abspath(value) if value else ""  # noqa: E731
     if prefs is None:
-        return core.Settings(repo=_checkout_of_this_file())
+        return core.Settings(**{"repo": _checkout_of_this_file(), **DEFAULTS})
     return core.Settings(
         repo=path(prefs.repo) or _checkout_of_this_file(),
         node=path(prefs.node) if os.sep in prefs.node or "/" in prefs.node else (prefs.node or "node"),
@@ -110,31 +112,36 @@ class BJORN_AP_cockpit(bpy.types.AddonPreferences):
     repo: bpy.props.StringProperty(
         name="Bjorn folder",
         description="The Bjorn checkout, where the bjorn command is run",
+        default=DEFAULTS.get("repo", ""),
         subtype="DIR_PATH",
     )
     node: bpy.props.StringProperty(
         name="Node",
         description="The Node (22 or newer) that runs the bjorn command: a name on the PATH, or a path",
-        default="node",
+        default=DEFAULTS.get("node", "node"),
     )
     agents: bpy.props.StringProperty(
         name="agents.json",
         description="The agents file the orchestrator was started with. Empty: the checkout's own",
+        default=DEFAULTS.get("agents", ""),
         subtype="FILE_PATH",
     )
     path_map: bpy.props.StringProperty(
         name="path_map.json",
         description="The path map the orchestrator was started with. Empty: the checkout's own",
+        default=DEFAULTS.get("path_map", ""),
         subtype="FILE_PATH",
     )
     recipes: bpy.props.StringProperty(
         name="Recipes folder",
         description="The folder of recipes to offer. Empty: the checkout's recipes folder",
+        default=DEFAULTS.get("recipes", ""),
         subtype="DIR_PATH",
     )
     logs: bpy.props.StringProperty(
         name="Logs folder",
         description="The folder of the orchestrator's audit.jsonl. Empty: the checkout's logs folder",
+        default=DEFAULTS.get("logs", ""),
         subtype="DIR_PATH",
     )
     interval: bpy.props.FloatProperty(

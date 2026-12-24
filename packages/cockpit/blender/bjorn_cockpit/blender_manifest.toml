@@ -1,0 +1,15 @@
+schema_version = "1.0.0"
+
+id = "bjorn_cockpit"
+version = "0.2.0"
+name = "Bjorn Cockpit"
+tagline = "Send work to the Bjorn agents for the open shot and watch them"
+maintainer = "Brandon Young"
+type = "add-on"
+website = "https://byvfx.github.io/bjorn/cockpit/"
+tags = ["Pipeline"]
+blender_version_min = "4.2.0"
+license = ["SPDX:MIT"]
+
+[permissions]
+files = "Reads the Bjorn audit log and opens an approval's preview file"
