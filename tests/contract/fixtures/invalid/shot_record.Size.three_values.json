@@ -1,0 +1,10 @@
+{
+  "schema": "shot_record.v1.json",
+  "definition": "Size",
+  "why": "A size is a width and a height.",
+  "data": [
+    1920,
+    1080,
+    3
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "schema": "shot_record.v1.json",
+  "definition": "Inputs",
+  "why": "lidar is a scan.",
+  "data": {
+    "plate": {},
+    "lidar": {}
+  }
+}

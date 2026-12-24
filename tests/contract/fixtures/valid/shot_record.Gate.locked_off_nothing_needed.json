@@ -1,0 +1,15 @@
+{
+  "schema": "shot_record.v1.json",
+  "definition": "Gate",
+  "why": "The least a gate holds: a locked-off 2.5D shot with only its plate.",
+  "data": {
+    "set_by": "client",
+    "set_at": "2026-12-24T09:00:00Z",
+    "shot_type": "2_5d",
+    "camera_move": "locked_off",
+    "geometry": "not_needed",
+    "inputs": {
+      "plate": {}
+    }
+  }
+}

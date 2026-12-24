@@ -1,0 +1,8 @@
+{
+  "schema": "shot_record.v1.json",
+  "definition": "Input",
+  "why": "An input's uri is a logical URI, not a drive path.",
+  "data": {
+    "uri": "C:/shows/DEMO/scan.abc"
+  }
+}

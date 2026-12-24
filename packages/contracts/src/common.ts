@@ -12,6 +12,7 @@ export const SCHEMA_FILES = [
   "audit_entry.v1.json",
   "recipe.v1.json",
   "harness_control.v1.json",
+  "shot_record.v1.json",
 ] as const;
 export type SchemaFile = (typeof SCHEMA_FILES)[number];
 

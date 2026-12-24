@@ -1,0 +1,9 @@
+{
+  "schema": "shot_record.v1.json",
+  "definition": "Suggestion",
+  "why": "A suggestion names the tool that made it.",
+  "data": {
+    "camera_move": "nodal",
+    "at": "2026-12-24T09:00:00Z"
+  }
+}

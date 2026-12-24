@@ -26,6 +26,7 @@ Each contract exists three times, and the JSON Schema is the source:
 | [`audit_entry.v1.json`](https://github.com/byvfx/bjorn/blob/main/packages/contracts/audit_entry.v1.json) | One line of the audit log | `AuditEntry`, `AuditKind`, `AuditLevel`, `AuditOutcome` |
 | [`recipe.v1.json`](https://github.com/byvfx/bjorn/blob/main/packages/contracts/recipe.v1.json) | A recipe file | `Recipe`, `RecipeParameter`, `RecipeGovernance` |
 | [`harness_control.v1.json`](https://github.com/byvfx/bjorn/blob/main/packages/contracts/harness_control.v1.json) | The request and reply of `bjorn workers` | `WorkersRequest`, `WorkersReply`, `Worker`, `PingOutcome`, `ControlError`, `ControlTarget` |
+| [`shot_record.v1.json`](https://github.com/byvfx/bjorn/blob/main/packages/contracts/shot_record.v1.json) | A shot's `shot.json`: its facts, its camera data and the tracking gate a person sets (proposed, ADR-048) | `ShotRecord`, `Camera`, `Gate`, `Inputs`, `Suggestion` |
 
 That is eight schema files. `schedules.json` has no schema here. It is read only through the
 cron bridge's loader, and its zod model lives in `packages/cron-bridge`.

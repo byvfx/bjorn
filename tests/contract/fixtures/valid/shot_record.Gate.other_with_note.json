@@ -1,0 +1,20 @@
+{
+  "schema": "shot_record.v1.json",
+  "definition": "Gate",
+  "why": "A move none of the choices fit, said in the note.",
+  "data": {
+    "set_by": "artist",
+    "set_at": "2026-12-24T09:00:00Z",
+    "shot_type": "cg_addition",
+    "camera_move": "other",
+    "zoom": true,
+    "geometry": "to_build",
+    "inputs": {
+      "plate": {},
+      "set_photos": {
+        "note": "twelve stills from the recce"
+      }
+    },
+    "note": "a crash zoom on a dolly"
+  }
+}

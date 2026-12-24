@@ -1,0 +1,25 @@
+{
+  "schema": "shot_record.v1.json",
+  "definition": "ShotRecord",
+  "why": "The record shot_create.py writes for sh010 today: facts and a lens with no source, and no gate yet.",
+  "data": {
+    "show": "SYNTH",
+    "sequence": "s000",
+    "shot": "sh010",
+    "frames": [
+      1001,
+      1024
+    ],
+    "fps": 24,
+    "size": [
+      640,
+      360
+    ],
+    "colour_config": "../../config.ocio",
+    "content_flags": [],
+    "camera": {
+      "lens_mm": 35.0,
+      "sensor_width_mm": 36.0
+    }
+  }
+}
