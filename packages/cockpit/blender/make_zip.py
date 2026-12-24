@@ -46,7 +46,8 @@ def main(argv: list[str] | None = None) -> Path:
     for name in ("agents", "path_map", "recipes", "logs"):
         parser.add_argument(f"--{name.replace('_', '-')}", dest=name, default="", help=f"the {name} setting")
     args = parser.parse_args(argv)
-    absolute = lambda value: str(Path(value).resolve()) if value else ""  # noqa: E731
+    # Made whole but not resolved: a link (a version manager's Node shim) is kept as named.
+    absolute = lambda value: os.path.abspath(value) if value else ""  # noqa: E731
     defaults = {name: absolute(getattr(args, name)) for name in ("repo", "agents", "path_map", "recipes", "logs")}
     # A name is looked for on the PATH; a path is made whole here, since the command runs in
     # the Bjorn folder and Blender anywhere.

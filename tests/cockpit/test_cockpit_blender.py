@@ -34,7 +34,10 @@ def check(blender: str, tmp_path: Path) -> str:
     following = make_zip(tmp_path / "dist2", {"recipes": str(work / "next-recipes")})
     resources = tmp_path / "blender-user"
     resources.mkdir()
-    env = {**os.environ, "BLENDER_USER_RESOURCES": str(resources)}
+    # Every other BLENDER_USER_* folder (BLENDER_USER_EXTENSIONS above all) wins over
+    # BLENDER_USER_RESOURCES: one left set would have the install land in the machine's own.
+    env = {name: value for name, value in os.environ.items() if not name.startswith("BLENDER_USER_")}
+    env["BLENDER_USER_RESOURCES"] = str(resources)
     # Blender's own check of the manifest and the zip's layout, as its extensions site runs it.
     valid = subprocess.run(
         [blender, "--factory-startup", "--command", "extension", "validate", str(archive)],
@@ -90,10 +93,10 @@ def test_the_packed_defaults_are_the_settings_the_add_on_reads(tmp_path: Path) -
     archive = main(["--out", str(tmp_path / "cli"), "--agents", "agents.json", "--node", "node22"])
     with zipfile.ZipFile(archive) as packed:
         defaults = json.loads(packed.read("defaults.json"))
-    assert defaults == {"repo": str(REPO), "agents": str(Path("agents.json").resolve()), "node": "node22"}
+    assert defaults == {"repo": str(REPO), "agents": os.path.abspath("agents.json"), "node": "node22"}
     # A Node given as a path is made whole: the command runs in the Bjorn folder, not here.
     with zipfile.ZipFile(main(["--out", str(tmp_path / "path"), "--node", "./bin/node"])) as packed:
-        assert json.loads(packed.read("defaults.json"))["node"] == str(Path("bin/node").resolve())
+        assert json.loads(packed.read("defaults.json"))["node"] == os.path.abspath("bin/node")
     (tmp_path / "defaults.json").write_text(json.dumps(defaults), encoding="utf-8")
     assert core.read_defaults(str(tmp_path / "defaults.json")) == defaults
 
