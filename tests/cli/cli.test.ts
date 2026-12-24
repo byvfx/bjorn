@@ -492,8 +492,8 @@ describe("the bjorn command", () => {
     const stale = io({ HARNESS_PATH_MAP: "/nowhere/path_map.json", HARNESS_USER: "old" });
     expect(await bjorn(["schedule", "list"], stale.io)).toBe(0);
     expect(stale.err).toEqual([
-      "bjorn: HARNESS_PATH_MAP is no longer read: set BJORN_PATH_MAP (ADR-047)",
-      "bjorn: HARNESS_USER is no longer read: set BJORN_USER (ADR-047)",
+      "bjorn: warning: HARNESS_PATH_MAP is no longer read: set BJORN_PATH_MAP (ADR-047)",
+      "bjorn: warning: HARNESS_USER is no longer read: set BJORN_USER (ADR-047)",
     ]);
     const current = io({ BJORN_USER: "new" });
     expect(await bjorn(["schedule", "list"], current.io)).toBe(0);

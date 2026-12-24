@@ -54,7 +54,7 @@ These apply to every command that uses the file or service in question.
 | | `BJORN_USER` | the login name | Who is acting: it becomes `cli:<user>` |
 | `--help`, `-h` | | | Prints the usage and exits 0 |
 
-A flag wins over its environment variable. The command was `harness` before ADR-047, and its variables were `HARNESS_*`: they are not read any more, and one that is still set gets a line on stderr naming the `BJORN_` variable to set in its place.
+A flag wins over its environment variable. The command was `harness` before ADR-047, and its variables were `HARNESS_*`: they are not read any more, and one that is still set gets a `bjorn: warning:` line on stderr naming the `BJORN_` variable to set in its place.
 
 ## Exit codes
 

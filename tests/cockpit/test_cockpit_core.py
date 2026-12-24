@@ -78,6 +78,19 @@ class TestTheCommandsProcess:
         assert seen["cwd"] == settings.repo and seen["timeout"] == 7.0 and seen["env"] == {"PATH": "p"}
         assert seen["stdin"] == subprocess.DEVNULL and "shell" not in seen
 
+    def test_a_warning_never_stands_for_the_error(self, tmp_path: Path) -> None:
+        settings = checkout(tmp_path)
+        warning = "bjorn: warning: HARNESS_USER is no longer read: set BJORN_USER (ADR-047)"
+
+        def answering(code: int, stderr: str):
+            return lambda argv, **kwargs: subprocess.CompletedProcess(argv, code, stdout="{}\n", stderr=stderr)
+
+        for stderr in (f"{warning}\nbjorn: /s/a.blend is no agent's workfile\n", f"bjorn: /s/a.blend is no agent's workfile\n{warning}\n"):
+            assert core.run_bjorn(settings, ["where", "/s/a.blend"], run=answering(1, stderr)).error == "/s/a.blend is no agent's workfile"
+        assert core.run_bjorn(settings, ["where", "x"], run=answering(1, f"{warning}\nTypeError: boom\n")).error == "TypeError: boom"
+        assert core.run_bjorn(settings, ["recipes"], run=answering(0, f"{warning}\n")).error == ""
+        assert core.run_bjorn(settings, ["recipes"], run=answering(2, f"{warning}\n")).error == warning[len("bjorn: ") :]
+
     def test_a_run_that_cannot_happen_is_an_answer_not_an_exception(self, tmp_path: Path) -> None:
         settings = checkout(tmp_path)
 

@@ -227,7 +227,7 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
   // ADR-047 renamed the variables with the command and reads none of the old names: one still
   // set (an older cockpit, a script, a profile) is said, so a default is never taken in silence.
   for (const name of OLD_VARIABLES) {
-    if (io.env[`HARNESS_${name}`] !== undefined) io.err(`bjorn: HARNESS_${name} is no longer read: set BJORN_${name} (ADR-047)`);
+    if (io.env[`HARNESS_${name}`] !== undefined) io.err(`bjorn: warning: HARNESS_${name} is no longer read: set BJORN_${name} (ADR-047)`);
   }
   /**
    * A line in the orchestrator's audit log (its default folder too), for what no host writes: a

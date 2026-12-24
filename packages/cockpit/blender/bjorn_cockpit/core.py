@@ -143,14 +143,22 @@ def _document(stdout: str) -> dict | None:
     return None
 
 
+#: How the command starts a line that is no error, such as an old variable still set (ADR-047).
+_WARNING = "bjorn: warning: "
+
+
 def _error(stderr: str, code: int) -> str:
+    """Why the command failed: its own error line, never a warning printed before it."""
     lines = [line.strip() for line in stderr.splitlines() if line.strip()]
-    for line in lines:
+    errors = [line for line in lines if not line.startswith(_WARNING)]
+    for line in errors:
         if line.startswith("bjorn: "):
             return one_line(line[len("bjorn: ") :], 300)
     if code == 0:
         return ""
-    return one_line(lines[-1], 300) if lines else f"the bjorn command ended with code {code}"
+    if errors:
+        return one_line(errors[-1], 300)
+    return one_line(lines[-1][len("bjorn: ") :], 300) if lines else f"the bjorn command ended with code {code}"
 
 
 def run_bjorn(
