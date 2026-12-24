@@ -5,12 +5,12 @@
 // held. While it waits, a second run points the Reads at a render with a frame missing, which
 // fails validation: nothing is published or asked for. The orchestrator is then stopped and a
 // new one started over the same sessions and scratch folders, as a person approves later, and
-// `harness approve`'s decision publishes the comp that was previewed: the held call has the
+// `bjorn approve`'s decision publishes the comp that was previewed: the held call has the
 // three files in it, so what the script was pointed at since does not change the movie.
 //
-// Real: `harness run`'s envelope of the shipped recipe (on a topic of this run's own), JetStream,
+// Real: `bjorn run`'s envelope of the shipped recipe (on a topic of this run's own), JetStream,
 // the orchestrator, the nuke-worker inside a real Nuke, the script shot_comp.py builds in that
-// Nuke, `harness approve`. Stand-in: the model, scripted with the recipe's own ops.
+// Nuke, `bjorn approve`. Stand-in: the model, scripted with the recipe's own ops.
 //
 // Needs `pnpm bus:up` and VFX_NUKE naming a Nuke (VFX_NUKE_ARGS=--indie on an Indie licence,
 // and packages/sidecars/nuke-worker/install_deps.py run for it); skipped with SKIP_NATS_TESTS=1
@@ -27,7 +27,7 @@ import { type ConsumerConfig, type JetStreamClient, type JetStreamManager, jetst
 import { type NatsConnection, connect } from "@nats-io/transport-node";
 import { type ApprovalGatePayload, AuditEntry, EventEnvelope } from "@vfx-harness/contracts";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
-import { type Io, harness } from "../../packages/cli/src/cli.ts";
+import { type Io, bjorn } from "../../packages/cli/src/cli.ts";
 import { recipeEnvelope } from "../../packages/cli/src/run.ts";
 import { loadRecipe, printableNatsUrl, resolveParameters } from "../../packages/cron-bridge/src/index.ts";
 import {
@@ -131,7 +131,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !NUKE)("the Nuke agent co
       .map((line) => `${line.kind} ${line.method ?? ""} ${JSON.stringify(line.data)}`);
     return `failed:\n${errors.join("\n")}\n--- worker stderr\n${orchestrator().supervisor.get(session)?.stderrTail.join("\n") ?? "(no sidecar)"}`;
   };
-  /** The run of the shipped recipe, as `harness run` sends it. */
+  /** The run of the shipped recipe, as `bjorn run` sends it. */
   const fire = async (render: string): Promise<EventEnvelope> => {
     const recipe = loadRecipe(join(dir, "nuke_shot_comp.yaml"));
     const values = resolveParameters(recipe, {
@@ -346,7 +346,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !NUKE)("the Nuke agent co
     expect(state.in_flight).toMatchObject([{ kind: "export", status: "awaiting_approval", trace_id: trace }]);
 
     // The request names the preview the agent rendered in this event, by its logical URI (the
-    // scratch folder is a root of this path map), and `harness approve` lists it as the movie on
+    // scratch folder is a root of this path map), and `bjorn approve` lists it as the movie on
     // this machine: what the person opens before deciding.
     const payload = asked[0]!.envelope.payload as unknown as ApprovalGatePayload;
     expect(payload.preview_uri).toMatch(/^scratch:\/\/.+\/slapcomp\/out_[0-9a-f]{8}\/out\.mov$/);
@@ -354,8 +354,8 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !NUKE)("the Nuke agent co
     const map = join(dir, "path_map.json");
     writeFileSync(map, JSON.stringify(resolver.map));
     const out: string[] = [];
-    const io: Io = { out: (line) => out.push(line), err: () => {}, env: { NATS_URL: url, HARNESS_USER: "e2e" }, now: () => new Date() };
-    expect(await harness(["approve", "--path-map", map], io)).toBe(0);
+    const io: Io = { out: (line) => out.push(line), err: () => {}, env: { NATS_URL: url, BJORN_USER: "e2e" }, now: () => new Date() };
+    expect(await bjorn(["approve", "--path-map", map], io)).toBe(0);
     const listed = out.findIndex((line) => line.includes(payload.approval_id));
     expect(out[listed + 1]).toBe(`      preview: ${previewFile}`);
 
@@ -401,8 +401,8 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !NUKE)("the Nuke agent co
     await new Promise((settle) => setTimeout(settle, LEASE_TTL_SEC * 1000 + 1000 - (Date.now() - stoppedAt)));
     const out: string[] = [];
     const err: string[] = [];
-    const io: Io = { out: (line) => out.push(line), err: (line) => err.push(line), env: { NATS_URL: url, HARNESS_USER: "e2e" }, now: () => new Date() };
-    expect(await harness(["approve", held.trace, "--reason", "the comp reads right"], io), err.join("\n")).toBe(0);
+    const io: Io = { out: (line) => out.push(line), err: (line) => err.push(line), env: { NATS_URL: url, BJORN_USER: "e2e" }, now: () => new Date() };
+    expect(await bjorn(["approve", held.trace, "--reason", "the comp reads right"], io), err.join("\n")).toBe(0);
     await vi.waitFor(async () => expect(await settledWhy(`${held!.approval}:approved`)).toBe("completed"), { timeout: 120_000, interval: 250 });
 
     // The new orchestrator's worker opened the workfile and rolled back to the script the second

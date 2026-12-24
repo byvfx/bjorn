@@ -1,4 +1,4 @@
-// `harness workers` on the orchestrator's side (spec 5.10, 5.11, ADR-026, ADR-027): WorkerControl's answers from
+// `bjorn workers` on the orchestrator's side (spec 5.10, 5.11, ADR-026, ADR-027): WorkerControl's answers from
 // a real supervisor running the mock worker, and from a fake one for the failures a real sidecar
 // will not show on demand; the shot gate in front of the dispatcher; the durable names.
 import { mkdtempSync, rmSync } from "node:fs";

@@ -1,4 +1,4 @@
-// `harness sessions list | inspect <session_id>` (spec 5.8, ADR-025): PiDccAppState read from the
+// `bjorn sessions list | inspect <session_id>` (spec 5.8, ADR-025): PiDccAppState read from the
 // orchestrator's session stores, read-only, as the host itself looks at a lease before it opens
 // a session to write. Nothing is changed, so a running orchestrator is not disturbed.
 import { existsSync, readdirSync } from "node:fs";

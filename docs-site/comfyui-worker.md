@@ -231,7 +231,7 @@ last; when validation fails it publishes nothing. Its parameters are the shot, `
 `prompt` and `resolution` (`"[width, height]"`). It is run by hand or on a schedule:
 
 ```sh
-pnpm harness run --recipe recipes/comfyui_plate_generate.yaml \
+pnpm bjorn run --recipe recipes/comfyui_plate_generate.yaml \
   --param show=SYNTH --param sequence=s000 --param shot=sh000 \
   --param plate_uri=shows://SYNTH/s000/sh000/render/lighting/v001/sh000_lighting_v001.1001.exr \
   --param "prompt=a misty forest clearing at dawn" --param "resolution=[640, 360]"

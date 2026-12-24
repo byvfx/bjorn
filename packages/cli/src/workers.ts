@@ -1,4 +1,4 @@
-// harness workers status|ping|restart (spec 5.10, 5.11, ADR-026, ADR-027): a harness_control.v1 WorkersRequest
+// bjorn workers status|ping|restart (spec 5.10, 5.11, ADR-026, ADR-027): a harness_control.v1 WorkersRequest
 // on `harness.control.workers.<verb>`, and the replies of every orchestrator that serves the
 // target, collected for a quiet spell.
 import type { NatsConnection } from "@nats-io/transport-node";

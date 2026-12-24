@@ -32,7 +32,7 @@ serves one shot. It wires together everything below. In order, it:
    start is logged and left out until the orchestrator is started again. If none starts, the
    orchestrator exits.
 3. Creates the host, with an approval publisher on `VFX_APPROVALS`.
-4. Subscribes to the worker-control subjects, so `harness workers` is answered.
+4. Subscribes to the worker-control subjects, so `bjorn workers` is answered.
 5. Starts two durable consumers of its own, one on `VFX_EVENTS` and one on the decisions on
    `VFX_APPROVALS`, both feeding one dispatcher.
 
@@ -76,9 +76,9 @@ digits, `_`, `.` and `-`, because it names that file.
 
 The agent for an event is `routing.target_agent`, looked up in `agents.json`. Without one, the
 host reads the DCC from an id of the form `pi_sess_<dcc>_...`. An event whose agent drives a
-different DCC than the session's is refused. The convention `harness run` and
-`harness schedule add` use is `pi_sess_<dcc>_<show>_<sequence>_<shot>`: one session per DCC per
-shot, the agent's own. `harness run --session <id>` names another, which gets
+different DCC than the session's is refused. The convention `bjorn run` and
+`bjorn schedule add` use is `pi_sess_<dcc>_<show>_<sequence>_<shot>`: one session per DCC per
+shot, the agent's own. `bjorn run --session <id>` names another, which gets
 [a sidecar of its own](#a-sessions-workfile).
 
 Each session's agent has four tools, one per scene method except `scene.open`:
@@ -114,7 +114,7 @@ The cause is read from the envelope:
 | The event | The cause it names |
 | --- | --- |
 | A schedule's tick (`initiator` `schedule:<id>`) | the schedule, and who published it |
-| `harness run` (`initiator` `cli:<user>`) | the person, and who published it |
+| `bjorn run` (`initiator` `cli:<user>`) | the person, and who published it |
 | A [handoff](#handoffs) (an event that names the event it follows) | the agent that published it, the event it follows, and who started the chain |
 | A task from another agent (`mode` `a2a_task`) | that agent, and who started the chain |
 | Any other | the `initiator` and the `source_agent` as they are |
@@ -161,7 +161,7 @@ published for an event that failed, for one that exported nothing, or for a file
 nothing is published either: once it is approved, the decision's event completes with the
 export and hands it on.
 
-**What.** The recipe's event, compiled as `harness run` compiles one. Its parameters are the
+**What.** The recipe's event, compiled as `bjorn run` compiles one. Its parameters are the
 finished event's `show`, `sequence` and `shot`, `artifact_uri` (the exported file, as a
 [logical URI](security.md#cross-os-path-mapping) where `path_map.json` has its root), and the
 entry's own.
@@ -323,7 +323,7 @@ either differs it has the workfile opened again as it is on disk (ADR-037).
   event. After that the event is handed back as busy, which is not a failed try.
 - The agent's template fills in only where the session has no workfile. It never replaces
   one an event named, and a template changed in `agents.json` reaches the sessions that have
-  none yet. [`harness run --workfile`](harness-cli.md#harness-run) names another file for a
+  none yet. [`bjorn run --workfile`](bjorn-cli.md#bjorn-run) names another file for a
   run, and so moves the session to it.
 - The word `unset` is what the state holds while a session has no workfile. An event whose
   `pipeline.workfile` is that word names none, and the session keeps the one it has.
@@ -349,9 +349,9 @@ pipeline facts from the conversation.
 | `processed_keys` | The replay ledger: each key's status (`completed`, `failed`, `skipped`) and time, capped at 200, oldest out first. |
 | `dcc_context` | A per-DCC block: the worker's own account of its scene. It starts empty. The host asks a real worker for it after it opens the workfile and after each mutation or rollback (the [USD worker's](usd-worker.md#inspect), the [Blender worker's](blender-worker.md#inspect) and the [Nuke worker's](nuke-worker.md#inspect) pages say what theirs holds); the mock worker gives none, so its sessions keep the empty one. A read that fails leaves the block as it was; see [A context read that fails](#a-context-read-that-fails). |
 
-The full shape is in [Contracts](contracts.md). `harness sessions inspect` reads the store
+The full shape is in [Contracts](contracts.md). `bjorn sessions inspect` reads the store
 read-only and prints a summary of it, without disturbing a running host; see
-[The harness CLI](harness-cli.md).
+[The bjorn CLI](bjorn-cli.md).
 
 ### A context read that fails
 
@@ -461,7 +461,7 @@ and its handshake puts the scene back. Five crashes within ten minutes open the 
 sidecar is halted and the `onHalt` hook is called so a TD can be told. A respawn whose rollback
 fails with `-32004` halts at once, since trying again would only fail the same way. Each
 respawn and halt is a `sidecar_respawn` audit line. The orchestrator's hook prints a line that
-names the halted sidecar, its session, and the `harness workers restart` command that starts
+names the halted sidecar, its session, and the `bjorn workers restart` command that starts
 it again. Crashes are counted per sidecar, so they halt one session and no other.
 
 **Restart.** `restart` kills one sidecar and starts it again at once, without the backoff. It
@@ -478,7 +478,7 @@ and close the sessions before the supervisor shuts down (see
 
 ## Worker control
 
-`harness workers status`, `ping` and `restart` reach the supervisor through its orchestrator,
+`bjorn workers status`, `ping` and `restart` reach the supervisor through its orchestrator,
 over NATS request/reply. `WorkerControl` answers for the one shot its orchestrator serves and
 stays silent on a request that names another shot.
 
@@ -494,5 +494,5 @@ back only when the orchestrator is started again. Once the supervisor's shutdown
 request is answered with the error `SHUTTING_DOWN`.
 
 The subjects are described in [Event bus](event-bus.md#worker-control-requests), the command
-in [The harness CLI](harness-cli.md) and the request and reply shapes in
+in [The bjorn CLI](bjorn-cli.md) and the request and reply shapes in
 [Contracts](contracts.md).

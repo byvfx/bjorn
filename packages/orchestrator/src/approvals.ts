@@ -1,6 +1,6 @@
 // The approval gate's messages (spec 3.2, guardrail 4, ADR-025): which scene.mutate ops wait for
 // a person, the `workflow.approval_requested` the host publishes for them, the decision
-// `harness approve|reject` publishes back, and what a webhook adapter may post about either.
+// `bjorn approve|reject` publishes back, and what a webhook adapter may post about either.
 import { createHash } from "node:crypto";
 import type { JetStreamClient } from "@nats-io/jetstream";
 import {
@@ -17,7 +17,7 @@ import { flat } from "./provenance.ts";
 export const APPROVALS_STREAM = "VFX_APPROVALS";
 /** How long a request stays open by default: a night's dailies sign-off. */
 export const APPROVAL_TTL_SEC = 24 * 60 * 60;
-/** Who `harness approve|reject` publishes as (`routing.source_agent`). */
+/** Who `bjorn approve|reject` publishes as (`routing.source_agent`). */
 export const CLI_AGENT = "harness_cli";
 /**
  * How a tool outside any agent session names itself when it asks (`tool:<name>`, ADR-046): its

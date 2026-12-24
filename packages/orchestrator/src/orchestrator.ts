@@ -1,6 +1,6 @@
 // One shot's orchestrator (spec 5.10, 5.11, ADR-026): the shot's sidecars under a SidecarSupervisor, the
 // Pi Durable host, durable consumers of its own on VFX_EVENTS and on the decisions on
-// VFX_APPROVALS, and the `harness workers` responder. `main.ts` runs it from the command line.
+// VFX_APPROVALS, and the `bjorn workers` responder. `main.ts` runs it from the command line.
 import { createHash } from "node:crypto";
 import type { Models } from "@earendil-works/pi-ai/models";
 import { type ConsumerConfig, type JetStreamManager, jetstream, jetstreamManager } from "@nats-io/jetstream";
@@ -52,7 +52,7 @@ export interface OrchestratorOptions {
 }
 
 export interface RunningOrchestrator {
-  /** `<host>:<pid>`, as in its leases and its `harness workers` replies. */
+  /** `<host>:<pid>`, as in its leases and its `bjorn workers` replies. */
   readonly id: string;
   readonly supervisor: SidecarSupervisor;
   readonly host: PiHost;
@@ -85,14 +85,14 @@ export function shotInstance(target: ControlTarget): string {
   return `${safe(target.show)}_${safe(target.sequence)}_${safe(target.shot)}_${hash}`;
 }
 
-/** The shot's session id for a DCC, as `harness run` and the shipped schedules name it. */
+/** The shot's session id for a DCC, as `bjorn run` and the shipped schedules name it. */
 export const shotSessionId = (dcc: DccKind, target: ControlTarget): string =>
   `pi_sess_${dcc}_${target.show}_${target.sequence}_${target.shot}`;
 
 /**
  * Start the sidecar of each agent's own session of the shot (one that fails to start is logged
  * and tried again at that session's next event; none starting is an error), then the host, the
- * consumers and the `harness workers` responder. Any other session's sidecar starts at its first
+ * consumers and the `bjorn workers` responder. Any other session's sidecar starts at its first
  * event (ADR-027).
  */
 export async function startOrchestrator(options: OrchestratorOptions): Promise<RunningOrchestrator> {
@@ -106,7 +106,7 @@ export async function startOrchestrator(options: OrchestratorOptions): Promise<R
     scratchRoot: options.scratchRoot,
     sessionId: (dcc) => shotSessionId(dcc, target),
     onHalt: (sessionId, reason, dcc) => {
-      log(`the ${dcc} sidecar of session ${sessionId} (${targetText(target)}) is halted: ${reason} (harness workers restart ${dcc} --target ${targetText(target)} --session ${sessionId})`);
+      log(`the ${dcc} sidecar of session ${sessionId} (${targetText(target)}) is halted: ${reason} (bjorn workers restart ${dcc} --target ${targetText(target)} --session ${sessionId})`);
       options.supervisor?.onHalt?.(sessionId, reason, dcc);
     },
     ...(options.jailFlags === undefined ? {} : { jailFlags: options.jailFlags }),
@@ -214,7 +214,7 @@ export async function startOrchestrator(options: OrchestratorOptions): Promise<R
       await Promise.allSettled(consuming);
       await host!.close();
       await supervisor.shutdown();
-      // Last: until here a `harness workers status` is still answered (SHUTTING_DOWN once the
+      // Last: until here a `bjorn workers status` is still answered (SHUTTING_DOWN once the
       // supervisor's shutdown began).
       control.unsubscribe();
     })();

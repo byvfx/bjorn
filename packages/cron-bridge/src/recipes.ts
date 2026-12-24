@@ -1,5 +1,5 @@
 // recipes/*.yaml (spec 5.8, recipe.v1, ADR-025): a recipe read and checked, its parameters
-// resolved, and the payload a run of it carries. `harness run --recipe` and a schedules.json
+// resolved, and the payload a run of it carries. `bjorn run --recipe` and a schedules.json
 // entry that names a recipe both build their payload here, so both run the same definition.
 import { readFileSync } from "node:fs";
 import { type JsonObject, Recipe } from "@vfx-harness/contracts";

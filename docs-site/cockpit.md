@@ -14,10 +14,10 @@ The panel is a tab named **Bjorn** in the sidebar of the 3D viewport (press `N`)
 
 | Part | What it shows | Where it comes from |
 | :--- | :--- | :--- |
-| The shot | The show, sequence and shot the open file belongs to | [`harness where`](harness-cli.md#harness-where) on the file's path |
-| Status | Whether an orchestrator serves the shot, and each sidecar's state | [`harness workers status`](harness-cli.md#harness-workers) for the shot |
-| Send work | A button for each recipe written for the Blender agent | [`harness recipes`](harness-cli.md#harness-recipes), sent with [`harness run`](harness-cli.md#harness-run) |
-| Approvals | The shot's open approval requests, each with its content flags, its [preview](#the-preview-of-a-request) where it names one, and Approve and Reject | [`harness approve`](harness-cli.md#harness-approve-and-harness-reject) |
+| The shot | The show, sequence and shot the open file belongs to | [`bjorn where`](bjorn-cli.md#bjorn-where) on the file's path |
+| Status | Whether an orchestrator serves the shot, and each sidecar's state | [`bjorn workers status`](bjorn-cli.md#bjorn-workers) for the shot |
+| Send work | A button for each recipe written for the Blender agent | [`bjorn recipes`](bjorn-cli.md#bjorn-recipes), sent with [`bjorn run`](bjorn-cli.md#bjorn-run) |
+| Approvals | The shot's open approval requests, each with its content flags, its [preview](#the-preview-of-a-request) where it names one, and Approve and Reject | [`bjorn approve`](bjorn-cli.md#bjorn-approve-and-bjorn-reject) |
 | Activity | The shot's latest lines of the audit log, newest first: the events, the calls that open, check or change a scene, approvals, and whatever failed. The host's routine calls that went well (pings, checkpoints, inspections) are left out. A logs folder with no audit log in it is said | The file `audit.jsonl` in the logs folder |
 
 A file that is not the Blender agent's workfile of a shot (see `workfile` in
@@ -25,7 +25,7 @@ A file that is not the Blender agent's workfile of a shot (see `workfile` in
 nothing can be sent from it.
 
 A recipe that needs a parameter besides the shot's is listed greyed out with what it needs:
-the panel has no fields for parameters yet, so run it with `harness run`. A recipe with a lock
+the panel has no fields for parameters yet, so run it with `bjorn run`. A recipe with a lock
 beside it has an export or render that will wait for approval.
 
 ## Unsaved changes
@@ -34,7 +34,7 @@ The agent reads the saved file, not what is on screen
 ([a saved workfile is opened again](sessions-and-dispatch.md) before the next event). So when
 the scene has unsaved changes, a click on a recipe asks each time:
 
-Every send names the open file as the run's workfile (`harness run --workfile`), so the
+Every send names the open file as the run's workfile (`bjorn run --workfile`), so the
 agent works in this file even where an earlier run of the session named another.
 
 - **Save and send** saves the scene, then sends.
@@ -70,9 +70,9 @@ the click.
 
 ## How it talks to the harness
 
-The panel runs the `harness` command of the checkout as a separate process, with `--json` and
+The panel runs the `bjorn` command of the checkout as a separate process, with `--json` and
 `--via cockpit`, and reads the one document it prints
-([Output for a program](harness-cli.md#output-for-a-program)). It has no bus client of its
+([Output for a program](bjorn-cli.md#output-for-a-program)). It has no bus client of its
 own, and nothing is installed into Blender's Python. What follows from that:
 
 - A run sent from the panel is signed `cockpit:<user>`, and an approval decided from it has
@@ -82,7 +82,7 @@ own, and nothing is installed into Blender's Python. What follows from that:
   whatever characters it holds.
 - The command's process is given the panel's environment without any variable whose name holds
   `KEY`, `TOKEN`, `SECRET`, `PASSWORD` or `CREDENTIAL`. `NATS_URL` is kept: the command needs
-  it. `HARNESS_USER` names you, as on the command line.
+  it. `BJORN_USER` names you, as on the command line.
 - Each asking starts Node, which takes a second or two. The panel never waits for it: a
   button queues the work on a background thread and the panel redraws when it ends. While the
   panel is open it asks again every 10 seconds (a setting); a panel nobody has open asks

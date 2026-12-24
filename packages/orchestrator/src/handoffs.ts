@@ -1,7 +1,7 @@
 // The handoff between agents (spec section 6.9, ADR-029): what `agents.json` says to publish
 // when one of an agent's events completes with an exported file. Each handoff names a recipe; it
 // is read and checked when the orchestrator starts, and compiled into the next agent's event as
-// `harness run` compiles a recipe, with the finished event's shot and the exported file.
+// `bjorn run` compiles a recipe, with the finished event's shot and the exported file.
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { type DccKind, EventEnvelope, type Recipe } from "@vfx-harness/contracts";

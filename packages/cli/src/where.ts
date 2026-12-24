@@ -1,4 +1,4 @@
-// `harness where <file>` (ADR-040): the agent whose workfile of a shot a file is, and the shot.
+// `bjorn where <file>` (ADR-040): the agent whose workfile of a shot a file is, and the shot.
 // A panel in a DCC knows the file it has open and nothing else; agents.json says where each
 // agent's workfile of a shot is (ADR-033), so the file's own path names the shot.
 import { type DccKind, LogicalUri, WORKFILE_PLACEHOLDERS } from "@vfx-harness/contracts";

@@ -153,7 +153,7 @@ if (stopping) {
 const durables = durableNames(target);
 console.log(`orchestrator ${orchestrator.id} serves ${targetText(target)} with the ${orchestrator.started.join(", ")} sidecar${orchestrator.started.length === 1 ? "" : "s"}`);
 console.log(`  events: VFX_EVENTS as ${durables.events}; approval decisions: VFX_APPROVALS as ${durables.decisions}`);
-console.log(`  harness workers status --target ${targetText(target)} asks it how its sidecars are`);
+console.log(`  bjorn workers status --target ${targetText(target)} asks it how its sidecars are`);
 
 orchestrator.done.catch(async (error: Error) => {
   if (stopping) return;

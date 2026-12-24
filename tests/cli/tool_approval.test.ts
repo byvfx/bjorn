@@ -1,12 +1,12 @@
 // A tool's own approval request without a bus (spec 5.13, ADR-046): the ids, the request
-// `harness approval request` publishes, what became of a request on VFX_APPROVALS, and the
+// `bjorn approval request` publishes, what became of a request on VFX_APPROVALS, and the
 // command lines refused before the bus is reached.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventEnvelope } from "@vfx-harness/contracts";
 import { afterEach, describe, expect, test } from "vitest";
-import { harness } from "../../packages/cli/src/cli.ts";
+import { bjorn } from "../../packages/cli/src/cli.ts";
 import { type ToolAsk, approvalState, latestRequest, toolApprovalId, toolApprovalRequest } from "../../packages/cli/src/tool_approval.ts";
 import { approvalDecision } from "../../packages/orchestrator/src/approvals.ts";
 import { currentPlatform } from "../../packages/orchestrator/src/path_map.ts";
@@ -155,12 +155,12 @@ describe("what became of a request (as the host judges one, 5.10)", () => {
   });
 });
 
-describe("harness approval: what is refused before the bus", () => {
+describe("bjorn approval: what is refused before the bus", () => {
   const run = async (argv: string[]) => {
     const out: string[] = [];
     const err: string[] = [];
     // A bus nobody listens on: a command that got as far as the bus would say so.
-    const code = await harness(argv, { out: (line) => out.push(line), err: (line) => err.push(line), env: { NATS_URL: "nats://127.0.0.1:1" }, now: () => NOW });
+    const code = await bjorn(argv, { out: (line) => out.push(line), err: (line) => err.push(line), env: { NATS_URL: "nats://127.0.0.1:1" }, now: () => NOW });
     return { code, out, err };
   };
   const shotFolder = () => {
@@ -181,7 +181,7 @@ describe("harness approval: what is refused before the bus", () => {
     const { map, shows } = shotFolder();
     const reached = await run(ask(map, "--preview", `${shows}/SYNTH/s000/sh010/track/playblast.mov`, "--ttl", "604800"));
     expect(reached.code).toBe(2);
-    expect(reached.err[0]).toMatch(/^harness: NATS is not reachable/);
+    expect(reached.err[0]).toMatch(/^bjorn: NATS is not reachable/);
   });
 
   test("a ttl past the stream's 7 days, or no whole number of seconds", async () => {
@@ -189,20 +189,20 @@ describe("harness approval: what is refused before the bus", () => {
     for (const ttl of ["604801", "0", "1.5", "a day"]) {
       const refused = await run(ask(map, "--ttl", ttl));
       expect(refused.code, ttl).toBe(2);
-      expect(refused.err[0], ttl).toBe(`harness: --ttl ${ttl}: whole seconds, 1 to 604800`);
+      expect(refused.err[0], ttl).toBe(`bjorn: --ttl ${ttl}: whole seconds, 1 to 604800`);
     }
   });
 
   test("a tool or a subject that is no token, a missing summary, and a target that is no shot", async () => {
     const { map } = shotFolder();
     const cases: [string[], RegExp][] = [
-      [ask(map, "--tool", "Track"), /^harness: approval request needs --tool <name> of lowercase letters, digits and _, not "Track"$/],
-      [ask(map, "--subject", "track v3"), /^harness: approval request needs --subject <name> .*, not "track v3"$/],
+      [ask(map, "--tool", "Track"), /^bjorn: approval request needs --tool <name> of lowercase letters, digits and _, not "Track"$/],
+      [ask(map, "--subject", "track v3"), /^bjorn: approval request needs --subject <name> .*, not "track v3"$/],
       [["approval", "request", "--target", "SYNTH/s000/sh010", "--subject", "s", "--summary", "x"], /needs --tool <name>/],
       [ask(map, "--summary", "  "), /needs --summary/],
       [["approval", "request", "--target", "SYNTH/s000", "--tool", "t", "--subject", "s", "--summary", "x"], /needs one --target show\/sequence\/shot/],
       [ask(map, "--target", "SYNTH/s000/sh020"), /needs one --target/],
-      [["approval", "ask"], /^harness: approval ask: request or wait$/],
+      [["approval", "ask"], /^bjorn: approval ask: request or wait$/],
     ];
     for (const [argv, message] of cases) {
       const refused = await run(argv);
@@ -215,17 +215,17 @@ describe("harness approval: what is refused before the bus", () => {
     const { map } = shotFolder();
     const secret = "sk-or-in-a-file-name-0000";
     const err: string[] = [];
-    const code = await harness([...ask(map, "--preview", `shows://SYNTH/s000/sh010/track/${secret}.mov`)], {
+    const code = await bjorn([...ask(map, "--preview", `shows://SYNTH/s000/sh010/track/${secret}.mov`)], {
       out: () => {},
       err: (line) => err.push(line),
       env: { NATS_URL: "nats://127.0.0.1:1", OPENROUTER_API_KEY: secret },
       now: () => NOW,
     });
     expect(code).toBe(2);
-    expect(err[0]).toBe("harness: --preview: the name holds the value of a secret of the environment, and it would go on the bus");
+    expect(err[0]).toBe("bjorn: --preview: the name holds the value of a secret of the environment, and it would go on the bus");
     // Refused before any other check, so no error repeats the name: a root the map lacks too.
     const unmapped: string[] = [];
-    await harness([...ask(map, "--preview", `plates://SYNTH/${secret}.mov`)], {
+    await bjorn([...ask(map, "--preview", `plates://SYNTH/${secret}.mov`)], {
       out: () => {},
       err: (line) => unmapped.push(line),
       env: { NATS_URL: "nats://127.0.0.1:1", OPENROUTER_API_KEY: secret },
@@ -251,7 +251,7 @@ describe("harness approval: what is refused before the bus", () => {
     const { dir, map } = shotFolder();
     const missing = await run(ask(map, "--shot-record", join(dir, "nope.json")));
     expect(missing.code).toBe(2);
-    expect(missing.err[0]).toMatch(/^harness: cannot read the shot record .*nope\.json .*--shot-record <path>$/);
+    expect(missing.err[0]).toMatch(/^bjorn: cannot read the shot record .*nope\.json .*--shot-record <path>$/);
     const flagless = join(dir, "flagless.json");
     writeFileSync(flagless, JSON.stringify({ show: "SYNTH", content_flags: ["Not A Token"] }));
     const bad = await run(ask(map, "--shot-record", flagless));
@@ -262,7 +262,7 @@ describe("harness approval: what is refused before the bus", () => {
     writeFileSync(bare, JSON.stringify({ roots: { scratch: { [currentPlatform()]: dir.replaceAll("\\", "/") } } }));
     const unmapped = await run(ask(bare));
     expect(unmapped.code).toBe(2);
-    expect(unmapped.err[0]).toMatch(/^harness: the shot record shows:\/\/SYNTH\/s000\/sh010\/shot\.json has no path here .*--shot-record <path>$/);
+    expect(unmapped.err[0]).toMatch(/^bjorn: the shot record shows:\/\/SYNTH\/s000\/sh010\/shot\.json has no path here .*--shot-record <path>$/);
   });
 
   test("approval wait takes an approval id and a whole number of seconds", async () => {

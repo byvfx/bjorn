@@ -44,7 +44,7 @@ user, 12-14, and the docs' FAQ says so). The spec,
   refused by its gates; Nuke Indie's CameraTracker, headless, solved all three at 1.6 to 1.9
   px in under 3 minutes (focal lengths not checked). Every track version now carries a
   playblast and per-frame numbers (`playblast_track.py`). ADR-046 (accepted 12-22) is built
-  on `adr-046/tool-approvals`, in review: `harness approval request` and `wait`, and
+  on `adr-046/tool-approvals`, in review: `bjorn approval request` and `wait`, and
   `C:\BjornLive\tools\track_run.ps1`, which tracks, asks with the playblast as the preview, waits
   for the user's decision in the cockpit and only then runs `import_track.py`, which now
   refuses a track without an approval and writes its id and `decision_by` on `shotcam`. Next
@@ -172,7 +172,7 @@ user, 12-14, and the docs' FAQ says so). The spec,
   `recipes/nuke_plate_comp.yaml` the handoff `comfyui.plate.ready` goes to, the template
   `recipes/comfyui/plate_img2img.json` + `.bjorn.json` (SDXL img2img), the agent's workfile
   `shows://.../comfyui/<shot>_plate.json`, and `tests/e2e/phase3.bus.test.ts` (live bus, fake
-  ComfyUI, scripted model: passes). **Decided by the user (12-13):** a recipe (harness run or
+  ComfyUI, scripted model: passes). **Decided by the user (12-13):** a recipe (bjorn run or
   cron), a stub Nuke recipe for the handoff, and the SYNTH show's own OCIO config. Done on
   this machine: `C:\BjornLive\shows\SYNTH\config.ocio` (studio config, `scene_linear` =
   Linear Rec.709, written by `tests/e2e/comfyui_shot.py`) and SYNTH's workfile
@@ -332,9 +332,9 @@ user, 12-14, and the docs' FAQ says so). The spec,
       add-on, a sidebar tab in the 3D viewport, with four parts: status, send work (a button
       per recipe), activity (from the audit log's file), approvals. It holds no API key,
       never edits the artist's open scene, and asks each time when the scene has unsaved
-      changes. It talks to the harness by running the `harness` command and reading the
+      changes. It talks to the harness by running the `bjorn` command and reading the
       audit log, not the bus. Two pull requests: the command's additions (`--json`,
-      `harness where <file>`, `harness recipes`, `--via <name>`;
+      `bjorn where <file>`, `bjorn recipes`, `--via <name>`;
       https://github.com/byvfx/bjorn/pull/56) and the add-on (`packages/cockpit/blender`;
       https://github.com/byvfx/bjorn/pull/57). **The user tried it in their own Blender 5.2
       on `SYNTH/s000/sh000`:** the shot found, three sweeps sent from the button, the
@@ -353,12 +353,12 @@ user, 12-14, and the docs' FAQ says so). The spec,
       these ideas".** Code mode (measured on the live runs: the cost is the number of model
       requests, 6.2 an event), a session's history growing with every event, a strong
       model to plan and a local one to execute, a box in the panel to type what you want.
-      Since 12-14 also a chat over the `harness` command (for after Phase 4), and the user's
+      Since 12-14 also a chat over the `bjorn` command (for after Phase 4), and the user's
       optional MCP layer on top: a user's own MCP servers fit the front agent or behind a
       worker, not a DCC agent's own four tools.
       None is decided or started; do not build one before the user says so.
     - **For later, the user's question (12-11): "later can we change the name to bjorn? or
-      like pi is pi?"** The `harness` command named after the product. Not decided, not
+      like pi is pi?"** The `bjorn` command named after the product. Not decided, not
       started: a decision row of its own (the command, its docs, perhaps the
       `harness.control.*` subjects, which are the wire).
   - The first run, for the record: thirty `scene_mutate` calls with `{"op": "export"}`
@@ -367,7 +367,7 @@ user, 12-14, and the docs' FAQ says so). The spec,
     `rpc_protocol.v1.json` (`src/tool_schema.ts`), and a call that does not fit is answered
     with the contract's own issues.
   - **Seen in the runs and left as they are:** a tool call the host refuses writes no audit
-    line; a retry goes on in the same conversation; `harness sessions inspect` shows no
+    line; a retry goes on in the same conversation; `bjorn sessions inspect` shows no
     conversation (I read the session's SQLite file read-only); the export has no frame
     range, so the camera's move is not in the layer.
   - **The live run is one command now:** `pwsh -File C:\BjornLive\tools\live_run.ps1`, in a
@@ -426,7 +426,7 @@ user, 12-14, and the docs' FAQ says so). The spec,
   (the cron bridge's tick, a live bus, the orchestrator, Blender and OpenUSD, scripted
   models), and the Phase 2 items are checked off. It needed three things first: each agent's
   own workfile (ADR-033, spec 5.12: `agents.json`'s `workfile` template, `agentWorkfile`,
-  `harness run --workfile`), the host's read of `dcc_context` (`PiHost.#readDccContext`,
+  `bjorn run --workfile`), the host's read of `dcc_context` (`PiHost.#readDccContext`,
   after an open, a mutation and a rollback), and the shipped pieces of the chain
   (`recipes/blender_layout_sweep.yaml` on its schedule, `recipes/usd_stage_layout.yaml` as
   the Blender agent's handoff). No real model has driven it: that run is next, no rush
@@ -568,7 +568,7 @@ user, 12-14, and the docs' FAQ says so). The spec,
   template fills in once, where the session has no workfile, and is then the session's like
   any other, so a template changed in `agents.json` reaches only sessions without one
   (telling the two apart would need a field in the state, a contract change);
-  `harness run --workfile` moves a session; the word `unset` is refused there (it is the
+  `bjorn run --workfile` moves a session; the word `unset` is refused there (it is the
   state's word for none), and an event that names it names none, so the session keeps its
   own (from Grok's round); a template that is that word does not load and one that fills
   in to it fails the event's try (from Copilot's review); a template has no version in it
@@ -580,10 +580,10 @@ user, 12-14, and the docs' FAQ says so). The spec,
   branch `phase-1/decisions-and-contracts`; (2) the sidecar security layer (path jail,
   write-once publish, TCP token, jail flags); (3) `SidecarSupervisor`, path map and audit log;
   (4) the Pi Durable host, dispatcher, compaction and LLM routing; (5) the cron bridge;
-  (6) the `harness` CLI, recipes and approvals; (7) the e2e acceptance tests and the section 9
+  (6) the `bjorn` CLI, recipes and approvals; (7) the e2e acceptance tests and the section 9
   check-offs. The kickoff prompt is spec section 12.2.
 - **Phase 1 progress (12-08):** PRs 1 to 6b merged to main (#6, #7, #8, #10, #11 the cron
-  bridge, #17 the CLI, recipes and approval gate, #18 `harness workers` and `pnpm orchestrator
+  bridge, #17 the CLI, recipes and approval gate, #18 `bjorn workers` and `pnpm orchestrator
   --target show/sequence/shot`, ADR-026: one process per shot, a sequence later). **PR 7**
   (branch `phase-1/e2e-acceptance`): `tests/e2e`, every Phase 1 item checked off in section 9,
   and two gaps the tests found, fixed: the orchestrator never opened a workfile (now
@@ -597,7 +597,7 @@ user, 12-14, and the docs' FAQ says so). The spec,
   5.5, 5.10 and 6.1 are amended. It also takes the four leftovers of #19's reviews. Both
   reviews (mine, and three rounds of Grok's) are in the 12-09 log entry.
 - **Session ids carry show and sequence now:** `pi_sess_<dcc>_<show>_<sequence>_<shot>` for
-  `harness run`, the shipped schedules and the orchestrator's supervisor (fixed in #17).
+  `bjorn run`, the shipped schedules and the orchestrator's supervisor (fixed in #17).
 - **Decided for Phase 1 (user, 12-07):** ADR-020 (the NATS client is `@nats-io/transport-node`
   + `@nats-io/jetstream`; OQ-007 closed), ADR-021 (TCP token in `VFX_SIDECAR_AUTH_TOKEN`,
   missing or wrong answers `-32600` detail `UNAUTHORIZED`; OQ-006 closed), ADR-022 (new
@@ -610,7 +610,7 @@ user, 12-14, and the docs' FAQ says so). The spec,
 ## Waiting on the user
 
 - **ADR-047, the `bjorn` command and its page, is accepted (user, 12-23: "accept adr
-  -047"), not built yet (spec 5.14).** `harness` is renamed outright to `bjorn` (OQ-017: "rename
+  -047"), not built yet (spec 5.14).** `bjorn` is renamed outright to `bjorn` (OQ-017: "rename
   out right"): script, usage, `HARNESS_*` as `BJORN_*` with no fallback, the cockpit, the docs
   site, AGENTS.md, `codereview_v2.md`, and `C:\BjornLive\tools`'s scripts; the wire's names
   stay (`harness.control.workers.*`, `harness_control.v1`, `source_agent` `harness_cli`). The
@@ -764,7 +764,7 @@ user, 12-14, and the docs' FAQ says so). The spec,
   (a publish past the stream's duplicate window) that reaches its last delivery while the
   first is in its turn is handed back and dropped without a dead letter, and a failure of the
   first is then dead-lettered early. The fix is the stream sequence on `BusMessage`.
-- **OQ-011, opened by ADR-027:** every session named by `harness run --session` keeps a DCC
+- **OQ-011, opened by ADR-027:** every session named by `bjorn run --session` keeps a DCC
   process (and a licence) until the orchestrator stops. Decided (user, 12-14): left to the
   TD, with good defaults shipped. The keys and the defaults are ADR-045, accepted the same day, not built.
 - **Left open by ADR-028:** a message whose last delivery (the 250th) ends with the host dying
@@ -796,7 +796,7 @@ user, 12-14, and the docs' FAQ says so). The spec,
   name may hold, so `a_b/c/d` and `a/b_c/d` name one session. Scratch dirs, sockets and durables
   carry a hash now; the session id is #17's convention, so changing it is the user's call.
 - **From PR 7, where a workfile comes from:** a session's workfile is the latest an event named
-  in `pipeline.workfile`. `harness run --recipe` and the cron bridge name none (recipe.v1 and
+  in `pipeline.workfile`. `bjorn run --recipe` and the cron bridge name none (recipe.v1 and
   schedules.json have no field for one), so a shot whose first event is a recipe or a schedule
   has no scene open, and its scene calls answer `NO_SCENE_OPEN`. Adding a workfile (template) to
   recipe.v1 or schedules.json is a contract change, so an ADR first: the user's call.
@@ -851,7 +851,7 @@ user, 12-14, and the docs' FAQ says so). The spec,
 - `packages/cron-bridge` (PR 5, #11): `schedules.json` (5.1's example), its own cron matcher
   in each schedule's timezone, the deterministic envelope per fire, the 5-minute lookback (a
   fire whose publish failed is retried for 10);
-- `packages/cli` (#17): `pnpm harness run|schedule|sessions|approve|reject`, `recipes/*.yaml`
+- `packages/cli` (#17): `pnpm bjorn run|schedule|sessions|approve|reject`, `recipes/*.yaml`
   with a `recipe` key in schedules.json, and the approval gate in `PiHost` (section 5.10). The
   workspace packages resolve by name through `tsconfig.json` paths, the vitest alias and
   `tools/workspace-packages.mjs`: add a new package to all three. `pnpm cron-bridge [--once]`
@@ -862,7 +862,7 @@ user, 12-14, and the docs' FAQ says so). The spec,
   the mock answer one) and puts it in the request as a logical URI where the path map holds it. It
   is dropped when the scene it shows is gone: a `scene.checkpoint` rollback, a sidecar
   restart, the workfile opened again, a takeover's rollback, another event's mutation or
-  rollback while the event waits for its retry. A request already sent keeps the preview it had. `harness approve` lists it on a `preview:` line under the
+  rollback while the event waits for its retry. A request already sent keeps the preview it had. `bjorn approve` lists it on a `preview:` line under the
   request (this machine's path through `--path-map`), and `--json` has `preview_uri` and
   `preview_path`. The cockpit shows it under the request with a button that opens it (branch
   `cockpit/show-the-preview`, not merged; the user, 12-20: "Guarded Open button"; the guard
@@ -878,7 +878,7 @@ user, 12-14, and the docs' FAQ says so). The spec,
   fault, fixed in https://github.com/byvfx/bjorn/pull/78: a range of more than 1,000,000
   frames is refused before Nuke lists it (Gotchas has the measurement).
 - #18 (on main): `harness_control.v1`, `WorkerControl` (`control.ts`),
-  `startOrchestrator` and `main.ts` (`pnpm orchestrator --target ...`), `harness workers`.
+  `startOrchestrator` and `main.ts` (`pnpm orchestrator --target ...`), `bjorn workers`.
 - The docs site (#20, merged 12-09): 27 pages in `docs-site/`, MkDocs Material with a
   provisional look (`tokens.css`; the user is doing the brand: the mark is the 9G paw "for now", its sources in the untracked `brand/current`), `docs.yml` builds it strictly
   and publishes to <https://byvfx.github.io/bjorn/> from main (Pages is set to "GitHub
@@ -892,7 +892,7 @@ user, 12-14, and the docs' FAQ says so). The spec,
   session's first event; `sidecarName` names its scratch dir and socket), `PiHost` drives the
   session's own, the dispatcher counts failed tries in memory and hands back busy, lease-held
   and queued messages uncounted (`max_deliver: 250`, `max_deliveries_exceeded` on the last
-  delivery), and `harness workers` takes `--session` (`Worker.session_id`, `AMBIGUOUS_WORKER`).
+  delivery), and `bjorn workers` takes `--session` (`Worker.session_id`, `AMBIGUOUS_WORKER`).
 - CI runs vitest and pytest on ubuntu (Python 3.11, with the live bus, so the e2e tests run
   there; since PR 4 with Blender 4.2.23 and 5.2.5, downloaded, checked against Blender's
   checksums and cached) and windows (Python 3.12, live-bus and Blender tests skipped). So on

@@ -48,11 +48,11 @@ Built:
 - The [Pi Durable host and dispatcher](sessions-and-dispatch.md), context compaction and
   [model routing](routing-and-content-flags.md).
 - The [cron bridge](schedules.md).
-- The [`harness` CLI](harness-cli.md), [recipes](recipes.md) and the
+- The [`bjorn` CLI](bjorn-cli.md), [recipes](recipes.md) and the
   [approval gate](approvals.md).
 - The [orchestrator's entry point](sessions-and-dispatch.md#the-orchestrator-process), one
   process per shot (`pnpm orchestrator --target <show>/<sequence>/<shot>`).
-- [`harness workers`](harness-cli.md) to report the status of, ping and restart the sidecars
+- [`bjorn workers`](bjorn-cli.md) to report the status of, ping and restart the sidecars
   an orchestrator supervises, with a fifth new [contract](contracts.md), `harness_control`,
   for its request and reply.
 - The end-to-end acceptance tests (`tests/e2e`): the criteria below on a live bus, with the
@@ -68,8 +68,8 @@ Built:
 **Accepted when:** killing the orchestrator mid-turn recovers without repeating a mutation; a
 six-hop loop halts at hop five; a killed mock worker is respawned with its checkpoint restored
 and every child process is reaped on shutdown; the path jail refuses a write outside its roots
-and an overwrite under `/publish/`; `harness run --recipe` dispatches a valid envelope;
-`harness approve` resumes a held workflow; the audit log holds a trace's whole life with no
+and an overwrite under `/publish/`; `bjorn run --recipe` dispatches a valid envelope;
+`bjorn approve` resumes a held workflow; the audit log holds a trace's whole life with no
 secret in it; and an event with a content flag is kept off cloud models and off webhook
 previews.
 
@@ -102,7 +102,7 @@ pings while the DCC works. A call the DCC cannot interrupt ends the worker once 
 or times out, and the supervisor's respawn restores the last checkpoint.
 
 Each agent has [a workfile of its own](sessions-and-dispatch.md#a-sessions-workfile) for a
-shot, a template in `agents.json` (ADR-033): a schedule, a `harness run` and a handoff name no
+shot, a template in `agents.json` (ADR-033): a schedule, a `bjorn run` and a handoff name no
 file, and until this a real agent's session had no scene to work in. The host reads each
 worker's own scene context (`dcc_context`) into the session's state.
 

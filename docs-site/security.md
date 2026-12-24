@@ -222,4 +222,4 @@ only, cut to 300 characters. The whole reason is redacted before the line is tak
 so that no part of a secret is left by either, a secret of several lines included; it can name a file or repeat a value an agent sent. A worker cuts its own reasons
 before the host sees them, and must put no secret in one. The
 last lines a sidecar wrote to stderr are kept in memory for a TD and never written to the
-audit log. A restart asked for with `harness workers restart` writes no line of its own.
+audit log. A restart asked for with `bjorn workers restart` writes no line of its own.

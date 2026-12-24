@@ -2,7 +2,7 @@
 
 The horizontal plane: the envelope every message uses, the three JetStream streams and their
 settings, subjects, deduplication, the consumer settings, dead letters, the hop ceiling and
-the request/reply subjects `harness workers` uses.
+the request/reply subjects `bjorn workers` uses.
 The envelope's source is
 [`event_envelope.v1.json`](https://github.com/byvfx/bjorn/blob/main/packages/contracts/event_envelope.v1.json),
 the stream settings are the files in
@@ -91,10 +91,10 @@ two ports. See [Getting started](getting-started.md).
 | Publisher | Stream | `routing.source_agent` | `governance.initiator` |
 | :--- | :--- | :--- | :--- |
 | The [cron bridge](schedules.md), one envelope per shot per fire | `VFX_EVENTS` | `cron_bridge` | `schedule:<schedule id>` |
-| [`harness run`](harness-cli.md) and `harness schedule run-now` | `VFX_EVENTS` | `harness_cli`, or `cron_bridge` for `run-now` | `cli:<user>`, or `schedule:<schedule id>` |
+| [`bjorn run`](bjorn-cli.md) and `bjorn schedule run-now` | `VFX_EVENTS` | `harness_cli`, or `cron_bridge` for `run-now` | `cli:<user>`, or `schedule:<schedule id>` |
 | The host, when a call is held | `VFX_APPROVALS` | the agent that asked | the event's own initiator |
 | The host, for each [handoff](sessions-and-dispatch.md#handoffs) of an agent whose event completed with an exported file | `VFX_EVENTS` | the agent whose event finished | the finished event's initiator |
-| `harness approve` and `harness reject` | `VFX_APPROVALS` | `harness_cli` | `cli:<user>` |
+| `bjorn approve` and `bjorn reject` | `VFX_APPROVALS` | `harness_cli` | `cli:<user>` |
 
 An agent has no tool that puts an envelope on the bus. A domain event such as
 `blender.layout.published` is published by the host, as a handoff that `agents.json` sets.
@@ -185,7 +185,7 @@ The first thing the dispatcher checks on a valid envelope is `trace.hop_count > 
 Such an envelope is schema-valid on purpose, so the dispatcher can read it and dead-letter it
 with both numbers in the audit line. An event at exactly `max_hops` still runs.
 
-The cron bridge and `harness run` publish with `hop_count: 0` and `max_hops: 5`, and an
+The cron bridge and `bjorn run` publish with `hop_count: 0` and `max_hops: 5`, and an
 approval request or decision carries the counts of the event it belongs to. A tool's request,
 which belongs to no event, has `0` and `5` too. A
 [handoff](sessions-and-dispatch.md#handoffs) carries its finished event's `max_hops` and one
@@ -197,7 +197,7 @@ more than its `hop_count`, so a chain of handoffs that loops is dead-lettered at
 
 ## Worker control requests
 
-`harness workers` uses the same NATS server and none of its streams. It is core NATS
+`bjorn workers` uses the same NATS server and none of its streams. It is core NATS
 request/reply on `harness.control.workers.<verb>`, where the verb is `status`, `ping` or
 `restart`. Nothing stores these messages, and they are not envelopes: the request is a
 `WorkersRequest` and each reply a `WorkersReply`, both from the `harness_control.v1` contract.
@@ -214,5 +214,5 @@ request/reply on `harness.control.workers.<verb>`, where the verb is `status`, `
   `RESTART_FAILED` or `SHUTTING_DOWN`.
 - A request that is not a valid `WorkersRequest` is not answered.
 
-The command's syntax and output are in [The harness CLI](harness-cli.md), and the shapes are
+The command's syntax and output are in [The bjorn CLI](bjorn-cli.md), and the shapes are
 in [Contracts](contracts.md).

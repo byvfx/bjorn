@@ -7,7 +7,7 @@
 //   2. a six-hop loop halts at hop 5 and is dead-lettered to VFX_DLQ
 //   3. a killed sidecar is respawned and reloads its checkpoint; SIGTERM reaps every sidecar
 //   4. the path jail, write-once publishes and path_map.json's logical URIs
-//   5. `harness run --recipe` and `harness approve` drive a held call to its end
+//   5. `bjorn run --recipe` and `bjorn approve` drive a held call to its end
 //   6. audit.jsonl holds the trace from end to end, and no secret
 //   7. content_flags block the cloud model and strip the preview from a webhook
 //
@@ -26,7 +26,7 @@ import { type ConsumerConfig, type JetStreamClient, type JetStreamManager, jetst
 import { type NatsConnection, connect } from "@nats-io/transport-node";
 import { AuditEntry, type ControlTarget, type DccKind, EventEnvelope } from "@vfx-harness/contracts";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
-import { type Io, harness } from "../../packages/cli/src/cli.ts";
+import { type Io, bjorn } from "../../packages/cli/src/cli.ts";
 import { readSession } from "../../packages/cli/src/sessions.ts";
 import { printableNatsUrl } from "../../packages/cron-bridge/src/index.ts";
 import { webhookMessage } from "../../packages/orchestrator/src/approvals.ts";
@@ -114,7 +114,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 1 acceptance on a li
   const streams = () => {
     const out: string[] = [];
     const err: string[] = [];
-    const io: Io = { out: (line) => out.push(line), err: (line) => err.push(line), env: { NATS_URL: url, HARNESS_USER: "e2e" }, now: () => new Date() };
+    const io: Io = { out: (line) => out.push(line), err: (line) => err.push(line), env: { NATS_URL: url, BJORN_USER: "e2e" }, now: () => new Date() };
     return { io, out, err };
   };
 
@@ -380,7 +380,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 1 acceptance on a li
     expect((await orchestrator.host.state(shot.session("usd")))?.processed_keys[`sh010:loop:usd:${run}:hop6`]).toBeUndefined();
   });
 
-  test("3. a killed sidecar is respawned, reopens its workfile and reloads its checkpoint; harness workers sees the new one", async () => {
+  test("3. a killed sidecar is respawned, reopens its workfile and reloads its checkpoint; bjorn workers sees the new one", async () => {
     const shot = shotFor("respawn");
     const orchestrator = await startShot(shot, { usd_agent: agent("usd") });
     const topic = shot.topic("usd", "layout");
@@ -407,7 +407,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 1 acceptance on a li
     expect(rollback).toMatchObject({ checkpoint_ref: checkpoint?.checkpoint_id, data: { reason: "sidecar_respawn" } });
 
     const status = streams();
-    expect(await harness(["workers", "status", "--target", `${shot.target.show}/sq010/sh010`], status.io)).toBe(0);
+    expect(await bjorn(["workers", "status", "--target", `${shot.target.show}/sq010/sh010`], status.io)).toBe(0);
     expect(status.out).toEqual([expect.stringMatching(new RegExp(`usd [(][^)]+[)]: warm, pid ${sidecar.workerPid}, .*1 crash`))]);
   });
 
@@ -484,7 +484,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 1 acceptance on a li
     ]);
   });
 
-  test("5 and 6. harness run --recipe is held for approval, harness approve resumes it, and the audit log has the whole trace and no secret", async () => {
+  test("5 and 6. bjorn run --recipe is held for approval, bjorn approve resumes it, and the audit log has the whole trace and no secret", async () => {
     const shot = shotFor("approve");
     const tokenFile = join(shot.root, "nuke-token.txt");
     const orchestrator = await startShot(shot, { nuke_agent: agent("nuke", [python, "-c", TOKEN_TAP, tokenFile]) });
@@ -521,15 +521,15 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 1 acceptance on a li
     writeFileSync(recipe, readFileSync(SLAPCOMP, "utf8").replace('topic: "schedule.nuke.dailies_slapcomp"', `topic: "${topic}"`));
     const ran = streams();
     const params = ["--param", `show=${shot.target.show}`, "--param", "sequence=sq010", "--param", "shot=sh010", "--param", "frame_range=1001-1010"];
-    expect(await harness(["run", "--recipe", recipe, ...params], ran.io)).toBe(0);
-    const trace = /harness approve (trc_[A-Za-z0-9_]+)/.exec(ran.out.join("\n"))?.[1];
+    expect(await bjorn(["run", "--recipe", recipe, ...params], ran.io)).toBe(0);
+    const trace = /bjorn approve (trc_[A-Za-z0-9_]+)/.exec(ran.out.join("\n"))?.[1];
     expect(trace).toBeDefined();
 
-    // The export is held: asked for on VFX_APPROVALS, and `harness approve` lists it.
+    // The export is held: asked for on VFX_APPROVALS, and `bjorn approve` lists it.
     const listed = await vi.waitFor(
       async () => {
         const list = streams();
-        expect(await harness(["approve"], list.io)).toBe(0);
+        expect(await bjorn(["approve"], list.io)).toBe(0);
         const line = list.out.find((entry) => entry.includes(trace!));
         if (line === undefined) throw new Error("not asked yet");
         return line;
@@ -541,7 +541,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 1 acceptance on a li
     expect((await orchestrator.host.state(session))?.in_flight).toMatchObject([{ kind: "export", status: "awaiting_approval", trace_id: trace }]);
 
     const approved = streams();
-    expect(await harness(["approve", trace!, "--reason", "e2e"], approved.io)).toBe(0);
+    expect(await bjorn(["approve", trace!, "--reason", "e2e"], approved.io)).toBe(0);
     await vi.waitFor(
       () => expect(shot.lines().some((line) => line.kind === "approval_decision" && line.data?.decision === "approved")).toBe(true),
       { timeout: 30_000, interval: 100 },
@@ -578,7 +578,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 1 acceptance on a li
     for (const [where, text] of places) for (const value of secrets) expect(text!.includes(value), `a secret in ${where}`).toBe(false);
   });
 
-  test("ADR-027: a second session of the shot gets a sidecar of its own at its first event, and harness workers lists both", async () => {
+  test("ADR-027: a second session of the shot gets a sidecar of its own at its first event, and bjorn workers lists both", async () => {
     const shot = shotFor("sessions");
     const orchestrator = await startShot(shot, { usd_agent: agent("usd") });
     const topic = shot.topic("usd", "sessions");
@@ -610,7 +610,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 1 acceptance on a li
     expect(await paths(shot.session("usd"))).toEqual(["/obj/fx1"]);
     expect(await paths(alt)).toEqual(["/obj/fx2"]);
     const status = streams();
-    expect(await harness(["workers", "status", "--target", `${shot.target.show}/sq010/sh010`], status.io)).toBe(0);
+    expect(await bjorn(["workers", "status", "--target", `${shot.target.show}/sq010/sh010`], status.io)).toBe(0);
     expect(status.out.map((line) => /usd \(([^)]+)\): warm/.exec(line)?.[1])).toEqual([shot.session("usd"), alt]);
     expect(new Set(status.out.map((line) => /pid ([0-9]+)/.exec(line)?.[1])).size).toBe(2);
   });
@@ -716,7 +716,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 1 acceptance on a li
 
     // Rejected, so nothing is left open on the bus.
     const rejected = streams();
-    expect(await harness(["reject", trace, "--reason", "e2e cleanup"], rejected.io)).toBe(0);
+    expect(await bjorn(["reject", trace, "--reason", "e2e cleanup"], rejected.io)).toBe(0);
     await vi.waitFor(async () => expect((await orchestrator.host.state(shot.session("usd")))?.in_flight).toEqual([]), { timeout: 30_000, interval: 100 });
   });
 });

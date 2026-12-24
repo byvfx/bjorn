@@ -1,6 +1,6 @@
 """The cockpit's logic (ADR-040), with no ``bpy`` in it.
 
-The panel reaches the harness in two ways only: it runs the ``harness`` command with ``--json``
+The panel reaches the harness in two ways only: it runs the ``bjorn`` command with ``--json``
 and ``--via cockpit`` and reads the one document it prints, and it reads the audit log's file.
 One thing it hands to the machine: a click opens an approval's preview in the artist's own
 viewer, and only a file `look_at` found to be a picture or a movie in the harness's folders.
@@ -106,17 +106,17 @@ def child_env(environ: Mapping[str, str], settings: Settings) -> dict[str, str]:
     # pnpm's word for the folder a command was typed in: ours are absolute paths, run in the repo.
     env.pop("INIT_CWD", None)
     for name, value in (
-        ("HARNESS_AGENTS", settings.agents),
-        ("HARNESS_PATH_MAP", settings.path_map),
-        ("HARNESS_RECIPES", settings.recipes),
+        ("BJORN_AGENTS", settings.agents),
+        ("BJORN_PATH_MAP", settings.path_map),
+        ("BJORN_RECIPES", settings.recipes),
     ):
         if value:
             env[name] = os.path.abspath(value)
     return env
 
 
-def harness_argv(settings: Settings, args: Sequence[str]) -> list[str]:
-    """The command as ``pnpm harness`` runs it, but with no shell and no ``.cmd`` between."""
+def bjorn_argv(settings: Settings, args: Sequence[str]) -> list[str]:
+    """The command as ``pnpm bjorn`` runs it, but with no shell and no ``.cmd`` between."""
     return [
         settings.node or "node",
         "--import",
@@ -143,17 +143,25 @@ def _document(stdout: str) -> dict | None:
     return None
 
 
+#: How the command starts a line that is no error, such as an old variable still set (ADR-047).
+_WARNING = "bjorn: warning: "
+
+
 def _error(stderr: str, code: int) -> str:
+    """Why the command failed: its own error line, never a warning printed before it."""
     lines = [line.strip() for line in stderr.splitlines() if line.strip()]
-    for line in lines:
-        if line.startswith("harness: "):
-            return one_line(line[len("harness: ") :], 300)
+    errors = [line for line in lines if not line.startswith(_WARNING)]
+    for line in errors:
+        if line.startswith("bjorn: "):
+            return one_line(line[len("bjorn: ") :], 300)
     if code == 0:
         return ""
-    return one_line(lines[-1], 300) if lines else f"the harness command ended with code {code}"
+    if errors:
+        return one_line(errors[-1], 300)
+    return one_line(lines[-1][len("bjorn: ") :], 300) if lines else f"the bjorn command ended with code {code}"
 
 
-def run_harness(
+def run_bjorn(
     settings: Settings,
     args: Sequence[str],
     timeout: float = 30.0,
@@ -168,7 +176,7 @@ def run_harness(
         return Answer(None, error=f"{settings.repo} is not a Bjorn checkout: see the add-on's settings")
     try:
         done = run(
-            harness_argv(settings, args),
+            bjorn_argv(settings, args),
             cwd=settings.repo,
             env=child_env(os.environ if environ is None else environ, settings),
             capture_output=True,
@@ -183,9 +191,9 @@ def run_harness(
     except FileNotFoundError:
         return Answer(None, error=f"Node was not found ({settings.node or 'node'}): name it in the add-on's settings")
     except subprocess.TimeoutExpired:
-        return Answer(None, error=f"the harness command did not answer in {timeout:g} s")
+        return Answer(None, error=f"the bjorn command did not answer in {timeout:g} s")
     except OSError as error:
-        return Answer(None, error=one_line(f"the harness command could not start: {error}", 300))
+        return Answer(None, error=one_line(f"the bjorn command could not start: {error}", 300))
     return Answer(done.returncode, _document(done.stdout or ""), _error(done.stderr or "", done.returncode))
 
 
@@ -210,10 +218,10 @@ def _text(value: object) -> str:
 
 
 def shot_of(answer: Answer) -> tuple[Shot | None, str]:
-    """The shot ``harness where`` names for the open file, or why there is none."""
+    """The shot ``bjorn where`` names for the open file, or why there is none."""
     matches = (answer.document or {}).get("matches")
     if not isinstance(matches, list):
-        return None, answer.error or "the harness command gave no answer"
+        return None, answer.error or "the bjorn command gave no answer"
     for match in matches:
         if isinstance(match, dict) and match.get("dcc") == DCC:
             names = [_text(match.get(key)) for key in ("agent", "show", "sequence", "shot", "session_id", "workfile")]
@@ -281,7 +289,7 @@ class Status:
 def status_of(answer: Answer) -> Status:
     replies = (answer.document or {}).get("replies")
     if not isinstance(replies, list):
-        return Status(message=answer.error or "the harness command gave no answer")
+        return Status(message=answer.error or "the bjorn command gave no answer")
     workers: list[Worker] = []
     refusal = ""
     for reply in replies:
@@ -400,7 +408,7 @@ def preview_roots(settings: Settings, environ: Mapping[str, str] | None = None) 
     """The folders a preview may be opened from, and why there are none: the path map's roots on
     this machine, and the orchestrator's scratch folder where the map names none."""
     env = child_env(os.environ if environ is None else environ, settings)
-    path = os.path.join(settings.repo, env.get("HARNESS_PATH_MAP") or os.path.join("packages", "orchestrator", "config", "path_map.json"))
+    path = os.path.join(settings.repo, env.get("BJORN_PATH_MAP") or os.path.join("packages", "orchestrator", "config", "path_map.json"))
     try:
         with open(path, encoding="utf-8") as file:
             listed = json.load(file)["roots"]
@@ -550,7 +558,7 @@ def recipes_note(shown: Snapshot) -> tuple[str, str]:
 
 def send_args(recipe_path: str, shot: Shot) -> list[str]:
     """A run of the recipe for the shot, in the file that is open. The run names its workfile:
-    a session keeps the last file an event named (5.12), and an earlier `harness run
+    a session keeps the last file an event named (5.12), and an earlier `bjorn run
     --workfile` of another file would otherwise have the agent work there, not in the scene
     the artist has just saved."""
     return [
@@ -761,7 +769,7 @@ class Cockpit:
     of them on the worker thread. The panel reads ``snapshot`` and asks ``take_changed``.
     """
 
-    def __init__(self, run: Callable[[Settings, Sequence[str], float], Answer] = run_harness) -> None:
+    def __init__(self, run: Callable[[Settings, Sequence[str], float], Answer] = run_bjorn) -> None:
         self._run = run
         self._lock = threading.Lock()
         self._snapshot = Snapshot()
@@ -858,7 +866,7 @@ class Cockpit:
             self._set(message="there is no shot to send for", message_is_error=True)
             return False
         if recipe.needs:
-            self._set(message=f"{recipe.name} needs {', '.join(recipe.needs)}: run it with harness run", message_is_error=True)
+            self._set(message=f"{recipe.name} needs {', '.join(recipe.needs)}: run it with bjorn run", message_is_error=True)
             return False
         answer = self._run(settings, send_args(recipe.path, shot), 30.0)
         if answer.code != 0 or answer.document is None:

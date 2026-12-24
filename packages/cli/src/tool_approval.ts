@@ -1,5 +1,5 @@
 // A tool outside any agent session asks a person for approval through the gate (spec 5.13,
-// ADR-046): the request `harness approval request` publishes, what became of a request on
+// ADR-046): the request `bjorn approval request` publishes, what became of a request on
 // VFX_APPROVALS, and the audit lines the CLI writes for a tool's. Nothing here reads or writes:
 // the command does, with what these give it.
 import { createHash } from "node:crypto";

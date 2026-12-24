@@ -16,9 +16,9 @@ requests and reviews. The last section covers editing these docs.
 | `packages/sidecars/comfyui-worker` | `vfx_comfyui_worker`, the ComfyUI sidecar, which starts a ComfyUI of its own. See [The ComfyUI worker](comfyui-worker.md). |
 | `packages/sidecars/nuke-worker` | `vfx_nuke_worker`, the sidecar that runs inside Nuke, and `install_deps.py` for what Nuke's Python lacks. See [The Nuke worker](nuke-worker.md). |
 | `packages/cockpit/blender` | `bjorn_cockpit`, the panel in Blender, and `make_zip.py` that packs it. See [The cockpit](cockpit.md). |
-| `packages/orchestrator` | The control plane: supervisor, sidecar client, path map, audit log, redactor, dispatcher, Pi host, model routing, the `harness workers` responder, and the per-shot entry point `src/main.ts` that `pnpm orchestrator` runs. Its config is in `config/`. |
+| `packages/orchestrator` | The control plane: supervisor, sidecar client, path map, audit log, redactor, dispatcher, Pi host, model routing, the `bjorn workers` responder, and the per-shot entry point `src/main.ts` that `pnpm orchestrator` runs. Its config is in `config/`. |
 | `packages/cron-bridge` | The cron bridge and `schedules.json`. See [Schedules and the cron bridge](schedules.md). |
-| `packages/cli` | The `harness` command. See [The harness CLI](harness-cli.md). |
+| `packages/cli` | The `bjorn` command. See [The bjorn CLI](bjorn-cli.md). |
 | `recipes/` | YAML recipes. See [Recipes](recipes.md). |
 | `infra/` | Docker Compose for NATS, and the stream and consumer settings as JSON files. |
 | `tests/contract` | Contract tests, vitest (`*.test.ts`) and pytest (`test_*.py`) side by side, and the shared fixtures. |
@@ -106,7 +106,7 @@ places, all mapping the name to its `src/index.ts`:
 | `tools/workspace-packages.mjs` | `PACKAGES` | Entry points run by plain Node |
 
 An entry point run by plain Node needs the hook on its command line, as the three scripts in
-the root `package.json` have it (`cron-bridge`, `harness` and `orchestrator`):
+the root `package.json` have it (`cron-bridge`, `bjorn` and `orchestrator`):
 
 ```sh
 node --import ./tools/workspace-packages.mjs packages/cli/src/main.ts

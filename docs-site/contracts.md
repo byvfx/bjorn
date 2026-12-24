@@ -25,7 +25,7 @@ Each contract exists three times, and the JSON Schema is the source:
 | [`path_map.v1.json`](https://github.com/byvfx/bjorn/blob/main/packages/contracts/path_map.v1.json) | `path_map.json` | `PathMap`, `RootMounts`, `LogicalUri`, `Platform` |
 | [`audit_entry.v1.json`](https://github.com/byvfx/bjorn/blob/main/packages/contracts/audit_entry.v1.json) | One line of the audit log | `AuditEntry`, `AuditKind`, `AuditLevel`, `AuditOutcome` |
 | [`recipe.v1.json`](https://github.com/byvfx/bjorn/blob/main/packages/contracts/recipe.v1.json) | A recipe file | `Recipe`, `RecipeParameter`, `RecipeGovernance` |
-| [`harness_control.v1.json`](https://github.com/byvfx/bjorn/blob/main/packages/contracts/harness_control.v1.json) | The request and reply of `harness workers` | `WorkersRequest`, `WorkersReply`, `Worker`, `PingOutcome`, `ControlError`, `ControlTarget` |
+| [`harness_control.v1.json`](https://github.com/byvfx/bjorn/blob/main/packages/contracts/harness_control.v1.json) | The request and reply of `bjorn workers` | `WorkersRequest`, `WorkersReply`, `Worker`, `PingOutcome`, `ControlError`, `ControlTarget` |
 
 That is eight schema files. `schedules.json` has no schema here. It is read only through the
 cron bridge's loader, and its zod model lives in `packages/cron-bridge`.
@@ -38,7 +38,7 @@ section below.
 ### The harness control contract
 
 `harness_control.v1` is the wire format of
-[`harness workers`](harness-cli.md#harness-workers). It does not travel in an event envelope
+[`bjorn workers`](bjorn-cli.md#bjorn-workers). It does not travel in an event envelope
 or through a stream. The CLI sends one `WorkersRequest` as a plain NATS request on
 `harness.control.workers.<verb>`, and every orchestrator that serves the request's target
 answers with one `WorkersReply`. A status query has no session, idempotency key or trace, which
@@ -107,7 +107,7 @@ A reply to a `ping`, trimmed from the fixture `harness_control.WorkersReply.ping
 ```
 
 The detail tokens of a `ControlError` and of a failed ping are listed under
-[Error codes](error-codes.md#control-errors-of-harness-workers).
+[Error codes](error-codes.md#control-errors-of-bjorn-workers).
 
 ## The four-validator rule
 

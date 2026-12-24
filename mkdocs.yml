@@ -52,7 +52,7 @@ nav:
       - Model routing and content flags: routing-and-content-flags.md
       - Security: security.md
   - Run it:
-      - The harness CLI: harness-cli.md
+      - The bjorn CLI: bjorn-cli.md
       - Recipes: recipes.md
       - Schedules and the cron bridge: schedules.md
       - Configuration: configuration.md
@@ -117,3 +117,7 @@ validation:
     anchors: warn
     absolute_links: warn
     unrecognized_links: warn
+
+# Moved pages, kept so old links still land somewhere.
+not_in_nav: |
+  /harness-cli.md

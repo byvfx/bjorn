@@ -1,6 +1,6 @@
 """The panel, its buttons and its settings: the part of the cockpit that needs ``bpy``.
 
-Nothing here runs the harness command while Blender draws: a button queues a job on the
+Nothing here runs the bjorn command while Blender draws: a button queues a job on the
 cockpit's thread, a timer sees it end and asks for a redraw, and the panel draws the
 snapshot it left. Nothing here changes the scene; the one thing it may do to the file is
 save it, when the artist picks "Save and send". A preview is opened outside Blender, in the
@@ -109,12 +109,12 @@ class BJORN_AP_cockpit(bpy.types.AddonPreferences):
 
     repo: bpy.props.StringProperty(
         name="Bjorn folder",
-        description="The Bjorn checkout, where the harness command is run",
+        description="The Bjorn checkout, where the bjorn command is run",
         subtype="DIR_PATH",
     )
     node: bpy.props.StringProperty(
         name="Node",
-        description="The Node (22 or newer) that runs the harness command: a name on the PATH, or a path",
+        description="The Node (22 or newer) that runs the bjorn command: a name on the PATH, or a path",
         default="node",
     )
     agents: bpy.props.StringProperty(
@@ -148,7 +148,7 @@ class BJORN_AP_cockpit(bpy.types.AddonPreferences):
 
     def draw(self, context):
         layout = self.layout
-        layout.label(text="The panel runs the harness command and reads its audit log. It holds no API key.")
+        layout.label(text="The panel runs the bjorn command and reads its audit log. It holds no API key.")
         for name in ("repo", "node", "agents", "path_map", "recipes", "logs", "interval", "activity_lines"):
             layout.prop(self, name)
 

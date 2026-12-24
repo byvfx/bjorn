@@ -1,4 +1,4 @@
-// harness: the task-first CLI (spec 5.8, ADR-018, ADR-025). Every command returns an exit code;
+// bjorn: the task-first CLI (spec 5.8, ADR-018, ADR-025). Every command returns an exit code;
 // nothing here exits the process, so tests drive it as a function.
 import { readFileSync } from "node:fs";
 import { userInfo } from "node:os";
@@ -74,34 +74,34 @@ import { askWorkers, replyLines, workersRequest } from "./workers.ts";
 const repo = (path: string) => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
 
 export const USAGE = `usage:
-  harness run --recipe <path> [--param name=value ...] [--session <id>] [--workfile <uri>]
-  harness schedule list
-  harness schedule add <recipe> --cron "<expr>" --target show/sequence/shot [--target ...]
+  bjorn run --recipe <path> [--param name=value ...] [--session <id>] [--workfile <uri>]
+  bjorn schedule list
+  bjorn schedule add <recipe> --cron "<expr>" --target show/sequence/shot [--target ...]
                        [--timezone <IANA>] [--overlap skip|queue] [--param name=value ...] [--id <id>]
-  harness schedule run-now <schedule_id>
-  harness sessions list | inspect <session_id>
-  harness approve [<trace_id>] [--approval <id>] [--reason "..."]
-  harness reject <trace_id> --reason "..." [--approval <id>]
-  harness approval request --target show/sequence/shot --tool <name> --subject <what> --summary "..."
+  bjorn schedule run-now <schedule_id>
+  bjorn sessions list | inspect <session_id>
+  bjorn approve [<trace_id>] [--approval <id>] [--reason "..."]
+  bjorn reject <trace_id> --reason "..." [--approval <id>]
+  bjorn approval request --target show/sequence/shot --tool <name> --subject <what> --summary "..."
                            [--preview <file or uri>] [--ttl <sec>] [--shot-record <path>]
-  harness approval wait <approval_id> [--timeout <sec>]
-  harness workers status|ping [<dcc>] [--target show/sequence/shot] [--session <id>]
-  harness workers restart <dcc> --target show/sequence/shot [--session <id>]
-  harness where <file> [--path-map <path>]
-  harness recipes [--dir <folder>] [--agent <name>]
+  bjorn approval wait <approval_id> [--timeout <sec>]
+  bjorn workers status|ping [<dcc>] [--target show/sequence/shot] [--session <id>]
+  bjorn workers restart <dcc> --target show/sequence/shot [--session <id>]
+  bjorn where <file> [--path-map <path>]
+  bjorn recipes [--dir <folder>] [--agent <name>]
 
   --json              one JSON document on stdout in place of the lines (run, approve, reject, approval,
                       workers, where, recipes): what a panel or a script reads
   --via <name>        what you act through, when it is not this command typed by hand: a run, a
                       decision or a request is then <name>:<user>'s (default cli)
-  --agents <path>     agents.json (default packages/orchestrator/config/agents.json, or HARNESS_AGENTS)
-  --schedules <path>  schedules.json (default packages/cron-bridge/schedules.json, or HARNESS_SCHEDULES)
-  --sessions <dir>    the orchestrator's session stores (default data/sessions, or HARNESS_SESSIONS)
-  --path-map <path>   path_map.json (default packages/orchestrator/config/path_map.json, or HARNESS_PATH_MAP)
-  --dir <folder>      the recipes \`harness recipes\` lists (default recipes, or HARNESS_RECIPES)
+  --agents <path>     agents.json (default packages/orchestrator/config/agents.json, or BJORN_AGENTS)
+  --schedules <path>  schedules.json (default packages/cron-bridge/schedules.json, or BJORN_SCHEDULES)
+  --sessions <dir>    the orchestrator's session stores (default data/sessions, or BJORN_SESSIONS)
+  --path-map <path>   path_map.json (default packages/orchestrator/config/path_map.json, or BJORN_PATH_MAP)
+  --dir <folder>      the recipes \`bjorn recipes\` lists (default recipes, or BJORN_RECIPES)
   --logs <dir>        the audit log a tool's request and its decision are written to (default logs,
-                      or HARNESS_LOGS)
-  NATS_URL or NATS_PORT say where the bus is; HARNESS_USER names you (default: your login).
+                      or BJORN_LOGS)
+  NATS_URL or NATS_PORT say where the bus is; BJORN_USER names you (default: your login).
   Exit 2 is a command to fix; \`workers\` exits 1 when no orchestrator answers, one answers with an
   error, or a ping fails; \`where\` exits 1 for a file that is no agent's workfile of a shot, and
   \`recipes\` when a file of the folder is not a recipe. \`approval wait\` exits 0 when the request
@@ -133,15 +133,17 @@ const KNOWN = [UsageError, RecipeError, ScheduleConfigError, AgentsConfigError, 
 const JSON_COMMANDS = ["run", "approve", "reject", "approval", "workers", "where", "recipes"];
 /** How often `approval wait` reads VFX_APPROVALS again. */
 const WAIT_POLL_MS = 3000;
+/** The variables `harness` read before ADR-047 renamed them `BJORN_*`. */
+const OLD_VARIABLES = ["AGENTS", "SCHEDULES", "SESSIONS", "PATH_MAP", "LOGS", "RECIPES", "USER"] as const;
 /** What `--via` may name: short and lowercase, and not the cron bridge's own word. */
 const VIA = /^[a-z][a-z0-9_]{0,31}$/;
 
-export async function harness(argv: readonly string[], io: Io = processIo): Promise<number> {
+export async function bjorn(argv: readonly string[], io: Io = processIo): Promise<number> {
   try {
     return await dispatch(argv, io);
   } catch (error) {
     if (KNOWN.some((kind) => error instanceof kind)) {
-      io.err(`harness: ${(error as Error).message}`);
+      io.err(`bjorn: ${(error as Error).message}`);
       if (error instanceof UsageError) io.err(USAGE);
       return 2;
     }
@@ -210,29 +212,34 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
   if (!VIA.test(via) || via === "schedule") {
     throw new UsageError(`--via ${via}: a short lowercase name for what you act through, such as cockpit`);
   }
-  // `pnpm harness` runs in the repo root; INIT_CWD is the folder the command was typed in, which
+  // `pnpm bjorn` runs in the repo root; INIT_CWD is the folder the command was typed in, which
   // is what a relative path on the command line means.
   const here = (path: string) => resolve(io.env.INIT_CWD ?? process.cwd(), path);
   const given = (name: "agents" | "schedules" | "sessions" | "path-map" | "dir" | "logs", variable: string) => {
     const path = option(name) ?? io.env[variable];
     return path === undefined ? undefined : here(path);
   };
-  const agentsPath = given("agents", "HARNESS_AGENTS") ?? repo("packages/orchestrator/config/agents.json");
-  const schedulesPath = given("schedules", "HARNESS_SCHEDULES") ?? repo("packages/cron-bridge/schedules.json");
-  const sessionsDir = given("sessions", "HARNESS_SESSIONS") ?? repo("data/sessions");
-  const mapPath = given("path-map", "HARNESS_PATH_MAP") ?? repo("packages/orchestrator/config/path_map.json");
-  const user = io.env.HARNESS_USER ?? userInfo().username;
+  const agentsPath = given("agents", "BJORN_AGENTS") ?? repo("packages/orchestrator/config/agents.json");
+  const schedulesPath = given("schedules", "BJORN_SCHEDULES") ?? repo("packages/cron-bridge/schedules.json");
+  const sessionsDir = given("sessions", "BJORN_SESSIONS") ?? repo("data/sessions");
+  const mapPath = given("path-map", "BJORN_PATH_MAP") ?? repo("packages/orchestrator/config/path_map.json");
+  const user = io.env.BJORN_USER ?? userInfo().username;
+  // ADR-047 renamed the variables with the command and reads none of the old names: one still
+  // set (an older cockpit, a script, a profile) is said, so a default is never taken in silence.
+  for (const name of OLD_VARIABLES) {
+    if (io.env[`HARNESS_${name}`] !== undefined) io.err(`bjorn: warning: HARNESS_${name} is no longer read: set BJORN_${name} (ADR-047)`);
+  }
   /**
    * A line in the orchestrator's audit log (its default folder too), for what no host writes: a
    * tool's request, its decision, its expiry (ADR-046). The step it records has happened, so a
    * line that cannot be written is said, and the command's answer stands.
    */
   const record = (line: AuditInput) => {
-    const dir = given("logs", "HARNESS_LOGS") ?? repo("logs");
+    const dir = given("logs", "BJORN_LOGS") ?? repo("logs");
     try {
       new AuditLog({ dir, redactor: new Redactor(io.env), now: () => io.now() }).write(line);
     } catch (error) {
-      io.err(`harness: the ${String(line.data?.decision)} line could not be written to the audit log in ${dir}: ${(error as Error).message}`);
+      io.err(`bjorn: the ${String(line.data?.decision)} line could not be written to the audit log in ${dir}: ${(error as Error).message}`);
     }
   };
   const dccOf = (agent: string) => {
@@ -272,7 +279,7 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
             `published ${envelope.event_id} on ${envelope.topic}`,
             `  trace ${envelope.trace.trace_id}, session ${envelope.durability.session_id}, key ${envelope.durability.idempotency_key}`,
             ...(envelope.governance.requires_approval
-              ? [`  an export or final render in it waits for approval: harness approve ${envelope.trace.trace_id}`]
+              ? [`  an export or final render in it waits for approval: bjorn approve ${envelope.trace.trace_id}`]
               : []),
           ],
         );
@@ -329,7 +336,7 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
           // already is dropped by the session as a duplicate. Say so, rather than seem to run.
           if (!schedule.idempotency_template.includes("{{fire_iso_minute}}")) {
             io.out("  it keys by hour or day: where it has run in this one already, the session drops it as a duplicate");
-            io.out("  (harness run --recipe runs a recipe again whatever its schedule did)");
+            io.out("  (bjorn run --recipe runs a recipe again whatever its schedule did)");
           }
           return 0;
         });
@@ -369,11 +376,11 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
             try {
               resolver = PathResolver.load(mapPath);
             } catch (error) {
-              io.err(`harness: cannot read ${mapPath} (${(error as Error).message.split("\n")[0]}): a preview is listed as its request names it`);
+              io.err(`bjorn: cannot read ${mapPath} (${(error as Error).message.split("\n")[0]}): a preview is listed as its request names it`);
             }
           }
           say({ open: open.map((request) => requestSummary(request, resolver)) }, [
-            open.length === 0 ? "no open approval requests" : "open approval requests (harness approve <trace_id>):",
+            open.length === 0 ? "no open approval requests" : "open approval requests (bjorn approve <trace_id>):",
             ...open.flatMap((request) => {
               const preview = previewLine(request, resolver);
               return [`  ${describeRequest(request)}`, ...(preview === undefined ? [] : [`      ${preview}`])];
@@ -492,7 +499,7 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
             `${published ? "asked" : "asked already"}: ${approvalLine(id, found)}`,
             ...(found.state === "pending"
               ? [
-                  `  harness approve ${found.request.trace.trace_id} --approval ${id} or harness reject ${found.request.trace.trace_id} --approval ${id} --reason "..." decides it; harness approval wait ${id} waits for it`,
+                  `  bjorn approve ${found.request.trace.trace_id} --approval ${id} or bjorn reject ${found.request.trace.trace_id} --approval ${id} --reason "..." decides it; bjorn approval wait ${id} waits for it`,
                 ]
               : []),
           ]);
@@ -545,7 +552,7 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
           } catch (error) {
             // The bus gone mid-wait (a restart; the connection does not reconnect) is no decision:
             // exit 2, never the 1 of a rejection an uncaught error would give.
-            io.err(`harness: lost the bus while waiting for ${id} (${(error as Error).message}): no decision seen`);
+            io.err(`bjorn: lost the bus while waiting for ${id} (${(error as Error).message}): no decision seen`);
             return 2;
           }
           // An expiry nobody decided has no host to write its line when the request is a tool's.
@@ -579,7 +586,7 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
       const report = (replies: readonly WorkersReply[], malformed = 0) =>
         say({ replies, malformed }, replies.flatMap(replyLines));
       const notReplies = (malformed: number) => {
-        if (malformed > 0) io.err(`harness: ${malformed} answer${malformed === 1 ? " was" : "s were"} not a harness_control.v1 reply to this request`);
+        if (malformed > 0) io.err(`bjorn: ${malformed} answer${malformed === 1 ? " was" : "s were"} not a harness_control.v1 reply to this request`);
       };
       return withBus(io, async ({ nc }) => {
         let answers;
@@ -593,7 +600,7 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
             if (served.replies.length === 0 || refusal !== undefined) {
               report(refusal === undefined ? [] : [refusal], served.malformed);
               notReplies(served.malformed);
-              if (refusal === undefined) io.err(`harness: no orchestrator serves ${targetText(target!)}`);
+              if (refusal === undefined) io.err(`bjorn: no orchestrator serves ${targetText(target!)}`);
               return 1;
             }
             // A restart drops what no checkpoint holds, so it restarts the one sidecar it names:
@@ -602,7 +609,7 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
             if (several !== undefined) {
               report([several], served.malformed);
               notReplies(served.malformed);
-              io.err(`harness: ${targetText(target!)} has several ${dcc} sidecars: name one with --session <id>`);
+              io.err(`bjorn: ${targetText(target!)} has several ${dcc} sidecars: name one with --session <id>`);
               return 2;
             }
           }
@@ -610,13 +617,13 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
         } catch (error) {
           if (!(error instanceof NoRespondersError)) throw error;
           report([]);
-          io.err("harness: no orchestrator is running: start one with `pnpm orchestrator --target show/sequence/shot`");
+          io.err("bjorn: no orchestrator is running: start one with `pnpm orchestrator --target show/sequence/shot`");
           return 1;
         }
         const { replies, malformed } = answers;
         report(replies, malformed);
         if (replies.length === 0 && malformed === 0) {
-          io.err(`harness: no orchestrator ${target === undefined ? "answered" : `serves ${targetText(target)}`}`);
+          io.err(`bjorn: no orchestrator ${target === undefined ? "answered" : `serves ${targetText(target)}`}`);
           return 1;
         }
         notReplies(malformed);
@@ -630,16 +637,16 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
       const matches = whereOnDisk(file, Agents.load(agentsPath).all(), loadPathMap(mapPath));
       say({ file, matches }, matches.map(whereLine));
       if (matches.length === 0) {
-        io.err(`harness: ${file} is no agent's workfile of a shot (the \`workfile\` templates of ${agentsPath}, under ${mapPath})`);
+        io.err(`bjorn: ${file} is no agent's workfile of a shot (the \`workfile\` templates of ${agentsPath}, under ${mapPath})`);
         return 1;
       }
       return 0;
     }
     case "recipes": {
       if (verb !== undefined) throw new UsageError(`recipes takes no ${verb}: name a folder with --dir`);
-      const list = listRecipes(given("dir", "HARNESS_RECIPES") ?? repo("recipes"), option("agent"));
+      const list = listRecipes(given("dir", "BJORN_RECIPES") ?? repo("recipes"), option("agent"));
       say(list, list.recipes.map(recipeLine));
-      for (const file of list.unreadable) io.err(`harness: ${file.message}`);
+      for (const file of list.unreadable) io.err(`bjorn: ${file.message}`);
       return list.unreadable.length > 0 ? 1 : 0;
     }
     default:
@@ -690,7 +697,7 @@ async function withBus(
   try {
     nc = await connect({ servers: url, timeout: 5000, reconnect: false });
   } catch (error) {
-    io.err(`harness: NATS is not reachable at ${printableNatsUrl(url)} (${(error as Error).message}): run \`pnpm bus:up\`, or set NATS_URL`);
+    io.err(`bjorn: NATS is not reachable at ${printableNatsUrl(url)} (${(error as Error).message}): run \`pnpm bus:up\`, or set NATS_URL`);
     return 2;
   }
   try {
@@ -707,7 +714,7 @@ async function withBus(
       error instanceof NoRespondersError ||
       (error instanceof Error && error.name === "JetStreamNotEnabled");
     if (refused) {
-      io.err(`harness: the bus refused it: ${error.message} (are the streams set up? \`pnpm bus:up\` creates them)`);
+      io.err(`bjorn: the bus refused it: ${error.message} (are the streams set up? \`pnpm bus:up\` creates them)`);
       return 2;
     }
     throw error;

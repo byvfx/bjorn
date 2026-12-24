@@ -2,7 +2,7 @@
 
 A recipe is a named, parameterised task for one agent, kept as a YAML file in `recipes/`. This
 page covers the file format, parameter types and templating, the governance block, and how
-`harness run` and a schedule turn a recipe into an event.
+`bjorn run` and a schedule turn a recipe into an event.
 
 ## What a recipe is
 
@@ -65,7 +65,7 @@ Every top-level key is required, and no other key is allowed.
 | `schema_version` | `"1.0"` | The contract version. |
 | `name` | lowercase token (`^[a-z0-9_]+$`) | The recipe's name. It appears in the payload, the trace id and the idempotency key. |
 | `description` | non-empty string | What the recipe is for. |
-| `target_agent` | lowercase token | The agent that gets the event. `harness run` and `harness schedule add` look it up in `agents.json` and refuse a name that is not there. |
+| `target_agent` | lowercase token | The agent that gets the event. `bjorn run` and `bjorn schedule add` look it up in `agents.json` and refuse a name that is not there. |
 | `topic` | NATS subject, no wildcards | The subject the event is published on. A stream must take it, or the bus refuses the publish. |
 | `parameters` | map of name to parameter | What a run may or must supply. Names are lowercase tokens. May be empty. |
 | `instructions` | non-empty string | The task, with `{{parameter}}` placeholders. |
@@ -95,7 +95,7 @@ All problems with a run's parameters are reported together, in one line.
 
 A run from the CLI also needs `show`, `sequence` and `shot` among the recipe's parameters: they
 say which shot the event is for and name the session. A recipe that does not declare all three
-loads, but `harness run` refuses it. On a schedule the three come from each target, which fills
+loads, but `bjorn run` refuses it. On a schedule the three come from each target, which fills
 the ones the recipe declares.
 
 ## Templating
@@ -120,7 +120,7 @@ The `governance` block holds the four fields a recipe can set. All four are requ
 | `content_flags` | List of lowercase tokens such as `nudity`, `gore` or `talent_nda`. Any flag forces local-only routing. |
 
 The fifth governance field of an envelope, `initiator`, is not in the recipe. Whoever runs it
-sets it: `cli:<user>` for `harness run`, `schedule:<id>` for a tick.
+sets it: `cli:<user>` for `bjorn run`, `schedule:<id>` for a tick.
 [Model routing and content flags](routing-and-content-flags.md) explains the last two fields.
 
 ## How a recipe is read
@@ -149,20 +149,20 @@ parameters resolve to those three plus `frame_range: [1001, 1120]` from the defa
 ## Running one by hand
 
 ```sh
-pnpm harness run --recipe recipes/nightly_slapcomp.yaml \
+pnpm bjorn run --recipe recipes/nightly_slapcomp.yaml \
   --param show=TEST_SHOW --param sequence=sq010 --param shot=sh010 \
   --param frame_range=1001-1010
 ```
 
-`harness run` publishes one envelope to `VFX_EVENTS` on the recipe's topic, with the recipe's
+`bjorn run` publishes one envelope to `VFX_EVENTS` on the recipe's topic, with the recipe's
 governance and `initiator` `cli:<user>`. Each run has a fresh random run id in its event id and
 idempotency key, so running the same recipe twice is two events. The flags and the output are
-in [The harness CLI](harness-cli.md#harness-run).
+in [The bjorn CLI](bjorn-cli.md#bjorn-run).
 
 ## Running one on a schedule
 
 An entry in `schedules.json` may name a recipe with a `recipe` key. Each tick then carries the
-same payload `harness run` would, for each of the entry's targets:
+same payload `bjorn run` would, for each of the entry's targets:
 
 ```json
 "recipe": { "path": "../../recipes/nightly_slapcomp.yaml" }
@@ -171,7 +171,7 @@ same payload `harness run` would, for each of the entry's targets:
 The path is relative to the schedules file. `show`, `sequence` and `shot` come from each
 target, and any other parameter from `recipe.parameters`. The entry's `topic`, `target_agent`,
 `requires_approval` and `auth_scope` must agree with the recipe's, or the file does not load.
-`harness schedule add` writes such an entry. The details are in
+`bjorn schedule add` writes such an entry. The details are in
 [Schedules and the cron bridge](schedules.md#running-a-recipe-on-a-schedule).
 
 ## Running one as a handoff
@@ -195,7 +195,7 @@ says what a run needs.
 A recipe has no field for a workfile. Its turn works in the session's workfile: the one an
 earlier event named, or else the agent's own from `agents.json` (see
 [a session's workfile](sessions-and-dispatch.md#a-sessions-workfile)).
-`harness run --workfile <uri>` names another for a run, and for the session from then on. A
+`bjorn run --workfile <uri>` names another for a run, and for the session from then on. A
 session with neither has no scene open, and its scene calls are answered `NO_SCENE_OPEN`.
 
 !!! note "Planned"

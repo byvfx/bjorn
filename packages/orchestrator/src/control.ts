@@ -1,4 +1,4 @@
-// `harness workers` on the orchestrator's side (spec 5.10 and 5.11, ADR-026, ADR-027): the answer
+// `bjorn workers` on the orchestrator's side (spec 5.10 and 5.11, ADR-026, ADR-027): the answer
 // to a harness_control.v1 WorkersRequest on `harness.control.workers.<verb>`, from the shot's
 // SidecarSupervisor, and the core NATS subscription that serves it. A worker is one session's sidecar.
 import { randomBytes } from "node:crypto";
@@ -70,7 +70,7 @@ const failure = (code: keyof typeof CONTROL_ERRORS, detail: string): { error: Co
   error: { code: CONTROL_ERRORS[code], message: code, data: { detail } },
 });
 
-/** Answers `harness workers` for one shot's supervisor. */
+/** Answers `bjorn workers` for one shot's supervisor. */
 export class WorkerControl {
   readonly #options: WorkerControlOptions;
   /** A restart under way per session's sidecar: a second request for it waits on the same one. */
