@@ -1,6 +1,6 @@
 """Run inside Blender by test_cockpit_blender.py: install the cockpit's extension, enable it, press its buttons.
 
-    blender --background --factory-startup --python blender_addon_check.py -- <zip> <work dir> <defaults JSON>
+    blender --background --factory-startup --python blender_addon_check.py -- <zip> <next build's zip> <work dir> <defaults JSON>
 
 The bjorn command is replaced by a function that records what it was asked, so this checks
 the add-on in Blender (registration, settings, operators, the snapshot they leave), not the
@@ -44,7 +44,7 @@ def main() -> None:  # noqa: C901 - one check, read from top to bottom
     import addon_utils
     import bpy
 
-    archive, work, packed = sys.argv[sys.argv.index("--") + 1 :]
+    archive, following, work, packed = sys.argv[sys.argv.index("--") + 1 :]
     # An extension: installed into the user's own repository, and enabled as Blender's package.
     assert bpy.ops.extensions.package_install_files(filepath=archive, repo="user_default", enable_on_install=True) == {"FINISHED"}
     assert MODULE in bpy.context.preferences.addons, ("not enabled", list(bpy.context.preferences.addons.keys()))
@@ -69,12 +69,16 @@ def main() -> None:  # noqa: C901 - one check, read from top to bottom
     prefs = ui.preferences()
     assert (prefs.repo, prefs.node, prefs.recipes) == ("", "node", json.loads(packed)["recipes"]), (prefs.repo, prefs.recipes)
     assert ui.settings().repo == ""
-    # Installed again over itself (the next build), the settings typed in are kept.
+    # The next build installed over it: its modules are the ones loaded, a setting never typed
+    # in has the new build's default, and the one typed in is kept.
     prefs.agents = os.path.join(work, "agents.json")
-    assert bpy.ops.extensions.package_install_files(filepath=archive, repo="user_default", enable_on_install=True) == {"FINISHED"}
+    old_ui = ui
+    assert bpy.ops.extensions.package_install_files(filepath=following, repo="user_default", enable_on_install=True) == {"FINISHED"}
     core = importlib.import_module(MODULE + ".core")
     ui = importlib.import_module(MODULE + ".ui")
+    assert ui is not old_ui and ui.DEFAULTS == {"recipes": os.path.join(work, "next-recipes")}, ui.DEFAULTS
     prefs = ui.preferences()
+    assert prefs.recipes == os.path.join(work, "next-recipes"), prefs.recipes
     assert prefs.agents == os.path.join(work, "agents.json"), prefs.agents
     prefs.agents = ""
     prefs.repo = work

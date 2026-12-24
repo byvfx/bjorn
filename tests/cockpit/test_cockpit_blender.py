@@ -30,6 +30,8 @@ def check(blender: str, tmp_path: Path) -> str:
     work.mkdir()
     packed = {"recipes": str(work / "recipes")}
     archive = make_zip(tmp_path / "dist", packed)
+    # The next build, packed with another recipes folder.
+    following = make_zip(tmp_path / "dist2", {"recipes": str(work / "next-recipes")})
     resources = tmp_path / "blender-user"
     resources.mkdir()
     env = {**os.environ, "BLENDER_USER_RESOURCES": str(resources)}
@@ -40,7 +42,7 @@ def check(blender: str, tmp_path: Path) -> str:
     )
     assert valid.returncode == 0 and "FATAL" not in valid.stdout + valid.stderr, valid.stdout[-2000:] + valid.stderr[-2000:]
     done = subprocess.run(
-        [blender, "--background", "--factory-startup", "--python", str(Path(__file__).with_name("blender_addon_check.py")), "--", str(archive), str(work), json.dumps(packed)],
+        [blender, "--background", "--factory-startup", "--python", str(Path(__file__).with_name("blender_addon_check.py")), "--", str(archive), str(following), str(work), json.dumps(packed)],
         env=env,
         capture_output=True,
         text=True,
@@ -89,13 +91,16 @@ def test_the_packed_defaults_are_the_settings_the_add_on_reads(tmp_path: Path) -
     with zipfile.ZipFile(archive) as packed:
         defaults = json.loads(packed.read("defaults.json"))
     assert defaults == {"repo": str(REPO), "agents": str(Path("agents.json").resolve()), "node": "node22"}
+    # A Node given as a path is made whole: the command runs in the Bjorn folder, not here.
+    with zipfile.ZipFile(main(["--out", str(tmp_path / "path"), "--node", "./bin/node"])) as packed:
+        assert json.loads(packed.read("defaults.json"))["node"] == str(Path("bin/node").resolve())
     (tmp_path / "defaults.json").write_text(json.dumps(defaults), encoding="utf-8")
     assert core.read_defaults(str(tmp_path / "defaults.json")) == defaults
 
 
 @pytest.mark.parametrize(
     "text",
-    ["", "not json", "[1]", '{"repo": 5, "logs": ""}', '{"shot": "x"}'],
+    ["", "not json", "[1]", '{"repo": 5, "logs": ""}', '{"shot": "x"}', '{"shot":' + "[" * 10000 + "0" + "]" * 10000 + "}"],
 )
 def test_a_bad_defaults_file_gives_no_defaults(tmp_path: Path, text: str) -> None:
     from bjorn_cockpit import core

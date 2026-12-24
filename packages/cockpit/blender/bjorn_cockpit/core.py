@@ -80,7 +80,7 @@ def read_defaults(path: str) -> dict[str, str]:
     try:
         with open(path, encoding="utf-8") as file:
             loaded = json.load(file)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     if not isinstance(loaded, dict):
         return {}

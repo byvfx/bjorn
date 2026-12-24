@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import zipfile
 from pathlib import Path
 
@@ -47,7 +48,9 @@ def main(argv: list[str] | None = None) -> Path:
     args = parser.parse_args(argv)
     absolute = lambda value: str(Path(value).resolve()) if value else ""  # noqa: E731
     defaults = {name: absolute(getattr(args, name)) for name in ("repo", "agents", "path_map", "recipes", "logs")}
-    defaults["node"] = args.node
+    # A name is looked for on the PATH; a path is made whole here, since the command runs in
+    # the Bjorn folder and Blender anywhere.
+    defaults["node"] = absolute(args.node) if "/" in args.node or os.sep in args.node else args.node
     return make_zip(args.out, defaults)
 
 
