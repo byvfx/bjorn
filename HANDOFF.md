@@ -51,8 +51,11 @@ user, 12-14, and the docs' FAQ says so). The spec,
   0.08 deg, 0.15 to 0.4 cm), COLMAP finding the lens itself (35.8 mm against 35). Probes and
   `compare_paths.py` in `C:\BjornLive\tools`. On three anamorphic car shots with the vendor's camera
   (`Y:`, 12-24, the log) no tool gets the camera: the car fills the frame, and with the
-  vendor's mattes as a mask only Nuke solves one shot, at one setting. Next: easier plates
-  with camera data from `M:`. Every track version now
+  vendor's mattes as a mask only Nuke solves one shot, at one setting. On fourteen plates
+  from `M:` with delivered cameras (12-24, the log), given the delivered focal, Nuke's
+  CameraTracker gets the camera back within a few tenths of a degree on the easy moving
+  shots in minutes, COLMAP on some; long lenses, nodal pans and WHAL0001 and LIBR0001 (their
+  delivered cameras disagree with every solver) fail. Every track version now
   carries a playblast and per-frame numbers (`playblast_track.py`). ADR-046 is merged
   (https://github.com/byvfx/bjorn/pull/88): `bjorn approval request` and `wait`, and
   `C:\BjornLive\tools\track_run.ps1`, which tracks, asks with the playblast as the preview, waits
