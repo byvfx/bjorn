@@ -42,14 +42,21 @@ user, 12-14, and the docs' FAQ says so). The spec,
   plates the track is not there yet: Blender solved `CWG0011` 46 of 131 frames at 9 px,
   `ESTU0001` all 156 at 1.45 px in 2.9 hours, `TNIS0011` all 360 at 37 px in 5.1 hours, all
   refused by its gates; Nuke Indie's CameraTracker, headless, solved all three at 1.6 to 1.9
-  px in under 3 minutes (focal lengths not checked). Every track version now carries a
-  playblast and per-frame numbers (`playblast_track.py`). ADR-046 (accepted 12-22) is built
-  on `adr-046/tool-approvals`, in review: `bjorn approval request` and `wait`, and
+  px in under 3 minutes (focal lengths not checked). **The tracker bake-off (12-23, the
+  log):** Blender's hours were the track count (100 to 200 tracks spread over the frame
+  solve in seconds; the longest tracks alone solve wrong); COLMAP 4.2.1's global mapper
+  (GLOMAP, in `C:\BjornLive\colmap`) solved ESTU0001 in 7 minutes on its defaults, but no two
+  solves of that plate agree on the camera (its move is too small to fix the lens and the
+  path together). On sh010's invented plate both are right against the true camera (0.02 to
+  0.08 deg, 0.15 to 0.4 cm), COLMAP finding the lens itself (35.8 mm against 35). Probes and
+  `compare_paths.py` in `C:\BjornLive\tools`. Next: the user's plates with camera data, on
+  `M:`, to score the tools against, and the lens from that data. Every track version now
+  carries a playblast and per-frame numbers (`playblast_track.py`). ADR-046 is merged
+  (https://github.com/byvfx/bjorn/pull/88): `bjorn approval request` and `wait`, and
   `C:\BjornLive\tools\track_run.ps1`, which tracks, asks with the playblast as the preview, waits
   for the user's decision in the cockpit and only then runs `import_track.py`, which now
-  refuses a track without an approval and writes its id and `decision_by` on `shotcam`. Next
-  for the track: the camera's own data (vendor reports, EXR headers) in the solve, on plates
-  of the user's. (4) The MCP front. Houdini waits for a heavy scene
+  refuses a track without an approval and writes its id and `decision_by` on `shotcam`.
+  (4) The MCP front. Houdini waits for a heavy scene
   from the user.
 - **The Nuke worker (12-14) is merged; `houdini-worker` follows the demo.** Phase 4's
   first two pull requests are in `main` on the user's word: the decisions (#68) and the Nuke
