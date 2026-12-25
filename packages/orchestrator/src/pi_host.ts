@@ -73,7 +73,7 @@ import { type CycleRecord, WORKFILE_CHANGED_NOTICE, cycleSummary, pinnedInvarian
 import { LeaseHeldError, type SessionHost, SidecarBusyError } from "./dispatcher.ts";
 import { type EventPublisher, type Handoffs, handoffEnvelope } from "./handoffs.ts";
 import { guardedModels } from "./llm_models.ts";
-import { LlmRouter, type Route, type RouteContext, type RouteGovernance, RoutingError, TriggerCounter, llmName } from "./llm_routing.ts";
+import { LlmRouter, type Route, type RouteContext, type RouteGovernance, RoutingError, TriggerCounter, blockedBy, llmName } from "./llm_routing.ts";
 import { PathMapError, type PathResolver } from "./path_map.ts";
 import {
   HOST_NOTICE,
@@ -87,6 +87,7 @@ import {
   oneLine,
   withProvenance,
 } from "./provenance.ts";
+import { type OwnGovernance, type SessionRestriction, askedWith, restrictedBy, withRestriction } from "./session_restriction.ts";
 import { readShotFlags, withShotFlags } from "./shot_record.ts";
 import { type ParamsOf, RpcCallError, type SidecarClient } from "./sidecar_client.ts";
 import { attachReplacedScene, sameHostPath } from "./supervisor.ts";
@@ -121,7 +122,7 @@ export type PendingEvent = {
   idempotency_key: string;
   agent: string;
   auth_scope: string[];
-  /** The envelope's own two: what the event runs under is `#governance`, with the shot's record joined in. */
+  /** The envelope's own two: what the event runs under is `#governance`, with the shot's record and the session's restriction joined in. */
   routing_policy: "local_only" | "allow_cloud_escalation";
   content_flags: string[];
   /** 1, then one more for each failed run: it names the submission (`<key>#<tries>`). */
@@ -208,6 +209,8 @@ export type HeldCall = {
   ran?: string;
   /** The initiator of the event that made the call: a handoff of what it exports carries it on (6.9). */
   initiator?: string;
+  /** What its requests went out with, which its decision repeats: none of that is the decision's own (6.14). */
+  asked?: OwnGovernance;
 };
 
 type TurnState = {
@@ -228,6 +231,8 @@ type TurnState = {
   workfile_stamp?: WorkfileStamp;
   /** The workfile was opened again because its file had changed: the next event admitted is told. */
   workfile_changed?: boolean;
+  /** An event with a content flag, or a `local_only` one, was taken up: so is every later one, for good (6.14). */
+  restricted?: SessionRestriction;
 };
 
 /** What tells a file written again from the one that was opened: where it is, when it was last written, how long it is. */
@@ -444,6 +449,18 @@ const runsNothing = (envelope: EventEnvelope, held: Record<string, HeldCall> | u
   return call === undefined || Date.parse(call.expires_at) <= Date.parse(envelope.timestamp);
 };
 
+/**
+ * Keep what the envelope's own governance leaves on the session (6.14). In the commit that takes
+ * anything of the event into the session, so no state of it has the one without the other.
+ */
+function restrictSession(turns: TurnState, envelope: EventEnvelope): void {
+  const approval = envelope.topic === "workflow.approved" ? decidedCall(envelope) : undefined;
+  const asked = approval === undefined ? undefined : turns.held?.[approval]?.asked;
+  const had = turns.restricted;
+  const now = restrictedBy(had, envelope.event_id, envelope.governance, asked);
+  if (now !== undefined && now !== had) turns.restricted = now;
+}
+
 const LONG_OPS: Readonly<Record<string, InFlightKind>> = {
   cook_or_render: "cook",
   export: "export",
@@ -560,11 +577,15 @@ export class PiHost implements SessionHost {
     try {
       state = await session.root.commit(async (tx) => {
         const doc = await tx.doc(AppStateDoc);
-        quiet = runsNothing(envelope, (await tx.doc(TurnDoc)).held);
+        const turns = await tx.doc(TurnDoc);
+        quiet = runsNothing(envelope, turns.held);
         const next = acquire(doc.state as PiDccAppState | null, quiet);
         if (next !== doc.state) doc.state = next;
+        // Here and not first when it is admitted: the session is on the event's target from now on,
+        // and the scene opened for it is what the next event finds, whether or not this one runs.
+        if (!quiet && !Object.hasOwn(next.processed_keys, envelope.durability.idempotency_key)) restrictSession(turns, envelope);
         // Owed in the same commit as the lease, so a recovery that fails is tried again on the next event.
-        if (takeover && sent(previous.in_flight).length > 0) (await tx.doc(TurnDoc)).recover_from = previous.lease.owner_id;
+        if (takeover && sent(previous.in_flight).length > 0) turns.recover_from = previous.lease.owner_id;
         return JSON.parse(JSON.stringify(next)) as PiDccAppState;
       }, context);
     } catch (error) {
@@ -843,6 +864,7 @@ export class PiHost implements SessionHost {
     return session.root.commit(async (tx) => {
       const turns = await tx.doc(TurnDoc);
       turns.current = key;
+      restrictSession(turns, envelope); // as `prepare` has, for a host driven without one
       // The event a changed workfile was opened again for (ADR-037) is the one admitted next,
       // new or not: an event after it is not told of an open made before this one's work.
       const changed = turns.workfile_changed === true;
@@ -1265,7 +1287,7 @@ export class PiHost implements SessionHost {
     const topics: string[] = [];
     for (const handoff of handoffs) {
       // For each one: a person may set a flag while the one before is published.
-      const { routing_policy, content_flags } = await this.#governance(pending);
+      const { routing_policy, content_flags } = await this.#governance(session.harness, pending);
       try {
         const envelope = handoffEnvelope(
           handoff,
@@ -1588,7 +1610,10 @@ export class PiHost implements SessionHost {
     const expiresAt = stored?.expires_at ?? utcTimestamp(new Date(now.getTime() + ttl * 1000));
     // Made as it is sent: a person may set a flag, or the sidecar restart, while the call is stored.
     const request = async () => {
-      const { routing_policy, content_flags } = await this.#governance(event);
+      let governance = await this.#governance(session.harness, event);
+      // On the held call before it is out, and the record read again after that wait.
+      while (await this.#recordAsked(session, id, governance)) governance = await this.#governance(session.harness, event);
+      const { routing_policy, content_flags } = governance;
       return approvalRequest(
         {
           approval_id: id,
@@ -1642,6 +1667,7 @@ export class PiHost implements SessionHost {
       action_summary: summary,
       expires_at: expiresAt,
       initiator: gate.initiator,
+      asked: { routing_policy: "allow_cloud_escalation", content_flags: [] }, // nothing yet: #recordAsked
     };
     await session.root.commit(async (tx) => {
       const turns = await tx.doc(TurnDoc);
@@ -1938,12 +1964,33 @@ export class PiHost implements SessionHost {
   }
 
   /**
-   * The governance an event runs under: its envelope's, with the shot record's flags joined in
-   * (6.14). Read from the file at each use and kept nowhere, so a flag set while an event waits,
-   * runs or is retried holds from then on, for its route, its requests and what it hands on.
+   * Put what the request of held call `id` carries on the call, joined with what it carried when
+   * it was sent before: its decision repeats one of the two. True when that added something. Until
+   * then the call says nothing was asked, so all that a decision brings counts as its own. A call
+   * held by a build that kept no `asked` stays without: what its first request said is not known.
    */
-  async #governance(event: Readonly<PendingEvent>): Promise<RouteGovernance> {
-    return withShotFlags(event, await readShotFlags(this.#options.paths, event.origin));
+  async #recordAsked(session: OpenSession, id: string, sent: RouteGovernance): Promise<boolean> {
+    const had = (await session.harness.snapshot(TurnDoc, context))?.held?.[id]?.asked;
+    if (had === undefined || askedWith(had, sent) === had) return false;
+    await session.root.commit(async (tx) => {
+      const call = (await tx.doc(TurnDoc)).held?.[id];
+      if (call?.asked !== undefined) call.asked = askedWith(call.asked, sent);
+    }, context);
+    return true;
+  }
+
+  /**
+   * The governance an event runs under: its envelope's, with the shot record's flags and the
+   * session's restriction joined in (6.14). The record is read from the file at each use and kept
+   * nowhere, so a flag set while an event waits, runs or is retried holds from then on, for its
+   * route, its requests and what it hands on. The restriction is what earlier events of the
+   * session left: their messages are in the transcript and their work is in the scene, so it
+   * holds for all of these too.
+   */
+  async #governance(harness: Harness, event: Readonly<PendingEvent>): Promise<RouteGovernance> {
+    const shot = await readShotFlags(this.#options.paths, event.origin);
+    const restricted = (await harness.snapshot(TurnDoc, context))?.restricted;
+    return withRestriction(withShotFlags(event, shot), restricted, event.event_id);
   }
 
   /**
@@ -1956,9 +2003,9 @@ export class PiHost implements SessionHost {
   async #checkRequest(session: OpenSession, harness: Harness, llm: LlmRef): Promise<void> {
     if (this.#router.isLocal(llm)) return;
     const event = currentEvent(await harness.snapshot(TurnDoc, context));
-    const { routing_policy, content_flags, shot_record }: RouteGovernance =
-      event === undefined ? { routing_policy: "local_only", content_flags: [] } : await this.#governance(event);
-    if (routing_policy !== "local_only") return;
+    const governance: RouteGovernance =
+      event === undefined ? { routing_policy: "local_only", content_flags: [] } : await this.#governance(harness, event);
+    if (governance.routing_policy !== "local_only") return;
     this.#write(session, event?.trace_id, {
       level: "error",
       kind: "cloud_escalation_blocked",
@@ -1967,8 +2014,7 @@ export class PiHost implements SessionHost {
         agent: session.agent.name,
         requested: llmName(llm),
         stage: "request",
-        content_flags: [...content_flags],
-        ...(shot_record === undefined ? {} : { shot_record }),
+        ...blockedBy(governance),
       },
     });
     throw new RoutingError(`refused to send ${event === undefined ? "a session with no event in hand" : "a local_only event"} to ${llm.provider}`);
@@ -1977,7 +2023,7 @@ export class PiHost implements SessionHost {
   async #routeContext(session: OpenSession, event: PendingEvent): Promise<RouteContext> {
     return {
       agent: session.agent,
-      governance: await this.#governance(event),
+      governance: await this.#governance(session.harness, event),
       trace_id: event.trace_id,
       session_id: session.sessionId,
       event_id: event.event_id,

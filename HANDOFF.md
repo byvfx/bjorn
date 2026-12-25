@@ -633,8 +633,12 @@ user, 12-14, and the docs' FAQ says so). The spec,
   `orchestrator/shot-record-flags`; the merge waits on the user's word. With it a shot with
   no `shot.json`, such as `SYNTH/s000/sh000`, runs on local models only until a person writes one
   with `content_flags: []`, and the live `agents.json`'s local fallback, `qwen3:14b`, is not
-  installed in Ollama there. Open: a flag on one envelope alone does not follow the session's
-  transcript into a later, unflagged event (6.14). A tool's `suggested`
+  installed in Ollama there. A flag or
+  `local_only` on one event's own envelope stays on its session for good (user, 12-24: "For
+  good, no lift"; 6.14): in a pull request from `orchestrator/session-content-flags`, on top of
+  that branch and to be merged after it, on the user's word. What to know: a handoff made while the shot has no
+  valid record is `local_only`, so it restricts the next agent's session for good; write the
+  record before a shot's first run. A tool's `suggested`
   sits beside `gate`, not in it (user, 12-24), so a gate is always a person's. `frames` includes
   the handles and `handles` says how many; `content_flags` left out means nobody has said, and
   is read as flagged. BjornIO stays a repository of its own for now, and writing a shot's facts

@@ -286,6 +286,7 @@ closes the sessions and reaps the sidecars. A second Ctrl+C kills the sidecars a
 | `bjorn: no orchestrator is running: ...` | `bjorn workers` found nothing listening. Start an orchestrator. |
 | `bjorn: no orchestrator serves <show>/<sequence>/<shot>` | Orchestrators are running, but none for that `--target`. |
 | An agent does not use its cloud model, and `audit.jsonl` has `cloud_escalation_blocked` with a `shot_record` | The shot has no `shot.json` that says which content flags apply. [The shot's record](routing-and-content-flags.md#the-shots-record) says what to write. |
+| The same, with a `session_restricted_by` | An earlier event of the session had a content flag or was `local_only`. [Its session stays local](routing-and-content-flags.md#a-restricted-event-restricts-its-session); a new one starts with `bjorn run --session <id>`, but on the same workfile it opens the same scene: if that must stay local too, put the flag in `shot.json`. |
 
 The audit trail is `audit.jsonl`, written by the orchestrator's `AuditLog`. `pnpm orchestrator`
 writes it to `logs/` in the repository root unless `--logs` names another folder. The mock

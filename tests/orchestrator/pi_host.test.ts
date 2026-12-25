@@ -39,7 +39,7 @@ import {
 } from "../../packages/orchestrator/src/index.ts";
 import { listSessionIds, readSession, sessionDetail, sessionLine } from "../../packages/cli/src/sessions.ts";
 import { approvalDecision, webhookMessage } from "../../packages/orchestrator/src/approvals.ts";
-import { bytes, envelope, shotRecord, writeShotRecord } from "./envelopes.ts";
+import { type EnvelopeOverrides, bytes, envelope, shotRecord, writeShotRecord } from "./envelopes.ts";
 
 const python = resolve(
   process.env.VFX_PYTHON ?? (process.platform === "win32" ? ".venv/Scripts/python.exe" : ".venv/bin/python"),
@@ -1267,6 +1267,111 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(run.seen.map((s) => s.model)).toEqual(["openrouter/cloud-model", "ollama/fallback-32b"]);
   });
 
+  /** What restricts a session for good: an envelope with a flag, one that is `local_only`, and one that is both. */
+  const RESTRICTING: [string, EnvelopeOverrides, string[]][] = [
+    ["a content flag", { content_flags: ["talent_nda"] }, ["talent_nda"]],
+    ["local_only and no flag", { routing_policy: "local_only" }, []],
+  ];
+  const later = (n: number, overrides: EnvelopeOverrides = {}) =>
+    new Message_(envelope({ key: `sh010:layout:usd:v001:later_${n}`, event_id: `evt_later_${n}`, mode: "a2a_task", ...overrides }));
+  const answers = (run: Run, text: string) => step(run, () => fauxAssistantMessage(fauxText(text)));
+
+  test.each(RESTRICTING)("an event with %s keeps every later event of its session on local models", async (_label, first, flags) => {
+    const run = await setup();
+    const dispatcher = run.dispatcher(run.host({ paths: recorded(run) }));
+    const missing = () => toolUse("scene_inspect", { target: "/obj/missing" });
+    run.ollama.setResponses([answers(run, "the restricted answer"), answers(run, "second"), step(run, missing), step(run, missing), answers(run, "third")]);
+    expect(await dispatcher.handle(new Message_(envelope(first)))).toBe("completed");
+    // One that starts escalated, then one that escalates on its errors: neither says anything of flags.
+    expect(await dispatcher.handle(later(2))).toBe("completed");
+    expect(await dispatcher.handle(later(3, { mode: "pubsub" }))).toBe("completed");
+    expect(run.seen.map((s) => s.model)).toEqual(["ollama/primary-14b", "ollama/fallback-32b", "ollama/primary-14b", "ollama/primary-14b", "ollama/fallback-32b"]);
+    expect(run.openrouter.state.callCount).toBe(0);
+    // It is the transcript that would have gone out: the later event's request has the first one's answer in it.
+    expect(JSON.stringify(run.seen[1]?.messages)).toContain("the restricted answer");
+    const blocked = run.lines().filter((line) => line.kind === "cloud_escalation_blocked");
+    expect(blocked.map((line) => line.event_id)).toEqual(["evt_later_2", "evt_later_3"]);
+    for (const line of blocked) expect(line.data).toMatchObject({ content_flags: flags, session_restricted_by: "evt_test_0001" });
+  });
+
+  test("a session with no restricted event still escalates, beside one that has had one", async () => {
+    const run = await setup();
+    const dispatcher = run.dispatcher(run.host({ paths: recorded(run) }));
+    const open = "pi_sess_usd_open";
+    run.ollama.setResponses([answers(run, "restricted"), answers(run, "an open answer")]);
+    run.openrouter.setResponses([answers(run, "negotiated")]);
+    expect(await dispatcher.handle(new Message_(envelope({ content_flags: ["talent_nda"] })))).toBe("completed");
+    expect(await dispatcher.handle(new Message_(envelope({ session: open, key: KEY2, event_id: "evt_open_1" })))).toBe("completed");
+    expect(await dispatcher.handle(later(2, { session: open }))).toBe("completed");
+    expect(run.seen.map((s) => s.model)).toEqual(["ollama/primary-14b", "ollama/primary-14b", "openrouter/cloud-model"]);
+    expect(JSON.stringify(run.seen[2]?.messages)).toContain("an open answer");
+    expect(run.lines().filter((line) => line.kind === "cloud_escalation_blocked")).toEqual([]);
+  });
+
+  test.each(RESTRICTING)("a session restricted by %s is still so for the host that opens it next", async (_label, first, flags) => {
+    const run = await setup();
+    const paths = recorded(run);
+    const before = run.host({ paths });
+    run.ollama.setResponses([answers(run, "the restricted answer"), answers(run, "after the restart")]);
+    expect(await run.dispatcher(before).handle(new Message_(envelope(first)))).toBe("completed");
+    await before.close();
+    expect(await run.dispatcher(run.host({ paths })).handle(later(2))).toBe("completed");
+    expect(run.seen.map((s) => s.model)).toEqual(["ollama/primary-14b", "ollama/fallback-32b"]);
+    expect(run.lines().find((line) => line.kind === "cloud_escalation_blocked")?.data).toMatchObject({ content_flags: flags, session_restricted_by: "evt_test_0001" });
+  });
+
+  test("a compaction that takes the restricted event's messages out of the context does not lift it", async () => {
+    const run = await setup();
+    // Compact before every request, keeping as little as it can: the scripted models have a window of 128000.
+    const settings: PiHostOptions["settings"] = { compaction: { enabled: true, reserveTokens: 127_900, keepRecentTokens: 1, backgroundTokens: 0 } };
+    const dispatcher = run.dispatcher(run.host({ paths: recorded(run), settings }));
+    run.ollama.setResponses([answers(run, `the restricted answer ${"x ".repeat(3000)}`), answers(run, "second")]);
+    expect(await dispatcher.handle(new Message_(envelope({ content_flags: ["talent_nda"] })))).toBe("completed");
+    expect(await dispatcher.handle(later(2))).toBe("completed");
+    const request = JSON.stringify(run.seen[1]?.messages);
+    expect(request).toContain("Earlier event cycles of this session");
+    expect(request).not.toContain("the restricted answer");
+    expect(run.seen.map((s) => s.model)).toEqual(["ollama/primary-14b", "ollama/fallback-32b"]);
+    expect(run.openrouter.state.callCount).toBe(0);
+  });
+
+  test("a restricted event the session takes up while another's turn is on the cloud model stops that turn's next request", async () => {
+    // As when a crashed turn goes on beside the next event: its workfile is the session's by then.
+    const run = await setup();
+    const host = run.host({ paths: recorded(run) });
+    run.openrouter.setResponses([
+      async (context, _options, _state, model) => {
+        run.seen.push({ model: `${model.provider}/${model.id}`, messages: [...context.messages] });
+        await host.prepare(envelope({ key: KEY2, event_id: "evt_restricted", content_flags: ["talent_nda"] }));
+        return toolUse("scene_inspect", { target: "/" });
+      },
+      answers(run, "the cloud model must not answer"),
+    ]);
+    const dispatcher = run.dispatcher(host);
+    expect(await dispatcher.handle(later(1))).toBe("retry");
+    expect(run.openrouter.state.callCount).toBe(1);
+    const refused = run.lines().filter((line) => line.kind === "cloud_escalation_blocked");
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toMatchObject({ level: "error", data: { stage: "request", content_flags: ["talent_nda"], session_restricted_by: "evt_restricted" } });
+    run.ollama.setResponses([answers(run, "finished locally")]);
+    expect(await dispatcher.handle(later(1))).toBe("completed");
+    expect(run.seen.map((s) => s.model)).toEqual(["openrouter/cloud-model", "ollama/fallback-32b"]);
+  });
+
+  test.each<[string, unknown]>([
+    ["had a flag", shotRecord({ content_flags: ["gore"] })],
+    ["did not say", shotRecord({ content_flags: undefined })],
+  ])("what the shot's record says is not kept: one that %s and is cleared by a person lets the session escalate", async (_label, record) => {
+    const run = await setup();
+    const dispatcher = run.dispatcher(run.host({ paths: recorded(run, record) }));
+    run.ollama.setResponses([answers(run, "locally")]);
+    expect(await dispatcher.handle(later(1))).toBe("completed");
+    recorded(run, shotRecord()); // a person's word on the shot, and so on all the session holds of it
+    run.openrouter.setResponses([answers(run, "negotiated")]);
+    expect(await dispatcher.handle(later(2))).toBe("completed");
+    expect(run.seen.map((s) => s.model)).toEqual(["ollama/fallback-32b", "openrouter/cloud-model"]);
+  });
+
   test("a host that dies mid-turn is taken over once its lease runs out, without applying the mutation twice", async () => {
     const run = await setup();
     const first = run.host({ ownerId: "host-a:1", leaseTtlSec: 60 });
@@ -1969,6 +2074,139 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(sent.map((one) => [one.restarted, previewOf(one.request)])).toEqual([[true, null]]);
   });
 
+  test.each<[string, EnvelopeOverrides, string[]]>([
+    ["a content flag", { content_flags: ["talent_nda"] }, ["talent_nda"]],
+    ["local_only and no flag", { routing_policy: "local_only" }, []],
+  ])("a request of a later event in a session that has had one with %s is restricted too, and its preview kept in", async (_label, first, content_flags) => {
+    const run = await setup();
+    const { requests, dispatcher } = gated(run, { paths: recorded(run) });
+    run.ollama.setResponses([
+      step(run, () => fauxAssistantMessage(fauxText("restricted"))),
+      step(run, () => previewFx(makeFx)),
+      step(run, () => exportOnly(run, "v001")),
+      step(run, () => fauxAssistantMessage(fauxText("waits"))),
+      step(run, () => fauxAssistantMessage(fauxText("exported"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope(first)))).toBe("completed");
+    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002", requires_approval: true })))).toBe("completed");
+    const [request] = requests;
+    expect(request).toMatchObject({ governance: { routing_policy: "local_only", content_flags }, payload: { content_flags } });
+    // The person inside the studio still sees it.
+    expect(previewOf(request)).toMatch(/\/previews\/fx1_0001\.mov$/);
+    expect(webhookMessage(request!.topic, request!.payload as Parameters<typeof webhookMessage>[1], request!.governance.routing_policy)).not.toHaveProperty("preview_uri");
+    expect(await dispatcher.handle(decide(request!, "approved"))).toBe("completed");
+    expect(run.openrouter.state.callCount).toBe(0);
+  });
+
+  test.each(["approved", "rejected"] as const)("a request that was local_only for want of a shot record restricts nothing for good once %s", async (decision) => {
+    const run = await setup();
+    const { requests, dispatcher } = gated(run, { paths: recorded(run, null) });
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+      ...(decision === "approved" ? [step(run, () => fauxAssistantMessage(fauxText("fx1 exported")))] : []),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
+    expect(requests[0]?.governance.routing_policy).toBe("local_only");
+    expect(await dispatcher.handle(decide(requests[0]!, decision))).toBe("completed");
+    recorded(run); // a person says that no flag applies
+    run.openrouter.setResponses([step(run, () => fauxAssistantMessage(fauxText("negotiated")))]);
+    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002", mode: "a2a_task" })))).toBe("completed");
+    expect(run.seen.at(-1)?.model).toBe("openrouter/cloud-model");
+  });
+
+  test.each(["on the way", "not made yet"])("a request sent after a crash that left the first one %s, with a flag the shot's record got meanwhile, restricts nothing for good once approved", async (request) => {
+    const run = await setup();
+    const paths = recorded(run);
+    // The first host stores the held call and goes down before its request is out.
+    let asking = () => {};
+    let gone = () => {};
+    let exporting = false;
+    const reached = new Promise<void>((done) => (asking = done));
+    const down = new Promise<void>((done) => (gone = done));
+    const sent: EventEnvelope[] = [];
+    const dyingPaths = recorded(run);
+    if (request === "not made yet") {
+      // The record is read for the request once the call is stored: nothing it would carry is on the call.
+      const toHost = dyingPaths.toHost.bind(dyingPaths);
+      dyingPaths.toHost = (uri) => {
+        if (exporting && uri.endsWith("/shot.json")) asking();
+        return toHost(uri);
+      };
+    }
+    const publish = (envelope: EventEnvelope) => (sent.push(envelope), asking(), down);
+    const first = run.host({ paths: dyingPaths, ownerId: "host-a:1", leaseTtlSec: 60, approvals: { publish } });
+    const closing = reached.then(() => first.close());
+    run.ollama.setResponses([
+      step(run, () => ((exporting = true), exportFx(run))),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 exported"))),
+    ]);
+    const held = envelope({ requires_approval: true });
+    const dying = run.dispatcher(first).handle(new Message_(held));
+    await reached;
+    gone();
+    await closing;
+    await dying.catch(() => {});
+    expect(sent).toHaveLength(request === "on the way" ? 1 : 0);
+    const asked = () => run.lines().filter((line) => line.kind === "approval_decision").length;
+    const before = asked();
+
+    recorded(run, shotRecord({ content_flags: ["gore"] }));
+    const { requests, dispatcher } = gated(run, { paths, ownerId: "host-b:2", now: () => new Date(Date.now() + 120_000) });
+    expect(await dispatcher.handle(new Message_(held, 2))).toBe("completed");
+    expect(requests.map((request) => request.governance.content_flags)).toEqual([["gore"]]);
+    expect(asked()).toBe(before); // the call was held already: a replay writes no such line
+    expect(await dispatcher.handle(decide(requests[0]!, "approved"))).toBe("completed");
+    recorded(run); // a person clears it: the flag was the record's, never an event's own
+    run.openrouter.setResponses([step(run, () => fauxAssistantMessage(fauxText("negotiated")))]);
+    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002", mode: "a2a_task" })))).toBe("completed");
+    expect(run.seen.at(-1)?.model).toBe("openrouter/cloud-model");
+  });
+
+  test("a flag set while what a request carries is recorded is in it, and is none of its approval's own", async () => {
+    const run = await setup();
+    const paths = recorded(run, shotRecord({ content_flags: ["gore"] }));
+    const changed = join(run.root, "changed.json");
+    writeFileSync(changed, JSON.stringify(shotRecord({ content_flags: ["gore", "talent_nda"] })));
+    const toHost = paths.toHost.bind(paths);
+    let exporting = false;
+    let reads = 0;
+    // One look at the record reads it twice: from the next look on, a person has added a flag.
+    paths.toHost = (uri) => (exporting && uri.endsWith("/shot.json") && (reads += 1) > 2 ? changed : toHost(uri));
+    const { requests, dispatcher } = gated(run, { paths });
+    run.ollama.setResponses([
+      step(run, () => ((exporting = true), exportFx(run))),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 exported"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
+    expect(requests.map((request) => request.governance.content_flags)).toEqual([["gore", "talent_nda"]]);
+    expect(await dispatcher.handle(decide(requests[0]!, "approved"))).toBe("completed");
+    exporting = false;
+    recorded(run); // a person clears both
+    run.openrouter.setResponses([step(run, () => fauxAssistantMessage(fauxText("negotiated")))]);
+    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002", mode: "a2a_task" })))).toBe("completed");
+    expect(run.seen.at(-1)?.model).toBe("openrouter/cloud-model");
+  });
+
+  test("an approval that brings a flag the request did not have restricts the session", async () => {
+    const run = await setup();
+    const { requests, dispatcher } = gated(run, { paths: recorded(run) });
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 exported"))),
+      step(run, () => fauxAssistantMessage(fauxText("locally"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
+    const approval = approvalDecision(requests[0]!, "approved", "cli:tester", null, new Date());
+    approval.governance.content_flags = ["talent_nda"];
+    expect(await dispatcher.handle(new Message_(approval))).toBe("completed");
+    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002", mode: "a2a_task" })))).toBe("completed");
+    expect(run.seen.at(-1)?.model).toBe("ollama/fallback-32b");
+  });
+
   test("a preview of a scene the event then rolled back is not shown to the person who approves", async () => {
     const run = await setup();
     const { requests, dispatcher } = gated(run);
@@ -2317,6 +2555,19 @@ describe("handoffs (6.9, ADR-029)", { timeout: 120_000 }, () => {
       ["allow_cloud_escalation", ["unreleased_ip"]],
       ["local_only", ["talent_nda", "unreleased_ip"]],
     ]);
+  });
+
+  test.each<[string, EnvelopeOverrides, string[]]>([
+    ["a content flag", { content_flags: ["nda"] }, ["nda", "unreleased_ip"]],
+    ["local_only and no flag", { routing_policy: "local_only" }, ["unreleased_ip"]],
+  ])("a handoff of a later event in a session that has had one with %s is restricted too", async (_label, first, content_flags) => {
+    const run = await setup();
+    const { published, dispatcher } = handing(run, { paths: recorded(run) });
+    run.ollama.setResponses([step(run, said("restricted")), step(run, () => exportFx(run)), step(run, said("fx exported"))]);
+    expect(await dispatcher.handle(new Message_(envelope(first)))).toBe("completed");
+    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" })))).toBe("completed");
+    expect(published).toHaveLength(1);
+    expect(published[0]!.governance).toMatchObject({ routing_policy: "local_only", content_flags });
   });
 
   test("a handoff that cannot be published fails the try; the retry publishes it without running the turn again", async () => {

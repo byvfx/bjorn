@@ -115,7 +115,9 @@ first, agreed with the user, then the schema, then the code.
   The content flags of the shot's `shot.json` join every run's (`src/shot_record.ts`, spec
   6.14): `#governance` in `src/pi_host.ts` reads them afresh at each use, and whatever routes,
   sends, asks or hands on takes its flags from there, never from the pending event. A record
-  that does not say is `local_only`. What must refuse a model request goes in `guardedModels`
+  that does not say is `local_only`. So is every event of a session that has taken up one whose
+  own envelope is restricted, for good (`src/session_restriction.ts`): written with the session's
+  turns in the commit that moves it to the event, joined in by `#governance`. What must refuse a model request goes in `guardedModels`
   (`src/llm_models.ts`): Pi Durable skips a hook that throws and sends the request.
   A session no event has given a workfile opens its agent's own, the `workfile` template of
   its `agents.json` entry (`agentWorkfile` in `src/agents.ts`, spec 5.12, ADR-033), and the

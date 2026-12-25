@@ -152,5 +152,6 @@ envelopes again and the bus drops them. See [Schedules and the cron bridge](sche
 `governance.content_flags` is a list of lowercase tokens such as `nudity`, `gore` or
 `talent_nda`. Any flag makes the effective policy `local_only`, whatever the envelope says,
 and a `local_only` event is never sent to a cloud model. The flags in the shot's own
-`shot.json` count too, and a shot whose file does not say which apply is `local_only`. See
+`shot.json` count too, and a shot whose file does not say which apply is `local_only`. An event
+restricted by its own envelope restricts every later event of its session. See
 [Model routing and content flags](routing-and-content-flags.md).

@@ -109,9 +109,10 @@ frame range where there is one) and is one line: the targets and paths are the m
 arguments, and a line break in one is written as its escape (`\n`), so the summary cannot
 show a person a second line that the host did not write. `preview_uri` is the preview the
 event rendered before the hold, or `null` when it rendered none (see
-[the preview](#the-preview)), and `content_flags` are the event's and
-[its shot record's](routing-and-content-flags.md#the-shots-record). The request's envelope
-keeps the event's trace, session, pipeline and governance, with the record's flags joined in,
+[the preview](#the-preview)), and `content_flags` are the event's,
+[its shot record's](routing-and-content-flags.md#the-shots-record) and
+[its session's](routing-and-content-flags.md#a-restricted-event-restricts-its-session). The request's envelope
+keeps the event's trace, session, pipeline and governance, with those flags joined in,
 names the event as
 `parent_event_id`, and uses `<approval_id>:requested` as its idempotency key.
 
@@ -236,8 +237,9 @@ with no decision.
 
 ## Previews on content-flagged shots
 
-The approval payload has the content flags of the event and of
-[its shot's record](routing-and-content-flags.md#the-shots-record), so that anything showing the request
+The approval payload has the content flags of the event, of
+[its shot's record](routing-and-content-flags.md#the-shots-record) and of
+[its session](routing-and-content-flags.md#a-restricted-event-restricts-its-session), so that anything showing the request
 to a person outside the studio network knows not to show the media.
 
 `webhookMessage` builds what an external adapter may post about an approval message. It
