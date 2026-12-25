@@ -9,6 +9,9 @@ const FILE = "shot_record.v1.json";
 
 export const Token = z.string().regex(patternOf(FILE, "Token"));
 
+/** A name that is one folder of the record's own path: a segment of a `LogicalUri`. */
+export const PathSegment = z.string().regex(patternOf(FILE, "PathSegment"));
+
 /** `[width, height]` of the plate in pixels. */
 export const Size = z.tuple([boundedInt(1, 1_000_000), boundedInt(1, 1_000_000)]);
 export type Size = z.infer<typeof Size>;
@@ -57,14 +60,20 @@ export const Inputs = z.strictObject({
 export type Inputs = z.infer<typeof Inputs>;
 
 /** What a tool measured and suggests: shown beside the person's choice, never put in its place. */
-export const Suggestion = z.strictObject({
-  shot_type: ShotType.optional(),
-  camera_move: CameraMove.optional(),
-  geometry: GeometryNeed.optional(),
-  by: Token,
-  at: Timestamp,
-  evidence: JsonObject.optional(),
-});
+export const Suggestion = z
+  .strictObject({
+    shot_type: ShotType.optional(),
+    camera_move: CameraMove.optional(),
+    geometry: GeometryNeed.optional(),
+    by: Token,
+    at: Timestamp,
+    evidence: JsonObject.optional(),
+  })
+  .superRefine((said, ctx) => {
+    if ([said.shot_type, said.camera_move, said.geometry, said.evidence].every((value) => value === undefined)) {
+      ctx.addIssue({ code: "custom", message: "a suggestion holds a choice or its evidence" });
+    }
+  });
 export type Suggestion = z.infer<typeof Suggestion>;
 
 export const Gate = z
@@ -88,9 +97,9 @@ export const Gate = z
 export type Gate = z.infer<typeof Gate>;
 
 export const ShotRecord = z.strictObject({
-  show: NonEmptyString,
-  sequence: NonEmptyString,
-  shot: NonEmptyString,
+  show: PathSegment,
+  sequence: PathSegment,
+  shot: PathSegment,
   /** The first and the last frame, handles included. */
   frames: FrameRange,
   /** How many of `frames` at each end are handles. 0: there are none. Left out: nobody has said. */

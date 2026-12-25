@@ -1,0 +1,6 @@
+{
+  "schema": "shot_record.v1.json",
+  "definition": "PathSegment",
+  "why": "A dot in a name is no dot segment.",
+  "data": "sh010.v2"
+}

@@ -1,0 +1,19 @@
+{
+  "schema": "shot_record.v1.json",
+  "definition": "ShotRecord",
+  "why": "A sequence is a folder of the record's path, and .. is none.",
+  "data": {
+    "show": "DEMO",
+    "sequence": "..",
+    "shot": "sh010",
+    "frames": [
+      1001,
+      1024
+    ],
+    "fps": 24,
+    "size": [
+      1920,
+      1080
+    ]
+  }
+}

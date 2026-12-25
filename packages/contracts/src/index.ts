@@ -242,6 +242,7 @@ export const MODEL_REGISTRY: Record<SchemaFile, Record<string, z.ZodType>> = {
     Token: shotRecord.Token,
     Timestamp,
     LogicalUri: pathMap.LogicalUri,
+    PathSegment: shotRecord.PathSegment,
     FrameRange,
     ContentFlags: eventEnvelope.ContentFlags,
     JsonValue,

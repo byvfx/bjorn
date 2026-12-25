@@ -24,6 +24,11 @@
       "type": "string",
       "pattern": "^[a-z0-9_]+://(?:(?:[^/.\\\\][^/\\\\]*|\\.|\\.[^/.\\\\][^/\\\\]*|\\.\\.[^/\\\\]+)(?:/(?:[^/.\\\\][^/\\\\]*|\\.|\\.[^/.\\\\][^/\\\\]*|\\.\\.[^/\\\\]+))*)?/?$"
     },
+    "PathSegment": {
+      "description": "A name that is one folder of the record's own path: a segment of a LogicalUri, so no slash or backslash, and neither `.` nor `..`.",
+      "type": "string",
+      "pattern": "^(?:[^/.\\\\][^/\\\\]*|\\.[^/.\\\\][^/\\\\]*|\\.\\.[^/\\\\]+)$"
+    },
     "FrameRange": {
       "description": "[first_frame, last_frame].",
       "type": "array",
@@ -125,7 +130,7 @@
       "additionalProperties": false
     },
     "Suggestion": {
-      "description": "What a tool measured and suggests. Shown beside the person's choice and never put in its place.",
+      "description": "What a tool measured and suggests. Shown beside the person's choice and never put in its place. Beside `by` and `at` it holds at least one choice or its evidence.",
       "type": "object",
       "properties": {
         "shot_type": { "$ref": "#/$defs/ShotType" },
@@ -136,6 +141,7 @@
         "evidence": { "$ref": "#/$defs/JsonObject" }
       },
       "required": ["by", "at"],
+      "minProperties": 3,
       "additionalProperties": false
     },
     "Gate": {
@@ -171,9 +177,9 @@
     "ShotRecord": {
       "type": "object",
       "properties": {
-        "show": { "$ref": "#/$defs/NonEmptyString" },
-        "sequence": { "$ref": "#/$defs/NonEmptyString" },
-        "shot": { "$ref": "#/$defs/NonEmptyString" },
+        "show": { "$ref": "#/$defs/PathSegment" },
+        "sequence": { "$ref": "#/$defs/PathSegment" },
+        "shot": { "$ref": "#/$defs/PathSegment" },
         "frames": {
           "description": "The shot's first and last frame, handles included: the range its plate covers, and the one its track, its renders and its comp are made over.",
           "$ref": "#/$defs/FrameRange"

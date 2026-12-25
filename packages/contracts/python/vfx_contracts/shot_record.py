@@ -32,6 +32,7 @@ __all__ = [
     "JsonObject",
     "LogicalUri",
     "Millimetres",
+    "PathSegment",
     "ShotRecord",
     "ShotType",
     "Size",
@@ -49,6 +50,8 @@ def _integral_float_to_int(value: object) -> object:
 
 
 Token = Annotated[str, StringConstraints(pattern=pattern_of(_FILE, "Token"))]
+PathSegment = Annotated[str, StringConstraints(pattern=pattern_of(_FILE, "PathSegment"))]
+"""A name that is one folder of the record's own path: a segment of a ``LogicalUri``."""
 _Pixels = Annotated[int, BeforeValidator(_integral_float_to_int), Field(ge=1, le=1_000_000)]
 Size = Annotated[list[_Pixels], Field(min_length=2, max_length=2)]
 """``[width, height]`` of the plate in pixels."""
@@ -99,6 +102,12 @@ class Suggestion(ContractModel):
     at: Timestamp
     evidence: JsonObject | None = None
 
+    @model_validator(mode="after")
+    def _suggests_something(self) -> Suggestion:
+        if not self.model_fields_set - {"by", "at"}:
+            raise ValueError("a suggestion holds a choice or its evidence")
+        return self
+
 
 class Gate(ContractModel):
     set_by: NonEmptyString
@@ -120,9 +129,9 @@ class Gate(ContractModel):
 
 
 class ShotRecord(ContractModel):
-    show: NonEmptyString
-    sequence: NonEmptyString
-    shot: NonEmptyString
+    show: PathSegment
+    sequence: PathSegment
+    shot: PathSegment
     frames: FrameRange
     """The first and the last frame, handles included."""
     handles: NonNegativeInt | None = None
