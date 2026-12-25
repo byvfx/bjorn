@@ -242,7 +242,7 @@ approval through the [same gate](approvals.md#a-tools-own-request) and waits for
 | `--summary "..."` | | What a person approves, on one line. Required. |
 | `--preview <file or uri>` | none | The file to look at before deciding. A path must lie under a root of the path map and is sent as its logical URI. A logical URI must name a root of the path map. Anything else is refused, since the cockpit opens nothing else, and so is a name that holds the value of a secret of the environment. |
 | `--ttl <sec>` | `86400` | How long the request stays open: 1 to 604800 seconds, the 7 days `VFX_APPROVALS` keeps a message. |
-| `--shot-record <path>` | `shows://<show>/<sequence>/<shot>/shot.json` through the path map | The shot record whose `content_flags` the request carries. A record that cannot be read, or has no list of lowercase tokens there, is refused. |
+| `--shot-record <path>` | `shows://<show>/<sequence>/<shot>/shot.json` through the path map | The shot record whose `content_flags` the request carries. A record that cannot be read, or has no list of lowercase tokens there, is refused. A record without `content_flags` is one whose flags nobody has set: set them first, `[]` when none applies. |
 
 The approval id is `apr_` and 26 hex digits of a hash of the tool, the shot and the subject.
 The trace id is `trc_` and the same digits. Asking again about the same subject is the same

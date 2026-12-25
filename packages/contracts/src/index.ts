@@ -10,6 +10,7 @@ import * as harnessControl from "./harness_control.ts";
 import * as pathMap from "./path_map.ts";
 import * as recipe from "./recipe.ts";
 import * as rpcProtocol from "./rpc_protocol.ts";
+import * as shotRecord from "./shot_record.ts";
 
 export {
   AgentEntry,
@@ -53,6 +54,20 @@ export {
 } from "./recipe.ts";
 export * from "./rpc_protocol.ts";
 export * from "./schemas.ts";
+export {
+  Camera,
+  CameraMove,
+  CameraSource,
+  Gate,
+  GeometryNeed,
+  Input,
+  Inputs,
+  Millimetres,
+  ShotRecord,
+  ShotType,
+  Size,
+  Suggestion,
+} from "./shot_record.ts";
 
 const { NonEmptyString, Timestamp, FrameRange, JsonValue, JsonObject } = common;
 
@@ -221,6 +236,29 @@ export const MODEL_REGISTRY: Record<SchemaFile, Record<string, z.ZodType>> = {
     ControlErrorData: harnessControl.ControlErrorData,
     ControlError: harnessControl.ControlError,
     WorkersReply: harnessControl.WorkersReply,
+  },
+  "shot_record.v1.json": {
+    NonEmptyString,
+    Token: shotRecord.Token,
+    Timestamp,
+    LogicalUri: pathMap.LogicalUri,
+    PathSegment: shotRecord.PathSegment,
+    FrameRange,
+    ContentFlags: eventEnvelope.ContentFlags,
+    JsonValue,
+    JsonObject,
+    Size: shotRecord.Size,
+    Millimetres: shotRecord.Millimetres,
+    CameraSource: shotRecord.CameraSource,
+    Camera: shotRecord.Camera,
+    ShotType: shotRecord.ShotType,
+    CameraMove: shotRecord.CameraMove,
+    GeometryNeed: shotRecord.GeometryNeed,
+    Input: shotRecord.Input,
+    Inputs: shotRecord.Inputs,
+    Suggestion: shotRecord.Suggestion,
+    Gate: shotRecord.Gate,
+    ShotRecord: shotRecord.ShotRecord,
   },
 };
 

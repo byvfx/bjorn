@@ -1,0 +1,12 @@
+{
+  "schema": "shot_record.v1.json",
+  "definition": "Gate",
+  "why": "A gate says what the shot has, even if only its plate.",
+  "data": {
+    "set_by": "artist",
+    "set_at": "2026-12-24T18:00:00-08:00",
+    "shot_type": "cg_addition",
+    "camera_move": "free",
+    "geometry": "supplied"
+  }
+}

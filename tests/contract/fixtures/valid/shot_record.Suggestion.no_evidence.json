@@ -1,0 +1,10 @@
+{
+  "schema": "shot_record.v1.json",
+  "definition": "Suggestion",
+  "why": "A suggestion needs no evidence: a choice is enough.",
+  "data": {
+    "shot_type": "full_cg",
+    "by": "manual_review",
+    "at": "2026-12-24T09:00:00Z"
+  }
+}

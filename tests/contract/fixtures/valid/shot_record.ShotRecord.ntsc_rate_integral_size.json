@@ -1,0 +1,22 @@
+{
+  "schema": "shot_record.v1.json",
+  "definition": "ShotRecord",
+  "why": "23.976 frames a second, and a size written as integral floats, which are integers.",
+  "data": {
+    "show": "DEMO",
+    "sequence": "s010",
+    "shot": "sh020",
+    "frames": [
+      1001,
+      1100
+    ],
+    "fps": 23.976,
+    "size": [
+      1920.0,
+      1080.0
+    ],
+    "content_flags": [
+      "talent_nda"
+    ]
+  }
+}

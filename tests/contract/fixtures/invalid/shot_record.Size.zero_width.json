@@ -1,0 +1,9 @@
+{
+  "schema": "shot_record.v1.json",
+  "definition": "Size",
+  "why": "A plate is at least one pixel wide.",
+  "data": [
+    0,
+    1080
+  ]
+}

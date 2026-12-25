@@ -1,0 +1,6 @@
+{
+  "schema": "shot_record.v1.json",
+  "definition": "PathSegment",
+  "why": "A name is one folder, not two.",
+  "data": "s010/sh010"
+}

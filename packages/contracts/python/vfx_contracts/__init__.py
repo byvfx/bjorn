@@ -17,6 +17,7 @@ from . import (
     path_map,
     recipe,
     rpc_protocol,
+    shot_record,
 )
 from .schemas import (
     SCHEMA_FILES,
@@ -41,6 +42,7 @@ __all__ = [
     "recipe",
     "rpc_protocol",
     "schema_validator",
+    "shot_record",
     "validate_with_model",
     "validate_with_schema",
 ]
@@ -63,6 +65,7 @@ MODEL_REGISTRY: dict[str, dict[str, Any]] = {
     "harness_control.v1.json": _models(
         harness_control, definition_names("harness_control.v1.json")
     ),
+    "shot_record.v1.json": _models(shot_record, definition_names("shot_record.v1.json")),
 }
 """The pydantic type for every definition in every schema file, under the definition's own name.
 

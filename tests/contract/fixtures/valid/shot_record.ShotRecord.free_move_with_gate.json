@@ -1,0 +1,52 @@
+{
+  "schema": "shot_record.v1.json",
+  "definition": "ShotRecord",
+  "why": "A free-move CG addition with the delivered camera's lens, its scan, and a tool's suggestion beside the person's choice.",
+  "data": {
+    "show": "DEMO",
+    "sequence": "s010",
+    "shot": "sh010",
+    "frames": [
+      1001,
+      1360
+    ],
+    "fps": 24,
+    "size": [
+      1920,
+      1080
+    ],
+    "colour_config": "../../config.ocio",
+    "content_flags": [],
+    "camera": {
+      "lens_mm": 16.008,
+      "sensor_width_mm": 42.109,
+      "sensor_height_mm": 23.686,
+      "source": "delivered_camera"
+    },
+    "gate": {
+      "set_by": "artist",
+      "set_at": "2026-12-24T18:00:00-08:00",
+      "shot_type": "cg_addition",
+      "camera_move": "free",
+      "geometry": "supplied",
+      "inputs": {
+        "plate": {
+          "uri": "shows://DEMO/s010/sh010/in/plate"
+        },
+        "scan": {
+          "uri": "shows://DEMO/s010/sh010/in/scan/set.abc",
+          "note": "the vendor's track geometry"
+        }
+      }
+    },
+    "suggested": {
+      "camera_move": "free",
+      "by": "nodal_fit",
+      "at": "2026-12-24T17:40:00Z",
+      "evidence": {
+        "residual_px_median": 1.16,
+        "frames": 360
+      }
+    }
+  }
+}
