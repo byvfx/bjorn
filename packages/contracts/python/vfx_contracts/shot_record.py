@@ -100,7 +100,7 @@ class Suggestion(ContractModel):
     geometry: GeometryNeed | None = None
     by: Token
     at: Timestamp
-    evidence: JsonObject | None = None
+    evidence: Annotated[JsonObject, Field(min_length=1)] | None = None
 
     @model_validator(mode="after")
     def _suggests_something(self) -> Suggestion:

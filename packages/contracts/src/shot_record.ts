@@ -67,7 +67,7 @@ export const Suggestion = z
     geometry: GeometryNeed.optional(),
     by: Token,
     at: Timestamp,
-    evidence: JsonObject.optional(),
+    evidence: JsonObject.refine((held) => Object.keys(held).length > 0, "evidence holds something").optional(),
   })
   .superRefine((said, ctx) => {
     if ([said.shot_type, said.camera_move, said.geometry, said.evidence].every((value) => value === undefined)) {

@@ -1,0 +1,10 @@
+{
+  "schema": "shot_record.v1.json",
+  "definition": "Suggestion",
+  "why": "Evidence with nothing in it is none: it is left out.",
+  "data": {
+    "by": "rotation_fit",
+    "at": "2026-12-24T12:00:00Z",
+    "evidence": {}
+  }
+}

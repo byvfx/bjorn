@@ -138,7 +138,7 @@
         "geometry": { "$ref": "#/$defs/GeometryNeed" },
         "by": { "$ref": "#/$defs/Token" },
         "at": { "$ref": "#/$defs/Timestamp" },
-        "evidence": { "$ref": "#/$defs/JsonObject" }
+        "evidence": { "$ref": "#/$defs/JsonObject", "minProperties": 1 }
       },
       "required": ["by", "at"],
       "minProperties": 3,
