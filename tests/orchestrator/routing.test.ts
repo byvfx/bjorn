@@ -242,6 +242,14 @@ test("guardedModels refuses a request before its provider is connected to, and l
     expect(reached).toEqual([local.id]);
     expect(transformed).toBe(1);
     expect(asked).toEqual([...Array(4).fill(`openrouter/${cloud.id}`), `ollama/${local.id}`]);
+    // The check comes after the caller's step: what a person says while that one waits still holds.
+    let cleared = true;
+    const late = guardedModels(catalog, async () => {
+      if (!cleared) throw new RoutingError("refused since");
+    });
+    const answer = await late.completeSimple(cloud, context, { transformHeaders: async (headers) => ((cleared = false), headers) });
+    expect(answer).toMatchObject({ stopReason: "error", errorMessage: "refused since" });
+    expect(reached).toEqual([local.id]);
   } finally {
     server.closeAllConnections();
     await new Promise((done) => server.close(done));

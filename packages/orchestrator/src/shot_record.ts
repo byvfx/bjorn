@@ -4,7 +4,8 @@
 // that leaves them out, that is not there, that cannot be read or that is not valid says nothing,
 // and the shot is then treated as a flagged one (user, 2026-12-24).
 import { isUtf8 } from "node:buffer";
-import { readFile, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
 import { ContentFlags, PathSegment, type Pipeline, ShotRecord, effectiveRoutingPolicy } from "@vfx-harness/contracts";
 import type { RouteGovernance } from "./llm_routing.ts";
 import { PathMapError, type PathResolver } from "./path_map.ts";
@@ -43,10 +44,15 @@ export async function readShotFlags(
   if (paths === undefined) return nothing(`there is no path map to find ${uri} by`);
   let bytes: Buffer;
   try {
-    const file = paths.toHost(uri);
-    // Opening a named pipe waits for a writer, and the session would wait with it.
-    if (!(await stat(file)).isFile()) return nothing(`${uri} is no file`);
-    bytes = await readFile(file);
+    // Opening a named pipe waits for a writer, and the session would wait with it, unless it is
+    // asked not to. Windows has no such flag, and no pipe in a folder.
+    const file = await open(paths.toHost(uri), constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    try {
+      if (!(await file.stat()).isFile()) return nothing(`${uri} is no file`);
+      bytes = await file.readFile();
+    } finally {
+      await file.close();
+    }
   } catch (error) {
     if (error instanceof PathMapError) return nothing(`${uri} has no path here (${error.message})`);
     const code = (error as NodeJS.ErrnoException).code ?? "unknown";

@@ -53,8 +53,10 @@ export function guardedModels(models: Models, check: (model: LlmRef) => Promise<
         member.call(target, model, input, {
           ...options,
           transformHeaders: async (headers) => {
+            // The caller's own step first, which may wait: nothing comes between the check and the provider.
+            const sent = options.transformHeaders === undefined ? headers : await options.transformHeaders(headers);
             await check({ provider: model.provider, model: model.id });
-            return options.transformHeaders === undefined ? headers : options.transformHeaders(headers);
+            return sent;
           },
         } satisfies ModelsRequestTransforms);
     },

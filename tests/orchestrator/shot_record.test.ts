@@ -5,7 +5,6 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { effectiveRoutingPolicy } from "@vfx-harness/contracts";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { PathResolver, currentPlatform, readShotFlags, withShotFlags } from "../../packages/orchestrator/src/index.ts";
 import { SHOT, shotRecord, writeShotRecord } from "./envelopes.ts";
@@ -123,9 +122,7 @@ describe("withShotFlags", () => {
     expect(withShotFlags(open, { content_flags: [] })).toEqual(open);
     const locked = { routing_policy: "local_only", content_flags: [] } as const;
     expect(withShotFlags(locked, { content_flags: [] })).toEqual(locked);
-    const flagged = withShotFlags({ ...open, content_flags: ["gore"] }, { content_flags: [] });
-    expect(flagged.content_flags).toEqual(["gore"]);
-    expect(effectiveRoutingPolicy({ ...flagged, content_flags: [...flagged.content_flags] })).toBe("local_only");
+    expect(withShotFlags({ ...open, content_flags: ["gore"] }, { content_flags: [] })).toEqual({ routing_policy: "local_only", content_flags: ["gore"] });
   });
 
   test("a record that says nothing locks the policy and says why, naming no flag nobody gave", () => {

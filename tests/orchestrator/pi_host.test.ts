@@ -1188,9 +1188,10 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(escalation?.data).toMatchObject({ trigger: "dcc_scene_error_twice", model: "openrouter/cloud-model" });
   });
 
-  test("a flagged shot never reaches the cloud model: blocked, logged, and run on local_fallback_llm", async () => {
+  test("an event with a flag never reaches the cloud model, whatever the shot's record says: blocked, logged, and run on local_fallback_llm", async () => {
     const run = await setup();
-    const dispatcher = run.dispatcher(run.host());
+    // `[]` in the record, so that the event's own flag is all that blocks it.
+    const dispatcher = run.dispatcher(run.host({ paths: recorded(run) }));
     const missing = () => toolUse("scene_inspect", { target: "/obj/missing" });
     run.ollama.setResponses([step(run, missing), step(run, missing), step(run, () => fauxAssistantMessage(fauxText("handled")))]);
     expect(await dispatcher.handle(new Message_(envelope({ content_flags: ["gore"] })))).toBe("completed");
