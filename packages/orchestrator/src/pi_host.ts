@@ -384,8 +384,8 @@ interface OpenSession {
   root: Conversation;
   /** Set while an event's turn runs: extends the bus message's ack wait. */
   working: (() => void) | null;
-  /** The held call that the event being run decides, while it runs: see #hold. */
-  deciding?: string | undefined;
+  /** The held call that the event being run approves, in time, while it runs: see #hold. */
+  approving?: string | undefined;
   triggers: TriggerCounter;
   route: Route | null;
   /** The sidecar process whose checkpoints the state last listed (`<pid>@<endpoint>`). */
@@ -456,6 +456,12 @@ const decidedCall = (envelope: EventEnvelope): string | undefined => {
   if (envelope.topic !== "workflow.approved" && envelope.topic !== "workflow.rejected") return undefined;
   const parsed = ApprovalGatePayload.safeParse(envelope.payload);
   return parsed.success ? parsed.data.approval_id : undefined;
+};
+/** The approval id an approval answers that was given while its own request was open, or undefined. */
+const approvedInTime = (envelope: EventEnvelope): string | undefined => {
+  if (envelope.topic !== "workflow.approved") return undefined;
+  const parsed = ApprovalGatePayload.safeParse(envelope.payload);
+  return parsed.success && Date.parse(parsed.data.expires_at) > Date.parse(envelope.timestamp) ? parsed.data.approval_id : undefined;
 };
 /**
  * An event that will run nothing in a scene: `sceneless`, or an approval whose call is no longer
@@ -887,7 +893,7 @@ export class PiHost implements SessionHost {
   async runTurn(envelope: EventEnvelope, signals: { working: () => void }): Promise<void> {
     const session = await this.#open(envelope);
     session.working = signals.working;
-    session.deciding = decidedCall(envelope);
+    session.approving = approvedInTime(envelope);
     try {
       // The scene again: a no-op when `prepare` just opened it, and the sidecar's start for a
       // host driven without one. A rejection, a request or an approval that finds nothing to run
@@ -908,7 +914,7 @@ export class PiHost implements SessionHost {
       }
     } finally {
       session.working = null;
-      session.deciding = undefined;
+      session.approving = undefined;
     }
   }
 
@@ -1781,7 +1787,7 @@ export class PiHost implements SessionHost {
     try {
       await publisher.publish(await request());
     } catch (error) {
-      if (id === session.deciding) {
+      if (id === session.approving) {
         // A person had an earlier request of it, and the host has the approval in hand: it runs next.
         process.emitWarning(`the approval request ${id} could not be sent again: ${(error as Error).message}`);
         return answer();

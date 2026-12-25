@@ -2414,7 +2414,10 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     }
   });
 
-  test("the approval in hand still runs its call when the replay before it, of a call made again, cannot send its request", async () => {
+  test.each([
+    ["given in time still runs", 0, { decision: "approved", ran: true }],
+    ["given after its request ran out does not run", 110, { decision: "approved", held: false }],
+  ])("the approval in hand %s its call when the replay before it, of a call made again, cannot send its request", async (_label, given, said) => {
     const run = await setup();
     const paths = recorded(run);
     run.ollama.setResponses([
@@ -2425,12 +2428,12 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     const [first] = await crashes(run, paths, envelope({ requires_approval: true }), ["asked", "unasked"]);
     const failed: string[] = [];
     const publish = (request: EventEnvelope) => (failed.push(String(request.payload.approval_id)), Promise.reject(new Error("no responders")));
-    // Given in time, for the first request; it comes once the call was made again.
+    // Given for the first request, which was open for 100 s; it comes once the call was made again.
     const last = run.host({ paths, ownerId: "host-b:2", approvalTtlSec: 100, now: later(190), approvals: { publish } });
-    expect(await run.dispatcher(last).handle(decide(first!, "approved"))).toBe("completed");
+    expect(await run.dispatcher(last).handle(decide(first!, "approved", null, later(given)()))).toBe("completed");
     expect(failed).toEqual([first!.payload.approval_id]);
     const line = run.lines().findLast((entry) => entry.kind === "approval_decision");
-    expect(line?.data).toMatchObject({ approval_id: first!.payload.approval_id, decision: "approved", ran: true });
+    expect(line?.data).toMatchObject({ approval_id: first!.payload.approval_id, ...said });
     expect((await last.state(SESSION))?.in_flight).toEqual([]);
   });
 
