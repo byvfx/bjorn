@@ -2353,54 +2353,84 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(run.seen.at(-1)?.model).toBe("openrouter/cloud-model");
   });
 
-  test.each<[string, "none" | "sent", string]>([
-    ["none was made before the crash and the bus is down", "none", "no responders"],
-    ["none was made before the crash and what it carries cannot be written", "none", "the disk is full"],
-    ["one was on its way before the crash and the bus is down", "sent", "no responders"],
-    ["one was on its way before the crash and what it carries cannot be written", "sent", "the disk is full"],
-  ])("a request that a replay cannot send leaves its call held only if a person may have one: %s", async (_label, before, fault) => {
-    const run = await setup();
-    const paths = recorded(run);
-    const at = (seconds: number) => () => new Date(Date.now() + seconds * 1000);
-    run.ollama.setResponses([step(run, () => exportFx(run)), step(run, () => fauxAssistantMessage(fauxText("done")))]);
-    const held = envelope({ requires_approval: true });
-    // Of the two crashes before a request is made, the second is of the call made again: the first ran out.
-    for (const seconds of before === "none" ? [0, 120] : [0]) {
+  /** Hosts that go down one after the other, each as it is about to ask for the held call ("unasked") or as it asks ("asked"). */
+  const crashes = async (run: Run, paths: PathResolver, held: EventEnvelope, when: ("asked" | "unasked")[]) => {
+    const sent: EventEnvelope[] = [];
+    for (const [n, asks] of when.entries()) {
       let asking = () => {};
       let gone = () => {};
       const reached = new Promise<void>((done) => (asking = done));
       const down = new Promise<void>((done) => (gone = done));
       const undo = beforeAsking((harness) => {
-        if (before === "sent") return;
+        if (asks === "asked") return;
         const closed = sealed(harness);
         asking();
         return closed;
       });
-      const host = run.host({ paths, ownerId: `host-a:${seconds}`, leaseTtlSec: 60, approvalTtlSec: 100, now: at(seconds), approvals: { publish: () => (asking(), down) } });
+      const publish = (request: EventEnvelope) => (sent.push(request), asking(), down);
+      // The call of the one before ran out: it is made again.
+      const host = run.host({ paths, ownerId: `host-a:${n}`, leaseTtlSec: 60, approvalTtlSec: 100, now: later(n * 120), approvals: { publish } });
       const closing = reached.then(() => host.close());
-      const dying = run.dispatcher(host).handle(new Message_(held, seconds === 0 ? 1 : 2));
+      const dying = run.dispatcher(host).handle(new Message_(held, n + 1));
       await reached;
       gone();
       await closing;
       await dying.catch(() => {});
       undo();
     }
-    expect(decisions(run)).toEqual([before === "none" ? "expired" : "requested"]);
+    return sent;
+  };
+  const later = (seconds: number) => () => new Date(Date.now() + seconds * 1000);
+
+  test.each<[string, ("asked" | "unasked")[], string]>([
+    ["none was made and the bus is down", ["unasked"], "no responders"],
+    ["none was made and what it carries cannot be written", ["unasked"], "the disk is full"],
+    ["none was made, nor of the call it is made again for", ["unasked", "unasked"], "no responders"],
+    ["none was made since the call it is made again for ran out", ["asked", "unasked"], "no responders"],
+    ["one was on its way and the bus is down", ["asked"], "no responders"],
+    ["one was on its way and what it carries cannot be written", ["asked"], "the disk is full"],
+  ])("a request that a replay cannot send leaves its call held only if a person may have one: %s", async (_label, when, fault) => {
+    const run = await setup();
+    const paths = recorded(run);
+    run.ollama.setResponses([step(run, () => exportFx(run)), step(run, () => fauxAssistantMessage(fauxText("done")))]);
+    const held = envelope({ requires_approval: true });
+    await crashes(run, paths, held, when);
+    expect(decisions(run).filter((decision) => decision === "expired")).toHaveLength(when.length - 1);
     const publish = async () => {
       if (fault === "no responders") throw new Error(fault);
     };
     if (fault === "the disk is full") beforeAsking(() => Promise.reject(new Error(fault)));
-    const last = run.host({ paths, ownerId: "host-b:2", approvalTtlSec: 100, now: at(before === "none" ? 190 : 70), approvals: { publish } });
+    const last = run.host({ paths, ownerId: "host-b:2", approvalTtlSec: 100, now: later((when.length - 1) * 120 + 70), approvals: { publish } });
     expect(await run.dispatcher(last).handle(new Message_(held, 3))).toBe("completed");
     const told = JSON.stringify(run.seen.at(-1)?.messages);
     const waiting = (await last.state(SESSION))?.in_flight.map((task) => task.status);
-    if (before === "none") {
+    if (when.at(-1) === "unasked") {
       expect(told).toContain(`the request could not be sent: ${fault}`);
       expect(waiting).toEqual([]);
     } else {
       expect(told).toContain("Held for approval");
       expect(waiting).toEqual(["awaiting_approval"]);
     }
+  });
+
+  test.each(["before its event is delivered again", "once its event is dead-lettered"])("the decision on a request whose call ran out, and that made again asked nobody yet, brings no flag of its own: %s", async (comes) => {
+    const run = await setup();
+    const paths = recorded(run, shotRecord({ content_flags: ["gore"] }));
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 exported"))),
+    ]);
+    const held = envelope({ requires_approval: true });
+    const [first] = await crashes(run, paths, held, ["asked", "unasked"]);
+    recorded(run); // a person cleared the shot: the flag was the record's, never an event's own
+    const { host, dispatcher } = gated(run, { paths, ownerId: "host-b:2", now: later(190) });
+    if (comes === "once its event is dead-lettered") await host.recordKey(held, "failed");
+    expect(await dispatcher.handle(decide(first!, "rejected", "not now"))).toBe("completed");
+    let restricted: unknown = "not read";
+    await host.close();
+    await leftByAnEarlierBuild(run, (turns) => (restricted = JSON.parse(JSON.stringify(turns.restricted ?? null))));
+    expect(restricted).toBeNull();
   });
 
   test("a flag set while what a request carries waits to be recorded is in it, and is none of its approval's own", async () => {

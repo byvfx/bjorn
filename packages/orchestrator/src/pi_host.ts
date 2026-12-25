@@ -174,7 +174,7 @@ export type PendingEvent = {
   /**
    * What the requests of its held calls that are gone had asked with, by approval id. A crash can
    * undo the turn's step that made such a call but not its request, which may be answered yet: the
-   * call made again goes on from this.
+   * call made again takes this over (`asked_before`).
    */
   asked?: Record<string, OwnGovernance>;
 };
@@ -226,6 +226,8 @@ export type HeldCall = {
    * (6.14). `null` until there is one; not set by an earlier build. See `askedBy`.
    */
   asked?: OwnGovernance | null;
+  /** What the requests of the same call went out with before it was made again. */
+  asked_before?: OwnGovernance;
 };
 
 type TurnState = {
@@ -492,15 +494,18 @@ function restrictSession(turns: TurnState, envelope: EventEnvelope): void {
   if (now !== undefined && now !== had) turns.restricted = now;
 }
 
-/** What the requests of a held call have asked with so far. */
-const askedBy = (call: HeldCall | undefined): Readonly<OwnGovernance> => (call?.asked === null ? NOTHING_ASKED : (call?.asked ?? ASKED_UNKNOWN));
+/** What the requests of a held call have asked with so far, those before it was made again too. */
+function askedBy(call: HeldCall | undefined): Readonly<OwnGovernance> {
+  if (call?.asked === undefined) return ASKED_UNKNOWN;
+  return call.asked ?? call.asked_before ?? NOTHING_ASKED;
+}
 
 /** Held call `id` goes. What its requests asked with stays on the event that made it, while that is unfinished. */
 function dropHeld(turns: TurnState, id: string): void {
   const call = turns.held?.[id];
   if (call === undefined) return;
   const event = turns.pending[call.key];
-  if (event !== undefined && call.asked !== null) event.asked = { ...event.asked, [id]: askedWith(NOTHING_ASKED, askedBy(call)) };
+  if (event !== undefined) event.asked = { ...event.asked, [id]: askedWith(NOTHING_ASKED, askedBy(call)) };
   delete turns.held?.[id];
 }
 
@@ -1745,12 +1750,13 @@ export class PiHost implements SessionHost {
         action_summary: summary,
         expires_at: expiresAt,
         initiator: gate.initiator,
+        asked: null, // nothing yet: #ask
       };
       await session.root.commit(async (tx) => {
         const turns = await tx.doc(TurnDoc);
-        const before = turns.pending[call.key]?.asked?.[id]; // of a call made again
-        const asked = before === undefined ? null : askedWith(NOTHING_ASKED, before); // see #ask
-        turns.held = { ...(turns.held ?? {}), [id]: { ...call, asked } };
+        const before = turns.pending[call.key]?.asked?.[id];
+        if (before !== undefined) call.asked_before = askedWith(NOTHING_ASKED, before);
+        turns.held = { ...(turns.held ?? {}), [id]: call };
         const doc = await tx.doc(AppStateDoc);
         if (doc.state !== null) {
           doc.state.in_flight = doc.state.in_flight.filter((task) => task.task_id !== taskId);
