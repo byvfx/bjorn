@@ -117,7 +117,7 @@ The `governance` block holds the four fields a recipe can set. All four are requ
 | `auth_scope` | List of scope strings copied to the envelope. |
 | `requires_approval` | `true` makes the run stop at the [approval gate](approvals.md) before an export, a workflow queue, or a cook or render that is not a preview. |
 | `routing_policy` | `local_only` or `allow_cloud_escalation`. `local_only` blocks cloud model escalation. |
-| `content_flags` | List of lowercase tokens such as `nudity`, `gore` or `talent_nda`. Any flag forces local-only routing. |
+| `content_flags` | List of lowercase tokens such as `nudity`, `gore` or `talent_nda`. Any flag forces local-only routing. The flags in the [shot's record](routing-and-content-flags.md#the-shots-record) are added to these. |
 
 The fifth governance field of an envelope, `initiator`, is not in the recipe. Whoever runs it
 sets it: `cli:<user>` for `bjorn run`, `schedule:<id>` for a tick.

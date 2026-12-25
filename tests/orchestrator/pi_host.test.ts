@@ -39,7 +39,7 @@ import {
 } from "../../packages/orchestrator/src/index.ts";
 import { listSessionIds, readSession, sessionDetail, sessionLine } from "../../packages/cli/src/sessions.ts";
 import { approvalDecision, webhookMessage } from "../../packages/orchestrator/src/approvals.ts";
-import { bytes, envelope } from "./envelopes.ts";
+import { bytes, envelope, shotRecord, writeShotRecord } from "./envelopes.ts";
 
 const python = resolve(
   process.env.VFX_PYTHON ?? (process.platform === "win32" ? ".venv/Scripts/python.exe" : ".venv/bin/python"),
@@ -203,6 +203,18 @@ const counting = (run: Run) => {
   };
   return { sidecars, ensured };
 };
+/** The path map of a run's folders, and the shot's record under it: none for `null`. */
+const recorded = (run: Run, record: unknown = shotRecord()): PathResolver => {
+  if (record !== null) writeShotRecord(join(run.root, "shows"), record);
+  const root = (name: string) => ({ [currentPlatform()]: join(run.root, name).replaceAll("\\", "/") });
+  return new PathResolver({ roots: { shows: root("shows"), scratch: root("scratch") } });
+};
+/** Records that are no person's word on the flags, and what the audit log says of each. */
+const UNSAID: [string, unknown, RegExp][] = [
+  ["leaves content_flags out", shotRecord({ content_flags: undefined }), /sh010\/shot\.json has no content_flags/],
+  ["is not there", null, /sh010\/shot\.json is not there/],
+  ["is not valid", shotRecord({ fps: "24" }), /sh010\/shot\.json is not a valid shot record \(fps\)/],
+];
 /** The latest user message a scripted model was shown. */
 const lastUser = (seen: Seen | undefined) => JSON.stringify((seen?.messages ?? []).findLast((m) => m.role === "user"));
 /** The text of a user message as the model reads it. */
@@ -1164,9 +1176,9 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(run.lines().filter((line) => line.method === "scene.mutate")).toHaveLength(2);
   });
 
-  test("two scene errors escalate to the cloud model on an open shot", async () => {
+  test("two scene errors escalate to the cloud model on an open shot, whose record says that no flag applies", async () => {
     const run = await setup();
-    const dispatcher = run.dispatcher(run.host());
+    const dispatcher = run.dispatcher(run.host({ paths: recorded(run) }));
     const missing = () => toolUse("scene_inspect", { target: "/obj/missing" });
     run.ollama.setResponses([step(run, missing), step(run, missing)]);
     run.openrouter.setResponses([step(run, () => fauxAssistantMessage(fauxText("handled")))]);
@@ -1191,9 +1203,61 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(run.lines().some((line) => line.kind === "llm_escalation")).toBe(false);
   });
 
+  test("a flag that is only in the shot's record keeps the run off the cloud model, beside the event's own", async () => {
+    const run = await setup();
+    const dispatcher = run.dispatcher(run.host({ paths: recorded(run, shotRecord({ content_flags: ["talent_nda", "gore"] })) }));
+    const missing = () => toolUse("scene_inspect", { target: "/obj/missing" });
+    const handled = () => fauxAssistantMessage(fauxText("handled"));
+    run.ollama.setResponses([step(run, missing), step(run, missing), step(run, handled), step(run, missing), step(run, missing), step(run, handled)]);
+    expect(await dispatcher.handle(new Message_(envelope()))).toBe("completed");
+    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002", content_flags: ["gore", "nudity"] })))).toBe("completed");
+    const local = ["ollama/primary-14b", "ollama/primary-14b", "ollama/fallback-32b"];
+    expect(run.seen.map((s) => s.model)).toEqual([...local, ...local]);
+    expect(run.openrouter.state.callCount).toBe(0);
+    const blocked = run.lines().filter((line) => line.kind === "cloud_escalation_blocked");
+    expect(blocked.map((line) => line.data?.content_flags)).toEqual([["talent_nda", "gore"], ["gore", "nudity", "talent_nda"]]);
+    for (const line of blocked) expect(line.data).not.toHaveProperty("shot_record"); // a person's word, not the lack of one
+  });
+
+  test.each(UNSAID)("a shot whose record %s is a flagged one: its run stays local, and the log says why", async (_label, record, why) => {
+    const run = await setup();
+    const dispatcher = run.dispatcher(run.host({ paths: recorded(run, record) }));
+    const missing = () => toolUse("scene_inspect", { target: "/obj/missing" });
+    run.ollama.setResponses([step(run, missing), step(run, missing), step(run, () => fauxAssistantMessage(fauxText("handled")))]);
+    expect(await dispatcher.handle(new Message_(envelope()))).toBe("completed");
+    expect(run.seen.map((s) => s.model)).toEqual(["ollama/primary-14b", "ollama/primary-14b", "ollama/fallback-32b"]);
+    expect(run.openrouter.state.callCount).toBe(0);
+    const blocked = run.lines().filter((line) => line.kind === "cloud_escalation_blocked");
+    expect(blocked).toHaveLength(1);
+    expect(blocked[0]?.data).toMatchObject({ routed_to: "ollama/fallback-32b", content_flags: [], shot_record: expect.stringMatching(why) });
+  });
+
+  test("a flag set in the record while an event runs on the cloud model stops its next request there; the retry is local", async () => {
+    const run = await setup();
+    const dispatcher = run.dispatcher(run.host({ paths: recorded(run) }));
+    run.openrouter.setResponses([
+      step(run, () => {
+        recorded(run, shotRecord({ content_flags: ["client_nda"] }));
+        return toolUse("scene_inspect", { target: "/" });
+      }),
+      step(run, () => fauxAssistantMessage(fauxText("the cloud model must not answer"))),
+    ]);
+    const task = envelope({ mode: "a2a_task" });
+    expect(await dispatcher.handle(new Message_(task))).toBe("retry");
+    // The second request never reached the provider: refused before it, not only said to be.
+    expect(run.seen.map((s) => s.model)).toEqual(["openrouter/cloud-model"]);
+    expect(run.openrouter.state.callCount).toBe(1);
+    const refused = run.lines().filter((line) => line.kind === "cloud_escalation_blocked");
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toMatchObject({ level: "error", data: { stage: "request", requested: "openrouter/cloud-model", content_flags: ["client_nda"] } });
+    run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("finished locally")))]);
+    expect(await dispatcher.handle(new Message_(task, 2))).toBe("completed");
+    expect(run.seen.map((s) => s.model)).toEqual(["openrouter/cloud-model", "ollama/fallback-32b"]);
+  });
+
   test("an A2A task starts escalated; local_only starts it on the fallback instead", async () => {
     const run = await setup();
-    const dispatcher = run.dispatcher(run.host());
+    const dispatcher = run.dispatcher(run.host({ paths: recorded(run) }));
     run.openrouter.setResponses([step(run, () => fauxAssistantMessage(fauxText("negotiated")))]);
     expect(await dispatcher.handle(new Message_(envelope({ mode: "a2a_task" })))).toBe("completed");
     run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("negotiated locally")))]);
@@ -1815,6 +1879,30 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(paths.toHost(String(previewOf(requests[0])))).toContain("/previews/fx1_0001.mov");
   });
 
+  test.each<[string, unknown, string[], "local_only" | "allow_cloud_escalation"]>([
+    ["with a flag", shotRecord({ content_flags: ["talent_nda"] }), ["talent_nda"], "local_only"],
+    ["that leaves content_flags out", shotRecord({ content_flags: undefined }), [], "local_only"],
+    ["with an empty list", shotRecord(), [], "allow_cloud_escalation"],
+  ])("an approval request follows the shot's record: one %s", async (_label, record, content_flags, routing_policy) => {
+    const run = await setup();
+    const { requests, dispatcher } = gated(run, { paths: recorded(run, record) });
+    run.ollama.setResponses([
+      step(run, () => previewFx(makeFx)),
+      step(run, () => exportOnly(run, "v001")),
+      step(run, () => fauxAssistantMessage(fauxText("waits"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
+    const [request] = requests;
+    expect(EventEnvelope.safeParse(request).success).toBe(true);
+    expect(request).toMatchObject({ governance: { routing_policy, content_flags }, payload: { content_flags } });
+    // The person inside the studio is shown the preview; an outside service gets it on a cleared shot alone.
+    const preview = previewOf(request);
+    expect(preview).toMatch(/\/previews\/fx1_0001\.mov$/);
+    const webhook = webhookMessage(request!.topic, request!.payload as Parameters<typeof webhookMessage>[1], request!.governance.routing_policy);
+    if (routing_policy === "local_only") expect(webhook).not.toHaveProperty("preview_uri");
+    else expect(webhook.preview_uri).toBe(preview);
+  });
+
   test("a preview of a scene the event then rolled back is not shown to the person who approves", async () => {
     const run = await setup();
     const { requests, dispatcher } = gated(run);
@@ -2128,6 +2216,20 @@ describe("handoffs (6.9, ADR-029)", { timeout: 120_000 }, () => {
     expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" })))).toBe("completed");
     expect(published).toHaveLength(1);
     expect((await cycles(run)).at(-1)).not.toHaveProperty("emitted_topic");
+  });
+
+  test.each<[string, unknown, string[], "local_only" | "allow_cloud_escalation"]>([
+    ["with a flag", shotRecord({ content_flags: ["nda"] }), ["nda", "unreleased_ip"], "local_only"],
+    ["that leaves content_flags out", shotRecord({ content_flags: undefined }), ["unreleased_ip"], "local_only"],
+    ["with an empty list", shotRecord(), ["unreleased_ip"], "allow_cloud_escalation"],
+  ])("a handoff follows the shot's record: one %s", async (_label, record, content_flags, routing_policy) => {
+    const run = await setup();
+    const { published, dispatcher } = handing(run, { paths: recorded(run, record) });
+    run.ollama.setResponses([step(run, () => exportFx(run)), step(run, said("fx exported"))]);
+    expect(await dispatcher.handle(new Message_(envelope()))).toBe("completed");
+    expect(published).toHaveLength(1);
+    // The recipe's own flag is there either way; the policy is what the finished event's shot adds.
+    expect(published[0]!.governance).toMatchObject({ routing_policy, content_flags });
   });
 
   test("a handoff that cannot be published fails the try; the retry publishes it without running the turn again", async () => {

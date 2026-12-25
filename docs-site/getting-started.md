@@ -285,6 +285,7 @@ closes the sessions and reaps the sidecars. A second Ctrl+C kills the sidecars a
 | `orchestrator: no sidecar of agents.json started for ...` | No `sidecar_cmd` worked. Give `--agents` a file whose commands exist, such as the mock worker's. |
 | `bjorn: no orchestrator is running: ...` | `bjorn workers` found nothing listening. Start an orchestrator. |
 | `bjorn: no orchestrator serves <show>/<sequence>/<shot>` | Orchestrators are running, but none for that `--target`. |
+| An agent does not use its cloud model, and `audit.jsonl` has `cloud_escalation_blocked` with a `shot_record` | The shot has no `shot.json` that says which content flags apply. [The shot's record](routing-and-content-flags.md#the-shots-record) says what to write. |
 
 The audit trail is `audit.jsonl`, written by the orchestrator's `AuditLog`. `pnpm orchestrator`
 writes it to `logs/` in the repository root unless `--logs` names another folder. The mock

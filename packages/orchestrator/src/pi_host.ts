@@ -32,6 +32,7 @@ import {
   type EventEnvelope,
   type InFlightKind,
   type JsonObject,
+  type LlmRef,
   MAX_CHECKPOINTS,
   type MutateOp,
   type PiDccAppState,
@@ -45,7 +46,6 @@ import {
   SceneValidateParams,
   type Sidecar,
   ERROR_CODES,
-  effectiveRoutingPolicy,
   errorCodeName,
 } from "@vfx-harness/contracts";
 import type { z } from "zod";
@@ -72,7 +72,8 @@ import { utcTimestamp, type AuditInput, type AuditLog } from "./audit_log.ts";
 import { type CycleRecord, WORKFILE_CHANGED_NOTICE, cycleSummary, pinnedInvariants, pruneToolResults } from "./compaction.ts";
 import { LeaseHeldError, type SessionHost, SidecarBusyError } from "./dispatcher.ts";
 import { type EventPublisher, type Handoffs, handoffEnvelope } from "./handoffs.ts";
-import { LlmRouter, type Route, type RouteContext, RoutingError, TriggerCounter, llmName } from "./llm_routing.ts";
+import { guardedModels } from "./llm_models.ts";
+import { LlmRouter, type Route, type RouteContext, type RouteGovernance, RoutingError, TriggerCounter, llmName } from "./llm_routing.ts";
 import { PathMapError, type PathResolver } from "./path_map.ts";
 import {
   HOST_NOTICE,
@@ -86,6 +87,7 @@ import {
   oneLine,
   withProvenance,
 } from "./provenance.ts";
+import { readShotFlags, withShotFlags } from "./shot_record.ts";
 import { type ParamsOf, RpcCallError, type SidecarClient } from "./sidecar_client.ts";
 import { attachReplacedScene, sameHostPath } from "./supervisor.ts";
 import { type ToolSchema, toolParameters } from "./tool_schema.ts";
@@ -119,6 +121,7 @@ export type PendingEvent = {
   idempotency_key: string;
   agent: string;
   auth_scope: string[];
+  /** The envelope's own two: what the event runs under is `#governance`, with the shot's record joined in. */
   routing_policy: "local_only" | "allow_cloud_escalation";
   content_flags: string[];
   /** 1, then one more for each failed run: it names the submission (`<key>#<tries>`). */
@@ -154,7 +157,10 @@ export type PendingEvent = {
   preview?: { uri: string; sidecar?: string };
   /** A scene.validate failed after that export: the file is not handed on (6.9). A new export clears it. */
   artifact_failed?: boolean;
-  /** What a handoff's event takes from this one's envelope (6.9), kept since a crashed turn is finished without it. */
+  /**
+   * What a handoff's event takes from this one's envelope (6.9), kept since a crashed turn is
+   * finished without it. It names the shot whose record `#governance` reads.
+   */
   origin?: HandoffOrigin;
   /** Set for an event with `requires_approval`: what a request for one of its calls is built from. */
   gate?: GateContext;
@@ -342,7 +348,8 @@ export interface PiHostOptions {
   events?: EventPublisher;
   /**
    * path_map.json: a logical URI (`shows://…`) in a call's params or the session's workfile is
-   * sent to the sidecar as this host's path (6.6). Without it, sent as it is.
+   * sent to the sidecar as this host's path (6.6). Without it, sent as it is, and no shot's
+   * record is found (6.14): every event is then `local_only`.
    */
   paths?: PathResolver;
 }
@@ -895,7 +902,7 @@ export class PiHost implements SessionHost {
     let pending = await this.#admit(session, envelope);
     session.triggers = new TriggerCounter();
     const triggers = envelope.routing.mode === "a2a_task" ? ["a2a_negotiation"] : [];
-    session.route = this.#router.start(this.#routeContext(session, pending), triggers);
+    session.route = this.#router.start(await this.#routeContext(session, pending), triggers);
     await session.root.configure(
       { model: modelRef(session.route), maxTurns: session.agent.max_turns_per_event },
       context,
@@ -1255,6 +1262,7 @@ export class PiHost implements SessionHost {
       return [];
     }
     const artifact = pending.artifact_uri;
+    const { routing_policy, content_flags } = await this.#governance(pending);
     const topics: string[] = [];
     for (const handoff of handoffs) {
       try {
@@ -1267,8 +1275,8 @@ export class PiHost implements SessionHost {
             idempotency_key: key,
             trace_id: pending.trace_id,
             ...origin,
-            routing_policy: pending.routing_policy,
-            content_flags: pending.content_flags,
+            routing_policy,
+            content_flags,
             // The sidecar reports the host's path; the next agent is told the logical one.
             artifact_uri: this.#options.paths?.toLogical(artifact) ?? artifact,
           },
@@ -1336,12 +1344,17 @@ export class PiHost implements SessionHost {
     };
     const registry = createRegistry();
     registry.install(this.#extension(session));
+    // An interrupted turn may go on, and ask its model, before the open below has returned.
+    let opened: (harness: Harness) => void = () => {};
+    const opening = new Promise<Harness>((done) => (opened = done));
+    const models = guardedModels(this.#options.models, async (llm) => this.#checkRequest(session, await opening, llm));
     const harness = await Harness.open(
       storage,
-      { models: this.#options.models, registry, ...(this.#options.settings ? { settings: this.#options.settings } : {}) },
+      { models, registry, ...(this.#options.settings ? { settings: this.#options.settings } : {}) },
       context,
     );
     session.harness = harness;
+    opened(harness);
     session.root = await harness.root(context, {
       agent: { model: modelRef({ tier: "primary", llm: agent.primary_llm }), maxTurns: agent.max_turns_per_event },
     });
@@ -1498,20 +1511,7 @@ export class PiHost implements SessionHost {
             const pruned = pruneToolResults(request.messages);
             return pruned === undefined ? undefined : { messages: pruned };
           },
-          beforeProviderRequest: async (request, api) => {
-            // Guardrail 5, last line: nothing leaves for a cloud API while a local-only event runs.
-            const event = currentEvent(await api.snapshot(TurnDoc, context));
-            if (event !== undefined) {
-              const policy = effectiveRoutingPolicy({ routing_policy: event.routing_policy, content_flags: event.content_flags });
-              if (policy === "local_only" && !this.#router.isLocal({ provider: request.model.provider, model: request.model.id })) {
-                this.#write(session, event.trace_id, {
-                  level: "error",
-                  kind: "cloud_escalation_blocked",
-                  data: { agent: session.agent.name, requested: `${request.model.provider}/${request.model.id}`, stage: "request" },
-                });
-                throw new RoutingError(`refused to send a local_only event to ${request.model.provider}`);
-              }
-            }
+          beforeProviderRequest: (request) => {
             // Both formats name the output cap max_tokens (or max_completion_tokens); others are left alone.
             if (request.model.api !== "openai-completions" && request.model.api !== "anthropic-messages") return undefined;
             const field = (request.model.compat as { maxTokensField?: string } | undefined)?.maxTokensField;
@@ -1585,6 +1585,7 @@ export class PiHost implements SessionHost {
     const now = this.#now();
     const ttl = this.#options.approvalTtlSec ?? APPROVAL_TTL_SEC;
     const expiresAt = stored?.expires_at ?? utcTimestamp(new Date(now.getTime() + ttl * 1000));
+    const { routing_policy, content_flags } = await this.#governance(event);
     const request = approvalRequest(
       {
         approval_id: id,
@@ -1604,8 +1605,8 @@ export class PiHost implements SessionHost {
           initiator: gate.initiator,
           auth_scope: event.auth_scope,
           requires_approval: true,
-          routing_policy: event.routing_policy,
-          content_flags: event.content_flags,
+          routing_policy,
+          content_flags: [...content_flags],
         },
         action_summary: summary,
         // A replayed turn asks with the preview the event has by then, which counts only if
@@ -1925,17 +1926,54 @@ export class PiHost implements SessionHost {
   /** A sidecar error may fire an escalation trigger: the rest of the turn runs on the new route. */
   async #onError(session: OpenSession, event: PendingEvent, error: RpcCallError): Promise<void> {
     for (const trigger of session.triggers.record(error.code, error.detail)) {
-      const route = this.#router.escalate(this.#routeContext(session, event), trigger);
+      const route = this.#router.escalate(await this.#routeContext(session, event), trigger);
       if (route === undefined || (session.route !== null && llmName(route.llm) === llmName(session.route.llm))) continue;
       session.route = route;
       await session.root.configure({ model: modelRef(route) }, context);
     }
   }
 
-  #routeContext(session: OpenSession, event: PendingEvent): RouteContext {
+  /**
+   * The governance an event runs under: its envelope's, with the shot record's flags joined in
+   * (6.14). Read from the file at each use and kept nowhere, so a flag set while an event waits,
+   * runs or is retried holds from then on, for its route, its requests and what it hands on.
+   */
+  async #governance(event: Readonly<PendingEvent>): Promise<RouteGovernance> {
+    return withShotFlags(event, await readShotFlags(this.#options.paths, event.origin));
+  }
+
+  /**
+   * Guardrail 5, last line: nothing leaves for a cloud API while a local-only event runs. Throws
+   * before the provider is handed the request (`guardedModels`). The shot's record is read again
+   * here, so a flag set while the event runs holds from its next request on: that one is
+   * refused, its turn fails, and the retry is routed by the flag. With no event in hand nobody
+   * has said that the session's transcript may leave, so nothing does.
+   */
+  async #checkRequest(session: OpenSession, harness: Harness, llm: LlmRef): Promise<void> {
+    if (this.#router.isLocal(llm)) return;
+    const event = currentEvent(await harness.snapshot(TurnDoc, context));
+    const { routing_policy, content_flags, shot_record }: RouteGovernance =
+      event === undefined ? { routing_policy: "local_only", content_flags: [] } : await this.#governance(event);
+    if (routing_policy !== "local_only") return;
+    this.#write(session, event?.trace_id, {
+      level: "error",
+      kind: "cloud_escalation_blocked",
+      ...(event === undefined ? {} : { event_id: event.event_id }),
+      data: {
+        agent: session.agent.name,
+        requested: llmName(llm),
+        stage: "request",
+        content_flags: [...content_flags],
+        ...(shot_record === undefined ? {} : { shot_record }),
+      },
+    });
+    throw new RoutingError(`refused to send ${event === undefined ? "a session with no event in hand" : "a local_only event"} to ${llm.provider}`);
+  }
+
+  async #routeContext(session: OpenSession, event: PendingEvent): Promise<RouteContext> {
     return {
       agent: session.agent,
-      governance: { routing_policy: event.routing_policy, content_flags: event.content_flags },
+      governance: await this.#governance(event),
       trace_id: event.trace_id,
       session_id: session.sessionId,
       event_id: event.event_id,
@@ -1949,9 +1987,9 @@ export class PiHost implements SessionHost {
     );
   }
 
-  #write(session: OpenSession, traceId: string, entry: Omit<AuditInput, "ts" | "dcc" | "session_id" | "trace_id">): void {
+  #write(session: OpenSession, traceId: string | undefined, entry: Omit<AuditInput, "ts" | "dcc" | "session_id" | "trace_id">): void {
     try {
-      this.#options.audit?.write({ ...entry, trace_id: traceId, session_id: session.sessionId, dcc: session.agent.dcc });
+      this.#options.audit?.write({ ...entry, ...(traceId === undefined ? {} : { trace_id: traceId }), session_id: session.sessionId, dcc: session.agent.dcc });
     } catch (error) {
       process.emitWarning(`could not write the ${entry.kind} audit line: ${(error as Error).message}`);
     }

@@ -62,6 +62,7 @@ export {
   GeometryNeed,
   Input,
   Inputs,
+  PathSegment,
   Millimetres,
   ShotRecord,
   ShotType,

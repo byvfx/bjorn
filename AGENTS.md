@@ -112,6 +112,11 @@ first, agreed with the user, then the schema, then the code.
   `config/path_map.json`, the `AuditLog` (`logs/audit.jsonl`, rotated daily) and the `Redactor`
   every line goes through. `Handoffs` (`src/handoffs.ts`, 6.9) reads the recipes `agents.json`
   names under `handoffs`, and the host publishes one when an event completes with an export.
+  The content flags of the shot's `shot.json` join every run's (`src/shot_record.ts`, spec
+  6.14): `#governance` in `src/pi_host.ts` reads them afresh at each use, and whatever routes,
+  sends, asks or hands on takes its flags from there, never from the pending event. A record
+  that does not say is `local_only`. What must refuse a model request goes in `guardedModels`
+  (`src/llm_models.ts`): Pi Durable skips a hook that throws and sends the request.
   A session no event has given a workfile opens its agent's own, the `workfile` template of
   its `agents.json` entry (`agentWorkfile` in `src/agents.ts`, spec 5.12, ADR-033), and the
   host keeps the worker's `dcc_context` in the session's state (6.9). Before each event the
