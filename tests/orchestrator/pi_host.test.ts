@@ -243,7 +243,7 @@ const leftByAnEarlierBuild = async (run: Run, change: (turns: Turns) => void) =>
 /** What an earlier build kept of a session: no restriction, whatever its events were, and nothing of what its requests asked with. */
 const unkept = (turns: Turns) => {
   delete turns.restricted;
-  delete turns.restriction_kept;
+  for (const event of Object.values(turns.pending)) delete event.restriction_kept;
   for (const call of Object.values(turns.held ?? {})) delete call.asked;
 };
 /** Records that are no person's word on the flags, and what the audit log says of each. */
@@ -1464,6 +1464,28 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(refused[0]).toMatchObject({ event_id: "evt_later_2", data: { stage: "request", content_flags: ["talent_nda"], session_restricted_by: "evt_test_0001" } });
   });
 
+  test("an unfinished event an earlier build took up after this one had the session restricts it too", async () => {
+    const run = await setup();
+    const paths = recorded(run);
+    const before = run.host({ paths, ownerId: "host-a:1", leaseTtlSec: 60 });
+    run.ollama.setResponses([answers(run, "done"), () => fauxAssistantMessage([], { stopReason: "error", errorMessage: "no such model" }), answers(run, "locally")]);
+    expect(await run.dispatcher(before).handle(new Message_(envelope()))).toBe("completed");
+    expect(await run.dispatcher(before).handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" })))).toBe("retry");
+    await before.close();
+    // That build was put back in between: the second event is its own, and what this one kept is still there.
+    await leftByAnEarlierBuild(run, (turns) => {
+      const entry = turns.pending[KEY2]!;
+      entry.content_flags = ["talent_nda"];
+      delete entry.restriction_kept;
+    });
+
+    const after = run.host({ paths, ownerId: "host-b:2", now: () => new Date(Date.now() + 120_000) });
+    run.openrouter.setResponses([answers(run, "the cloud model must not answer")]);
+    expect(await run.dispatcher(after).handle(later(3))).toBe("completed");
+    expect(run.seen.at(-1)?.model).toBe("ollama/fallback-32b");
+    expect(run.openrouter.state.callCount).toBe(0);
+  });
+
   test("an event whose record alone goes into the session restricts it too", async () => {
     const run = await setup();
     const host = run.host({ paths: recorded(run) });
@@ -2453,40 +2475,52 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(run.seen.at(-1)?.model).toBe("ollama/fallback-32b");
   });
 
-  test("a record that changes at every look does not keep a request from going out", { timeout: 20_000 }, async () => {
+  test.each<[string, (look: number) => string[]]>([
+    ["has two flags in turn", (look) => [look % 2 === 0 ? "gore" : "talent_nda"]],
+    ["has two flags in turn, and then none", (look) => (look > 4 ? [] : [look % 2 === 0 ? "gore" : "talent_nda"])],
+    ["has another flag at each look", (look) => [`review_${look}`]],
+  ])("a request goes out while the shot's record keeps changing, and its call says what it had: one that %s", { timeout: 20_000 }, async (_label, flagsAt) => {
     const run = await setup();
     const paths = recorded(run);
-    const files = ["gore", "talent_nda"].map((flag) => {
-      const file = join(run.root, `${flag}.json`);
-      writeFileSync(file, JSON.stringify(shotRecord({ content_flags: [flag] })));
-      return file;
-    });
     const toHost = paths.toHost.bind(paths);
     let exporting = false;
     let reads = 0;
-    // One look at the record reads it twice.
-    paths.toHost = (uri) => (exporting && uri.endsWith("/shot.json") ? files[Math.floor(reads++ / 2) % 2]! : toHost(uri));
-    const { requests, dispatcher } = gated(run, { paths });
+    paths.toHost = (uri) => {
+      if (!exporting || !uri.endsWith("/shot.json")) return toHost(uri);
+      const look = Math.floor(reads++ / 2); // one look at the record reads it twice
+      const file = join(run.root, `look_${look}.json`);
+      writeFileSync(file, JSON.stringify(shotRecord({ content_flags: flagsAt(look) })));
+      return file;
+    };
+    const first = gated(run, { paths, ownerId: "host-a:1", leaseTtlSec: 60 });
     run.ollama.setResponses([
       step(run, () => ((exporting = true), exportFx(run))),
       step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
       step(run, () => fauxAssistantMessage(fauxText("fx1 exported"))),
     ]);
-    expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
-    expect(requests).toHaveLength(1);
-    expect(["gore", "talent_nda"]).toContain(requests[0]?.governance.content_flags.join());
-    expect(await dispatcher.handle(decide(requests[0]!, "approved"))).toBe("completed");
-    exporting = false; // a person clears it: neither flag was an event's own
+    expect(await first.dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
+    expect(first.requests).toHaveLength(1);
+    const { routing_policy, content_flags } = first.requests[0]!.governance;
+    exporting = false; // a person clears it: none of these flags was an event's own
+    await first.host.close();
+    let asked: unknown;
+    await leftByAnEarlierBuild(run, (turns) => (asked = JSON.parse(JSON.stringify(Object.values(turns.held ?? {})[0]?.asked))));
+    expect(asked).toEqual({ routing_policy, content_flags });
+
+    const { dispatcher } = gated(run, { paths, ownerId: "host-b:2", now: () => new Date(Date.now() + 120_000) });
+    expect(await dispatcher.handle(decide(first.requests[0]!, "approved"))).toBe("completed");
     run.openrouter.setResponses([step(run, () => fauxAssistantMessage(fauxText("negotiated")))]);
     expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002", mode: "a2a_task" })))).toBe("completed");
     expect(run.seen.at(-1)?.model).toBe("openrouter/cloud-model");
   });
 
-  test.each<[string, unknown, string]>([
-    ["was local_only for want of a record restricts nothing for good", null, "openrouter/cloud-model"],
+  test.each<[string, string, unknown, string]>([
+    ["an earlier build", "was local_only for want of a record restricts nothing for good", null, "openrouter/cloud-model"],
     // Whose flag it was is not known: it may have been the event's own.
-    ["had a flag restricts the session", shotRecord({ content_flags: ["gore"] }), "ollama/fallback-32b"],
-  ])("an unfinished approval an earlier build left, whose request %s", async (_label, record, model) => {
+    ["an earlier build", "had a flag restricts the session", shotRecord({ content_flags: ["gore"] }), "ollama/fallback-32b"],
+    // Here it is known: the record's.
+    ["this build", "had a flag of the record restricts nothing for good", shotRecord({ content_flags: ["gore"] }), "openrouter/cloud-model"],
+  ])("an unfinished approval %s left, whose request %s", async (by, _label, record, model) => {
     const run = await setup();
     const before = gated(run, { paths: recorded(run, record), ownerId: "host-a:1", leaseTtlSec: 60 });
     let reached = () => {};
@@ -2503,7 +2537,7 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     await hung;
     await before.host.close();
     await dying.catch(() => {});
-    await leftByAnEarlierBuild(run, unkept);
+    if (by === "an earlier build") await leftByAnEarlierBuild(run, unkept);
     // A person has cleared the shot, and another event comes first: it finishes the approval's turn.
     const { dispatcher } = gated(run, { paths: recorded(run), ownerId: "host-b:2", now: () => new Date(Date.now() + 120_000) });
     run.openrouter.setResponses([step(run, () => fauxAssistantMessage(fauxText("negotiated")))]);

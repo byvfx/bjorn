@@ -166,6 +166,11 @@ export type PendingEvent = {
   origin?: HandoffOrigin;
   /** Set for an event with `requires_approval`: what a request for one of its calls is built from. */
   gate?: GateContext;
+  /**
+   * What the event says of itself is on the session (6.14). Not set by an earlier build, which
+   * kept none and may have had the session since: see `restrictByUnfinished`.
+   */
+  restriction_kept?: true;
 };
 
 /** The parts of an event's envelope its handoffs repeat (ADR-029). */
@@ -234,8 +239,6 @@ type TurnState = {
   workfile_changed?: boolean;
   /** An event with a content flag, or a `local_only` one, was taken up: so is every later one, for good (6.14). */
   restricted?: SessionRestriction;
-  /** `restricted` has what the events of an earlier build say too, which kept none (`restrictByUnfinished`). */
-  restriction_kept?: true;
 };
 
 /** What tells a file written again from the one that was opened: where it is, when it was last written, how long it is. */
@@ -393,7 +396,7 @@ const BUSY_BACKOFF_MAX_MS = 5_000;
 
 /** How long an attach waits out a lock a call still holds, unless `openWaitMs` says: the supervisor's own scene.open timeout. */
 const OPEN_TIMEOUT_MS = 120_000;
-/** Readings of the shot's record for one approval request that may each replace the last. */
+/** Readings of the shot's record for one approval request: it goes out with the last, however often that changes. */
 const MAX_ASKED_READS = 5;
 /** Restarts under one event the model is asked to redo; past that the event fails and retries. */
 const MAX_REDOS = 2;
@@ -482,19 +485,21 @@ function restrictSession(turns: TurnState, envelope: EventEnvelope): void {
   if (now !== undefined && now !== had) turns.restricted = now;
 }
 
+/** The events an earlier build left unfinished, of which it wrote no restriction down. */
+const unkept = (turns: Readonly<TurnState> | undefined) => Object.values(turns?.pending ?? {}).filter((event) => event.restriction_kept !== true);
+
 /**
  * An earlier build kept no restriction, and may have left events it had not finished, whose
- * messages may be in the transcript: what they say of themselves is written down once, as the
- * session is opened, before any turn of it can go on or be finished.
+ * messages may be in the transcript: what they say of themselves is written down as the session
+ * is opened, before any turn of it can go on or be finished. Each event says whether that was
+ * done, not the session: that build may be put back, and take up more of them.
  */
 function restrictByUnfinished(turns: TurnState): void {
-  const had = turns.restricted;
-  const now = Object.values(turns.pending).reduce(
-    (so_far, event) => restrictedBy(so_far, event.event_id, event, event.topic === "workflow.approved" ? ASKED_UNKNOWN : undefined),
-    had,
-  );
-  if (now !== undefined && now !== had) turns.restricted = now;
-  turns.restriction_kept = true;
+  for (const event of unkept(turns)) {
+    const now = restrictedBy(turns.restricted, event.event_id, event, event.topic === "workflow.approved" ? ASKED_UNKNOWN : undefined);
+    if (now !== undefined && now !== turns.restricted) turns.restricted = now;
+    event.restriction_kept = true;
+  }
 }
 
 const LONG_OPS: Readonly<Record<string, InFlightKind>> = {
@@ -933,6 +938,7 @@ export class PiHost implements SessionHost {
           hop_count: envelope.trace.hop_count,
           max_hops: envelope.trace.max_hops,
         },
+        restriction_kept: true,
       };
       const workfile = (await tx.doc(AppStateDoc)).state?.pipeline_target.workfile;
       if (workfile !== undefined && workfile !== "unset") fresh.workfile = workfile;
@@ -1406,7 +1412,8 @@ export class PiHost implements SessionHost {
     };
     const registry = createRegistry();
     registry.install(this.#extension(session));
-    // An interrupted turn may go on, and ask its model, before the open below has returned.
+    // An interrupted turn may go on, and ask its model, once the harness is open: the check waits
+    // until what an earlier build's events say of themselves is written down.
     let opened: (harness: Harness) => void = () => {};
     const opening = new Promise<Harness>((done) => (opened = done));
     const models = guardedModels(this.#options.models, async (llm) => this.#checkRequest(session, await opening, llm));
@@ -1416,13 +1423,13 @@ export class PiHost implements SessionHost {
       context,
     );
     session.harness = harness;
-    opened(harness);
     session.root = await harness.root(context, {
       agent: { model: modelRef({ tier: "primary", llm: agent.primary_llm }), maxTurns: agent.max_turns_per_event },
     });
-    if ((await harness.snapshot(TurnDoc, context))?.restriction_kept !== true) {
+    if (unkept(await harness.snapshot(TurnDoc, context)).length > 0) {
       await session.root.commit(async (tx) => restrictByUnfinished(await tx.doc(TurnDoc)), context);
     }
+    opened(harness);
     if (this.#closed) {
       await harness.close(context);
       throw new TurnFailedError("the Pi host is closed");
@@ -1657,12 +1664,10 @@ export class PiHost implements SessionHost {
       // not on the call.
       const before = (await session.harness.snapshot(TurnDoc, context))?.held?.[id]?.asked ?? ASKED_UNKNOWN;
       let governance = await this.#governance(session.harness, event);
-      let asked = askedWith(before, governance);
-      // On the held call before it is out, and the record read again after that wait. For a record
-      // that keeps changing the readings are joined after a few, so that one adds nothing.
-      for (let reads = 1; await this.#recordAsked(session, id, asked); reads++) {
+      // On the held call before it is out, and the record read again after that wait. What goes
+      // out is always the reading the call has.
+      for (let reads = 1; (await this.#recordAsked(session, id, askedWith(before, governance))) && reads < MAX_ASKED_READS; reads++) {
         governance = await this.#governance(session.harness, event);
-        asked = askedWith(reads < MAX_ASKED_READS ? before : asked, governance);
       }
       const { routing_policy, content_flags } = governance;
       return approvalRequest(
