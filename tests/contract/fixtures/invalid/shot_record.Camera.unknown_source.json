@@ -1,0 +1,9 @@
+{
+  "schema": "shot_record.v1.json",
+  "definition": "Camera",
+  "why": "The camera data's source is one of the listed ones.",
+  "data": {
+    "lens_mm": 35,
+    "source": "guess"
+  }
+}

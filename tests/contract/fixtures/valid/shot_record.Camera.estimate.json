@@ -1,0 +1,9 @@
+{
+  "schema": "shot_record.v1.json",
+  "definition": "Camera",
+  "why": "A focal length estimated from vanishing points and nothing else.",
+  "data": {
+    "lens_mm": 15.2,
+    "source": "estimate"
+  }
+}

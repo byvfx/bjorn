@@ -1,0 +1,11 @@
+{
+  "schema": "shot_record.v1.json",
+  "definition": "Camera",
+  "why": "A 2x anamorphic plate's lens from the EXR header.",
+  "data": {
+    "lens_mm": 50,
+    "sensor_width_mm": 27.99,
+    "pixel_aspect": 2,
+    "source": "exr_header"
+  }
+}

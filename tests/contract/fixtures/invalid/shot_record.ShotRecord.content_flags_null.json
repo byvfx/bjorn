@@ -1,0 +1,20 @@
+{
+  "schema": "shot_record.v1.json",
+  "definition": "ShotRecord",
+  "why": "Flags nobody has set are left out, never null.",
+  "data": {
+    "show": "DEMO",
+    "sequence": "s010",
+    "shot": "sh010",
+    "frames": [
+      993,
+      1032
+    ],
+    "fps": 24,
+    "size": [
+      1920,
+      1080
+    ],
+    "content_flags": null
+  }
+}

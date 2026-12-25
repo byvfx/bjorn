@@ -1,0 +1,21 @@
+{
+  "schema": "shot_record.v1.json",
+  "definition": "Gate",
+  "why": "A shot type of other needs a note.",
+  "data": {
+    "set_by": "artist",
+    "set_at": "2026-12-24T18:00:00-08:00",
+    "shot_type": "other",
+    "camera_move": "free",
+    "geometry": "supplied",
+    "inputs": {
+      "plate": {
+        "uri": "shows://DEMO/s010/sh010/in/plate"
+      },
+      "scan": {
+        "uri": "shows://DEMO/s010/sh010/in/scan/set.abc",
+        "note": "the vendor's track geometry"
+      }
+    }
+  }
+}

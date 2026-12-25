@@ -1,0 +1,18 @@
+{
+  "schema": "shot_record.v1.json",
+  "definition": "Gate",
+  "why": "The gate is a person's: a tool's suggestion goes beside it.",
+  "data": {
+    "set_by": "artist",
+    "set_at": "2026-12-24T09:00:00Z",
+    "shot_type": "full_cg",
+    "camera_move": "locked_off",
+    "geometry": "not_needed",
+    "inputs": {},
+    "suggested": {
+      "camera_move": "nodal",
+      "by": "rotation_fit",
+      "at": "2026-12-24T12:00:00Z"
+    }
+  }
+}

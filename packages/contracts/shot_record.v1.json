@@ -1,0 +1,221 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vfx-agent-harness.invalid/contracts/shot_record.v1.json",
+  "title": "shot.json v1",
+  "description": "A shot's record (spec sections 6.11 and 6.14, ADR-036, ADR-048): its facts, the camera data known for it, and the tracking gate a person sets. Kept at shows://<show>/<sequence>/<shot>/shot.json. The gate is a person's word and no tool writes it: auto-detection writes only `suggested`, beside it.",
+  "$ref": "#/$defs/ShotRecord",
+  "$defs": {
+    "NonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "Token": {
+      "description": "A lowercase name: a detector, a flag.",
+      "type": "string",
+      "pattern": "^[a-z0-9_]+$"
+    },
+    "Timestamp": {
+      "description": "ISO-8601 / RFC 3339 date-time with an explicit offset. A pattern, not `format`, so every validator applies the same rule.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$"
+    },
+    "LogicalUri": {
+      "description": "`<root>://<path relative to the root>`, as path_map.v1.json has it.",
+      "type": "string",
+      "pattern": "^[a-z0-9_]+://(?:(?:[^/.\\\\][^/\\\\]*|\\.|\\.[^/.\\\\][^/\\\\]*|\\.\\.[^/\\\\]+)(?:/(?:[^/.\\\\][^/\\\\]*|\\.|\\.[^/.\\\\][^/\\\\]*|\\.\\.[^/\\\\]+))*)?/?$"
+    },
+    "PathSegment": {
+      "description": "A name that is one folder of the record's own path: a segment of a LogicalUri, so no slash or backslash, and neither `.` nor `..`.",
+      "type": "string",
+      "pattern": "^(?:[^/.\\\\][^/\\\\]*|\\.[^/.\\\\][^/\\\\]*|\\.\\.[^/\\\\]+)$"
+    },
+    "FrameRange": {
+      "description": "[first_frame, last_frame].",
+      "type": "array",
+      "prefixItems": [
+        { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 }
+      ],
+      "items": false,
+      "minItems": 2
+    },
+    "ContentFlags": {
+      "description": "ADR-017. Any flag (e.g. nudity, gore, talent_nda) forces local-only routing and strips webhook preview media.",
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z0-9_]+$" }
+    },
+    "JsonValue": {
+      "description": "Any JSON value. A number at any depth is within ±(2^53 − 1), so TypeScript and Python read the same number (OQ-005).",
+      "anyOf": [
+        { "type": ["null", "boolean", "string"] },
+        { "type": "number", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        { "type": "array", "items": { "$ref": "#/$defs/JsonValue" } },
+        { "$ref": "#/$defs/JsonObject" }
+      ]
+    },
+    "JsonObject": {
+      "description": "An open JSON object: any keys, each value a JsonValue.",
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/JsonValue" }
+    },
+    "Size": {
+      "description": "[width, height] of the plate in pixels.",
+      "type": "array",
+      "prefixItems": [
+        { "type": "integer", "minimum": 1, "maximum": 1000000 },
+        { "type": "integer", "minimum": 1, "maximum": 1000000 }
+      ],
+      "items": false,
+      "minItems": 2
+    },
+    "Millimetres": {
+      "description": "A length in millimetres: a focal length or a sensor's side.",
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 100000
+    },
+    "CameraSource": {
+      "description": "Where the camera data came from. `estimate` is a tool's (vanishing points, a single-image calibration): the gate treats it as weaker than the rest.",
+      "enum": ["camera_report", "exr_header", "delivered_camera", "lens_grid", "person", "estimate"]
+    },
+    "Camera": {
+      "description": "The camera data known for the plate. A tracker solves better with it, and on a shot that only turns it cannot solve the focal length at all (ADR-048).",
+      "type": "object",
+      "properties": {
+        "lens_mm": { "$ref": "#/$defs/Millimetres" },
+        "sensor_width_mm": { "$ref": "#/$defs/Millimetres" },
+        "sensor_height_mm": { "$ref": "#/$defs/Millimetres" },
+        "pixel_aspect": {
+          "description": "Width over height of one pixel: 2 for a 2x anamorphic plate read unsqueezed.",
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 10
+        },
+        "source": { "$ref": "#/$defs/CameraSource" }
+      },
+      "additionalProperties": false
+    },
+    "ShotType": {
+      "description": "What the shot is: CG added to a plate, all CG, a 2.5D (projection) shot, or other (then `note` says what).",
+      "enum": ["cg_addition", "full_cg", "2_5d", "other"]
+    },
+    "CameraMove": {
+      "description": "How the camera moves: not at all, turning about its lens (no parallax), panning or tilting on a head (little parallax), moving freely, or other (then `note` says what).",
+      "enum": ["locked_off", "nodal", "pan_tilt", "free", "other"]
+    },
+    "GeometryNeed": {
+      "description": "Geometry for the track: supplied with the shot, to be built to help the track, or not needed.",
+      "enum": ["supplied", "to_build", "not_needed"]
+    },
+    "Input": {
+      "description": "Something the shot has. Present means it is there; `uri` says where, when known.",
+      "type": "object",
+      "properties": {
+        "uri": { "$ref": "#/$defs/LogicalUri" },
+        "note": { "$ref": "#/$defs/NonEmptyString" }
+      },
+      "additionalProperties": false
+    },
+    "Inputs": {
+      "description": "What the shot has besides its camera data. An input left out is one the shot does not have.",
+      "type": "object",
+      "properties": {
+        "plate": { "$ref": "#/$defs/Input" },
+        "lens_grid": { "$ref": "#/$defs/Input" },
+        "survey": { "$ref": "#/$defs/Input" },
+        "set_photos": { "$ref": "#/$defs/Input" },
+        "scan": { "$ref": "#/$defs/Input" },
+        "geometry": { "$ref": "#/$defs/Input" }
+      },
+      "additionalProperties": false
+    },
+    "Suggestion": {
+      "description": "What a tool measured and suggests. Shown beside the person's choice and never put in its place. Beside `by` and `at` it holds at least one choice or its evidence.",
+      "type": "object",
+      "properties": {
+        "shot_type": { "$ref": "#/$defs/ShotType" },
+        "camera_move": { "$ref": "#/$defs/CameraMove" },
+        "geometry": { "$ref": "#/$defs/GeometryNeed" },
+        "by": { "$ref": "#/$defs/Token" },
+        "at": { "$ref": "#/$defs/Timestamp" },
+        "evidence": { "$ref": "#/$defs/JsonObject", "minProperties": 1 }
+      },
+      "required": ["by", "at"],
+      "minProperties": 3,
+      "additionalProperties": false
+    },
+    "Gate": {
+      "description": "The tracking gate: what a person (the artist, or the client through them) says the shot is. A choice of `other` needs a `note`.",
+      "type": "object",
+      "properties": {
+        "set_by": { "$ref": "#/$defs/NonEmptyString" },
+        "set_at": { "$ref": "#/$defs/Timestamp" },
+        "shot_type": { "$ref": "#/$defs/ShotType" },
+        "camera_move": { "$ref": "#/$defs/CameraMove" },
+        "zoom": {
+          "description": "The focal length changes during the shot. Left out: it does not.",
+          "type": "boolean"
+        },
+        "geometry": { "$ref": "#/$defs/GeometryNeed" },
+        "inputs": { "$ref": "#/$defs/Inputs" },
+        "note": { "$ref": "#/$defs/NonEmptyString" }
+      },
+      "required": ["set_by", "set_at", "shot_type", "camera_move", "geometry", "inputs"],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": { "properties": { "shot_type": { "const": "other" } }, "required": ["shot_type"] },
+          "then": { "properties": { "note": { "$ref": "#/$defs/NonEmptyString" } }, "required": ["note"] }
+        },
+        {
+          "if": { "properties": { "camera_move": { "const": "other" } }, "required": ["camera_move"] },
+          "then": { "properties": { "note": { "$ref": "#/$defs/NonEmptyString" } }, "required": ["note"] }
+        }
+      ]
+    },
+    "ShotRecord": {
+      "type": "object",
+      "properties": {
+        "show": { "$ref": "#/$defs/PathSegment" },
+        "sequence": { "$ref": "#/$defs/PathSegment" },
+        "shot": { "$ref": "#/$defs/PathSegment" },
+        "frames": {
+          "description": "The shot's first and last frame, handles included: the range its plate covers, and the one its track, its renders and its comp are made over.",
+          "$ref": "#/$defs/FrameRange"
+        },
+        "handles": {
+          "description": "How many of `frames` at each end are handles: the cut uses frames[0] + handles to frames[1] - handles. 0 says there are none. Left out: nobody has said, which a reader that needs the cut asks about and never takes for 0. That a frame is left between the handles is the reader's to check: a schema cannot.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "fps": {
+          "description": "Frames a second: 24, 25, 23.976.",
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000
+        },
+        "size": { "$ref": "#/$defs/Size" },
+        "colour_config": {
+          "description": "The OCIO config, as a path relative to the record or a logical URI.",
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "content_flags": {
+          "description": "What a person said of the shot's content. An empty list says that none applies. Left out: nobody has said, and a reader treats the shot as a flagged one until somebody does. A tool never writes an empty list that no person gave it.",
+          "$ref": "#/$defs/ContentFlags"
+        },
+        "camera": { "$ref": "#/$defs/Camera" },
+        "gate": {
+          "description": "Left out: no person has looked at the shot yet, whatever a tool suggested.",
+          "$ref": "#/$defs/Gate"
+        },
+        "suggested": {
+          "description": "A tool's suggestion for the gate, there before a person sets it or after.",
+          "$ref": "#/$defs/Suggestion"
+        }
+      },
+      "required": ["show", "sequence", "shot", "frames", "fps", "size"],
+      "additionalProperties": false
+    }
+  }
+}

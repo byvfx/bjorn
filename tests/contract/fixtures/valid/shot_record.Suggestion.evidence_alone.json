@@ -1,0 +1,12 @@
+{
+  "schema": "shot_record.v1.json",
+  "definition": "Suggestion",
+  "why": "A tool that measured and would not choose: its evidence alone.",
+  "data": {
+    "by": "rotation_fit",
+    "at": "2026-12-24T12:00:00Z",
+    "evidence": {
+      "residual_px_median": 1.2
+    }
+  }
+}

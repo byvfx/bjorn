@@ -680,9 +680,16 @@ function shotFlags(path: string): string[] {
   } catch (error) {
     throw new UsageError(`cannot read the shot record ${path} (${(error as Error).message.split("\n")[0]}): name it with --shot-record <path>`);
   }
-  const flags = ContentFlags.safeParse((record as { content_flags?: unknown } | null)?.content_flags);
+  const given = (record as { content_flags?: unknown } | null)?.content_flags;
+  if (given === undefined) {
+    // A valid record (6.14): nobody has said, which is never sent as "none".
+    throw new UsageError(
+      `the shot record ${path} has no content_flags, so nobody has said what applies to the shot: set them there ([] when none does), or name another record with --shot-record <path>`,
+    );
+  }
+  const flags = ContentFlags.safeParse(given);
   if (!flags.success) {
-    throw new UsageError(`the shot record ${path} has no content_flags list of lowercase tokens: name the shot's record with --shot-record <path>`);
+    throw new UsageError(`the shot record ${path} has content_flags that are not a list of lowercase tokens: name the shot's record with --shot-record <path>`);
   }
   return flags.data;
 }

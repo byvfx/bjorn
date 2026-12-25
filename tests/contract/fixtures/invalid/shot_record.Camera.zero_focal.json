@@ -1,0 +1,9 @@
+{
+  "schema": "shot_record.v1.json",
+  "definition": "Camera",
+  "why": "A focal length is more than zero.",
+  "data": {
+    "lens_mm": 0,
+    "source": "person"
+  }
+}
