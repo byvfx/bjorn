@@ -67,7 +67,8 @@ the orchestrator always gives its host one, on `VFX_APPROVALS`.
 
 The approval id is `apr_` and 26 hex digits of a hash of the event's idempotency key and the
 call's task id. A replayed turn therefore asks with the same id, and the bus drops the repeat
-inside its duplicate window.
+inside its duplicate window. If the repeat cannot be published the call stays held, since the
+first may have reached somebody; it is taken back when no request had been made before.
 
 A held call is not treated as work in flight by the dispatcher's overlap policy: it may wait
 for a day, and the next scheduled run of the shot must not queue or skip behind it.
@@ -109,9 +110,10 @@ frame range where there is one) and is one line: the targets and paths are the m
 arguments, and a line break in one is written as its escape (`\n`), so the summary cannot
 show a person a second line that the host did not write. `preview_uri` is the preview the
 event rendered before the hold, or `null` when it rendered none (see
-[the preview](#the-preview)), and `content_flags` are the event's and
-[its shot record's](routing-and-content-flags.md#the-shots-record). The request's envelope
-keeps the event's trace, session, pipeline and governance, with the record's flags joined in,
+[the preview](#the-preview)), and `content_flags` are the event's,
+[its shot record's](routing-and-content-flags.md#the-shots-record) and
+[its session's](routing-and-content-flags.md#a-restricted-event-restricts-its-session). The request's envelope
+keeps the event's trace, session, pipeline and governance, with those flags joined in,
 names the event as
 `parent_event_id`, and uses `<approval_id>:requested` as its idempotency key.
 
@@ -236,8 +238,9 @@ with no decision.
 
 ## Previews on content-flagged shots
 
-The approval payload has the content flags of the event and of
-[its shot's record](routing-and-content-flags.md#the-shots-record), so that anything showing the request
+The approval payload has the content flags of the event, of
+[its shot's record](routing-and-content-flags.md#the-shots-record) and of
+[its session](routing-and-content-flags.md#a-restricted-event-restricts-its-session), so that anything showing the request
 to a person outside the studio network knows not to show the media.
 
 `webhookMessage` builds what an external adapter may post about an approval message. It

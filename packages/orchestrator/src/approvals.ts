@@ -140,6 +140,9 @@ export function approvalRequest(source: ApprovalSource, now: Date): EventEnvelop
 
 export type Decision = "approved" | "rejected";
 
+/** The event id `approvalDecision` gives the decision with this idempotency key: one made by hand has another. */
+export const decisionEventId = (key: string): string => `evt_${hex(key)}`;
+
 /**
  * The answer to a request: its payload with `decision_by` and `reason`, sent back to the agent
  * that asked, in the same session and trace. `initiator` is whoever decided.
@@ -156,7 +159,7 @@ export function approvalDecision(
   const key = `${asked.approval_id}:${decision}`;
   return EventEnvelope.parse({
     spec_version: "1.0",
-    event_id: `evt_${hex(key)}`,
+    event_id: decisionEventId(key),
     topic: `workflow.${decision}`,
     timestamp: utcTimestamp(now),
     routing: { source_agent: sourceAgent, target_agent: request.routing.source_agent, mode: "pubsub" },

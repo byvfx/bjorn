@@ -15,6 +15,7 @@ export * from "./path_map.ts";
 export * from "./pi_host.ts";
 export * from "./provenance.ts";
 export * from "./redact.ts";
+export * from "./session_restriction.ts";
 export * from "./shot_record.ts";
 export * from "./sidecar_client.ts";
 export * from "./supervisor.ts";
