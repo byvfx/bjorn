@@ -7,7 +7,6 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
-import { isDeepStrictEqual } from "node:util";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai/models";
 import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
@@ -26,6 +25,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import {
+  APPROVAL_TOPICS,
   ApprovalGatePayload,
   type Checkpoint,
   DccContext,
@@ -396,8 +396,6 @@ const BUSY_BACKOFF_MAX_MS = 5_000;
 
 /** How long an attach waits out a lock a call still holds, unless `openWaitMs` says: the supervisor's own scene.open timeout. */
 const OPEN_TIMEOUT_MS = 120_000;
-/** Readings of the shot's record for one approval request: it goes out with the last, however often that changes. */
-const MAX_ASKED_READS = 5;
 /** Restarts under one event the model is asked to redo; past that the event fails and retries. */
 const MAX_REDOS = 2;
 
@@ -458,17 +456,17 @@ const runsNothing = (envelope: EventEnvelope, held: Record<string, HeldCall> | u
 };
 
 /**
- * What a decision repeats of its request, which is none of its own (6.14); `undefined` for any
- * other event. Its payload has the flags of the request it answers, which may be another than
- * the last one sent: one sent again is dropped by the bus as a duplicate. So a flag is the
- * request's when the payload has it and the held call's requests asked with it. A call that is
- * gone (decided already, or run out) leaves the payload alone to say so.
+ * What a request for approval, or the decision on one, has of what this host asked with, which is
+ * none of its own (6.14); `undefined` for any other event. Its payload has the flags of the
+ * request, for a decision the one it answers, which may be another than the last one sent: one
+ * sent again is dropped by the bus as a duplicate. So a flag is the request's when the payload
+ * has it and the held call's requests asked with it. A call that is gone (decided already, or run
+ * out) leaves the payload alone to say so.
  */
 function askedOf(turns: Readonly<TurnState>, envelope: EventEnvelope): Readonly<OwnGovernance> | undefined {
-  const id = decidedCall(envelope);
-  if (id === undefined) return undefined;
-  const call = turns.held?.[id];
-  const { content_flags } = ApprovalGatePayload.parse(envelope.payload);
+  if (!(APPROVAL_TOPICS as readonly string[]).includes(envelope.topic)) return undefined;
+  const { approval_id, content_flags } = ApprovalGatePayload.parse(envelope.payload);
+  const call = turns.held?.[approval_id];
   if (call === undefined) return { ...ASKED_UNKNOWN, content_flags };
   if (call.asked === undefined) return ASKED_UNKNOWN;
   return { routing_policy: call.asked.routing_policy, content_flags: call.asked.content_flags.filter((flag) => content_flags.includes(flag)) };
@@ -477,11 +475,9 @@ function askedOf(turns: Readonly<TurnState>, envelope: EventEnvelope): Readonly<
 /**
  * Keep what the envelope's own governance leaves on the session (6.14). In the commit that takes
  * anything of the event into the session, its cycle record too, so no state of it has the one
- * without the other. Not by a request for approval: it is this host's own, and repeats what the
- * shot's record said.
+ * without the other.
  */
 function restrictSession(turns: TurnState, envelope: EventEnvelope): void {
-  if (envelope.topic === "workflow.approval_requested") return;
   const had = turns.restricted;
   const now = restrictedBy(had, envelope.event_id, envelope.governance, askedOf(turns, envelope));
   if (now !== undefined && now !== had) turns.restricted = now;
@@ -1671,17 +1667,7 @@ export class PiHost implements SessionHost {
     const expiresAt = stored?.expires_at ?? utcTimestamp(new Date(now.getTime() + ttl * 1000));
     // Made as it is sent: a person may set a flag, or the sidecar restart, while the call is stored.
     const request = async () => {
-      // An earlier send's, which may have reached the person. A reading of this one that never
-      // goes out is not joined to it: the next takes its place. What an earlier build sent is
-      // not on the call.
-      const before = (await session.harness.snapshot(TurnDoc, context))?.held?.[id]?.asked ?? ASKED_UNKNOWN;
-      let governance = await this.#governance(session.harness, event);
-      // On the held call before it is out, and the record read again after that wait. What goes
-      // out is always the reading the call has.
-      for (let reads = 1; (await this.#recordAsked(session, id, askedWith(before, governance))) && reads < MAX_ASKED_READS; reads++) {
-        governance = await this.#governance(session.harness, event);
-      }
-      const { routing_policy, content_flags } = governance;
+      const { routing_policy, content_flags } = await this.#ask(session, id, event);
       return approvalRequest(
         {
           approval_id: id,
@@ -1735,7 +1721,7 @@ export class PiHost implements SessionHost {
       action_summary: summary,
       expires_at: expiresAt,
       initiator: gate.initiator,
-      asked: { ...NOTHING_ASKED, content_flags: [] }, // nothing yet: #recordAsked
+      asked: { ...NOTHING_ASKED, content_flags: [] }, // nothing yet: #ask
     };
     await session.root.commit(async (tx) => {
       const turns = await tx.doc(TurnDoc);
@@ -2032,18 +2018,23 @@ export class PiHost implements SessionHost {
   }
 
   /**
-   * Put what the requests of held call `id` have asked with on the call, before the one that
-   * makes it so is out: its decision repeats that. True when the call said something else. Until
-   * then it says nothing was asked, so all that a decision brings counts as its own.
+   * What a request of held call `id` goes out with (`#governance`), joined on the call to what
+   * earlier ones had before it is out: the person may answer any of them, and the decision
+   * repeats that one's. Until then the call says nothing was asked, so all that a decision brings
+   * counts as its own. What an earlier build sent is not on the call.
+   *
+   * The record is read once, in the commit that writes it down: a flag set while that waits for
+   * its turn is in it, and no reading is on the call that another took the place of.
    */
-  async #recordAsked(session: OpenSession, id: string, asked: OwnGovernance): Promise<boolean> {
-    const call = (await session.harness.snapshot(TurnDoc, context))?.held?.[id];
-    if (call === undefined || isDeepStrictEqual(call.asked, asked)) return false;
-    await session.root.commit(async (tx) => {
-      const held = (await tx.doc(TurnDoc)).held?.[id];
-      if (held !== undefined) held.asked = asked;
+  async #ask(session: OpenSession, id: string, event: Readonly<PendingEvent>): Promise<OwnGovernance> {
+    return session.root.commit(async (tx) => {
+      const turns = await tx.doc(TurnDoc); // first: it waits until the commits before are stored
+      const shot = await readShotFlags(this.#options.paths, event.origin);
+      const { routing_policy, content_flags } = withRestriction(withShotFlags(event, shot), turns.restricted, event.event_id);
+      const held = turns.held?.[id];
+      if (held !== undefined) held.asked = askedWith(held.asked ?? ASKED_UNKNOWN, { routing_policy, content_flags });
+      return { routing_policy, content_flags: [...content_flags] };
     }, context);
-    return true;
   }
 
   /**

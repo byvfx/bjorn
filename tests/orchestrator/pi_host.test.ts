@@ -113,6 +113,7 @@ interface Run {
 const runs: Run[] = [];
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const run of runs.splice(0)) {
     for (const host of run.hosts) await host.close();
     await run.supervisor.shutdown();
@@ -2262,30 +2263,56 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(run.seen.at(-1)?.model).toBe("openrouter/cloud-model");
   });
 
+  /** Runs `meanwhile` each time a host is about to commit what a request carries, until it is undone. */
+  const beforeAsking = (meanwhile: (harness: Harness) => unknown) => {
+    const open = Harness.open.bind(Harness);
+    const spy = vi.spyOn(Harness, "open").mockImplementation(async (...args) => {
+      const harness = await open(...args);
+      const root = harness.root.bind(harness);
+      harness.root = async (...of) => {
+        const conversation = await root(...of);
+        const commit = conversation.commit.bind(conversation) as (...of: unknown[]) => Promise<never>;
+        conversation.commit = async (change: unknown, ...rest: unknown[]) => {
+          if (String(change).includes("askedWith")) await meanwhile(harness);
+          return commit(change, ...rest);
+        };
+        return conversation;
+      };
+      return harness;
+    });
+    return () => spy.mockRestore();
+  };
+
   test.each(["on the way", "not made yet"])("a request sent after a crash that left the first one %s, with a flag the shot's record got meanwhile, restricts nothing for good once approved", async (request) => {
     const run = await setup();
     const paths = recorded(run);
     // The first host stores the held call and goes down before its request is out.
     let asking = () => {};
     let gone = () => {};
-    let exporting = false;
     const reached = new Promise<void>((done) => (asking = done));
     const down = new Promise<void>((done) => (gone = done));
     const sent: EventEnvelope[] = [];
-    const dyingPaths = recorded(run);
+    let undo = () => {};
     if (request === "not made yet") {
-      // The record is read for the request once the call is stored: nothing it would carry is on the call.
-      const toHost = dyingPaths.toHost.bind(dyingPaths);
-      dyingPaths.toHost = (uri) => {
-        if (exporting && uri.endsWith("/shot.json")) asking();
-        return toHost(uri);
-      };
+      // The call is stored by then, and nothing its request would carry is on it: the commit comes when no more are taken.
+      undo = beforeAsking((harness) => {
+        const close = harness.close.bind(harness);
+        const sealed = new Promise<void>((done) => {
+          harness.close = (...of) => {
+            const closing = close(...of);
+            done();
+            return closing;
+          };
+        });
+        asking();
+        return sealed;
+      });
     }
     const publish = (envelope: EventEnvelope) => (sent.push(envelope), asking(), down);
-    const first = run.host({ paths: dyingPaths, ownerId: "host-a:1", leaseTtlSec: 60, approvals: { publish } });
+    const first = run.host({ paths, ownerId: "host-a:1", leaseTtlSec: 60, approvals: { publish } });
     const closing = reached.then(() => first.close());
     run.ollama.setResponses([
-      step(run, () => ((exporting = true), exportFx(run))),
+      step(run, () => exportFx(run)),
       step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
       step(run, () => fauxAssistantMessage(fauxText("fx1 exported"))),
     ]);
@@ -2295,6 +2322,7 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     gone();
     await closing;
     await dying.catch(() => {});
+    undo();
     expect(sent).toHaveLength(request === "on the way" ? 1 : 0);
     const asked = () => run.lines().filter((line) => line.kind === "approval_decision").length;
     const before = asked();
@@ -2311,26 +2339,22 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(run.seen.at(-1)?.model).toBe("openrouter/cloud-model");
   });
 
-  test("a flag set while what a request carries is recorded is in it, and is none of its approval's own", async () => {
+  test("a flag set while what a request carries waits to be recorded is in it, and is none of its approval's own", async () => {
     const run = await setup();
-    const paths = recorded(run, shotRecord({ content_flags: ["gore"] }));
-    const changed = join(run.root, "changed.json");
-    writeFileSync(changed, JSON.stringify(shotRecord({ content_flags: ["gore", "talent_nda"] })));
-    const toHost = paths.toHost.bind(paths);
-    let exporting = false;
-    let reads = 0;
-    // One look at the record reads it twice: from the next look on, a person has added a flag.
-    paths.toHost = (uri) => (exporting && uri.endsWith("/shot.json") && (reads += 1) > 2 ? changed : toHost(uri));
-    const { requests, dispatcher } = gated(run, { paths });
+    const { requests, dispatcher } = gated(run, { paths: recorded(run, shotRecord({ content_flags: ["gore"] })) });
     run.ollama.setResponses([
-      step(run, () => ((exporting = true), exportFx(run))),
+      step(run, () => exportFx(run)),
       step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
       step(run, () => fauxAssistantMessage(fauxText("fx1 exported"))),
     ]);
+    // A person adds a flag before the commit gets its turn.
+    let waited = 0;
+    const undo = beforeAsking(() => ((waited += 1), recorded(run, shotRecord({ content_flags: ["gore", "talent_nda"] }))));
     expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
+    undo();
+    expect(waited).toBe(1);
     expect(requests.map((request) => request.governance.content_flags)).toEqual([["gore", "talent_nda"]]);
     expect(await dispatcher.handle(decide(requests[0]!, "approved"))).toBe("completed");
-    exporting = false;
     recorded(run); // a person clears both
     run.openrouter.setResponses([step(run, () => fauxAssistantMessage(fauxText("negotiated")))]);
     expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002", mode: "a2a_task" })))).toBe("completed");
@@ -2350,38 +2374,6 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     const approval = approvalDecision(requests[0]!, "approved", "cli:tester", null, new Date());
     approval.governance.content_flags = ["talent_nda"];
     expect(await dispatcher.handle(new Message_(approval))).toBe("completed");
-    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002", mode: "a2a_task" })))).toBe("completed");
-    expect(run.seen.at(-1)?.model).toBe("ollama/fallback-32b");
-  });
-
-  test.each<[string, unknown, number, Partial<EventEnvelope["governance"]>]>([
-    ["a flag the record lost", shotRecord({ content_flags: ["talent_nda"] }), 2, { content_flags: ["talent_nda"] }],
-    // One that is not there is read once.
-    ["local_only for want of a record that was written", null, 1, { routing_policy: "local_only" }],
-  ])("%s before the request went out is the approval's own when the approval brings it", async (_label, record, look, brings) => {
-    const run = await setup();
-    const paths = recorded(run);
-    const before = join(run.root, "before.json");
-    if (record !== null) writeFileSync(before, JSON.stringify(record));
-    const toHost = paths.toHost.bind(paths);
-    let exporting = false;
-    let reads = 0;
-    // One look at the record reads it twice: from the next look on, a person has cleared the shot.
-    paths.toHost = (uri) => (exporting && uri.endsWith("/shot.json") && (reads += 1) <= look ? before : toHost(uri));
-    const { requests, dispatcher } = gated(run, { paths });
-    run.ollama.setResponses([
-      step(run, () => ((exporting = true), exportFx(run))),
-      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
-      step(run, () => fauxAssistantMessage(fauxText("fx1 exported"))),
-      step(run, () => fauxAssistantMessage(fauxText("locally"))),
-    ]);
-    expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
-    expect(requests[0]?.governance).toMatchObject({ routing_policy: "allow_cloud_escalation", content_flags: [] });
-    expect(reads).toBeGreaterThan(look);
-    const approval = approvalDecision(requests[0]!, "approved", "cli:tester", null, new Date());
-    Object.assign(approval.governance, brings);
-    expect(await dispatcher.handle(new Message_(approval))).toBe("completed");
-    run.openrouter.setResponses([step(run, () => fauxAssistantMessage(fauxText("the cloud model must not answer")))]);
     expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002", mode: "a2a_task" })))).toBe("completed");
     expect(run.seen.at(-1)?.model).toBe("ollama/fallback-32b");
   });
@@ -2498,11 +2490,7 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(run.seen.at(-1)?.model).toBe("ollama/fallback-32b");
   });
 
-  test.each<[string, (look: number) => string[], string[]]>([
-    ["has two flags in turn", (look) => [look % 2 === 0 ? "gore" : "talent_nda"], ["gore"]],
-    ["has two flags in turn, and then none", (look) => (look > 2 ? [] : [look % 2 === 0 ? "gore" : "talent_nda"]), []],
-    ["has another flag at each look", (look) => [`review_${look}`], ["review_4"]],
-  ])("a request goes out while the shot's record keeps changing, and its call says what it had: one that %s", { timeout: 20_000 }, async (_label, flagsAt, last) => {
+  test("a request goes out with the reading of the record that its call has, though the record changes at every look", async () => {
     const run = await setup();
     const paths = recorded(run);
     const toHost = paths.toHost.bind(paths);
@@ -2512,7 +2500,7 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
       if (!exporting || !uri.endsWith("/shot.json")) return toHost(uri);
       const look = Math.floor(reads++ / 2); // one look at the record reads it twice
       const file = join(run.root, `look_${look}.json`);
-      writeFileSync(file, JSON.stringify(shotRecord({ content_flags: flagsAt(look) })));
+      writeFileSync(file, JSON.stringify(shotRecord({ content_flags: [`review_${look}`] })));
       return file;
     };
     const first = gated(run, { paths, ownerId: "host-a:1", leaseTtlSec: 60 });
@@ -2523,10 +2511,9 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     ]);
     expect(await first.dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
     expect(first.requests).toHaveLength(1);
-    // The last of five readings at most, looks 0 to 4.
-    const sent = { routing_policy: last.length === 0 ? "allow_cloud_escalation" : "local_only", content_flags: last };
+    const sent = { routing_policy: "local_only", content_flags: ["review_0"] };
     expect(first.requests[0]!.governance).toMatchObject(sent);
-    exporting = false; // a person clears it: none of these flags was an event's own
+    exporting = false; // a person clears it: the flag was no event's own
     await first.host.close();
     let asked: unknown;
     await leftByAnEarlierBuild(run, (turns) => (asked = JSON.parse(JSON.stringify(Object.values(turns.held ?? {})[0]?.asked))));
@@ -2599,6 +2586,26 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     const after = run.host({ paths, ownerId: "host-b:2", now: () => new Date(Date.now() + 120_000) });
     run.openrouter.setResponses([step(run, () => fauxAssistantMessage(fauxText("the cloud model must not answer")))]);
     await after.runTurn(envelope({ key: KEY2, event_id: "evt_test_0002", mode: "a2a_task" }), { working: () => {} });
+    expect(run.seen.at(-1)?.model).toBe("ollama/fallback-32b");
+  });
+
+  test.each<[string, Partial<EventEnvelope["governance"]>]>([
+    ["a flag", { content_flags: ["talent_nda"] }],
+    ["local_only", { routing_policy: "local_only" }],
+  ])("a request that is delivered to its own session with %s this host did not ask with restricts it", async (_label, brings) => {
+    const run = await setup();
+    const { requests, dispatcher } = gated(run, { paths: recorded(run) });
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+      step(run, () => fauxAssistantMessage(fauxText("locally"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
+    const request = structuredClone(requests[0]!);
+    Object.assign(request.governance, brings);
+    expect(await dispatcher.handle(new Message_(request))).toBe("completed");
+    run.openrouter.setResponses([step(run, () => fauxAssistantMessage(fauxText("the cloud model must not answer")))]);
+    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002", mode: "a2a_task" })))).toBe("completed");
     expect(run.seen.at(-1)?.model).toBe("ollama/fallback-32b");
   });
 
