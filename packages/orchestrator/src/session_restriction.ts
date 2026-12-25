@@ -12,6 +12,13 @@ export type OwnGovernance = { routing_policy: RoutingPolicy; content_flags: stri
 /** What a held call's requests have asked with before the first one is made. */
 export const NOTHING_ASKED: Readonly<OwnGovernance> = Object.freeze({ routing_policy: "allow_cloud_escalation", content_flags: [] });
 
+/**
+ * What a request nothing else is known of is taken to have asked with. Each request of a shot with
+ * no record is `local_only`, so that alone is not its decision's own; a flag is, since it may
+ * have been the event's.
+ */
+export const ASKED_UNKNOWN: Readonly<OwnGovernance> = Object.freeze({ routing_policy: "local_only", content_flags: [] });
+
 /** Kept with the session's turns: nothing takes it away. */
 export type SessionRestriction = {
   /** The first event that restricted the session: what a person looks up when a run stays local. */

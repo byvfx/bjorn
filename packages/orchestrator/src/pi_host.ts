@@ -88,7 +88,7 @@ import {
   oneLine,
   withProvenance,
 } from "./provenance.ts";
-import { NOTHING_ASKED, type OwnGovernance, type SessionRestriction, askedWith, restrictedBy, withRestriction } from "./session_restriction.ts";
+import { ASKED_UNKNOWN, NOTHING_ASKED, type OwnGovernance, type SessionRestriction, askedWith, restrictedBy, withRestriction } from "./session_restriction.ts";
 import { readShotFlags, withShotFlags } from "./shot_record.ts";
 import { type ParamsOf, RpcCallError, type SidecarClient } from "./sidecar_client.ts";
 import { attachReplacedScene, sameHostPath } from "./supervisor.ts";
@@ -234,7 +234,7 @@ type TurnState = {
   workfile_changed?: boolean;
   /** An event with a content flag, or a `local_only` one, was taken up: so is every later one, for good (6.14). */
   restricted?: SessionRestriction;
-  /** `restricted` has all there is to it. Not set by an earlier build, which kept none: see `restrictionOf`. */
+  /** `restricted` has what the events of an earlier build say too, which kept none (`restrictByUnfinished`). */
   restriction_kept?: true;
 };
 
@@ -393,6 +393,8 @@ const BUSY_BACKOFF_MAX_MS = 5_000;
 
 /** How long an attach waits out a lock a call still holds, unless `openWaitMs` says: the supervisor's own scene.open timeout. */
 const OPEN_TIMEOUT_MS = 120_000;
+/** Readings of the shot's record for one approval request that may each replace the last. */
+const MAX_ASKED_READS = 5;
 /** Restarts under one event the model is asked to redo; past that the event fails and retries. */
 const MAX_REDOS = 2;
 
@@ -454,28 +456,19 @@ const runsNothing = (envelope: EventEnvelope, held: Record<string, HeldCall> | u
 
 /**
  * What a decision repeats of its request, which is none of its own (6.14); `undefined` for any
- * other event. A call that is gone (decided already, or run out) has left the flags of its request
- * in the decision's payload. One an earlier build held does not say whose the flags were, the
- * record's or the event's own, so they count as the decision's. For neither is it known whether
- * the request was `local_only`, as each is of a shot with no record: that is not taken for the
- * decision's own.
+ * other event. Its payload has the flags of the request it answers, which may be another than
+ * the last one sent: one sent again is dropped by the bus as a duplicate. So a flag is the
+ * request's when the payload has it and the held call's requests asked with it. A call that is
+ * gone (decided already, or run out) leaves the payload alone to say so.
  */
 function askedOf(turns: Readonly<TurnState>, envelope: EventEnvelope): Readonly<OwnGovernance> | undefined {
   const id = decidedCall(envelope);
   if (id === undefined) return undefined;
   const call = turns.held?.[id];
-  if (call?.asked !== undefined) return call.asked;
-  return { routing_policy: "local_only", content_flags: call === undefined ? ApprovalGatePayload.parse(envelope.payload).content_flags : [] };
-}
-
-/**
- * The session's restriction (6.14). An earlier build kept none, and may have left events it had
- * not finished, whose messages may be in the transcript: until the first event this build takes
- * up writes theirs down (`restrictSession`), they are read from the events themselves.
- */
-function restrictionOf(turns: Readonly<TurnState>): SessionRestriction | undefined {
-  if (turns.restriction_kept === true) return turns.restricted;
-  return Object.values(turns.pending).reduce((had, event) => restrictedBy(had, event.event_id, event), turns.restricted);
+  const { content_flags } = ApprovalGatePayload.parse(envelope.payload);
+  if (call === undefined) return { ...ASKED_UNKNOWN, content_flags };
+  if (call.asked === undefined) return ASKED_UNKNOWN;
+  return { routing_policy: call.asked.routing_policy, content_flags: call.asked.content_flags.filter((flag) => content_flags.includes(flag)) };
 }
 
 /**
@@ -484,10 +477,24 @@ function restrictionOf(turns: Readonly<TurnState>): SessionRestriction | undefin
  * without the other.
  */
 function restrictSession(turns: TurnState, envelope: EventEnvelope): void {
-  const had = restrictionOf(turns);
+  const had = turns.restricted;
   const now = restrictedBy(had, envelope.event_id, envelope.governance, askedOf(turns, envelope));
-  if (now !== undefined && (now !== had || turns.restriction_kept !== true)) turns.restricted = { event_id: now.event_id, content_flags: [...now.content_flags] };
-  if (turns.restriction_kept !== true) turns.restriction_kept = true;
+  if (now !== undefined && now !== had) turns.restricted = now;
+}
+
+/**
+ * An earlier build kept no restriction, and may have left events it had not finished, whose
+ * messages may be in the transcript: what they say of themselves is written down once, as the
+ * session is opened, before any turn of it can go on or be finished.
+ */
+function restrictByUnfinished(turns: TurnState): void {
+  const had = turns.restricted;
+  const now = Object.values(turns.pending).reduce(
+    (so_far, event) => restrictedBy(so_far, event.event_id, event, event.topic === "workflow.approved" ? ASKED_UNKNOWN : undefined),
+    had,
+  );
+  if (now !== undefined && now !== had) turns.restricted = now;
+  turns.restriction_kept = true;
 }
 
 const LONG_OPS: Readonly<Record<string, InFlightKind>> = {
@@ -1413,6 +1420,9 @@ export class PiHost implements SessionHost {
     session.root = await harness.root(context, {
       agent: { model: modelRef({ tier: "primary", llm: agent.primary_llm }), maxTurns: agent.max_turns_per_event },
     });
+    if ((await harness.snapshot(TurnDoc, context))?.restriction_kept !== true) {
+      await session.root.commit(async (tx) => restrictByUnfinished(await tx.doc(TurnDoc)), context);
+    }
     if (this.#closed) {
       await harness.close(context);
       throw new TurnFailedError("the Pi host is closed");
@@ -1643,11 +1653,17 @@ export class PiHost implements SessionHost {
     // Made as it is sent: a person may set a flag, or the sidecar restart, while the call is stored.
     const request = async () => {
       // An earlier send's, which may have reached the person. A reading of this one that never
-      // goes out is not joined to it: the next takes its place.
-      const before = (await session.harness.snapshot(TurnDoc, context))?.held?.[id]?.asked ?? NOTHING_ASKED;
+      // goes out is not joined to it: the next takes its place. What an earlier build sent is
+      // not on the call.
+      const before = (await session.harness.snapshot(TurnDoc, context))?.held?.[id]?.asked ?? ASKED_UNKNOWN;
       let governance = await this.#governance(session.harness, event);
-      // On the held call before it is out, and the record read again after that wait.
-      while (await this.#recordAsked(session, id, askedWith(before, governance))) governance = await this.#governance(session.harness, event);
+      let asked = askedWith(before, governance);
+      // On the held call before it is out, and the record read again after that wait. For a record
+      // that keeps changing the readings are joined after a few, so that one adds nothing.
+      for (let reads = 1; await this.#recordAsked(session, id, asked); reads++) {
+        governance = await this.#governance(session.harness, event);
+        asked = askedWith(reads < MAX_ASKED_READS ? before : asked, governance);
+      }
       const { routing_policy, content_flags } = governance;
       return approvalRequest(
         {
@@ -2023,8 +2039,8 @@ export class PiHost implements SessionHost {
    */
   async #governance(harness: Harness, event: Readonly<PendingEvent>): Promise<RouteGovernance> {
     const shot = await readShotFlags(this.#options.paths, event.origin);
-    const turns = await harness.snapshot(TurnDoc, context);
-    return withRestriction(withShotFlags(event, shot), turns === undefined ? undefined : restrictionOf(turns), event.event_id);
+    const restricted = (await harness.snapshot(TurnDoc, context))?.restricted;
+    return withRestriction(withShotFlags(event, shot), restricted, event.event_id);
   }
 
   /**
