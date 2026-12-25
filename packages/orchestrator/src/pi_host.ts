@@ -1262,9 +1262,10 @@ export class PiHost implements SessionHost {
       return [];
     }
     const artifact = pending.artifact_uri;
-    const { routing_policy, content_flags } = await this.#governance(pending);
     const topics: string[] = [];
     for (const handoff of handoffs) {
+      // For each one: a person may set a flag while the one before is published.
+      const { routing_policy, content_flags } = await this.#governance(pending);
       try {
         const envelope = handoffEnvelope(
           handoff,

@@ -3,7 +3,8 @@
 // take one away. Only `content_flags` in a valid record of this shot is a person's word: a record
 // that leaves them out, that is not there, that cannot be read or that is not valid says nothing,
 // and the shot is then treated as a flagged one (user, 2026-12-24).
-import { readFile } from "node:fs/promises";
+import { isUtf8 } from "node:buffer";
+import { readFile, stat } from "node:fs/promises";
 import { ContentFlags, PathSegment, type Pipeline, ShotRecord, effectiveRoutingPolicy } from "@vfx-harness/contracts";
 import type { RouteGovernance } from "./llm_routing.ts";
 import { PathMapError, type PathResolver } from "./path_map.ts";
@@ -18,6 +19,12 @@ export interface ShotFlags {
 
 /** The issues of an invalid record a reason names. */
 const MAX_ISSUES = 3;
+
+/** The flags in `data`, a record that may not be valid: one that is none does not take the others with it. */
+function flagsIn(data: unknown): string[] {
+  const held = (data as { content_flags?: unknown } | null)?.content_flags;
+  return Array.isArray(held) ? held.filter((flag): flag is string => ContentFlags.element.safeParse(flag).success) : [];
+}
 
 /**
  * Read the flags of `shot`'s record, found through the path map. Never throws: what keeps the
@@ -34,9 +41,12 @@ export async function readShotFlags(
   if (!names.every((name) => PathSegment.safeParse(name).success)) return nothing("the shot's names are no folder names, so it has no record");
   const uri = `shows://${names.join("/")}/shot.json`;
   if (paths === undefined) return nothing(`there is no path map to find ${uri} by`);
-  let text: string;
+  let bytes: Buffer;
   try {
-    text = await readFile(paths.toHost(uri), "utf8");
+    const file = paths.toHost(uri);
+    // Opening a named pipe waits for a writer, and the session would wait with it.
+    if (!(await stat(file)).isFile()) return nothing(`${uri} is no file`);
+    bytes = await readFile(file);
   } catch (error) {
     if (error instanceof PathMapError) return nothing(`${uri} has no path here (${error.message})`);
     const code = (error as NodeJS.ErrnoException).code ?? "unknown";
@@ -44,18 +54,19 @@ export async function readShotFlags(
   }
   let data: unknown;
   try {
-    data = JSON.parse(text);
+    data = JSON.parse(bytes.toString("utf8"));
   } catch {
     return nothing(`${uri} is not JSON`); // the parser's message quotes the file
   }
+  const content_flags = flagsIn(data);
+  // Decoding puts U+FFFD for what is not UTF-8 and says nothing, so the record can look valid.
+  if (!isUtf8(bytes)) return { content_flags, unsaid: `${uri} is not UTF-8` };
   const parsed = ShotRecord.safeParse(data);
   if (!parsed.success) {
     const issues = parsed.error.issues.slice(0, MAX_ISSUES).map((issue) => issue.path.join(".") || issue.code);
-    const flags = ContentFlags.safeParse((data as { content_flags?: unknown } | null)?.content_flags);
-    return { content_flags: flags.success ? flags.data : [], unsaid: `${uri} is not a valid shot record (${issues.join(", ")})` };
+    return { content_flags, unsaid: `${uri} is not a valid shot record (${issues.join(", ")})` };
   }
   const record = parsed.data;
-  const content_flags = record.content_flags ?? [];
   if (record.show !== shot.show || record.sequence !== shot.sequence || record.shot !== shot.shot) {
     // Copied from another shot: its `[]` is a person's word on that one.
     return { content_flags, unsaid: `${uri} is the record of another shot` };

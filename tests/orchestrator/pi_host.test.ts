@@ -2232,6 +2232,27 @@ describe("handoffs (6.9, ADR-029)", { timeout: 120_000 }, () => {
     expect(published[0]!.governance).toMatchObject({ routing_policy, content_flags });
   });
 
+  test("a flag set while one handoff is published is in the next one", async () => {
+    const run = await setup();
+    writeFileSync(join(run.root, "cook_from_stage.yaml"), RECIPE);
+    writeFileSync(join(run.root, "light_from_stage.yaml"), RECIPE.replace('"cook_from_stage"', '"light_from_stage"'));
+    const agents = Agents.from({
+      agents: {
+        ...ENTRIES,
+        usd_agent: { ...ENTRIES.usd_agent, handoffs: [{ recipe: { path: "cook_from_stage.yaml" } }, { recipe: { path: "light_from_stage.yaml" } }] },
+      },
+    });
+    const { published, dispatcher } = handing(run, { agents, handoffs: Handoffs.load(agents, run.root), paths: recorded(run) }, async () => {
+      recorded(run, shotRecord({ content_flags: ["talent_nda"] }));
+    });
+    run.ollama.setResponses([step(run, () => exportFx(run)), step(run, said("fx exported"))]);
+    expect(await dispatcher.handle(new Message_(envelope()))).toBe("completed");
+    expect(published.map(({ governance }) => [governance.routing_policy, governance.content_flags])).toEqual([
+      ["allow_cloud_escalation", ["unreleased_ip"]],
+      ["local_only", ["talent_nda", "unreleased_ip"]],
+    ]);
+  });
+
   test("a handoff that cannot be published fails the try; the retry publishes it without running the turn again", async () => {
     const run = await setup();
     let down = true;

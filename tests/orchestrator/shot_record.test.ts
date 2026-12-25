@@ -1,7 +1,8 @@
 // The content flags of a shot's `shot.json` (spec 6.14, ADR-048), as every run for the shot reads
 // them: a person's list is taken as it is, anything less leaves the shot a flagged one, and the
 // flags are only ever added to what the event says.
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { effectiveRoutingPolicy } from "@vfx-harness/contracts";
@@ -54,6 +55,32 @@ describe("readShotFlags", () => {
     expect(await readShotFlags(paths, SHOT)).toEqual({ content_flags: ["gore"], unsaid: `${URI} is the record of another shot` });
   });
 
+  test("one flag that is none does not take the others of its list with it", async () => {
+    writeShotRecord(shows, shotRecord({ content_flags: ["talent_nda", null, "Not A Token", "gore"] }));
+    expect(await readShotFlags(paths, SHOT)).toEqual({
+      content_flags: ["talent_nda", "gore"],
+      unsaid: `${URI} is not a valid shot record (content_flags.1, content_flags.2)`,
+    });
+  });
+
+  test.each<[string, string[]]>([
+    ["an empty list", []],
+    ["a flag", ["gore"]],
+  ])("a file that is not UTF-8 is no person's word, whatever it decodes to: one with %s", async (_label, content_flags) => {
+    const file = writeShotRecord(shows, shotRecord({ colour_config: "caf#.ocio", content_flags }));
+    const text = readFileSync(file);
+    text[text.indexOf("#")] = 0xe9; // an e acute as Latin-1 has it
+    writeFileSync(file, text);
+    expect(await readShotFlags(paths, SHOT)).toEqual({ content_flags, unsaid: `${URI} is not UTF-8` });
+  });
+
+  // Opening a pipe nobody writes to waits for a writer, and the session with it. Windows has none in a folder.
+  test.skipIf(process.platform === "win32")("a pipe of that name is not read", async () => {
+    execFileSync("mkfifo", [writeShotRecord(shows).replace("shot.json", "pipe")]);
+    renameSync(join(shows, "TEST_SHOW", "sq010", "sh010", "pipe"), join(shows, "TEST_SHOW", "sq010", "sh010", "shot.json"));
+    expect(await readShotFlags(paths, SHOT)).toEqual({ content_flags: [], unsaid: `${URI} is no file` });
+  });
+
   test("why a file is not valid names places in it, and no value of it", async () => {
     writeShotRecord(shows, `{"show": "sk-secret-value`);
     expect(JSON.stringify(await readShotFlags(paths, SHOT))).not.toContain("secret");
@@ -65,7 +92,7 @@ describe("readShotFlags", () => {
   test("a record that is not there, cannot be read or has no path here says nothing", async () => {
     expect(await readShotFlags(paths, SHOT)).toEqual({ content_flags: [], unsaid: `${URI} is not there` });
     mkdirSync(join(shows, "TEST_SHOW", "sq010", "sh010", "shot.json"), { recursive: true }); // a folder of that name
-    expect((await readShotFlags(paths, SHOT)).unsaid).toMatch(/shot\.json cannot be read \([A-Z]+\)$/);
+    expect((await readShotFlags(paths, SHOT)).unsaid).toBe(`${URI} is no file`);
     const scratchOnly = new PathResolver({ roots: { scratch: { [currentPlatform()]: "/tmp" } } });
     expect((await readShotFlags(scratchOnly, SHOT)).unsaid).toBe(`${URI} has no path here (no root named shows in path_map.json)`);
     expect((await readShotFlags(undefined, SHOT)).unsaid).toBe(`there is no path map to find ${URI} by`);
