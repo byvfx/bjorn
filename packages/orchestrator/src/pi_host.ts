@@ -477,9 +477,11 @@ function askedOf(turns: Readonly<TurnState>, envelope: EventEnvelope): Readonly<
 /**
  * Keep what the envelope's own governance leaves on the session (6.14). In the commit that takes
  * anything of the event into the session, its cycle record too, so no state of it has the one
- * without the other.
+ * without the other. Not by a request for approval: it is this host's own, and repeats what the
+ * shot's record said.
  */
 function restrictSession(turns: TurnState, envelope: EventEnvelope): void {
+  if (envelope.topic === "workflow.approval_requested") return;
   const had = turns.restricted;
   const now = restrictedBy(had, envelope.event_id, envelope.governance, askedOf(turns, envelope));
   if (now !== undefined && now !== had) turns.restricted = now;
@@ -496,7 +498,11 @@ const unkept = (turns: Readonly<TurnState> | undefined) => Object.values(turns?.
  */
 function restrictByUnfinished(turns: TurnState): void {
   for (const event of unkept(turns)) {
-    const now = restrictedBy(turns.restricted, event.event_id, event, event.topic === "workflow.approved" ? ASKED_UNKNOWN : undefined);
+    // What is kept of an approval has its governance and not its payload, so its flags are taken
+    // for its own; a bare `local_only` only when its call says that no request of it had one.
+    const call = Object.values(turns.held ?? {}).find((held) => `${held.approval_id}:approved` === event.idempotency_key);
+    const asked = event.topic === "workflow.approved" ? { ...ASKED_UNKNOWN, routing_policy: call?.asked?.routing_policy ?? ASKED_UNKNOWN.routing_policy } : undefined;
+    const now = restrictedBy(turns.restricted, event.event_id, event, asked);
     if (now !== undefined && now !== turns.restricted) turns.restricted = now;
     event.restriction_kept = true;
   }
@@ -624,7 +630,8 @@ export class PiHost implements SessionHost {
         if (next !== doc.state) doc.state = next;
         // Here and not first when it is admitted: the session is on the event's target from now on,
         // and the scene opened for it is what the next event finds, whether or not this one runs.
-        if (!quiet && !Object.hasOwn(next.processed_keys, envelope.durability.idempotency_key)) restrictSession(turns, envelope);
+        // For one that runs nothing too: it may be the first, and the session is made from it.
+        if (!Object.hasOwn(next.processed_keys, envelope.durability.idempotency_key)) restrictSession(turns, envelope);
         // Owed in the same commit as the lease, so a recovery that fails is tried again on the next event.
         if (takeover && sent(previous.in_flight).length > 0) turns.recover_from = previous.lease.owner_id;
         return JSON.parse(JSON.stringify(next)) as PiDccAppState;
@@ -726,8 +733,7 @@ export class PiHost implements SessionHost {
       const doc = await tx.doc(AppStateDoc);
       if (doc.state !== null) recordProcessedKey(doc.state, key, { status, completed_at: utcTimestamp(this.#now()) });
       const turns = await tx.doc(TurnDoc);
-      // Not by a request: it is this host's own, and repeats what the shot's record said.
-      if (envelope.topic !== "workflow.approval_requested") restrictSession(turns, envelope);
+      restrictSession(turns, envelope);
       delete turns.pending[key];
       pushCycle(turns, { event_id: envelope.event_id, action: actionOf(key), status });
     }, context);
@@ -1415,7 +1421,9 @@ export class PiHost implements SessionHost {
     // An interrupted turn may go on, and ask its model, once the harness is open: the check waits
     // until what an earlier build's events say of themselves is written down.
     let opened: (harness: Harness) => void = () => {};
-    const opening = new Promise<Harness>((done) => (opened = done));
+    let failed: (error: unknown) => void = () => {};
+    const opening = new Promise<Harness>((done, fail) => ((opened = done), (failed = fail)));
+    opening.catch(() => {}); // told to whoever waits for it, and by this method's own throw
     const models = guardedModels(this.#options.models, async (llm) => this.#checkRequest(session, await opening, llm));
     const harness = await Harness.open(
       storage,
@@ -1423,17 +1431,21 @@ export class PiHost implements SessionHost {
       context,
     );
     session.harness = harness;
-    session.root = await harness.root(context, {
-      agent: { model: modelRef({ tier: "primary", llm: agent.primary_llm }), maxTurns: agent.max_turns_per_event },
-    });
-    if (unkept(await harness.snapshot(TurnDoc, context)).length > 0) {
-      await session.root.commit(async (tx) => restrictByUnfinished(await tx.doc(TurnDoc)), context);
+    try {
+      session.root = await harness.root(context, {
+        agent: { model: modelRef({ tier: "primary", llm: agent.primary_llm }), maxTurns: agent.max_turns_per_event },
+      });
+      if (unkept(await harness.snapshot(TurnDoc, context)).length > 0) {
+        await session.root.commit(async (tx) => restrictByUnfinished(await tx.doc(TurnDoc)), context);
+      }
+      if (this.#closed) throw new TurnFailedError("the Pi host is closed");
+    } catch (error) {
+      // Nothing else knows of this harness: left open, it would hold the store's file.
+      failed(error);
+      await harness.close(context);
+      throw error;
     }
     opened(harness);
-    if (this.#closed) {
-      await harness.close(context);
-      throw new TurnFailedError("the Pi host is closed");
-    }
     this.#sessions.set(sessionId, session);
     this.#heartbeat ??= setInterval(() => void this.#beatAll(), (this.#leaseTtl() * 1000) / 3);
     this.#heartbeat.unref?.();
