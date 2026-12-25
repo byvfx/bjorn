@@ -2263,8 +2263,8 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(run.seen.at(-1)?.model).toBe("openrouter/cloud-model");
   });
 
-  /** Runs `meanwhile` each time a host is about to commit what a request carries, until it is undone. */
-  const beforeAsking = (meanwhile: (harness: Harness) => unknown) => {
+  /** Runs `meanwhile` before (or after) each commit of a host whose code has `code`, until it is undone. */
+  const atCommit = (code: string, meanwhile: (harness: Harness) => unknown, when: "before" | "after" = "before") => {
     const open = Harness.open.bind(Harness);
     const spy = vi.spyOn(Harness, "open").mockImplementation(async (...args) => {
       const harness = await open(...args);
@@ -2273,14 +2273,31 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
         const conversation = await root(...of);
         const commit = conversation.commit.bind(conversation) as (...of: unknown[]) => Promise<never>;
         conversation.commit = async (change: unknown, ...rest: unknown[]) => {
-          if (String(change).includes("askedWith")) await meanwhile(harness);
-          return commit(change, ...rest);
+          const found = String(change).includes(code);
+          if (found && when === "before") await meanwhile(harness);
+          const done = await commit(change, ...rest);
+          if (found && when === "after") await meanwhile(harness);
+          return done;
         };
         return conversation;
       };
       return harness;
     });
     return () => spy.mockRestore();
+  };
+  /** What a request carries is about to be written down. */
+  const beforeAsking = (meanwhile: (harness: Harness) => unknown) => atCommit("held.asked =", meanwhile);
+
+  /** Resolves once the harness is being closed, and takes no more commits. */
+  const sealed = (harness: Harness) => {
+    const close = harness.close.bind(harness);
+    return new Promise<void>((done) => {
+      harness.close = (...of) => {
+        const closing = close(...of);
+        done();
+        return closing;
+      };
+    });
   };
 
   test.each(["on the way", "not made yet"])("a request sent after a crash that left the first one %s, with a flag the shot's record got meanwhile, restricts nothing for good once approved", async (request) => {
@@ -2296,16 +2313,9 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     if (request === "not made yet") {
       // The call is stored by then, and nothing its request would carry is on it: the commit comes when no more are taken.
       undo = beforeAsking((harness) => {
-        const close = harness.close.bind(harness);
-        const sealed = new Promise<void>((done) => {
-          harness.close = (...of) => {
-            const closing = close(...of);
-            done();
-            return closing;
-          };
-        });
+        const closed = sealed(harness);
         asking();
-        return sealed;
+        return closed;
       });
     }
     const publish = (envelope: EventEnvelope) => (sent.push(envelope), asking(), down);
@@ -2488,6 +2498,145 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     run.openrouter.setResponses([step(run, () => fauxAssistantMessage(fauxText("the cloud model must not answer")))]);
     expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002", mode: "a2a_task" })))).toBe("completed");
     expect(run.seen.at(-1)?.model).toBe("ollama/fallback-32b");
+  });
+
+  test.each(["at once", "at the second try"])("a request that a crash cut short is not sent again before what an earlier build's events say is on the session, which opens %s", async (opens) => {
+    const run = await setup();
+    const paths = recorded(run);
+    let asking = () => {};
+    let gone = () => {};
+    const reached = new Promise<void>((done) => (asking = done));
+    const down = new Promise<void>((done) => (gone = done));
+    const first = run.host({ paths, ownerId: "host-a:1", leaseTtlSec: 60, approvals: { publish: () => (asking(), down) } });
+    const closing = reached.then(() => first.close());
+    run.ollama.setResponses([
+      () => fauxAssistantMessage([], { stopReason: "error", errorMessage: "no such model" }),
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+    ]);
+    expect(await run.dispatcher(first).handle(new Message_(envelope()))).toBe("retry");
+    const held = envelope({ key: KEY2, event_id: "evt_test_0002", requires_approval: true });
+    const dying = run.dispatcher(first).handle(new Message_(held));
+    await reached;
+    gone();
+    await closing;
+    await dying.catch(() => {});
+    await leftByAnEarlierBuild(run, (turns) => {
+      unkept(turns);
+      turns.pending[KEY]!.content_flags = ["talent_nda"];
+    });
+
+    // The Pi Durable in use starts nothing of the cut turn while the session is opened. One that did
+    // would send the request with no flag, were the call not to wait.
+    const { host, requests, dispatcher } = gated(run, { paths, ownerId: "host-b:2", now: () => new Date(Date.now() + 120_000) });
+    const slowly = () => new Promise((done) => setTimeout(done, 400));
+    let commits = 0;
+    const open = Harness.open.bind(Harness);
+    vi.spyOn(Harness, "open").mockImplementation(async (...args) => {
+      const harness = await open(...args);
+      const root = harness.root.bind(harness);
+      harness.root = async (...of) => {
+        const conversation = await root(...of);
+        const commit = conversation.commit.bind(conversation) as (...of: unknown[]) => Promise<never>;
+        conversation.commit = async (...of: unknown[]) => {
+          if ((commits += 1) === 1) {
+            void harness.waitForIdle(BACKGROUND_CONTEXT).catch(() => {}); // starts it
+            await slowly();
+            if (opens === "at the second try") throw new Error("the disk is full");
+          }
+          return commit(...of);
+        };
+        return conversation;
+      };
+      return harness;
+    });
+    if (opens === "at the second try") expect(await dispatcher.handle(new Message_(held, 2))).toBe("retry");
+    expect(requests).toEqual([]);
+    expect(await dispatcher.handle(new Message_(held, 3))).toBe("completed");
+    expect(requests.map((request) => request.governance.content_flags)).toEqual([["talent_nda"]]);
+    await host.close();
+  });
+
+  test("a call that ran out while its host was down and is made again still knows what its first request had", async () => {
+    const run = await setup();
+    let asking = () => {};
+    let gone = () => {};
+    const reached = new Promise<void>((done) => (asking = done));
+    const down = new Promise<void>((done) => (gone = done));
+    const sent: EventEnvelope[] = [];
+    const publish = (request: EventEnvelope) => (sent.push(request), asking(), down);
+    const paths = recorded(run, shotRecord({ content_flags: ["gore"] }));
+    const first = run.host({ paths, ownerId: "host-a:1", leaseTtlSec: 60, approvalTtlSec: 60, approvals: { publish } });
+    const closing = reached.then(() => first.close());
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 exported"))),
+    ]);
+    const held = envelope({ requires_approval: true });
+    const dying = run.dispatcher(first).handle(new Message_(held));
+    await reached;
+    gone();
+    await closing;
+    await dying.catch(() => {});
+    // Approved in time, and a person cleared the shot: the flag was the record's, never an event's own.
+    const approval = decide(sent[0]!, "approved");
+    recorded(run);
+    const { requests, dispatcher } = gated(run, { paths, ownerId: "host-b:2", now: () => new Date(Date.now() + 120_000) });
+    expect(await dispatcher.handle(new Message_(held, 2))).toBe("completed");
+    expect(decisions(run)).toContain("expired");
+    expect(requests.map((request) => request.payload.content_flags)).toEqual([[]]);
+    expect(await dispatcher.handle(approval)).toBe("completed");
+    run.openrouter.setResponses([step(run, () => fauxAssistantMessage(fauxText("negotiated")))]);
+    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002", mode: "a2a_task" })))).toBe("completed");
+    expect(run.seen.at(-1)?.model).toBe("openrouter/cloud-model");
+  });
+
+  test("a call taken back since the bus did not answer, and made again after a crash, still knows what its first request had", async () => {
+    const run = await setup();
+    let taken = () => {};
+    const reached = new Promise<void>((done) => (taken = done));
+    const sent: EventEnvelope[] = [];
+    // The bus has the request, and its answer is lost.
+    const publish = async (request: EventEnvelope) => {
+      sent.push(request);
+      throw new Error("no answer from the bus");
+    };
+    const paths = recorded(run, shotRecord({ content_flags: ["gore"] }));
+    const first = run.host({ paths, ownerId: "host-a:1", leaseTtlSec: 60, approvals: { publish } });
+    const closing = reached.then(() => first.close());
+    // The host goes down with the call gone, and nothing of that in the turn yet.
+    const undo = atCommit(
+      "dropHeld(await",
+      (harness) => {
+        const closed = sealed(harness);
+        taken();
+        return closed;
+      },
+      "after",
+    );
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 exported"))),
+    ]);
+    const held = envelope({ requires_approval: true });
+    const dying = run.dispatcher(first).handle(new Message_(held));
+    await reached;
+    await closing;
+    await dying.catch(() => {});
+    undo();
+    recorded(run); // a person cleared the shot: the flag was the record's, never an event's own
+    const { requests, dispatcher } = gated(run, { paths, ownerId: "host-b:2", now: () => new Date(Date.now() + 120_000) });
+    expect(await dispatcher.handle(new Message_(held, 2))).toBe("completed");
+    expect(requests.map((request) => request.payload.approval_id)).toEqual(sent.map((request) => request.payload.approval_id));
+    expect(requests.map((request) => request.payload.content_flags)).toEqual([[]]);
+    // The bus dropped the second as a duplicate: the person answers the first.
+    expect(await dispatcher.handle(decide(sent[0]!, "approved"))).toBe("completed");
+    run.openrouter.setResponses([step(run, () => fauxAssistantMessage(fauxText("negotiated")))]);
+    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002", mode: "a2a_task" })))).toBe("completed");
+    expect(run.seen.at(-1)?.model).toBe("openrouter/cloud-model");
   });
 
   test("a request goes out with the reading of the record that its call has, though the record changes at every look", async () => {

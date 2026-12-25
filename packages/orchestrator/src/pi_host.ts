@@ -171,6 +171,12 @@ export type PendingEvent = {
    * kept none and may have had the session since: see `restrictByUnfinished`.
    */
   restriction_kept?: true;
+  /**
+   * What the requests of its held calls that are gone had asked with, by approval id. A crash can
+   * undo the turn's step that made such a call but not its request, which may be answered yet: the
+   * call made again goes on from this.
+   */
+  asked?: Record<string, OwnGovernance>;
 };
 
 /** The parts of an event's envelope its handoffs repeat (ADR-029). */
@@ -483,6 +489,15 @@ function restrictSession(turns: TurnState, envelope: EventEnvelope): void {
   if (now !== undefined && now !== had) turns.restricted = now;
 }
 
+/** Held call `id` goes. What its requests asked with stays on the event that made it, while that is unfinished. */
+function dropHeld(turns: TurnState, id: string): void {
+  const call = turns.held?.[id];
+  if (call === undefined) return;
+  const event = turns.pending[call.key];
+  if (event !== undefined) event.asked = { ...event.asked, [id]: askedWith(NOTHING_ASKED, call.asked ?? ASKED_UNKNOWN) };
+  delete turns.held?.[id];
+}
+
 /** The events an earlier build left unfinished, of which it wrote no restriction down. */
 const unkept = (turns: Readonly<TurnState> | undefined) => Object.values(turns?.pending ?? {}).filter((event) => event.restriction_kept !== true);
 
@@ -704,7 +719,7 @@ export class PiHost implements SessionHost {
       const turns = await tx.doc(TurnDoc);
       const expired = Object.values(turns.held ?? {}).filter(due);
       const copies = JSON.parse(JSON.stringify(expired)) as HeldCall[];
-      for (const held of expired) delete turns.held?.[held.approval_id];
+      for (const held of copies) dropHeld(turns, held.approval_id);
       const doc = await tx.doc(AppStateDoc);
       const tasks = new Set(copies.map((held) => held.task_id));
       if (doc.state !== null) doc.state.in_flight = doc.state.in_flight.filter((task) => !tasks.has(task.task_id));
@@ -1137,7 +1152,7 @@ export class PiHost implements SessionHost {
     await session.root.commit(async (tx) => {
       const turns = await tx.doc(TurnDoc);
       restrictSession(turns, envelope); // before its call goes, which knows what was asked
-      if (held !== undefined) delete turns.held?.[held.approval_id];
+      if (held !== undefined) dropHeld(turns, held.approval_id);
       delete turns.pending[key];
       pushCycle(turns, { event_id: envelope.event_id, action: actionOf(key), status: "completed" });
       const doc = await tx.doc(AppStateDoc);
@@ -1289,7 +1304,7 @@ export class PiHost implements SessionHost {
       // An approval's resume turn done, however it got finished (its own run, or another event
       // draining it after a crash): its held call goes in the commit that records the key.
       for (const held of Object.values(turns.held ?? {})) {
-        if (`${held.approval_id}:approved` === key) delete turns.held?.[held.approval_id];
+        if (`${held.approval_id}:approved` === key) dropHeld(turns, held.approval_id);
       }
       const doc = await tx.doc(AppStateDoc);
       if (doc.state !== null) {
@@ -1412,14 +1427,14 @@ export class PiHost implements SessionHost {
       triggers: new TriggerCounter(),
       route: null,
     };
-    const registry = createRegistry();
-    registry.install(this.#extension(session));
-    // An interrupted turn may go on, and ask its model, once the harness is open: the check waits
-    // until what an earlier build's events say of themselves is written down.
+    // An interrupted turn may go on, and ask its model or run its tool, once the harness is open:
+    // both wait until what an earlier build's events say of themselves is written down.
     let opened: (harness: Harness) => void = () => {};
     let failed: (error: unknown) => void = () => {};
     const opening = new Promise<Harness>((done, fail) => ((opened = done), (failed = fail)));
     opening.catch(() => {}); // told to whoever waits for it, and by this method's own throw
+    const registry = createRegistry();
+    registry.install(this.#extension(session, opening));
     const models = guardedModels(this.#options.models, async (llm) => this.#checkRequest(session, await opening, llm));
     const harness = await Harness.open(
       storage,
@@ -1534,7 +1549,7 @@ export class PiHost implements SessionHost {
 
   // --- the extension: tools, the pinned block, compaction, the ceilings ---
 
-  #extension(session: OpenSession) {
+  #extension(session: OpenSession, opening: Promise<unknown>) {
     const tool = <M extends ToolMethod>(
       name: string,
       method: M,
@@ -1566,6 +1581,7 @@ export class PiHost implements SessionHost {
         execute: async (args, api, invocation) => {
           const parsed = params.safeParse(args);
           if (!parsed.success) return errorResult(argumentIssues(method, parsed.error));
+          await opening;
           return this.#call(session, method, parsed.data as ParamsOf<M>, String(api.taskId), invocation.abortSignal);
         },
       });
@@ -1721,11 +1737,12 @@ export class PiHost implements SessionHost {
       action_summary: summary,
       expires_at: expiresAt,
       initiator: gate.initiator,
-      asked: { ...NOTHING_ASKED, content_flags: [] }, // nothing yet: #ask
     };
     await session.root.commit(async (tx) => {
       const turns = await tx.doc(TurnDoc);
-      turns.held = { ...(turns.held ?? {}), [id]: call };
+      // Nothing yet (#ask), but for a call made again.
+      const asked = askedWith(NOTHING_ASKED, turns.pending[call.key]?.asked?.[id] ?? NOTHING_ASKED);
+      turns.held = { ...(turns.held ?? {}), [id]: { ...call, asked } };
       const doc = await tx.doc(AppStateDoc);
       if (doc.state !== null) {
         doc.state.in_flight = doc.state.in_flight.filter((task) => task.task_id !== taskId);
@@ -1743,7 +1760,7 @@ export class PiHost implements SessionHost {
       await publisher.publish(await request());
     } catch (error) {
       await session.root.commit(async (tx) => {
-        delete (await tx.doc(TurnDoc)).held?.[id];
+        dropHeld(await tx.doc(TurnDoc), id);
         const doc = await tx.doc(AppStateDoc);
         if (doc.state !== null) doc.state.in_flight = doc.state.in_flight.filter((task) => task.task_id !== taskId);
       }, context);
