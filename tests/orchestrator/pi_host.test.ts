@@ -1904,6 +1904,31 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     else expect(webhook.preview_uri).toBe(preview);
   });
 
+  test("a flag set while the held call is stored is in the request sent for it", async () => {
+    const run = await setup();
+    const paths = recorded(run);
+    // The preview's path is the last thing worked out before the call is stored.
+    const toLogical = paths.toLogical.bind(paths);
+    let flagged = 0;
+    paths.toLogical = (path) => {
+      if (path.includes("previews")) {
+        flagged += 1;
+        recorded(run, shotRecord({ content_flags: ["talent_nda"] }));
+      }
+      return toLogical(path);
+    };
+    const { requests, dispatcher } = gated(run, { paths });
+    run.ollama.setResponses([
+      step(run, () => previewFx(makeFx)),
+      step(run, () => exportOnly(run, "v001")),
+      step(run, () => fauxAssistantMessage(fauxText("waits"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
+    expect(flagged).toBe(1);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({ governance: { routing_policy: "local_only", content_flags: ["talent_nda"] }, payload: { content_flags: ["talent_nda"] } });
+  });
+
   test("a preview of a scene the event then rolled back is not shown to the person who approves", async () => {
     const run = await setup();
     const { requests, dispatcher } = gated(run);

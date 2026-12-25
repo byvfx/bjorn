@@ -219,6 +219,8 @@ test("guardedModels refuses a request before its provider is connected to, and l
       response.writeHead(400, { "content-type": "application/json" }).end('{"error":{"message":"no model here"}}');
     });
   });
+  let connections = 0;
+  server.on("connection", () => (connections += 1));
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   try {
     const settings = { baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, contextWindow: 1000, maxTokens: 100 };
@@ -236,10 +238,12 @@ test("guardedModels refuses a request before its provider is connected to, and l
       expect(answer).toMatchObject({ stopReason: "error", errorMessage: "refused openrouter" });
     }
     expect(reached).toEqual([]);
+    expect(connections).toBe(0);
     // A request let through is sent, with the caller's own last step on its headers kept.
     let transformed = 0;
     await models.streamSimple(local, context, { transformHeaders: (headers) => (transformed++, headers) }).result();
     expect(reached).toEqual([local.id]);
+    expect(connections).toBe(1);
     expect(transformed).toBe(1);
     expect(asked).toEqual([...Array(4).fill(`openrouter/${cloud.id}`), `ollama/${local.id}`]);
     // The check comes after the caller's step: what a person says while that one waits still holds.

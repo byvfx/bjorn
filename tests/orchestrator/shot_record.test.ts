@@ -62,6 +62,15 @@ describe("readShotFlags", () => {
     });
   });
 
+  test("content_flags twice in one record is no person's word, though JSON takes the last", async () => {
+    const twice = JSON.stringify(shotRecord()).replace("{", '{"content_flags" : ["talent_nda"], ');
+    writeShotRecord(shows, twice);
+    expect(await readShotFlags(paths, SHOT)).toEqual({ content_flags: [], unsaid: `${URI} has content_flags more than once` });
+    // Named in a text, it is there once.
+    writeShotRecord(shows, shotRecord({ colour_config: 'the "content_flags": [] of show.ocio' }));
+    expect(await readShotFlags(paths, SHOT)).toEqual({ content_flags: [] });
+  });
+
   test.each<[string, string[]]>([
     ["an empty list", []],
     ["a flag", ["gore"]],

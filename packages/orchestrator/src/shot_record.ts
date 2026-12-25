@@ -58,15 +58,18 @@ export async function readShotFlags(
     const code = (error as NodeJS.ErrnoException).code ?? "unknown";
     return nothing(code === "ENOENT" ? `${uri} is not there` : `${uri} cannot be read (${code})`);
   }
+  const text = bytes.toString("utf8");
   let data: unknown;
   try {
-    data = JSON.parse(bytes.toString("utf8"));
+    data = JSON.parse(text);
   } catch {
     return nothing(`${uri} is not JSON`); // the parser's message quotes the file
   }
   const content_flags = flagsIn(data);
   // Decoding puts U+FFFD for what is not UTF-8 and says nothing, so the record can look valid.
   if (!isUtf8(bytes)) return { content_flags, unsaid: `${uri} is not UTF-8` };
+  // JSON takes the last of two, so an edit that left the old `[]` below a new list would lose the list.
+  if ((text.match(/"content_flags"\s*:/g) ?? []).length > 1) return { content_flags, unsaid: `${uri} has content_flags more than once` };
   const parsed = ShotRecord.safeParse(data);
   if (!parsed.success) {
     const issues = parsed.error.issues.slice(0, MAX_ISSUES).map((issue) => issue.path.join(".") || issue.code);

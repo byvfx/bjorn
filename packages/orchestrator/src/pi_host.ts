@@ -1586,41 +1586,45 @@ export class PiHost implements SessionHost {
     const now = this.#now();
     const ttl = this.#options.approvalTtlSec ?? APPROVAL_TTL_SEC;
     const expiresAt = stored?.expires_at ?? utcTimestamp(new Date(now.getTime() + ttl * 1000));
-    const { routing_policy, content_flags } = await this.#governance(event);
-    const request = approvalRequest(
-      {
-        approval_id: id,
-        agent: session.agent.name,
-        parent_event_id: event.event_id,
-        trace_id: event.trace_id,
-        hop_count: gate.hop_count,
-        max_hops: gate.max_hops,
-        session_id: session.sessionId,
-        max_attempts: gate.max_attempts,
-        backoff_ms: gate.backoff_ms,
-        ttl_sec: gate.ttl_sec,
-        // The workfile the call was held in, which the event may not have named: the decision
-        // opens it, so the call runs there however far the session has moved on meanwhile.
-        pipeline: event.workfile === undefined ? gate.pipeline : { ...gate.pipeline, workfile: event.workfile },
-        governance: {
-          initiator: gate.initiator,
-          auth_scope: event.auth_scope,
-          requires_approval: true,
-          routing_policy,
-          content_flags: [...content_flags],
+    // A replayed turn asks with the preview the event has by then, which counts only if this is
+    // the request's first send: one sent before stands as it was (the bus drops a second within
+    // its duplicate window, and `bjorn approve` lists an approval id's first).
+    const preview = this.#previewOf(session, event) ?? null;
+    // Made as it is sent: a person may set a flag while the call is stored.
+    const request = async () => {
+      const { routing_policy, content_flags } = await this.#governance(event);
+      return approvalRequest(
+        {
+          approval_id: id,
+          agent: session.agent.name,
+          parent_event_id: event.event_id,
+          trace_id: event.trace_id,
+          hop_count: gate.hop_count,
+          max_hops: gate.max_hops,
+          session_id: session.sessionId,
+          max_attempts: gate.max_attempts,
+          backoff_ms: gate.backoff_ms,
+          ttl_sec: gate.ttl_sec,
+          // The workfile the call was held in, which the event may not have named: the decision
+          // opens it, so the call runs there however far the session has moved on meanwhile.
+          pipeline: event.workfile === undefined ? gate.pipeline : { ...gate.pipeline, workfile: event.workfile },
+          governance: {
+            initiator: gate.initiator,
+            auth_scope: event.auth_scope,
+            requires_approval: true,
+            routing_policy,
+            content_flags: [...content_flags],
+          },
+          action_summary: summary,
+          preview_uri: preview,
+          expires_at: expiresAt,
         },
-        action_summary: summary,
-        // A replayed turn asks with the preview the event has by then, which counts only if
-        // this is the request's first send: one sent before stands as it was (the bus drops a
-        // second within its duplicate window, and `bjorn approve` lists an approval id's first).
-        preview_uri: this.#previewOf(session, event) ?? null,
-        expires_at: expiresAt,
-      },
-      now,
-    );
+        now,
+      );
+    };
     if (stored !== undefined) {
       try {
-        await publisher.publish(request);
+        await publisher.publish(await request());
       } catch (error) {
         // It may have been sent before the replay: the call stays held, as asked.
         process.emitWarning(`the approval request ${id} could not be sent again: ${(error as Error).message}`);
@@ -1657,7 +1661,7 @@ export class PiHost implements SessionHost {
       }
     }, context);
     try {
-      await publisher.publish(request);
+      await publisher.publish(await request());
     } catch (error) {
       await session.root.commit(async (tx) => {
         delete (await tx.doc(TurnDoc)).held?.[id];
