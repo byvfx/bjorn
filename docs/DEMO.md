@@ -56,7 +56,7 @@ flowchart LR
 | 5 | You send it. It is refused, nothing is published. You ask why, apply the scale, save, send again | Blender agent, then the USD agent stages the new version | Works, seen live on 12-11. **The audit log does not say which object failed** |
 | 6 | "Render it" | `C:\BjornLive\tools\render_shot.ps1`: renders the saved scene to the next `render/lighting/<version>` | Works, by hand (12-21). The Blender worker refuses to render |
 | 7 | "Misty forest at dawn" becomes a background picture | ComfyUI agent | Works, one frame only |
-| 8 | Plate, render and background come together in Nuke, checked for missing files and layers | Nuke agent, `recipes/nuke_shot_comp.yaml` | Works on `sh000` (#75). Approved and published 12-21: Gemma 4 12B's (`publish/comp/v001`) and Haiku 5.5's (`v002`) |
+| 8 | Plate, render and background come together in Nuke, checked for missing files and layers | Nuke agent, `recipes/nuke_shot_comp.yaml` | Works on `sh000` (#75). Approved and published 12-21: Gemma 4 12B's (`publish/comp/v001`) and Haiku 5.5's (`v002`). `sh010`'s script, keyed by the client's roto, is written; the recipe does not set its roto yet |
 | 9 | The run stops and waits. You look at the preview and approve | `bjorn approve`, typed by you | Works. The request names the preview, and the cockpit opens it (#77, #79) |
 | 10 | The comp goes back under the client's name, and one question traces it to the clip they sent | `bjornio.py send`, `trace` | Works for one file, so send a movie. **The trace stops at our own work** |
 
@@ -111,8 +111,14 @@ Renew before rehearsing if it has come round.
      survey (the floor catches shadows, the props hold out, the film is transparent), no camera;
      an empty stage; the client-plate ComfyUI workflow. `shot_create.py` copies it into a shot,
      writes the shot record `shot.json` (frames, fps, size, lens, sensor, colour config, flags)
-     and sets the facts in Blender and with `pxr`. It writes the comp script too, with Nuke; the
-     Indie build ran out on 12-21, so `sh010` has none yet (17.1v3 is in since 12-22).
+     and sets the facts in Blender and with `pxr`. It can write the comp script too, with Nuke,
+     but the one keyed by the render's cryptomatte.
+   - `sh010`'s comp script was written on 12-24 by `recipes/nuke/shot_comp.py --roto forward.v`:
+     the background goes in where the client's roto is 1, and the render goes over by its own
+     alpha, which has the hero's shadow in it. On the real plate and roto, with stand-ins for the
+     render and the background, each pixel of the first frame and the last is what the sum says.
+     Nuke reads the roto's one channel, `V`, as `forward.v`, so the channel is said to the
+     builder. The recipe does not set the fourth Read, `roto`, yet.
    - `track_shot.py`: Blender's own tracker with no window (an area of the background screen
      turned into a Clip Editor, its frame set by hand at each step). It detects, tracks a frame at
      a time, solves (Perspective model, keyframe pairs when Blender cannot choose), drops tracks
@@ -155,7 +161,7 @@ Renew before rehearsing if it has come round.
      (`playblast.json`: markers, reprojection through the shipped camera, jitter). On `sh010`'s
      track: 0.114 px through the published camera against the solve's 0.113, 6 s. A track that
      passes its checks waits for the user's approval in the cockpit with it as the preview
-     (ADR-046, accepted 12-22, not built).
+     (ADR-046, built and merged 12-23, #88; `C:\BjornLive\tools\track_run.ps1`).
    - *Done when* the track's camera lines up with the plate in Blender and in the render: in the
      render, yes; in Blender, `sh010_layout.blend` opens with the camera and the plate behind it
      (looking through it is the user's).

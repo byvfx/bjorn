@@ -312,8 +312,9 @@ nuke --indie -t recipes/nuke/shot_comp.py --out <folder>/sh010_comp --frames 100
 
 It writes `<out>.nkind` on Indie and `<out>.nk` otherwise, and does not write over a file that is
 there. `--fps` (24), `--beauty` (`ViewLayer_Combined`) and `--matte` (`ViewLayer_CryptoObject00`)
-name the rate and the render's two layers. Nuke keeps for itself a frame range at the end of its
-command line, so `--frames 1001-1024` goes before another flag.
+name the rate and the render's two layers. `--roto` takes the place of `--matte` where the client
+sent a roto ([below](#keyed-by-a-clients-roto)). Nuke keeps for itself a frame range at the end of
+its command line, so `--frames 1001-1024` goes before another flag.
 
 In the script:
 
@@ -344,6 +345,41 @@ A local model (`gemma4:12b`, on Ollama) has run the recipe by hand on the synthe
 the approval: seven requests, nothing refused, the export held with its three files. Given a render
 version that does not exist, it stopped at the failed validation and published nothing. That is
 three runs of one model on one shot.
+
+### Keyed by a client's roto
+
+A client's roto is a matte of the part of the plate a new background goes into: 1 there, 0 on
+what stays. `--roto <channel>` writes a script that is keyed by it:
+
+```sh
+nuke --indie -t recipes/nuke/shot_comp.py --out <folder>/sh010_comp --frames 1001-1024 --size 640x360 --roto forward.v
+```
+
+- There is a fourth Read, `roto`. It reads the file's values as they are (`raw`), so the soft
+  edge of an 8-bit roto keeps its value.
+- The plate goes over the background everywhere but in the roto (`plate_over`).
+- The render goes over that by its own alpha (`render_over`), so it has to be rendered with a
+  transparent film. Its alpha has the hero's shadow in it, which a cryptomatte has not.
+
+`<channel>` is the matte's channel as Nuke names it:
+
+| The matte in the file | `--roto` |
+| :-- | :-- |
+| One channel `V`, a grey EXR from Blender | `forward.v` |
+| One channel `Y`, or red, green and blue alike | `rgba.red` |
+| The alpha | `rgba.alpha` |
+| A layer of its own, for example `matte.bg` | `matte.bg` |
+
+A roto without that channel gives the plate with no background, and no error. The
+`expected_aovs` rule catches it when the channel is among the names it is given. It does not
+catch an `rgba` channel that another Read has.
+
+The roto has to be the plate's size. Nothing scales it, and no rule compares the two: a roto of
+half the size keys the background in at the wrong place, with no error.
+
+!!! note "Planned"
+    `recipes/nuke_shot_comp.yaml` sets three Reads and not `roto`, so on this script it stops at
+    `read_files`. The script has been run by a test through the worker, with no model.
 
 ## What is not built or not measured
 

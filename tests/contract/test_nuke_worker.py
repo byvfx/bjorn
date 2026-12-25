@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import json
 import os
 import secrets
 import shutil
@@ -23,8 +24,11 @@ from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+import OpenEXR
 import pytest
 from conftest import CONTEXT_READ_BUDGET_S, RpcClient
+from PIL import Image
 from test_mock_worker_cli import listening_endpoint, token_env
 from vfx_contracts.app_state import NukeContext
 from vfx_sidecar_common import EXIT_ABANDONED
@@ -1071,3 +1075,133 @@ async def test_a_render_that_outlives_its_timeout_is_answered_and_the_process_en
     retry = [create("lost"), export(output, "slow", frame_range=[1, 1])]
     assert (await mutate(again, *retry, key="lost"))["applied_ops"] == 2
     assert tree(Path(output).parent) == ["sh010_comp.0001.exr"]
+
+
+# --- a comp keyed by the client's roto (recipes/nuke/shot_comp.py --roto) ---
+
+HERO, PLATE, BACKGROUND = (0.8, 0.05, 0.05), (0.05, 0.6, 0.05), (0.05, 0.1, 0.7)
+ROTO = {16: 0.0, 48: 0.5, 80: 1.0}
+"""The roto by column (a 32 pixel column, by its middle): the plate's set, its edge, the
+background."""
+RENDER = {42: (HERO, 1.0), 30: (HERO, 0.5), 18: ((0.0, 0.0, 0.0), 0.5), 6: ((0.0, 0.0, 0.0), 0.0)}
+"""The render's colour and alpha by row (a 12 pixel row, by its middle, counted from the bottom
+as Nuke does): the hero, its edge, its shadow, nothing."""
+
+
+def write_exr(path: Path, channels: dict[str, np.ndarray]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    header = {"compression": OpenEXR.ZIP_COMPRESSION, "type": OpenEXR.scanlineimage}
+    OpenEXR.File(header, channels).write(str(path))
+
+
+def comp_inputs(folder: Path, roto_channel: str) -> dict[str, str]:
+    """The four files of a roto comp, 96 x 48, frames 1001 and 1002, by the Read they go in.
+    ``roto_channel`` is the roto's one channel, or ``png`` for an 8-bit PNG.
+    (Nuke 17.1v3 crashes writing an H.264 movie 56, 64 or 72 pixels high: measured.)"""
+
+    def flat(value: float) -> np.ndarray:
+        return np.full((48, 96), value, np.float16)
+
+    roto = np.repeat(np.array([list(ROTO.values())], np.float16), 48, axis=0).repeat(32, axis=1)
+    alpha = np.array([a for _, a in RENDER.values()], np.float16).repeat(12)[:, None].repeat(96, 1)
+    render = {"ViewLayer.Combined.A": alpha}
+    for index, c in enumerate("RGB"):  # premultiplied, as Blender writes a transparent film
+        rows = np.array([colour[index] * a for colour, a in RENDER.values()], np.float16)
+        render[f"ViewLayer.Combined.{c}"] = rows.repeat(12)[:, None].repeat(96, 1)
+    for frame in (1001, 1002):
+        plate = {c: flat(v) for c, v in zip("RGB", PLATE, strict=True)}
+        write_exr(folder / f"plate.{frame}.exr", plate)
+        if roto_channel == "png":
+            Image.fromarray(np.rint(roto * 255.0).astype(np.uint8)).save(folder / f"roto.{frame}.png")
+        else:
+            write_exr(folder / f"roto.{frame}.exr", {roto_channel: roto})
+        write_exr(folder / f"render.{frame}.exr", render)
+    background = {c: flat(v) for c, v in zip("RGB", BACKGROUND, strict=True)}
+    write_exr(folder / "background.exr", background)
+    files = {name: f"{name}.%04d.exr" for name in ("plate", "roto", "render")}
+    if roto_channel == "png":
+        files["roto"] = "roto.%04d.png"
+    return {n: (folder / f).as_posix() for n, f in {**files, "background": "background.exr"}.items()}
+
+
+async def run_in_nuke(ready: list[str], script: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return await asyncio.to_thread(
+        subprocess.run, [*ready, "-t", str(script), *args],
+        capture_output=True, text=True, timeout=120, check=False, stdin=subprocess.DEVNULL,
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("in_file", "in_nuke"),
+    # Nuke reads the one channel of a grey EXR from Blender as a motion vector's, and an 8-bit
+    # file as sRGB unless it is told that the values are data.
+    [("V", "forward.v"), ("matte.bg", "matte.bg"), ("png", "rgba.red")],
+)
+async def test_a_roto_comp_keys_the_background_in_and_puts_the_render_over_by_its_alpha(
+    in_file: str, in_nuke: str, ready: list[str], shared: tuple[Process, Path]
+) -> None:
+    process, root = shared
+    folder = root / secrets.token_hex(4)
+    built = await run_in_nuke(
+        ready, REPO / "recipes" / "nuke" / "shot_comp.py", "--out", str(folder / "sh010_comp"),
+        "--frames", "1001-1002", "--size", "96x48", "--roto", in_nuke,
+    )  # fmt: skip
+    marker = [line for line in built.stdout.splitlines() if line.startswith("SHOT_COMP_WRITTEN ")]
+    assert marker, built.stdout[-2000:] + built.stderr[-2000:]
+    files = comp_inputs(folder / "in", in_file)
+
+    client = await RpcClient.connect(process.endpoint, process.token)
+    opened = {"workfile": marker[-1].split(" ", 1)[1], "reset_checkpoints": True}
+    await client.result("scene.open", opened, key="open")
+    rules = {
+        "rules": ["read_files", "expected_aovs", "frame_range"],
+        "expected": {"expected_aovs": ["ViewLayer_Combined", in_nuke], "frame_range": [1001, 1002]},
+    }
+    # A roto the agent leaves out stops the comp, and so does one with its matte elsewhere:
+    # Nuke renders both without an error, the plate with no background in it.
+    others = [set_param(n, "file", f) for n, f in files.items() if n != "roto"]
+    await mutate(client, *others, key="three")
+    error = await client.error(-32002, "scene.validate", rules, key="v1")
+    found = {(issue["code"], issue["target"]) for issue in error["data"]["issues"]}
+    other_reads_have_it = in_nuke.startswith("rgba.")
+    assert found == {("MISSING_FILE", "roto")} | (set() if other_reads_have_it else {("MISSING_AOV", "/")})
+    if not other_reads_have_it:
+        await mutate(client, set_param("roto", "file", files["plate"]), key="elsewhere")
+        error = await client.error(-32002, "scene.validate", rules, key="v2")
+        assert error["data"]["detail"] == "MISSING_AOV"
+    await mutate(client, set_param("roto", "file", files["roto"]), key="roto")
+    assert await client.result("scene.validate", rules, key="v3") == {"passed": True, "issues": []}
+
+    preview = {**render(preview=True), "frame_range": [1001, 1002]}
+    movie = (await mutate(client, preview, key="preview"))["outputs"][0]["preview_uri"]
+    await client.close()
+    points = [f"{x}x{y}" for x in ROTO for y in RENDER]
+    read = await run_in_nuke(ready, REPO / "tests" / "e2e" / "nuke_movie.py", *points, movie)
+    line = [line for line in read.stdout.splitlines() if line.startswith("NUKE_MOVIE ")]
+    assert line, read.stdout[-2000:] + read.stderr[-2000:]
+    shown = json.loads(line[-1].removeprefix("NUKE_MOVIE "))
+    assert (shown["width"], shown["height"], shown["first"], shown["last"]) == (96, 48, 1, 2)
+    assert list(shown["pixels"]) == ["1", "2"]
+    wanted = [
+        [c * a + (p * (1 - key) + b * key) * (1 - a) for c, p, b in zip(colour, PLATE, BACKGROUND, strict=True)]
+        for key in ROTO.values()
+        for colour, a in RENDER.values()
+    ]
+    for frame, pixels in shown["pixels"].items():
+        for point, pixel, want in zip(points, pixels, wanted, strict=True):
+            # What 8-bit H.264 may move a value by, as in tests/e2e/nuke_comp.bus.test.ts.
+            assert pixel == pytest.approx(want, abs=0.03), f"frame {frame} at {point}"
+
+
+async def test_a_roto_comp_is_refused_a_channel_that_is_none_and_a_cryptomatte_beside_it(
+    ready: list[str], tmp_path: Path
+) -> None:
+    script = REPO / "recipes" / "nuke" / "shot_comp.py"
+    shot = ["--out", str(tmp_path / "comp" / "sh010_comp"), "--frames", "1001-1002", "--size", "96x48"]
+    layer, both = await asyncio.gather(
+        run_in_nuke(ready, script, *shot, "--roto", "forward"),
+        run_in_nuke(ready, script, *shot, "--roto", "forward.v", "--matte", "ViewLayer_CryptoObject00"),
+    )
+    assert layer.returncode == 2 and "--roto is a channel as Nuke names it" in layer.stderr
+    assert both.returncode == 2 and "not allowed with argument" in both.stderr
+    assert tree(tmp_path) == []

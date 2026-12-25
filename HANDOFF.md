@@ -1,4 +1,4 @@
-# Bjorn handoff (current state, 2026-12-22)
+# Bjorn handoff (current state, 2026-12-24)
 
 This file is the **current state** between sessions: what is built, what the user decided, what
 is waiting on them, open work, gotchas. Keep it short: update the sections in place, don't append
@@ -33,9 +33,14 @@ user, 12-14, and the docs' FAQ says so). The spec,
   and 0.14 degrees from the camera that shot the invented plate, the set rendered through it
   lies on the plate to the edges, and the client's roto, as the check, overlaps at 0.985. The user approved the batch;
   `track/v002`, from `in/`, is in `sh010_layout.blend` as `shotcam` with the plate behind it.
-  Nuke is Indie 17.1v3 since 12-22 (the 17.0v3 build stopped on 12-21); next is the `sh010`
-  comp script, which has to key the background in by the client's roto (`shot_comp.py` does
-  not: its matte is the render's cryptomatte), and the comp. BjornIO's `track` kind is merged
+  Nuke is Indie 17.1v3 since 12-22 (the 17.0v3 build stopped on 12-21). **`sh010`'s comp
+  script is written (12-24): `comp/sh010_comp.nkind`, by `shot_comp.py --roto forward.v`**, which
+  keys the background in by the client's roto and puts the render over by its own alpha. No
+  render of `sh010` yet (user, 12-24: "no render yet"). Next: the hero placed and saved by the
+  user, the render, the background, then the comp. The recipe `nuke_shot_comp` sets three Reads
+  and this script has a fourth, `roto`, so the recipe stops at `read_files` on it: it needs a
+  `roto_uri`, not built. `shot_create.py --nuke` writes the cryptomatte script still, and
+  `comp_run.ps1` is `sh000`'s alone. BjornIO's `track` kind is merged
   (byvfx/bjornio#7, 12-22, after seven Astra looks; the user stopped the reviews there, so its
   last push was not looked at); the worktree `C:\bjornio-track` can go. BjornIO's own
   `frame-checks` branch (three commits, in `C:\bjornio`) is not pushed. On the client's real
@@ -356,14 +361,14 @@ user, 12-14, and the docs' FAQ says so). The spec,
       on `SYNTH/s000/sh000`:** the shot found, three sweeps sent from the button, the
       unsaved-changes question and the wrapped lines seen working; a run stopped by a
       failed validation, then a `v002` layer published with the object they added. The
-      zip they install is `C:\BjornLive\tools\bjorn_cockpit.zip` (pack it again after a
+      zip they install is `C:\BjornLive\cockpit\bjorn_cockpit.zip` (pack it again after a
       change to the add-on). **What the panel cannot say, from that test** (each needs the
       orchestrator to write more to the audit log, so each is a change of its own, not
       asked for yet): which objects failed a validation, that a call was an export, that
       an event is done. It reads the current `audit.jsonl` only, which rolls over at
       midnight UTC (16:00 for the user). A dry run that finds a version taken shows as a
-      red "scene.mutate failed" line though nothing is wrong. It is a legacy add-on
-      (`bl_info`), not an extension with a manifest.
+      red "scene.mutate failed" line though nothing is wrong. It is a Blender
+      extension with a manifest since https://github.com/byvfx/bjorn/pull/92 (12-24).
     - **Ideas for later are in `docs/IDEAS.md` (the user, 12-12): "we stay the course ship
       Bjorn to a good production testing point then we can branch off from there to do all
       these ideas".** Code mode (measured on the live runs: the cost is the number of model
@@ -373,10 +378,8 @@ user, 12-14, and the docs' FAQ says so). The spec,
       optional MCP layer on top: a user's own MCP servers fit the front agent or behind a
       worker, not a DCC agent's own four tools.
       None is decided or started; do not build one before the user says so.
-    - **For later, the user's question (12-11): "later can we change the name to bjorn? or
-      like pi is pi?"** The `bjorn` command named after the product. Not decided, not
-      started: a decision row of its own (the command, its docs, perhaps the
-      `harness.control.*` subjects, which are the wire).
+    - The user's question of 12-11, "later can we change the name to bjorn?", is answered: the
+      command is `bjorn` since 12-23 (ADR-047, below).
   - The first run, for the record: thirty `scene_mutate` calls with `{"op": "export"}`
     alone, three attempts at the turn limit, the dead-letter queue. The host had told the
     model an op has the one field `op`; the tools' parameters are now built from
@@ -645,10 +648,12 @@ user, 12-14, and the docs' FAQ says so). The spec,
   in this format is its next step (user, 12-24). `shot_create.py` still writes an empty
   `content_flags` for every shot, so it has to ask before it makes a client's.
 - **ADR-047, the `bjorn` command and its page, is accepted (user, 12-23: "accept adr
-  -047"), not built yet (spec 5.14).** `bjorn` is renamed outright to `bjorn` (OQ-017: "rename
-  out right"): script, usage, `HARNESS_*` as `BJORN_*` with no fallback, the cockpit, the docs
-  site, AGENTS.md, `codereview_v2.md`, and `C:\BjornLive\tools`'s scripts; the wire's names
-  stay (`harness.control.workers.*`, `harness_control.v1`, `source_agent` `harness_cli`). The
+  -047"; spec 5.14); the command is built, the page is not.** The rename from `harness` to
+  `bjorn` is merged (12-23, https://github.com/byvfx/bjorn/pull/90; OQ-017: "rename out right"):
+  script, usage, `HARNESS_*` as `BJORN_*` with no fallback (an old one set is warned of), the
+  cockpit, the docs site, AGENTS.md, `codereview_v2.md`, and `C:\BjornLive\tools`'s scripts; the
+  wire's names stay (`harness.control.workers.*`, `harness_control.v1`, `source_agent`
+  `harness_cli`). Not decided: whether the page comes before or after the rest of the demo. The
   page is local, one person on one machine, for now (OQ-018). OQ-019 and OQ-020 left to "the
   most pragmatic approach": a release brings `nats-server` (Docker stays for development and
   CI), and `bjorn_cli.v1` comes with the first page that reads `--json`. Pi Roam, the model,
@@ -899,11 +904,10 @@ user, 12-14, and the docs' FAQ says so). The spec,
   restart, the workfile opened again, a takeover's rollback, another event's mutation or
   rollback while the event waits for its retry. A request already sent keeps the preview it had. `bjorn approve` lists it on a `preview:` line under the
   request (this machine's path through `--path-map`), and `--json` has `preview_uri` and
-  `preview_path`. The cockpit shows it under the request with a button that opens it (branch
-  `cockpit/show-the-preview`, not merged; the user, 12-20: "Guarded Open button"; the guard
-  is `core.look_at`, ADR-040 has it). The user pressed it in Blender 5.2 on a live Nuke comp's
-  `out.mov` (12-21): it opened. The zip of this branch is `C:\BjornLive\tools\cockpit-preview\`;
-  `C:\BjornLive\tools\bjorn_cockpit.zip` is the old one.
+  `preview_path`. The cockpit shows it under the request with a button that opens it
+  (https://github.com/byvfx/bjorn/pull/79, merged 12-21; the user, 12-20: "Guarded Open button";
+  the guard is `core.look_at`, ADR-040 has it). The user pressed it in Blender 5.2 on a live Nuke
+  comp's `out.mov` (12-21): it opened.
   Not done: after a sidecar restart mid-event
   the redo holds a second call, so one trace has two open requests; a retried event whose
   session moved to another workfile meanwhile has its held call run in the old one (a bug
@@ -979,6 +983,10 @@ user, 12-14, and the docs' FAQ says so). The spec,
   `last` knob costs by the range too (2.45 s to set it to 2^20, 58.8 s to 2^24, no answer in
   90 s at 2^28), and `set_param` passes the number on as it is. A bare number as the last
   word of Nuke's command line is taken as a frame range and never reaches `sys.argv`.
+  On 17.1v3 (12-24): an EXR whose one channel is `V`, as Blender writes a grey image, is read as
+  `forward.v`, with nothing in `rgba`; a Keymix whose mask channel is not there renders without
+  an error; an H.264 movie 56, 64 or 72 pixels high ends the process (`0xC0000094`), of a
+  Constant too, where 48, 128 and the sizes from 360 to 2160 tried are written.
 - A shell heredoc that writes a Python script halves its backslashes on this machine: write
   an edit script with the Write tool, not `cat <<EOF`, when it holds `\n` in a string.
 - Network share: pnpm can't link there, so `nodeLinker: hoisted` and no workspace link;
