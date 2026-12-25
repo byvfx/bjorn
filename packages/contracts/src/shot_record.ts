@@ -87,7 +87,6 @@ export const Gate = z
     geometry: GeometryNeed,
     inputs: Inputs,
     note: NonEmptyString.optional(),
-    suggested: Suggestion.optional(),
   })
   .superRefine((gate, ctx) => {
     if ((gate.shot_type === "other" || gate.camera_move === "other") && gate.note === undefined) {
@@ -112,6 +111,9 @@ export const ShotRecord = z.strictObject({
   /** `[]`: a person said that none applies. Left out: nobody has said, so the shot is treated as a flagged one. */
   content_flags: ContentFlags.optional(),
   camera: Camera.optional(),
+  /** Left out: no person has looked at the shot yet, whatever a tool suggested. */
   gate: Gate.optional(),
+  /** A tool's suggestion for the gate, there before a person sets it or after. */
+  suggested: Suggestion.optional(),
 });
 export type ShotRecord = z.infer<typeof ShotRecord>;

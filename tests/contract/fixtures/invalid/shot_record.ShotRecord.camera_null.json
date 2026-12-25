@@ -32,15 +32,15 @@
           "uri": "shows://DEMO/s010/sh010/in/scan/set.abc",
           "note": "the vendor's track geometry"
         }
-      },
-      "suggested": {
-        "camera_move": "free",
-        "by": "nodal_fit",
-        "at": "2026-12-24T17:40:00Z",
-        "evidence": {
-          "residual_px_median": 1.16,
-          "frames": 360
-        }
+      }
+    },
+    "suggested": {
+      "camera_move": "free",
+      "by": "nodal_fit",
+      "at": "2026-12-24T17:40:00Z",
+      "evidence": {
+        "residual_px_median": 1.16,
+        "frames": 360
       }
     }
   }

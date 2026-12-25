@@ -1,0 +1,24 @@
+{
+  "schema": "shot_record.v1.json",
+  "definition": "ShotRecord",
+  "why": "A tool's suggestion waits for the person who sets the gate.",
+  "data": {
+    "show": "DEMO",
+    "sequence": "s010",
+    "shot": "sh010",
+    "frames": [
+      1001,
+      1024
+    ],
+    "fps": 24,
+    "size": [
+      1920,
+      1080
+    ],
+    "suggested": {
+      "camera_move": "nodal",
+      "by": "rotation_fit",
+      "at": "2026-12-24T12:00:00Z"
+    }
+  }
+}

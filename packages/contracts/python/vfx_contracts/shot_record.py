@@ -119,7 +119,6 @@ class Gate(ContractModel):
     geometry: GeometryNeed
     inputs: Inputs
     note: NonEmptyString | None = None
-    suggested: Suggestion | None = None
 
     @model_validator(mode="after")
     def _other_has_a_note(self) -> Gate:
@@ -147,4 +146,7 @@ class ShotRecord(ContractModel):
     as a flagged one."""
     camera: Camera | None = None
     gate: Gate | None = None
+    """``None``: no person has looked at the shot yet, whatever a tool suggested."""
+    suggested: Suggestion | None = None
+    """A tool's suggestion for the gate, there before a person sets it or after."""
 
