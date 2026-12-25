@@ -1586,11 +1586,7 @@ export class PiHost implements SessionHost {
     const now = this.#now();
     const ttl = this.#options.approvalTtlSec ?? APPROVAL_TTL_SEC;
     const expiresAt = stored?.expires_at ?? utcTimestamp(new Date(now.getTime() + ttl * 1000));
-    // A replayed turn asks with the preview the event has by then, which counts only if this is
-    // the request's first send: one sent before stands as it was (the bus drops a second within
-    // its duplicate window, and `bjorn approve` lists an approval id's first).
-    const preview = this.#previewOf(session, event) ?? null;
-    // Made as it is sent: a person may set a flag while the call is stored.
+    // Made as it is sent: a person may set a flag, or the sidecar restart, while the call is stored.
     const request = async () => {
       const { routing_policy, content_flags } = await this.#governance(event);
       return approvalRequest(
@@ -1616,7 +1612,10 @@ export class PiHost implements SessionHost {
             content_flags: [...content_flags],
           },
           action_summary: summary,
-          preview_uri: preview,
+          // A replayed turn asks with the preview the event has by then, which counts only if
+          // this is the request's first send: one sent before stands as it was (the bus drops a
+          // second within its duplicate window, and `bjorn approve` lists an approval id's first).
+          preview_uri: this.#previewOf(session, event) ?? null,
           expires_at: expiresAt,
         },
         now,

@@ -76,6 +76,29 @@ describe("readShotFlags", () => {
     expect(await readShotFlags(paths, SHOT)).toEqual({ content_flags: [], unsaid });
   });
 
+  test("a record that changes while it is read clears no shot", async () => {
+    // Written over as it is read, a file can come out as half of each: what clears a shot is read twice.
+    const toHost = paths.toHost.bind(paths);
+    let after: Record<string, unknown> = {};
+    let reads = 0;
+    paths.toHost = (uri) => {
+      reads += 1;
+      if (reads === 2) writeShotRecord(shows, after);
+      return toHost(uri);
+    };
+    const changed = async (from: string[], to: Record<string, unknown>) => {
+      reads = 0;
+      after = shotRecord(to);
+      writeShotRecord(shows, shotRecord({ content_flags: from }));
+      return readShotFlags(paths, SHOT);
+    };
+    const unsaid = "the shot's record changed while it was read";
+    expect(await changed([], { shot: "sh020" })).toEqual({ content_flags: [], unsaid: `${URI} is the record of another shot` });
+    expect(await changed([], { content_flags: ["gore"] })).toEqual({ content_flags: ["gore"], unsaid });
+    expect(await changed(["gore"], { content_flags: [] })).toEqual({ content_flags: ["gore"], unsaid });
+    expect(await changed([], { fps: 25 })).toEqual({ content_flags: [] }); // what it says of the flags is the same
+  });
+
   test("content_flags inside another field is not the record's own", async () => {
     const evidence = { content_flags: ["gore"], of: [{ content_flags: [] }, "content_flags"], text: 'a "content_flags": ["gore"], {[' };
     const suggested = { by: "a_tool", at: "2026-12-24T00:00:00Z", evidence };

@@ -1907,18 +1907,17 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
   test("a flag set while the held call is stored is in the request sent for it", async () => {
     const run = await setup();
     const paths = recorded(run);
-    // The preview's path is worked out for the request alone, just before the call is stored, and
-    // the host's time is written next in the transaction that stores it: the flag is set there.
-    const toLogical = paths.toLogical.bind(paths);
-    let holding = false;
+    // The time the hold works its expiry out from is the one its transaction writes: the flag is set there.
+    let exporting = false;
     let flagged = 0;
-    paths.toLogical = (path) => {
-      holding ||= path.includes("previews");
-      return toLogical(path);
-    };
     class Now extends Date {
+      #counted = false;
+      override getTime(): number {
+        this.#counted = exporting;
+        return super.getTime();
+      }
       override toISOString(): string {
-        if (holding && flagged === 0) {
+        if (this.#counted && flagged === 0) {
           flagged += 1;
           recorded(run, shotRecord({ content_flags: ["talent_nda"] }));
         }
@@ -1928,13 +1927,48 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     const { requests, dispatcher } = gated(run, { paths, now: () => new Now() });
     run.ollama.setResponses([
       step(run, () => previewFx(makeFx)),
-      step(run, () => exportOnly(run, "v001")),
+      step(run, () => ((exporting = true), exportOnly(run, "v001"))),
       step(run, () => fauxAssistantMessage(fauxText("waits"))),
     ]);
     expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
     expect(flagged).toBe(1);
     expect(requests).toHaveLength(1);
     expect(requests[0]).toMatchObject({ governance: { routing_policy: "local_only", content_flags: ["talent_nda"] }, payload: { content_flags: ["talent_nda"] } });
+  });
+
+  test("a sidecar that restarts while the record is read for a request takes its preview with it", async () => {
+    const run = await setup();
+    const paths = recorded(run);
+    const toHost = paths.toHost.bind(paths);
+    const get = run.supervisor.get.bind(run.supervisor);
+    let exporting = false;
+    let restarted = false;
+    paths.toHost = (uri) => {
+      restarted ||= exporting && uri.endsWith("/shot.json");
+      return toHost(uri);
+    };
+    // Another process to whoever asks from then until the request is sent; the scene itself stays.
+    run.supervisor.get = (sessionId) => {
+      const sidecar = get(sessionId);
+      if (!restarted || sidecar === undefined) return sidecar;
+      const state = sidecar.state();
+      return Object.create(sidecar, { state: { value: () => ({ ...state, pid: (state.pid ?? 0) + 1 }) } }) as typeof sidecar;
+    };
+    const requests: EventEnvelope[] = [];
+    const publish = async (request: EventEnvelope) => {
+      requests.push(request);
+      expect(restarted).toBe(true);
+      exporting = restarted = false;
+    };
+    const dispatcher = run.dispatcher(run.host({ paths, approvals: { publish } }));
+    run.ollama.setResponses([
+      step(run, () => previewFx(makeFx)),
+      step(run, () => ((exporting = true), exportOnly(run, "v001"))),
+      step(run, () => fauxAssistantMessage(fauxText("waits"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
+    expect(requests).toHaveLength(1);
+    expect(previewOf(requests[0])).toBeNull();
   });
 
   test("a preview of a scene the event then rolled back is not shown to the person who approves", async () => {

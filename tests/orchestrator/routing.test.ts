@@ -211,11 +211,13 @@ describe("LlmRouter", () => {
 test("guardedModels refuses a request before its provider is connected to, and lets the others through as they are", async () => {
   // The provider the orchestrator uses, against a server of the test's own that counts what reaches it.
   const reached: string[] = [];
+  const marks: unknown[] = [];
   const server = createServer((request, response) => {
     let body = "";
     request.on("data", (chunk) => (body += chunk));
     request.on("end", () => {
       reached.push((JSON.parse(body) as { model: string }).model);
+      marks.push(request.headers["x-mark"]);
       response.writeHead(400, { "content-type": "application/json" }).end('{"error":{"message":"no model here"}}');
     });
   });
@@ -240,11 +242,10 @@ test("guardedModels refuses a request before its provider is connected to, and l
     expect(reached).toEqual([]);
     expect(connections).toBe(0);
     // A request let through is sent, with the caller's own last step on its headers kept.
-    let transformed = 0;
-    await models.streamSimple(local, context, { transformHeaders: (headers) => (transformed++, headers) }).result();
+    await models.streamSimple(local, context, { transformHeaders: (headers) => ({ ...headers, "x-mark": "the caller's" }) }).result();
     expect(reached).toEqual([local.id]);
     expect(connections).toBe(1);
-    expect(transformed).toBe(1);
+    expect(marks).toEqual(["the caller's"]);
     expect(asked).toEqual([...Array(4).fill(`openrouter/${cloud.id}`), `ollama/${local.id}`]);
     // The check comes after the caller's step: what a person says while that one waits still holds.
     let cleared = true;

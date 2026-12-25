@@ -6,6 +6,7 @@
 import { isUtf8 } from "node:buffer";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
 import { ContentFlags, PathSegment, type Pipeline, ShotRecord, effectiveRoutingPolicy } from "@vfx-harness/contracts";
 import type { RouteGovernance } from "./llm_routing.ts";
 import { PathMapError, type PathResolver } from "./path_map.ts";
@@ -17,6 +18,8 @@ export interface ShotFlags {
   /** Why the record is no person's word on the flags: the shot is a flagged one, whatever `content_flags` holds. */
   unsaid?: string;
 }
+
+type Shot = Pick<Pipeline, "show" | "sequence" | "shot">;
 
 /** The issues of an invalid record a reason names. */
 const MAX_ISSUES = 3;
@@ -59,10 +62,20 @@ const flagsIn = (lists: unknown[]): string[] => [
  * Read the flags of `shot`'s record, found through the path map. Never throws: what keeps the
  * record from being read is in `unsaid`, which names places in the file and no value of it.
  */
-export async function readShotFlags(
-  paths: PathResolver | undefined,
-  shot: Pick<Pipeline, "show" | "sequence" | "shot"> | undefined,
-): Promise<ShotFlags> {
+export async function readShotFlags(paths: PathResolver | undefined, shot: Shot | undefined): Promise<ShotFlags> {
+  const read = await readOnce(paths, shot);
+  if (read.unsaid !== undefined) return read;
+  // A file written over while it is read can come out as half of each, so a person's word is one
+  // that is there twice.
+  const again = await readOnce(paths, shot);
+  if (isDeepStrictEqual(read, again)) return read;
+  return {
+    content_flags: [...new Set([...read.content_flags, ...again.content_flags])],
+    unsaid: again.unsaid ?? "the shot's record changed while it was read",
+  };
+}
+
+async function readOnce(paths: PathResolver | undefined, shot: Shot | undefined): Promise<ShotFlags> {
   const nothing = (unsaid: string): ShotFlags => ({ content_flags: [], unsaid });
   if (shot === undefined) return nothing("the event was admitted without its shot, so its record cannot be found");
   const names = [shot.show, shot.sequence, shot.shot];
