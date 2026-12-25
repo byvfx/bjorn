@@ -26,13 +26,22 @@ export interface RouteContext {
   event_id?: string;
 }
 
-/** The two governance fields routing reads, with the shot record's flags joined in (`withShotFlags`). */
+/** The two governance fields routing reads, with the shot record's flags (`withShotFlags`) and the session's (`withRestriction`) joined in. */
 export interface RouteGovernance {
   routing_policy: RoutingPolicy;
   content_flags: readonly string[];
   /** Why the shot's record is no person's word on its flags, which made this `local_only`: for the audit line. */
   shot_record?: string;
+  /** The earlier event of the session that keeps this one `local_only`: for the audit line. */
+  session_restricted_by?: string;
 }
+
+/** What a `cloud_escalation_blocked` line says of the governance that blocked it. */
+export const blockedBy = (governance: RouteGovernance) => ({
+  content_flags: [...governance.content_flags],
+  ...(governance.shot_record === undefined ? {} : { shot_record: governance.shot_record }),
+  ...(governance.session_restricted_by === undefined ? {} : { session_restricted_by: governance.session_restricted_by }),
+});
 
 const isLocalOnly = (governance: RouteGovernance): boolean =>
   effectiveRoutingPolicy({ routing_policy: governance.routing_policy, content_flags: [...governance.content_flags] }) ===
@@ -124,8 +133,7 @@ export class LlmRouter {
         trigger: wanted.trigger ?? null,
         requested: llmName(wanted.llm),
         routed_to: routedTo === null ? null : llmName(routedTo.llm),
-        content_flags: [...ctx.governance.content_flags],
-        ...(ctx.governance.shot_record === undefined ? {} : { shot_record: ctx.governance.shot_record }),
+        ...blockedBy(ctx.governance),
       },
     });
   }
