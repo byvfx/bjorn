@@ -1,5 +1,7 @@
-// A valid EventEnvelope v1 for the orchestrator tests, changed per test through `overrides`; and
-// the messages of VFX_APPROVALS a test on the live bus wrote, to delete them after.
+// A valid EventEnvelope v1 for the orchestrator tests, changed per test through `overrides`; the
+// shot's record; and the messages of VFX_APPROVALS a test on the live bus wrote, to delete them after.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { JetStreamClient, JetStreamManager } from "@nats-io/jetstream";
 import { type EventEnvelope, EventEnvelope as Model } from "@vfx-harness/contracts";
 
@@ -74,6 +76,28 @@ export function envelope(overrides: EnvelopeOverrides = {}): EventEnvelope {
         : { artifact_uri: "/shows/TEST_SHOW/sq010/sh010/publish/layout/sh010_layout_v001.usd" }),
   };
   return Model.parse(data);
+}
+
+/** The envelopes' own shot. */
+export const SHOT = { show: "TEST_SHOW", sequence: "sq010", shot: "sh010" };
+
+/** A shot's record (6.14) on which a person said that no content flag applies, changed through `overrides`. */
+export const shotRecord = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
+  ...SHOT,
+  frames: [1001, 1120],
+  fps: 24,
+  size: [1920, 1080],
+  content_flags: [],
+  ...overrides,
+});
+
+/** Write `record` (text as it is) where the path map finds the record of `shot`; the file's path. */
+export function writeShotRecord(showsRoot: string, record: unknown = shotRecord(), shot = SHOT): string {
+  const folder = join(showsRoot, shot.show, shot.sequence, shot.shot);
+  mkdirSync(folder, { recursive: true });
+  const file = join(folder, "shot.json");
+  writeFileSync(file, typeof record === "string" ? record : JSON.stringify(record));
+  return file;
 }
 
 export const bytes = (value: unknown): Uint8Array => new TextEncoder().encode(JSON.stringify(value));

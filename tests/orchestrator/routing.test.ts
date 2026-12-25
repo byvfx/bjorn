@@ -1,5 +1,7 @@
 // agents.json loading and multi-tier LLM routing (spec 5.6, 5.9, guardrail 5).
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { AuditEntry } from "@vfx-harness/contracts";
@@ -17,6 +19,7 @@ import {
   agentLlms,
   capTokens,
   createAgentModels,
+  guardedModels,
 } from "../../packages/orchestrator/src/index.ts";
 
 const CONFIG = "packages/orchestrator/config/agents.json";
@@ -203,6 +206,59 @@ describe("LlmRouter", () => {
     // A model whose API takes max_completion_tokens gets its cap under that name.
     expect(capTokens({ model: "m" }, 8192, "max_completion_tokens")).toEqual({ model: "m", max_completion_tokens: 8192 });
   });
+});
+
+test("guardedModels refuses a request before its provider is connected to, and lets the others through as they are", async () => {
+  // The provider the orchestrator uses, against a server of the test's own that counts what reaches it.
+  const reached: string[] = [];
+  const marks: unknown[] = [];
+  const server = createServer((request, response) => {
+    let body = "";
+    request.on("data", (chunk) => (body += chunk));
+    request.on("end", () => {
+      reached.push((JSON.parse(body) as { model: string }).model);
+      marks.push(request.headers["x-mark"]);
+      response.writeHead(400, { "content-type": "application/json" }).end('{"error":{"message":"no model here"}}');
+    });
+  });
+  let connections = 0;
+  server.on("connection", () => (connections += 1));
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  try {
+    const settings = { baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, contextWindow: 1000, maxTokens: 100 };
+    const shipped = Agents.from(config());
+    const catalog = createAgentModels(shipped, { ollama: settings, openrouter: settings });
+    const asked: string[] = [];
+    const models = guardedModels(catalog, async ({ provider, model }) => {
+      asked.push(`${provider}/${model}`);
+      if (provider !== "ollama") throw new RoutingError(`refused ${provider}`);
+    });
+    expect(models.getProviders().map((provider) => provider.id)).toEqual(catalog.getProviders().map((provider) => provider.id));
+    const [cloud, local] = [models.getModels("openrouter")[0]!, models.getModels("ollama")[0]!];
+    const context = { messages: [{ role: "user" as const, content: "a frame of a flagged shot", timestamp: 0 }] };
+    for (const answer of [await models.streamSimple(cloud, context).result(), await models.completeSimple(cloud, context), await models.stream(cloud, context).result(), await models.complete(cloud, context)]) {
+      expect(answer).toMatchObject({ stopReason: "error", errorMessage: "refused openrouter" });
+    }
+    expect(reached).toEqual([]);
+    expect(connections).toBe(0);
+    // A request let through is sent, with the caller's own last step on its headers kept.
+    await models.streamSimple(local, context, { transformHeaders: (headers) => ({ ...headers, "x-mark": "the caller's" }) }).result();
+    expect(reached).toEqual([local.id]);
+    expect(connections).toBe(1);
+    expect(marks).toEqual(["the caller's"]);
+    expect(asked).toEqual([...Array(4).fill(`openrouter/${cloud.id}`), `ollama/${local.id}`]);
+    // The check comes after the caller's step: what a person says while that one waits still holds.
+    let cleared = true;
+    const late = guardedModels(catalog, async () => {
+      if (!cleared) throw new RoutingError("refused since");
+    });
+    const answer = await late.completeSimple(cloud, context, { transformHeaders: async (headers) => ((cleared = false), headers) });
+    expect(answer).toMatchObject({ stopReason: "error", errorMessage: "refused since" });
+    expect(reached).toEqual([local.id]);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((done) => server.close(done));
+  }
 });
 
 test("the shipped config file is the spec's example", () => {

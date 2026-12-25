@@ -210,8 +210,10 @@ not.
 
 ### Can a shot under NDA reach a cloud model?
 
-Not if it is marked. An event with a content flag, or with the routing policy `local_only`,
-runs on local models only. It is checked twice, when a model is chosen and again just before
+Not if it is marked, and not before somebody has said that it may. An event with a content
+flag, or with the routing policy `local_only`, runs on local models only, and so does every
+event of a shot whose `shot.json` has a flag, does not say which flags apply, or is not there.
+It is checked twice, when a model is chosen and again just before
 each request leaves, and a refusal is a line in the audit log. The shot's preview is also kept
 out of messages to outside services. See
 [the local-only rule](routing-and-content-flags.md#the-local-only-rule).

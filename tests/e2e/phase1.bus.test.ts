@@ -42,7 +42,7 @@ import {
   shotSessionId,
   startOrchestrator,
 } from "../../packages/orchestrator/src/index.ts";
-import { bytes, envelope } from "../orchestrator/envelopes.ts";
+import { bytes, envelope, shotRecord, writeShotRecord } from "../orchestrator/envelopes.ts";
 import type { ChildConfig, ChildStep } from "./orchestrator_child.ts";
 
 const url = process.env.NATS_URL ?? `nats://127.0.0.1:${process.env.NATS_PORT || "4222"}`;
@@ -428,6 +428,8 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 1 acceptance on a li
 
   test("4. the path jail refuses a write outside allowed_roots, a published file is never overwritten, and path_map.json's URIs resolve", async () => {
     const shot = shotFor("jail");
+    // The shot's record says that no content flag applies: without that word it stays off the cloud.
+    writeShotRecord(shot.resolver.mount("shows"), shotRecord(shot.target), shot.target);
     const orchestrator = await startShot(shot, { usd_agent: agent("usd") });
     const topic = shot.topic("usd", "publish");
     // The model and the event name logical URIs; path_map.json makes them this host's paths.
@@ -548,6 +550,9 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 1 acceptance on a li
     );
     await vi.waitFor(async () => expect((await orchestrator.host.state(session))?.in_flight).toEqual([]), { timeout: 30_000, interval: 100 });
     expect(await nodesOf(orchestrator, "nuke")).toContain("/obj/slapcomp");
+    // The export is done before the decision's event is: its turn and its checkpoint come after.
+    const finished = async () => Object.entries((await orchestrator.host.state(session))?.processed_keys ?? {}).filter(([key, entry]) => key.endsWith(":approved") && entry.status === "completed");
+    await vi.waitFor(async () => expect(await finished()).toHaveLength(1), { timeout: 30_000, interval: 100 });
 
     // 6. The trace from the recipe's event to the approved export's checkpoint.
     const traced = shot.lines().filter((line) => line.trace_id === trace);
@@ -650,6 +655,8 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 1 acceptance on a li
 
   test("7. a flagged shot never reaches the cloud model: blocked, logged, run on local_fallback_llm, and its webhook has no preview", async () => {
     const shot = shotFor("flags");
+    // One flag is the event's, the other is in the shot's record alone (6.14).
+    writeShotRecord(shot.resolver.mount("shows"), shotRecord({ ...shot.target, content_flags: ["gore"] }), shot.target);
     const orchestrator = await startShot(shot, { usd_agent: agent("usd") });
     const topic = shot.topic("usd", "lookdev");
     const trace = `trc_${run}_flags`;
@@ -676,7 +683,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("Phase 1 acceptance on a li
         session: shot.session("usd"),
         shot: shot.target,
         workfile: shot.workfile("usd", "sh010_layout_v001.usda"),
-        content_flags: ["nudity", "gore"],
+        content_flags: ["nudity"],
         requires_approval: true,
       }),
     );

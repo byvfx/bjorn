@@ -26,10 +26,12 @@ export interface RouteContext {
   event_id?: string;
 }
 
-/** The two governance fields routing reads. */
+/** The two governance fields routing reads, with the shot record's flags joined in (`withShotFlags`). */
 export interface RouteGovernance {
   routing_policy: RoutingPolicy;
   content_flags: readonly string[];
+  /** Why the shot's record is no person's word on its flags, which made this `local_only`: for the audit line. */
+  shot_record?: string;
 }
 
 const isLocalOnly = (governance: RouteGovernance): boolean =>
@@ -123,6 +125,7 @@ export class LlmRouter {
         requested: llmName(wanted.llm),
         routed_to: routedTo === null ? null : llmName(routedTo.llm),
         content_flags: [...ctx.governance.content_flags],
+        ...(ctx.governance.shot_record === undefined ? {} : { shot_record: ctx.governance.shot_record }),
       },
     });
   }

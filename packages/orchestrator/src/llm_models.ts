@@ -2,7 +2,7 @@
 // Ollama (local, keyless) and OpenRouter (cloud, key from the environment) both speak the
 // OpenAI chat-completions API.
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
-import { type MutableModels, createModels, createProvider } from "@earendil-works/pi-ai/models";
+import { type Models, type ModelsRequestTransforms, type MutableModels, createModels, createProvider } from "@earendil-works/pi-ai/models";
 import type { LlmRef } from "@vfx-harness/contracts";
 import type { Agents } from "./agents.ts";
 
@@ -30,6 +30,37 @@ export const DEFAULT_PROVIDERS: Readonly<Record<string, ProviderSettings>> = {
 
 export class ModelCatalogError extends Error {
   override name = "ModelCatalogError";
+}
+
+/** The calls of a catalog that send something to a model's provider: `(model, input, options)` each. */
+const SENDING: ReadonlySet<string | symbol> = new Set([
+  "stream", "complete", "streamSimple", "completeSimple", "streamDeferred", "fetchDeferred", "generateImages", "classify",
+] satisfies (keyof Models)[]);
+
+/**
+ * `models` with `check` run on every request before its provider is handed anything: a `check`
+ * that throws refuses the request, which ends as a failed answer. It runs in `transformHeaders`,
+ * the catalog's own last step before any provider. A hook of the harness cannot refuse one: pi-durable
+ * reports a hook that throws, skips it and sends the request.
+ */
+export function guardedModels(models: Models, check: (model: LlmRef) => Promise<void>): Models {
+  return new Proxy(models, {
+    get(target, name) {
+      const member: unknown = Reflect.get(target, name, target);
+      if (typeof member !== "function") return member;
+      if (!SENDING.has(name)) return member.bind(target);
+      return (model: { provider: string; id: string }, input: unknown, options: ModelsRequestTransforms = {}) =>
+        member.call(target, model, input, {
+          ...options,
+          transformHeaders: async (headers) => {
+            // The caller's own step first, which may wait: nothing comes between the check and the provider.
+            const sent = options.transformHeaders === undefined ? headers : await options.transformHeaders(headers);
+            await check({ provider: model.provider, model: model.id });
+            return sent;
+          },
+        } satisfies ModelsRequestTransforms);
+    },
+  });
 }
 
 /** Every LLM reference of every agent, once. */
