@@ -24,39 +24,52 @@ type Shot = Pick<Pipeline, "show" | "sequence" | "shot">;
 /** The issues of an invalid record a reason names. */
 const MAX_ISSUES = 3;
 
-/**
- * Every value the object in `text`, which is JSON, gives its own `content_flags`. `JSON.parse`
- * keeps the last of several, so an edit that left the old `[]` below a new list would lose the list.
- */
-function flagLists(text: string): unknown[] {
-  const lists: unknown[] = [];
-  let depth = 0;
-  let name = "";
-  let quoted: number | undefined; // where the string being read starts
-  let from: number | undefined; // where the value of a `content_flags` being read starts
-  for (const { 0: token, index } of text.matchAll(/\\.|["{}[\],:]/g)) {
-    if (quoted !== undefined) {
-      if (token !== '"') continue;
-      if (depth === 1) name = text.slice(quoted, index + 1);
-      quoted = undefined;
-      continue;
-    }
-    if (token === '"') quoted = index;
-    if (token === "}" || token === "]") depth -= 1;
-    if (from !== undefined && (depth === 0 || (depth === 1 && token === ","))) {
-      lists.push(JSON.parse(text.slice(from, index)));
-      from = undefined;
-    }
-    if (token === "{" || token === "[") depth += 1;
-    if (token === ":" && depth === 1 && JSON.parse(name) === "content_flags") from = index + 1;
+/** What the string `quoted`, quotes and all, says; nothing where it is no JSON. */
+function unquoted(quoted: string): string {
+  try {
+    return JSON.parse(quoted) as string;
+  } catch {
+    return "";
   }
-  return lists;
 }
 
-/** The flags in `lists`, which may not be valid: one that is none does not take the others with it. */
-const flagsIn = (lists: unknown[]): string[] => [
-  ...new Set(lists.flatMap((list) => (Array.isArray(list) ? list.filter((flag): flag is string => ContentFlags.element.safeParse(flag).success) : []))),
-];
+/**
+ * How often the object in `text` has a `content_flags` of its own, and the flags in the lists it
+ * gives them. `JSON.parse` keeps the last of several, so an edit that left the old `[]` below a new
+ * list would lose the list, and it gives nothing of a text that breaks off after one. What is no
+ * flag in a list does not take the others with it.
+ */
+function flagsIn(text: string): { times: number; flags: string[] } {
+  const flags = new Set<string>();
+  let times = 0;
+  let depth = 0;
+  let name = "";
+  let named = false; // in the value of a `content_flags`
+  let list = false; // and that value is a list
+  let from: number | undefined; // where the string being read starts
+  for (const { 0: token, index } of text.matchAll(/\\.|["{}[\],:]/g)) {
+    if (from !== undefined) {
+      if (token !== '"') continue;
+      if (depth === 1) name = unquoted(text.slice(from, index + 1));
+      if (depth === 2 && list) {
+        const flag = ContentFlags.element.safeParse(unquoted(text.slice(from, index + 1)));
+        if (flag.success) flags.add(flag.data);
+      }
+      from = undefined;
+    } else if (token === '"') {
+      from = index;
+    } else if (token === "{" || token === "[") {
+      depth += 1;
+      if (depth === 2) list = named && token === "[";
+    } else if (token === "}" || token === "]") {
+      depth -= 1;
+    } else if (depth === 1) {
+      named = token === ":" && name === "content_flags";
+      if (named) times += 1;
+    }
+  }
+  return { times, flags: [...flags] };
+}
 
 /**
  * Read the flags of `shot`'s record, found through the path map. Never throws: what keeps the
@@ -99,20 +112,29 @@ async function readOnce(paths: PathResolver | undefined, shot: Shot | undefined)
     const code = (error as NodeJS.ErrnoException).code ?? "unknown";
     return nothing(code === "ENOENT" ? `${uri} is not there` : `${uri} cannot be read (${code})`);
   }
-  let data: unknown;
-  let lists: unknown[];
+  let text: string;
   try {
-    const text = bytes.toString("utf8"); // throws on more than a string may hold
-    data = JSON.parse(text);
-    lists = flagLists(text);
+    text = bytes.toString("utf8");
   } catch {
-    return nothing(`${uri} is not JSON`); // the parser's message quotes the file
+    return nothing(`${uri} is not JSON`); // more than a string may hold
   }
-  const content_flags = flagsIn(lists);
+  const { times, flags: content_flags } = flagsIn(text);
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return { content_flags, unsaid: `${uri} is not JSON` }; // the parser's message quotes the file
+  }
   // Decoding puts U+FFFD for what is not UTF-8 and says nothing, so the record can look valid.
   if (!isUtf8(bytes)) return { content_flags, unsaid: `${uri} is not UTF-8` };
-  if (lists.length > 1) return { content_flags, unsaid: `${uri} has content_flags more than once` };
-  const parsed = ShotRecord.safeParse(data);
+  if (times > 1) return { content_flags, unsaid: `${uri} has content_flags more than once` };
+  let parsed: ReturnType<typeof ShotRecord.safeParse>;
+  try {
+    parsed = ShotRecord.safeParse(data);
+  } catch {
+    // The parser has no limit, but the schema calls itself for each level until the stack is full.
+    return { content_flags, unsaid: `${uri} is nested too deeply to be checked` };
+  }
   if (!parsed.success) {
     const issues = parsed.error.issues.slice(0, MAX_ISSUES).map((issue) => issue.path.join(".") || issue.code);
     return { content_flags, unsaid: `${uri} is not a valid shot record (${issues.join(", ")})` };

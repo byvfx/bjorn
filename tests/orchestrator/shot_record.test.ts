@@ -3,7 +3,7 @@
 // flags are only ever added to what the event says.
 import { constants } from "node:buffer";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -108,6 +108,28 @@ describe("readShotFlags", () => {
     expect(await readShotFlags(paths, SHOT)).toEqual({ content_flags: [], unsaid: `${URI} has no content_flags: nobody has said what applies to the shot` });
   });
 
+  test("a text that is no JSON still gives the flags that can be read in it", async () => {
+    const unsaid = `${URI} is not JSON`;
+    for (const [text, flags] of [
+      ['{"content_flags":["talent_nda"],"fps":', ["talent_nda"]], // a write that stopped
+      ['{"content_flags":["talent_nda","go', ["talent_nda"]],
+      ['{"fps":24,"content_flags":["talent_nda","gore",],}', ["talent_nda", "gore"]], // a comma too many
+      ['{"content_flags":["no flag","gore",["talent_nda"],{"talent_nda":"talent_nda"}],', ["gore"]],
+      ['{"content_flags":"gore","notes":["talent_nda"],"gate":{"content_flags":["gore"]},', []],
+      ['{"\\x":1,"content_flags":["\\x","gore"]', ["gore"]],
+    ] as const) {
+      writeShotRecord(shows, text);
+      expect(await readShotFlags(paths, SHOT), text).toEqual({ content_flags: flags, unsaid });
+    }
+  });
+
+  test("a record nested too deeply for the schema fails no run, and its flags count", async () => {
+    const evidence = `{"a":${"[".repeat(200_000)}${"]".repeat(200_000)}}`;
+    const suggested = `"suggested":{"by":"a_tool","at":"2026-12-24T00:00:00Z","evidence":${evidence}}`;
+    writeShotRecord(shows, JSON.stringify(shotRecord({ content_flags: ["gore"] })).replace(/}$/, `,${suggested}}`));
+    expect(await readShotFlags(paths, SHOT)).toEqual({ content_flags: ["gore"], unsaid: `${URI} is nested too deeply to be checked` });
+  });
+
   test("a file too long to be text says nothing, and fails no run", async () => {
     // One byte more than a string may hold; the file is sparse where the disk can have one.
     const file = writeShotRecord(shows);
@@ -131,6 +153,14 @@ describe("readShotFlags", () => {
     execFileSync("mkfifo", [writeShotRecord(shows).replace("shot.json", "pipe")]);
     renameSync(join(shows, "TEST_SHOW", "sq010", "sh010", "pipe"), join(shows, "TEST_SHOW", "sq010", "sh010", "shot.json"));
     expect(await readShotFlags(paths, SHOT)).toEqual({ content_flags: [], unsaid: `${URI} is no file` });
+  });
+
+  // Windows lets only some accounts make a link.
+  test.skipIf(process.platform === "win32")("a link is read as the record it leads to", async () => {
+    const file = writeShotRecord(shows, shotRecord({ content_flags: ["gore"] }));
+    renameSync(file, file.replace("shot.json", "shot_v001.json"));
+    symlinkSync("shot_v001.json", file);
+    expect(await readShotFlags(paths, SHOT)).toEqual({ content_flags: ["gore"] });
   });
 
   test("why a file is not valid names places in it, and no value of it", async () => {

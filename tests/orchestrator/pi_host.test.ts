@@ -1954,10 +1954,9 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
       const state = sidecar.state();
       return Object.create(sidecar, { state: { value: () => ({ ...state, pid: (state.pid ?? 0) + 1 }) } }) as typeof sidecar;
     };
-    const requests: EventEnvelope[] = [];
+    const sent: { request: EventEnvelope; restarted: boolean }[] = [];
     const publish = async (request: EventEnvelope) => {
-      requests.push(request);
-      expect(restarted).toBe(true);
+      sent.push({ request, restarted }); // looked at below: the host catches what a publisher throws
       exporting = restarted = false;
     };
     const dispatcher = run.dispatcher(run.host({ paths, approvals: { publish } }));
@@ -1967,8 +1966,7 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
       step(run, () => fauxAssistantMessage(fauxText("waits"))),
     ]);
     expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
-    expect(requests).toHaveLength(1);
-    expect(previewOf(requests[0])).toBeNull();
+    expect(sent.map((one) => [one.restarted, previewOf(one.request)])).toEqual([[true, null]]);
   });
 
   test("a preview of a scene the event then rolled back is not shown to the person who approves", async () => {
