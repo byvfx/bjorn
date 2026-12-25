@@ -2769,7 +2769,7 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     delete turns.restricted;
     for (const event of Object.values(turns.pending)) delete event.restriction_kept;
   };
-  test.each<[string, string, ((turns: Turns) => void) | undefined, unknown, Partial<EventEnvelope["governance"]>, string]>([
+  test.each<[string, string, ((turns: Turns) => void) | undefined, unknown, Partial<EventEnvelope["governance"]>, string, string?]>([
     ["an earlier build", "was local_only for want of a record restricts nothing for good", unkept, null, {}, "openrouter/cloud-model"],
     // Whose flag it was is not known: it may have been the event's own.
     ["an earlier build", "had a flag restricts the session", unkept, shotRecord({ content_flags: ["gore"] }), {}, "ollama/fallback-32b"],
@@ -2777,7 +2777,9 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     ["this build", "had a flag of the record restricts nothing for good", undefined, shotRecord({ content_flags: ["gore"] }), {}, "openrouter/cloud-model"],
     ["an earlier build put back", "was not local_only as it is itself restricts the session", askedHere, shotRecord(), { routing_policy: "local_only" }, "ollama/fallback-32b"],
     ["an earlier build put back", "was local_only for want of a record restricts nothing for good", askedHere, null, {}, "openrouter/cloud-model"],
-  ])("an unfinished approval %s left, whose request %s", async (_by, _label, change, record, brings, model) => {
+    // Made by hand: its key does not say which call it is for.
+    ["an earlier build put back", "nobody can tell, and is local_only, restricts the session", askedHere, shotRecord(), { routing_policy: "local_only" }, "ollama/fallback-32b", "sh010:layout:usd:v001:approve"],
+  ])("an unfinished approval %s left, whose request %s", async (_by, _label, change, record, brings, model, key) => {
     const run = await setup();
     const before = gated(run, { paths: recorded(run, record), ownerId: "host-a:1", leaseTtlSec: 60 });
     let reached = () => {};
@@ -2792,6 +2794,7 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(await before.dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
     const approval = approvalDecision(before.requests[0]!, "approved", "cli:tester", null, new Date());
     Object.assign(approval.governance, brings);
+    if (key !== undefined) approval.durability.idempotency_key = key;
     const dying = before.dispatcher.handle(new Message_(approval));
     await hung;
     await before.host.close();

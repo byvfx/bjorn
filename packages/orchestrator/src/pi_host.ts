@@ -521,9 +521,11 @@ const unkept = (turns: Readonly<TurnState> | undefined) => Object.values(turns?.
 function restrictByUnfinished(turns: TurnState): void {
   for (const event of unkept(turns)) {
     // What is kept of an approval has its governance and not its payload, so its flags are taken
-    // for its own; a bare `local_only` only when its call says that no request of it had one.
+    // for its own; a bare `local_only` only when its call says that no request of it had one, or
+    // when its key is not the one `approvalDecision` gives, and so does not say which call that is.
     const call = Object.values(turns.held ?? {}).find((held) => `${held.approval_id}:approved` === event.idempotency_key);
-    const asked = event.topic === "workflow.approved" ? { ...ASKED_UNKNOWN, routing_policy: askedBy(call).routing_policy } : undefined;
+    const known = event.topic === "workflow.approved" && /^apr_[0-9a-f]+:approved$/.test(event.idempotency_key);
+    const asked = known ? { ...ASKED_UNKNOWN, routing_policy: askedBy(call).routing_policy } : undefined;
     const now = restrictedBy(turns.restricted, event.event_id, event, asked);
     if (now !== undefined && now !== turns.restricted) turns.restricted = now;
     event.restriction_kept = true;
