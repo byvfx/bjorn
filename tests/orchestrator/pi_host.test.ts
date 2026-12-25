@@ -2335,7 +2335,8 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     undo();
     expect(sent).toHaveLength(request === "on the way" ? 1 : 0);
     const asked = () => run.lines().filter((line) => line.kind === "approval_decision").length;
-    const before = asked();
+    // The line is of the request, and written once: here by the first host only if it made one.
+    expect(asked()).toBe(request === "on the way" ? 1 : 0);
 
     recorded(run, shotRecord({ content_flags: ["gore"] }));
     const { host, requests, dispatcher } = gated(run, { paths, ownerId: "host-b:2", now: () => new Date(Date.now() + 120_000) });
@@ -2344,8 +2345,7 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     // It waits since it was first held, and as long as its request says.
     const [task] = (await host.state(SESSION))!.in_flight;
     expect(Date.parse(task!.started_at) + task!.timeout_sec * 1000).toBe(Date.parse(String(requests[0]!.payload.expires_at)));
-    // The line is of the request, and written once: here by the first host only if it made one.
-    expect(asked()).toBe(before + (request === "on the way" ? 0 : 1));
+    expect(asked()).toBe(1);
     expect(await dispatcher.handle(decide(requests[0]!, "approved"))).toBe("completed");
     recorded(run); // a person clears it: the flag was the record's, never an event's own
     run.openrouter.setResponses([step(run, () => fauxAssistantMessage(fauxText("negotiated")))]);
@@ -2769,6 +2769,11 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     delete turns.restricted;
     for (const event of Object.values(turns.pending)) delete event.restriction_kept;
   };
+  /** Another event came to that build once the call's time was over, and took the call away. */
+  const ranOut = (turns: Turns) => {
+    unkept(turns);
+    delete turns.held;
+  };
   test.each<[string, string, ((turns: Turns) => void) | undefined, unknown, Partial<EventEnvelope["governance"]>, string, string?]>([
     ["an earlier build", "was local_only for want of a record restricts nothing for good", unkept, null, {}, "openrouter/cloud-model"],
     // Whose flag it was is not known: it may have been the event's own.
@@ -2777,8 +2782,10 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     ["this build", "had a flag of the record restricts nothing for good", undefined, shotRecord({ content_flags: ["gore"] }), {}, "openrouter/cloud-model"],
     ["an earlier build put back", "was not local_only as it is itself restricts the session", askedHere, shotRecord(), { routing_policy: "local_only" }, "ollama/fallback-32b"],
     ["an earlier build put back", "was local_only for want of a record restricts nothing for good", askedHere, null, {}, "openrouter/cloud-model"],
-    // Made by hand: its key does not say which call it is for.
+    ["an earlier build", "ran out since, and was local_only for want of a record, restricts nothing for good", ranOut, null, {}, "openrouter/cloud-model"],
+    // Made by hand: its key does not say which call it is for, or names one that is not held.
     ["an earlier build put back", "nobody can tell, and is local_only, restricts the session", askedHere, shotRecord(), { routing_policy: "local_only" }, "ollama/fallback-32b", "sh010:layout:usd:v001:approve"],
+    ["an earlier build put back", "is none that is held, and is local_only, restricts the session", askedHere, shotRecord(), { routing_policy: "local_only" }, "ollama/fallback-32b", "apr_1:approved"],
   ])("an unfinished approval %s left, whose request %s", async (_by, _label, change, record, brings, model, key) => {
     const run = await setup();
     const before = gated(run, { paths: recorded(run, record), ownerId: "host-a:1", leaseTtlSec: 60 });

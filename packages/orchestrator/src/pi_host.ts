@@ -57,6 +57,7 @@ import {
   actionSummary,
   approvalId,
   approvalRequest,
+  decisionEventId,
   gatedOps,
 } from "./approvals.ts";
 import {
@@ -495,8 +496,8 @@ function restrictSession(turns: TurnState, envelope: EventEnvelope): void {
 }
 
 /** What the requests of a held call have asked with so far, those before it was made again too. */
-function askedBy(call: HeldCall | undefined): Readonly<OwnGovernance> {
-  if (call?.asked === undefined) return ASKED_UNKNOWN;
+function askedBy(call: HeldCall): Readonly<OwnGovernance> {
+  if (call.asked === undefined) return ASKED_UNKNOWN; // an earlier build's
   return call.asked ?? call.asked_before ?? NOTHING_ASKED;
 }
 
@@ -521,11 +522,11 @@ const unkept = (turns: Readonly<TurnState> | undefined) => Object.values(turns?.
 function restrictByUnfinished(turns: TurnState): void {
   for (const event of unkept(turns)) {
     // What is kept of an approval has its governance and not its payload, so its flags are taken
-    // for its own; a bare `local_only` only when its call says that no request of it had one, or
-    // when its key is not the one `approvalDecision` gives, and so does not say which call that is.
+    // for its own; a bare `local_only` only when no request of its call had one, or when its key
+    // names no call that is held and `approvalDecision`, which repeats the request's, did not make it.
     const call = Object.values(turns.held ?? {}).find((held) => `${held.approval_id}:approved` === event.idempotency_key);
-    const known = event.topic === "workflow.approved" && /^apr_[0-9a-f]+:approved$/.test(event.idempotency_key);
-    const asked = known ? { ...ASKED_UNKNOWN, routing_policy: askedBy(call).routing_policy } : undefined;
+    const known = event.topic === "workflow.approved" && (call !== undefined || event.event_id === decisionEventId(event.idempotency_key));
+    const asked = known ? { ...ASKED_UNKNOWN, routing_policy: (call === undefined ? ASKED_UNKNOWN : askedBy(call)).routing_policy } : undefined;
     const now = restrictedBy(turns.restricted, event.event_id, event, asked);
     if (now !== undefined && now !== turns.restricted) turns.restricted = now;
     event.restriction_kept = true;
