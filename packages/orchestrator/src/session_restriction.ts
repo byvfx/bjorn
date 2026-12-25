@@ -9,6 +9,9 @@ import type { RouteGovernance } from "./llm_routing.ts";
 /** The two governance fields of an envelope that restrict it. */
 export type OwnGovernance = { routing_policy: RoutingPolicy; content_flags: string[] };
 
+/** What a held call's requests have asked with before the first one is made. */
+export const NOTHING_ASKED: Readonly<OwnGovernance> = Object.freeze({ routing_policy: "allow_cloud_escalation", content_flags: [] });
+
 /** Kept with the session's turns: nothing takes it away. */
 export type SessionRestriction = {
   /** The first event that restricted the session: what a person looks up when a run stays local. */
@@ -21,8 +24,8 @@ export type SessionRestriction = {
  * The session's restriction once it has taken up an event with `own` governance: `had` as it was
  * when the event adds nothing to it, `undefined` while no event has restricted the session.
  *
- * `asked` is for the approval of a held call, whose envelope repeats what this host put into the
- * request: only what the approval adds to it is its own. The held call's event restricted the
+ * `asked` is for the decision on a held call, whose envelope repeats what this host put into the
+ * request: only what the decision adds to it is its own. The held call's event restricted the
  * session itself if it had something to; the rest is what the shot's record said when the request
  * was made, which is read at each use and kept nowhere.
  */
@@ -40,12 +43,13 @@ export function restrictedBy(
   return { event_id: had?.event_id ?? eventId, content_flags: [...new Set([...(had?.content_flags ?? []), ...fresh])] };
 }
 
-/** What a held call's requests have `asked` with, once one with `sent` goes out: `asked` itself when that adds nothing. */
-export function askedWith(asked: OwnGovernance, sent: Readonly<{ routing_policy: RoutingPolicy; content_flags: readonly string[] }>): OwnGovernance {
-  const locks = sent.routing_policy === "local_only" && asked.routing_policy !== "local_only";
-  const fresh = sent.content_flags.filter((flag) => !asked.content_flags.includes(flag));
-  if (!locks && fresh.length === 0) return asked;
-  return { routing_policy: locks ? "local_only" : asked.routing_policy, content_flags: [...new Set([...asked.content_flags, ...fresh])] };
+/**
+ * What a held call's requests have asked with once one with `sent` goes out, `asked` being what
+ * earlier ones did: the decision answers one of them, and nothing says which.
+ */
+export function askedWith(asked: Readonly<OwnGovernance>, sent: Readonly<{ routing_policy: RoutingPolicy; content_flags: readonly string[] }>): OwnGovernance {
+  const locked = sent.routing_policy === "local_only" || asked.routing_policy === "local_only";
+  return { routing_policy: locked ? "local_only" : "allow_cloud_escalation", content_flags: [...new Set([...asked.content_flags, ...sent.content_flags])] };
 }
 
 /** The governance of event `eventId` with its session's restriction joined in: more flags and a lock, never less. */

@@ -1,7 +1,7 @@
 // What an event's own envelope leaves on its session (guardrail 5, spec 6.14): it is only ever
 // added to, and the approval of a held call adds no more than it brings itself.
 import { describe, expect, test } from "vitest";
-import { type OwnGovernance, askedWith, restrictedBy, withRestriction } from "../../packages/orchestrator/src/index.ts";
+import { NOTHING_ASKED, type OwnGovernance, askedWith, restrictedBy, withRestriction } from "../../packages/orchestrator/src/index.ts";
 
 const open: OwnGovernance = { routing_policy: "allow_cloud_escalation", content_flags: [] };
 const locked: OwnGovernance = { routing_policy: "local_only", content_flags: [] };
@@ -45,13 +45,13 @@ describe("askedWith", () => {
     expect(first).toEqual({ routing_policy: "local_only", content_flags: ["gore"] });
     expect(askedWith(first, flagged("nudity", "nudity"))).toEqual({ routing_policy: "local_only", content_flags: ["gore", "nudity"] });
     expect(open).toEqual({ routing_policy: "allow_cloud_escalation", content_flags: [] });
-    // Nothing new: the same object, so the host writes nothing.
-    expect(askedWith(first, open)).toBe(first);
-    expect(askedWith(first, first)).toBe(first);
+    expect(askedWith(first, open)).toEqual(first);
+    expect(askedWith(first, first)).toEqual(first);
   });
 
   test("until a request is recorded, all that a decision brings is its own", () => {
-    expect(restrictedBy(undefined, "evt_1", { routing_policy: "local_only", content_flags: ["gore"] }, open)).toEqual({ event_id: "evt_1", content_flags: ["gore"] });
+    expect(restrictedBy(undefined, "evt_1", { routing_policy: "local_only", content_flags: ["gore"] }, NOTHING_ASKED)).toEqual({ event_id: "evt_1", content_flags: ["gore"] });
+    expect(askedWith(NOTHING_ASKED, open)).toEqual(NOTHING_ASKED);
   });
 });
 

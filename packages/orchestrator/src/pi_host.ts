@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai/models";
 import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
@@ -87,7 +88,7 @@ import {
   oneLine,
   withProvenance,
 } from "./provenance.ts";
-import { type OwnGovernance, type SessionRestriction, askedWith, restrictedBy, withRestriction } from "./session_restriction.ts";
+import { NOTHING_ASKED, type OwnGovernance, type SessionRestriction, askedWith, restrictedBy, withRestriction } from "./session_restriction.ts";
 import { readShotFlags, withShotFlags } from "./shot_record.ts";
 import { type ParamsOf, RpcCallError, type SidecarClient } from "./sidecar_client.ts";
 import { attachReplacedScene, sameHostPath } from "./supervisor.ts";
@@ -233,6 +234,8 @@ type TurnState = {
   workfile_changed?: boolean;
   /** An event with a content flag, or a `local_only` one, was taken up: so is every later one, for good (6.14). */
   restricted?: SessionRestriction;
+  /** `restricted` has all there is to it. Not set by an earlier build, which kept none: see `restrictionOf`. */
+  restriction_kept?: true;
 };
 
 /** What tells a file written again from the one that was opened: where it is, when it was last written, how long it is. */
@@ -450,15 +453,41 @@ const runsNothing = (envelope: EventEnvelope, held: Record<string, HeldCall> | u
 };
 
 /**
+ * What a decision repeats of its request, which is none of its own (6.14); `undefined` for any
+ * other event. A call that is gone (decided already, or run out) has left the flags of its request
+ * in the decision's payload. One an earlier build held does not say whose the flags were, the
+ * record's or the event's own, so they count as the decision's. For neither is it known whether
+ * the request was `local_only`, as each is of a shot with no record: that is not taken for the
+ * decision's own.
+ */
+function askedOf(turns: Readonly<TurnState>, envelope: EventEnvelope): Readonly<OwnGovernance> | undefined {
+  const id = decidedCall(envelope);
+  if (id === undefined) return undefined;
+  const call = turns.held?.[id];
+  if (call?.asked !== undefined) return call.asked;
+  return { routing_policy: "local_only", content_flags: call === undefined ? ApprovalGatePayload.parse(envelope.payload).content_flags : [] };
+}
+
+/**
+ * The session's restriction (6.14). An earlier build kept none, and may have left events it had
+ * not finished, whose messages may be in the transcript: until the first event this build takes
+ * up writes theirs down (`restrictSession`), they are read from the events themselves.
+ */
+function restrictionOf(turns: Readonly<TurnState>): SessionRestriction | undefined {
+  if (turns.restriction_kept === true) return turns.restricted;
+  return Object.values(turns.pending).reduce((had, event) => restrictedBy(had, event.event_id, event), turns.restricted);
+}
+
+/**
  * Keep what the envelope's own governance leaves on the session (6.14). In the commit that takes
- * anything of the event into the session, so no state of it has the one without the other.
+ * anything of the event into the session, its cycle record too, so no state of it has the one
+ * without the other.
  */
 function restrictSession(turns: TurnState, envelope: EventEnvelope): void {
-  const approval = envelope.topic === "workflow.approved" ? decidedCall(envelope) : undefined;
-  const asked = approval === undefined ? undefined : turns.held?.[approval]?.asked;
-  const had = turns.restricted;
-  const now = restrictedBy(had, envelope.event_id, envelope.governance, asked);
-  if (now !== undefined && now !== had) turns.restricted = now;
+  const had = restrictionOf(turns);
+  const now = restrictedBy(had, envelope.event_id, envelope.governance, askedOf(turns, envelope));
+  if (now !== undefined && (now !== had || turns.restriction_kept !== true)) turns.restricted = { event_id: now.event_id, content_flags: [...now.content_flags] };
+  if (turns.restriction_kept !== true) turns.restriction_kept = true;
 }
 
 const LONG_OPS: Readonly<Record<string, InFlightKind>> = {
@@ -685,6 +714,8 @@ export class PiHost implements SessionHost {
       const doc = await tx.doc(AppStateDoc);
       if (doc.state !== null) recordProcessedKey(doc.state, key, { status, completed_at: utcTimestamp(this.#now()) });
       const turns = await tx.doc(TurnDoc);
+      // Not by a request: it is this host's own, and repeats what the shot's record said.
+      if (envelope.topic !== "workflow.approval_requested") restrictSession(turns, envelope);
       delete turns.pending[key];
       pushCycle(turns, { event_id: envelope.event_id, action: actionOf(key), status });
     }, context);
@@ -1090,6 +1121,7 @@ export class PiHost implements SessionHost {
     const now = this.#now();
     await session.root.commit(async (tx) => {
       const turns = await tx.doc(TurnDoc);
+      restrictSession(turns, envelope); // before its call goes, which knows what was asked
       if (held !== undefined) delete turns.held?.[held.approval_id];
       delete turns.pending[key];
       pushCycle(turns, { event_id: envelope.event_id, action: actionOf(key), status: "completed" });
@@ -1610,9 +1642,12 @@ export class PiHost implements SessionHost {
     const expiresAt = stored?.expires_at ?? utcTimestamp(new Date(now.getTime() + ttl * 1000));
     // Made as it is sent: a person may set a flag, or the sidecar restart, while the call is stored.
     const request = async () => {
+      // An earlier send's, which may have reached the person. A reading of this one that never
+      // goes out is not joined to it: the next takes its place.
+      const before = (await session.harness.snapshot(TurnDoc, context))?.held?.[id]?.asked ?? NOTHING_ASKED;
       let governance = await this.#governance(session.harness, event);
       // On the held call before it is out, and the record read again after that wait.
-      while (await this.#recordAsked(session, id, governance)) governance = await this.#governance(session.harness, event);
+      while (await this.#recordAsked(session, id, askedWith(before, governance))) governance = await this.#governance(session.harness, event);
       const { routing_policy, content_flags } = governance;
       return approvalRequest(
         {
@@ -1667,7 +1702,7 @@ export class PiHost implements SessionHost {
       action_summary: summary,
       expires_at: expiresAt,
       initiator: gate.initiator,
-      asked: { routing_policy: "allow_cloud_escalation", content_flags: [] }, // nothing yet: #recordAsked
+      asked: { ...NOTHING_ASKED, content_flags: [] }, // nothing yet: #recordAsked
     };
     await session.root.commit(async (tx) => {
       const turns = await tx.doc(TurnDoc);
@@ -1964,17 +1999,16 @@ export class PiHost implements SessionHost {
   }
 
   /**
-   * Put what the request of held call `id` carries on the call, joined with what it carried when
-   * it was sent before: its decision repeats one of the two. True when that added something. Until
-   * then the call says nothing was asked, so all that a decision brings counts as its own. A call
-   * held by a build that kept no `asked` stays without: what its first request said is not known.
+   * Put what the requests of held call `id` have asked with on the call, before the one that
+   * makes it so is out: its decision repeats that. True when the call said something else. Until
+   * then it says nothing was asked, so all that a decision brings counts as its own.
    */
-  async #recordAsked(session: OpenSession, id: string, sent: RouteGovernance): Promise<boolean> {
-    const had = (await session.harness.snapshot(TurnDoc, context))?.held?.[id]?.asked;
-    if (had === undefined || askedWith(had, sent) === had) return false;
+  async #recordAsked(session: OpenSession, id: string, asked: OwnGovernance): Promise<boolean> {
+    const call = (await session.harness.snapshot(TurnDoc, context))?.held?.[id];
+    if (call === undefined || isDeepStrictEqual(call.asked, asked)) return false;
     await session.root.commit(async (tx) => {
-      const call = (await tx.doc(TurnDoc)).held?.[id];
-      if (call?.asked !== undefined) call.asked = askedWith(call.asked, sent);
+      const held = (await tx.doc(TurnDoc)).held?.[id];
+      if (held !== undefined) held.asked = asked;
     }, context);
     return true;
   }
@@ -1989,8 +2023,8 @@ export class PiHost implements SessionHost {
    */
   async #governance(harness: Harness, event: Readonly<PendingEvent>): Promise<RouteGovernance> {
     const shot = await readShotFlags(this.#options.paths, event.origin);
-    const restricted = (await harness.snapshot(TurnDoc, context))?.restricted;
-    return withRestriction(withShotFlags(event, shot), restricted, event.event_id);
+    const turns = await harness.snapshot(TurnDoc, context);
+    return withRestriction(withShotFlags(event, shot), turns === undefined ? undefined : restrictionOf(turns), event.event_id);
   }
 
   /**

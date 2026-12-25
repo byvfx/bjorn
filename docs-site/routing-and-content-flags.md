@@ -217,6 +217,9 @@ session is local-only too, with the first one's flags. This holds for good:
 Approval requests and handoffs of the later events are restricted with them: a preview or an
 export may show the restricted event's work.
 
+A decision on an approval request counts only by what it adds to the request. One that brings a
+flag the request did not have restricts the session, whether it approves or rejects.
+
 An agent has one session per shot unless you name another, so one such event keeps that agent
 on local models for that shot. To use a cloud model again, start a new session with
 [`bjorn run --session <id>`](bjorn-cli.md#bjorn-run). Its transcript is empty. A handoff
