@@ -1181,6 +1181,7 @@ async def test_a_roto_comp_keys_the_background_in_and_puts_the_render_over_by_it
     assert line, read.stdout[-2000:] + read.stderr[-2000:]
     shown = json.loads(line[-1].removeprefix("NUKE_MOVIE "))
     assert (shown["width"], shown["height"], shown["first"], shown["last"]) == (96, 48, 1, 2)
+    assert list(shown["pixels"]) == ["1", "2"]
     wanted = [
         [c * a + (p * (1 - key) + b * key) * (1 - a) for c, p, b in zip(colour, PLATE, BACKGROUND, strict=True)]
         for key in ROTO.values()
