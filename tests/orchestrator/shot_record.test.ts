@@ -1,8 +1,9 @@
 // The content flags of a shot's `shot.json` (spec 6.14, ADR-048), as every run for the shot reads
 // them: a person's list is taken as it is, anything less leaves the shot a flagged one, and the
 // flags are only ever added to what the event says.
+import { constants } from "node:buffer";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -63,13 +64,33 @@ describe("readShotFlags", () => {
   });
 
   test("content_flags twice in one record is no person's word, though JSON takes the last", async () => {
-    const twice = JSON.stringify(shotRecord()).replace("{", '{"content_flags" : ["talent_nda"], ');
-    writeShotRecord(shows, twice);
-    expect(await readShotFlags(paths, SHOT)).toEqual({ content_flags: [], unsaid: `${URI} has content_flags more than once` });
-    // Named in a text, it is there once.
-    writeShotRecord(shows, shotRecord({ colour_config: 'the "content_flags": [] of show.ocio' }));
-    expect(await readShotFlags(paths, SHOT)).toEqual({ content_flags: [] });
+    const unsaid = `${URI} has content_flags more than once`;
+    // The flags of each list count, however its name is written.
+    for (const name of ['"content_flags" :', '"content\\u005fflags":']) {
+      for (const [last, flags] of [[[], ["talent_nda"]], [["gore", "talent_nda"], ["talent_nda", "gore"]]]) {
+        writeShotRecord(shows, JSON.stringify(shotRecord({ content_flags: last })).replace("{", `{${name} ["talent_nda"], `));
+        expect(await readShotFlags(paths, SHOT)).toEqual({ content_flags: flags, unsaid });
+      }
+    }
+    writeShotRecord(shows, JSON.stringify(shotRecord()).replace(/}$/, ', "content_flags": null}'));
+    expect(await readShotFlags(paths, SHOT)).toEqual({ content_flags: [], unsaid });
   });
+
+  test("content_flags inside another field is not the record's own", async () => {
+    const evidence = { content_flags: ["gore"], of: [{ content_flags: [] }, "content_flags"], text: 'a "content_flags": ["gore"], {[' };
+    const suggested = { by: "a_tool", at: "2026-12-24T00:00:00Z", evidence };
+    writeShotRecord(shows, { suggested, ...shotRecord({ colour_config: 'the "content_flags": [] of \\ show.ocio' }) });
+    expect(await readShotFlags(paths, SHOT)).toEqual({ content_flags: [] });
+    writeShotRecord(shows, { suggested, ...shotRecord({ content_flags: undefined }) });
+    expect(await readShotFlags(paths, SHOT)).toEqual({ content_flags: [], unsaid: `${URI} has no content_flags: nobody has said what applies to the shot` });
+  });
+
+  test("a file too long to be text says nothing, and fails no run", async () => {
+    // One byte more than a string may hold; the file is sparse where the disk can have one.
+    const file = writeShotRecord(shows);
+    truncateSync(file, constants.MAX_STRING_LENGTH + 1);
+    expect(await readShotFlags(paths, SHOT)).toEqual({ content_flags: [], unsaid: `${URI} is not JSON` });
+  }, 60_000);
 
   test.each<[string, string[]]>([
     ["an empty list", []],

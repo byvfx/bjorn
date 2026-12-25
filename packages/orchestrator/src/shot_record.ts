@@ -21,11 +21,39 @@ export interface ShotFlags {
 /** The issues of an invalid record a reason names. */
 const MAX_ISSUES = 3;
 
-/** The flags in `data`, a record that may not be valid: one that is none does not take the others with it. */
-function flagsIn(data: unknown): string[] {
-  const held = (data as { content_flags?: unknown } | null)?.content_flags;
-  return Array.isArray(held) ? held.filter((flag): flag is string => ContentFlags.element.safeParse(flag).success) : [];
+/**
+ * Every value the object in `text`, which is JSON, gives its own `content_flags`. `JSON.parse`
+ * keeps the last of several, so an edit that left the old `[]` below a new list would lose the list.
+ */
+function flagLists(text: string): unknown[] {
+  const lists: unknown[] = [];
+  let depth = 0;
+  let name = "";
+  let quoted: number | undefined; // where the string being read starts
+  let from: number | undefined; // where the value of a `content_flags` being read starts
+  for (const { 0: token, index } of text.matchAll(/\\.|["{}[\],:]/g)) {
+    if (quoted !== undefined) {
+      if (token !== '"') continue;
+      if (depth === 1) name = text.slice(quoted, index + 1);
+      quoted = undefined;
+      continue;
+    }
+    if (token === '"') quoted = index;
+    if (token === "}" || token === "]") depth -= 1;
+    if (from !== undefined && (depth === 0 || (depth === 1 && token === ","))) {
+      lists.push(JSON.parse(text.slice(from, index)));
+      from = undefined;
+    }
+    if (token === "{" || token === "[") depth += 1;
+    if (token === ":" && depth === 1 && JSON.parse(name) === "content_flags") from = index + 1;
+  }
+  return lists;
 }
+
+/** The flags in `lists`, which may not be valid: one that is none does not take the others with it. */
+const flagsIn = (lists: unknown[]): string[] => [
+  ...new Set(lists.flatMap((list) => (Array.isArray(list) ? list.filter((flag): flag is string => ContentFlags.element.safeParse(flag).success) : []))),
+];
 
 /**
  * Read the flags of `shot`'s record, found through the path map. Never throws: what keeps the
@@ -58,18 +86,19 @@ export async function readShotFlags(
     const code = (error as NodeJS.ErrnoException).code ?? "unknown";
     return nothing(code === "ENOENT" ? `${uri} is not there` : `${uri} cannot be read (${code})`);
   }
-  const text = bytes.toString("utf8");
   let data: unknown;
+  let lists: unknown[];
   try {
+    const text = bytes.toString("utf8"); // throws on more than a string may hold
     data = JSON.parse(text);
+    lists = flagLists(text);
   } catch {
     return nothing(`${uri} is not JSON`); // the parser's message quotes the file
   }
-  const content_flags = flagsIn(data);
+  const content_flags = flagsIn(lists);
   // Decoding puts U+FFFD for what is not UTF-8 and says nothing, so the record can look valid.
   if (!isUtf8(bytes)) return { content_flags, unsaid: `${uri} is not UTF-8` };
-  // JSON takes the last of two, so an edit that left the old `[]` below a new list would lose the list.
-  if ((text.match(/"content_flags"\s*:/g) ?? []).length > 1) return { content_flags, unsaid: `${uri} has content_flags more than once` };
+  if (lists.length > 1) return { content_flags, unsaid: `${uri} has content_flags more than once` };
   const parsed = ShotRecord.safeParse(data);
   if (!parsed.success) {
     const issues = parsed.error.issues.slice(0, MAX_ISSUES).map((issue) => issue.path.join(".") || issue.code);

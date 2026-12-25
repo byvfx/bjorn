@@ -1907,17 +1907,25 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
   test("a flag set while the held call is stored is in the request sent for it", async () => {
     const run = await setup();
     const paths = recorded(run);
-    // The preview's path is the last thing worked out before the call is stored.
+    // The preview's path is worked out for the request alone, just before the call is stored, and
+    // the host's time is written next in the transaction that stores it: the flag is set there.
     const toLogical = paths.toLogical.bind(paths);
+    let holding = false;
     let flagged = 0;
     paths.toLogical = (path) => {
-      if (path.includes("previews")) {
-        flagged += 1;
-        recorded(run, shotRecord({ content_flags: ["talent_nda"] }));
-      }
+      holding ||= path.includes("previews");
       return toLogical(path);
     };
-    const { requests, dispatcher } = gated(run, { paths });
+    class Now extends Date {
+      override toISOString(): string {
+        if (holding && flagged === 0) {
+          flagged += 1;
+          recorded(run, shotRecord({ content_flags: ["talent_nda"] }));
+        }
+        return super.toISOString();
+      }
+    }
+    const { requests, dispatcher } = gated(run, { paths, now: () => new Now() });
     run.ollama.setResponses([
       step(run, () => previewFx(makeFx)),
       step(run, () => exportOnly(run, "v001")),
