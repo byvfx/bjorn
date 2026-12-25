@@ -384,6 +384,8 @@ interface OpenSession {
   root: Conversation;
   /** Set while an event's turn runs: extends the bus message's ack wait. */
   working: (() => void) | null;
+  /** The held call that the event being run decides, while it runs: see #hold. */
+  deciding?: string | undefined;
   triggers: TriggerCounter;
   route: Route | null;
   /** The sidecar process whose checkpoints the state last listed (`<pid>@<endpoint>`). */
@@ -885,6 +887,7 @@ export class PiHost implements SessionHost {
   async runTurn(envelope: EventEnvelope, signals: { working: () => void }): Promise<void> {
     const session = await this.#open(envelope);
     session.working = signals.working;
+    session.deciding = decidedCall(envelope);
     try {
       // The scene again: a no-op when `prepare` just opened it, and the sidecar's start for a
       // host driven without one. A rejection, a request or an approval that finds nothing to run
@@ -905,6 +908,7 @@ export class PiHost implements SessionHost {
       }
     } finally {
       session.working = null;
+      session.deciding = undefined;
     }
   }
 
@@ -1777,6 +1781,11 @@ export class PiHost implements SessionHost {
     try {
       await publisher.publish(await request());
     } catch (error) {
+      if (id === session.deciding) {
+        // A person had an earlier request of it, and the host has the approval in hand: it runs next.
+        process.emitWarning(`the approval request ${id} could not be sent again: ${(error as Error).message}`);
+        return answer();
+      }
       await session.root.commit(async (tx) => {
         dropHeld(await tx.doc(TurnDoc), id);
         const doc = await tx.doc(AppStateDoc);

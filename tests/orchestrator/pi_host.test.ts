@@ -2396,12 +2396,13 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     const held = envelope({ requires_approval: true });
     await crashes(run, paths, held, when);
     expect(decisions(run).filter((decision) => decision === "expired")).toHaveLength(when.length - 1);
-    const publish = async () => {
-      if (fault === "no responders") throw new Error(fault);
-    };
-    if (fault === "the disk is full") beforeAsking(() => Promise.reject(new Error(fault)));
+    const failed: string[] = [];
+    const fail = (where: string) => (failed.push(where), Promise.reject(new Error(fault)));
+    const publish = () => fail("sending");
+    if (fault === "the disk is full") beforeAsking(() => fail("writing"));
     const last = run.host({ paths, ownerId: "host-b:2", approvalTtlSec: 100, now: later((when.length - 1) * 120 + 70), approvals: { publish } });
     expect(await run.dispatcher(last).handle(new Message_(held, 3))).toBe("completed");
+    expect(failed).toEqual([fault === "the disk is full" ? "writing" : "sending"]);
     const told = JSON.stringify(run.seen.at(-1)?.messages);
     const waiting = (await last.state(SESSION))?.in_flight.map((task) => task.status);
     if (when.at(-1) === "unasked") {
@@ -2411,6 +2412,26 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
       expect(told).toContain("Held for approval");
       expect(waiting).toEqual(["awaiting_approval"]);
     }
+  });
+
+  test("the approval in hand still runs its call when the replay before it, of a call made again, cannot send its request", async () => {
+    const run = await setup();
+    const paths = recorded(run);
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 exported"))),
+    ]);
+    const [first] = await crashes(run, paths, envelope({ requires_approval: true }), ["asked", "unasked"]);
+    const failed: string[] = [];
+    const publish = (request: EventEnvelope) => (failed.push(String(request.payload.approval_id)), Promise.reject(new Error("no responders")));
+    // Given in time, for the first request; it comes once the call was made again.
+    const last = run.host({ paths, ownerId: "host-b:2", approvalTtlSec: 100, now: later(190), approvals: { publish } });
+    expect(await run.dispatcher(last).handle(decide(first!, "approved"))).toBe("completed");
+    expect(failed).toEqual([first!.payload.approval_id]);
+    const line = run.lines().findLast((entry) => entry.kind === "approval_decision");
+    expect(line?.data).toMatchObject({ approval_id: first!.payload.approval_id, decision: "approved", ran: true });
+    expect((await last.state(SESSION))?.in_flight).toEqual([]);
   });
 
   test.each(["before its event is delivered again", "once its event is dead-lettered"])("the decision on a request whose call ran out, and that made again asked nobody yet, brings no flag of its own: %s", async (comes) => {
