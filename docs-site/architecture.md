@@ -181,6 +181,6 @@ phase it lands in.
   enforces it on audit lines, which are redacted. See [Security](security.md).
 - **Everything is audited.** Every sidecar call, rollback, approval step and dead letter is a
   line in the [audit log](security.md#audit-log).
-- **Flagged shots stay local.** An event with any content flag, or with `local_only` routing,
-  is never sent to a cloud model, and its preview is never attached to a message for an
+- **Flagged shots stay local.** An event with any content flag, its own or its shot's, or with
+  `local_only` routing, is never sent to a cloud model, and its preview is never attached to a message for an
   outside service. See [Model routing and content flags](routing-and-content-flags.md).

@@ -62,6 +62,10 @@ Also check the project's own rules, where the change breaks one:
   state object, an envelope, a checkpoint or a log line; `-32602` data lists error locations
   and messages only, never the values sent;
 - a sidecar never writes to the socket itself except through `CallContext.progress`;
+- what a run may send to a cloud model, and the flags of an approval request or a handoff,
+  come from `PiHost`'s `#governance`, which joins in the flags of the shot's `shot.json`, never
+  from the pending event's own two fields; a check that must stop a model request is in
+  `guardedModels`, since Pi Durable reports a hook that throws, skips it and sends the request;
 - the cockpit holds no API key and changes no scene. Its `core.py` imports no `bpy`; it runs
   the `bjorn` command as Node on the source, never through a shell, with `--json --via
   cockpit` and an environment without anything named like a secret, and reads `audit.jsonl`.

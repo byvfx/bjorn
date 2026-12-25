@@ -5,9 +5,10 @@ turn, and the hard rule that keeps a content-flagged or `local_only` shot off cl
 config is
 [`agents.json`](https://github.com/byvfx/bjorn/blob/main/packages/orchestrator/config/agents.json)
 and the code is
-[`llm_routing.ts`](https://github.com/byvfx/bjorn/blob/main/packages/orchestrator/src/llm_routing.ts)
+[`llm_routing.ts`](https://github.com/byvfx/bjorn/blob/main/packages/orchestrator/src/llm_routing.ts),
+[`llm_models.ts`](https://github.com/byvfx/bjorn/blob/main/packages/orchestrator/src/llm_models.ts)
 and
-[`llm_models.ts`](https://github.com/byvfx/bjorn/blob/main/packages/orchestrator/src/llm_models.ts).
+[`shot_record.ts`](https://github.com/byvfx/bjorn/blob/main/packages/orchestrator/src/shot_record.ts).
 
 ## Model tiers in agents.json
 
@@ -98,12 +99,13 @@ backoff and dead-letters it at `max_attempts`.
 
 ## The local-only rule
 
-An event is local-only when either of these holds:
+An event is local-only when any of these holds:
 
 - `governance.routing_policy` is `local_only`.
 - `governance.content_flags` is not empty.
+- [The shot's record](#the-shots-record) has a content flag, or does not say which flags apply.
 
-The second case overrides the first field. An envelope with a content flag and
+The second case overrides the first field, and the third overrides both. An envelope with a content flag and
 `allow_cloud_escalation` is valid on the wire, and the router and the host compute the
 effective policy with one shared function (`effectiveRoutingPolicy` in TypeScript,
 `effective_routing_policy` in Python) that returns `local_only` whenever any flag is set.
@@ -121,17 +123,21 @@ writes a `cloud_escalation_blocked` audit line at level `warn`. Its `data` holds
 | `trigger` | The trigger that asked for it, or `null`. |
 | `requested` | The blocked model, as `provider/model`. |
 | `routed_to` | The fallback model, or `null` when there is none to use. |
-| `content_flags` | The event's flags. |
+| `content_flags` | The event's flags and its shot record's together. |
+| `shot_record` | Why the shot's record does not say which flags apply, such as `shows://TEST_SHOW/sq010/sh010/shot.json is not there`. Left out when it does say. |
 
 If `local_fallback_llm` is not a local model either, there is nothing safe to route to. The
 router throws, and the turn fails instead of using a cloud model.
 
-**When a request is about to leave.** Just before every provider request, the host checks the
-event in hand again. A request to a non-local provider for a local-only event is refused, and
-a `cloud_escalation_blocked` line is written at level `error` with `stage: "request"`.
-This is the last line of defence: it holds even if a route was set wrongly earlier.
+**When a request is about to leave.** Before a non-local provider is handed a request, the host
+checks the event in hand again and reads the shot's record again. For a local-only event the
+request is refused, and a `cloud_escalation_blocked` line is written at level `error` with
+`stage: "request"`, `agent`, `requested`, `content_flags` and `shot_record`. The turn fails and
+its retry is routed afresh. This is the last line of defence: it holds even if a route was set
+wrongly earlier, or if a person flags the shot while the event runs.
 
-The consequence for a studio: tagging a shot is enough to keep its turns on local models. A
+The consequence for a studio: a flag in the shot's `shot.json` is enough to keep its turns on
+local models, whoever starts them and whatever the recipe says. A
 model request for that shot to any provider outside the local list is refused before it is
 sent, and each refusal is an audit line.
 
@@ -152,13 +158,56 @@ are `nudity`, `gore` and `talent_nda`. They are set where the work is defined:
 - A [schedule](schedules.md) target may set `routing_policy` and `content_flags` for one shot.
   When the schedule runs a recipe, the two join: `local_only` from either side wins, and the
   flags are both lists together.
-- An approval request repeats the flags of the event it belongs to. A
-  [tool's own request](approvals.md#a-tools-own-request) carries the flags of the shot record
-  (`shot.json`) and is always routed `local_only`.
+- The shot's record, below, holds the flags of the shot itself.
+- An approval request carries the flags of the event it belongs to and the shot record's. A
+  [tool's own request](approvals.md#a-tools-own-request) carries the shot record's and is
+  always routed `local_only`.
+
+### The shot's record
+
+`shows://<show>/<sequence>/<shot>/shot.json` is the
+[shot record](contracts.md#schema-files), a file in the shot's folder. The orchestrator adds its
+`content_flags` to those of every event of the shot. They only ever add: nothing in the record
+loosens what an envelope says.
+
+| The record | The shot's runs |
+| :--- | :--- |
+| `"content_flags": ["gore"]` | Local only, with the flag. |
+| `"content_flags": []` | As the envelope says: a person's word that no flag applies. |
+| No `content_flags` in it | Local only. Nobody has said. |
+| Not there, unreadable, not valid, or another shot's | Local only. Nobody has said. |
+
+!!! warning "A shot needs a record before it can use a cloud model"
+    A shot without a `shot.json` runs on local models only. To let its agents escalate to a
+    cloud model, a person who knows that no flag applies writes one that says so. The least it
+    can hold:
+
+    ```json
+    {
+      "show": "TEST_SHOW",
+      "sequence": "sq010",
+      "shot": "sh010",
+      "frames": [1001, 1024],
+      "fps": 24,
+      "size": [1920, 1080],
+      "content_flags": []
+    }
+    ```
+
+The file is read again each time it matters: when a model is chosen, before each request to a
+cloud model, when an approval is asked for and when an export is handed on. An edit needs no
+restart. It is found through [`path_map.json`](configuration.md#path_mapjson).
+
+!!! warning "Flag the shot, not one event"
+    A session keeps one transcript for all its events, and the check looks at the event in hand.
+    If only one event carries a flag and the shot's record says `[]`, a later event of the same
+    session may send a cloud model the transcript with the flagged event's messages in it. A
+    flag in `shot.json` covers every event of the shot.
 
 ## What else a flag changes
 
 A flag also keeps preview media away from outside services. The message built for an external
 webhook about an approval carries no `preview_uri` when the request has any content flag or
-its envelope is `local_only`, and its text says to review locally instead. See
+its envelope is `local_only`, and its text says to review locally instead. The request has the
+flags of the shot's record too, so a shot nobody has spoken for keeps its previews in. See
 [Approvals](approvals.md).

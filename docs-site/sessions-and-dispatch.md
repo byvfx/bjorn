@@ -177,7 +177,7 @@ entry's own.
 | `durability.idempotency_key` | `<shot>:<recipe name>:<target dcc>:<finished event>:handoff`, where `<finished event>` is a hash of the finishing session's id and the finished event's key. |
 | `governance.initiator` | The finished event's: whoever started the chain stays its initiator. For an approved export, the initiator of the event that asked, not the person who approved. |
 | `governance.auth_scope`, `requires_approval` | The recipe's. |
-| `governance.routing_policy`, `content_flags` | Never looser than the finished event's: `local_only` if either says so, and the two lists of flags together. A restricted shot stays restricted across agents. |
+| `governance.routing_policy`, `content_flags` | Never looser than the finished event's or [its shot record's](routing-and-content-flags.md#the-shots-record): `local_only` if any of them or the recipe says so, and their lists of flags together. A restricted shot stays restricted across agents. |
 
 The key names the finished event, not the file. One finished event hands on once per recipe
 however often it is published, with the file its first publish named. A later event that

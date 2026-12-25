@@ -626,9 +626,15 @@ user, 12-14, and the docs' FAQ says so). The spec,
 ## Waiting on the user
 
 - **ADR-048, the shot record's schema and the tracking gate, is accepted (user, 12-24: "Accept
-  ADR-048"; spec 6.14); only the schema is built.** In a pull request from
-  `decisions/adr-048-shot-record`: the merge waits on the user's word. The router does not read
-  `shot.json`: a flag only there keeps no run off a cloud model yet (6.14). A tool's `suggested`
+  ADR-048"; spec 6.14); the schema and the joining of its flags are built, the gate is not.**
+  The schema is merged (https://github.com/byvfx/bjorn/pull/93). The orchestrator adds the
+  record's `content_flags` to every run of the shot, and one that is missing, unreadable or
+  invalid means local only (user, 12-24: "Local only for all three"): in a pull request from
+  `orchestrator/shot-record-flags`; the merge waits on the user's word. With it a shot with
+  no `shot.json`, such as `SYNTH/s000/sh000`, runs on local models only until a person writes one
+  with `content_flags: []`, and the live `agents.json`'s local fallback, `qwen3:14b`, is not
+  installed in Ollama there. Open: a flag on one envelope alone does not follow the session's
+  transcript into a later, unflagged event (6.14). A tool's `suggested`
   sits beside `gate`, not in it (user, 12-24), so a gate is always a person's. `frames` includes
   the handles and `handles` says how many; `content_flags` left out means nobody has said, and
   is read as flagged. BjornIO stays a repository of its own for now, and writing a shot's facts
