@@ -1733,36 +1733,38 @@ export class PiHost implements SessionHost {
     }
     // Stored first, then published: a decision can only ever find its call held. A request
     // that could not be sent is taken back, since nobody could approve it: so is one of a call
-    // stored before a crash, of which no request had been made. That is stored again as it was.
-    const kind = LONG_OPS[held[0]!.op] ?? "export";
-    const call: HeldCall = {
-      approval_id: id,
-      key: event.idempotency_key,
-      task_id: taskId,
-      params: JSON.parse(JSON.stringify(params)) as JsonObject,
-      trace_id: event.trace_id,
-      action_summary: summary,
-      expires_at: expiresAt,
-      initiator: gate.initiator,
-    };
-    await session.root.commit(async (tx) => {
-      const turns = await tx.doc(TurnDoc);
-      const before = turns.pending[call.key]?.asked?.[id]; // of a call made again
-      const asked = before === undefined ? null : askedWith(NOTHING_ASKED, before); // see #ask
-      turns.held = { ...(turns.held ?? {}), [id]: { ...call, asked } };
-      const doc = await tx.doc(AppStateDoc);
-      if (doc.state !== null) {
-        doc.state.in_flight = doc.state.in_flight.filter((task) => task.task_id !== taskId);
-        doc.state.in_flight.push({
-          task_id: taskId,
-          trace_id: event.trace_id,
-          kind,
-          started_at: utcTimestamp(now),
-          timeout_sec: ttl,
-          status: "awaiting_approval",
-        });
-      }
-    }, context);
+    // stored before a crash, of which no request had been made.
+    if (stored === undefined) {
+      const kind = LONG_OPS[held[0]!.op] ?? "export";
+      const call: HeldCall = {
+        approval_id: id,
+        key: event.idempotency_key,
+        task_id: taskId,
+        params: JSON.parse(JSON.stringify(params)) as JsonObject,
+        trace_id: event.trace_id,
+        action_summary: summary,
+        expires_at: expiresAt,
+        initiator: gate.initiator,
+      };
+      await session.root.commit(async (tx) => {
+        const turns = await tx.doc(TurnDoc);
+        const before = turns.pending[call.key]?.asked?.[id]; // of a call made again
+        const asked = before === undefined ? null : askedWith(NOTHING_ASKED, before); // see #ask
+        turns.held = { ...(turns.held ?? {}), [id]: { ...call, asked } };
+        const doc = await tx.doc(AppStateDoc);
+        if (doc.state !== null) {
+          doc.state.in_flight = doc.state.in_flight.filter((task) => task.task_id !== taskId);
+          doc.state.in_flight.push({
+            task_id: taskId,
+            trace_id: event.trace_id,
+            kind,
+            started_at: utcTimestamp(now),
+            timeout_sec: ttl,
+            status: "awaiting_approval",
+          });
+        }
+      }, context);
+    }
     try {
       await publisher.publish(await request());
     } catch (error) {

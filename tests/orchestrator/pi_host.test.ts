@@ -2338,9 +2338,12 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     const before = asked();
 
     recorded(run, shotRecord({ content_flags: ["gore"] }));
-    const { requests, dispatcher } = gated(run, { paths, ownerId: "host-b:2", now: () => new Date(Date.now() + 120_000) });
+    const { host, requests, dispatcher } = gated(run, { paths, ownerId: "host-b:2", now: () => new Date(Date.now() + 120_000) });
     expect(await dispatcher.handle(new Message_(held, 2))).toBe("completed");
     expect(requests.map((request) => request.governance.content_flags)).toEqual([["gore"]]);
+    // It waits since it was first held, and as long as its request says.
+    const [task] = (await host.state(SESSION))!.in_flight;
+    expect(Date.parse(task!.started_at) + task!.timeout_sec * 1000).toBe(Date.parse(String(requests[0]!.payload.expires_at)));
     // The line is of the request, and written once: here by the first host only if it made one.
     expect(asked()).toBe(before + (request === "on the way" ? 0 : 1));
     expect(await dispatcher.handle(decide(requests[0]!, "approved"))).toBe("completed");
