@@ -221,8 +221,11 @@ export type HeldCall = {
   ran?: string;
   /** The initiator of the event that made the call: a handoff of what it exports carries it on (6.9). */
   initiator?: string;
-  /** What its requests went out with, which its decision repeats: none of that is the decision's own (6.14). */
-  asked?: OwnGovernance;
+  /**
+   * What its requests went out with, which its decision repeats: none of that is the decision's own
+   * (6.14). `null` until there is one; not set by an earlier build. See `askedBy`.
+   */
+  asked?: OwnGovernance | null;
 };
 
 type TurnState = {
@@ -474,8 +477,8 @@ function askedOf(turns: Readonly<TurnState>, envelope: EventEnvelope): Readonly<
   const { approval_id, content_flags } = ApprovalGatePayload.parse(envelope.payload);
   const call = turns.held?.[approval_id];
   if (call === undefined) return { ...ASKED_UNKNOWN, content_flags };
-  if (call.asked === undefined) return ASKED_UNKNOWN;
-  return { routing_policy: call.asked.routing_policy, content_flags: call.asked.content_flags.filter((flag) => content_flags.includes(flag)) };
+  const asked = askedBy(call);
+  return { routing_policy: asked.routing_policy, content_flags: asked.content_flags.filter((flag) => content_flags.includes(flag)) };
 }
 
 /**
@@ -489,12 +492,15 @@ function restrictSession(turns: TurnState, envelope: EventEnvelope): void {
   if (now !== undefined && now !== had) turns.restricted = now;
 }
 
+/** What the requests of a held call have asked with so far. */
+const askedBy = (call: HeldCall | undefined): Readonly<OwnGovernance> => (call?.asked === null ? NOTHING_ASKED : (call?.asked ?? ASKED_UNKNOWN));
+
 /** Held call `id` goes. What its requests asked with stays on the event that made it, while that is unfinished. */
 function dropHeld(turns: TurnState, id: string): void {
   const call = turns.held?.[id];
   if (call === undefined) return;
   const event = turns.pending[call.key];
-  if (event !== undefined) event.asked = { ...event.asked, [id]: askedWith(NOTHING_ASKED, call.asked ?? ASKED_UNKNOWN) };
+  if (event !== undefined && call.asked !== null) event.asked = { ...event.asked, [id]: askedWith(NOTHING_ASKED, askedBy(call)) };
   delete turns.held?.[id];
 }
 
@@ -512,7 +518,7 @@ function restrictByUnfinished(turns: TurnState): void {
     // What is kept of an approval has its governance and not its payload, so its flags are taken
     // for its own; a bare `local_only` only when its call says that no request of it had one.
     const call = Object.values(turns.held ?? {}).find((held) => `${held.approval_id}:approved` === event.idempotency_key);
-    const asked = event.topic === "workflow.approved" ? { ...ASKED_UNKNOWN, routing_policy: call?.asked?.routing_policy ?? ASKED_UNKNOWN.routing_policy } : undefined;
+    const asked = event.topic === "workflow.approved" ? { ...ASKED_UNKNOWN, routing_policy: askedBy(call).routing_policy } : undefined;
     const now = restrictedBy(turns.restricted, event.event_id, event, asked);
     if (now !== undefined && now !== turns.restricted) turns.restricted = now;
     event.restriction_kept = true;
@@ -1716,7 +1722,7 @@ export class PiHost implements SessionHost {
         now,
       );
     };
-    if (stored !== undefined) {
+    if (stored !== undefined && stored.asked !== null) {
       try {
         await publisher.publish(await request());
       } catch (error) {
@@ -1726,7 +1732,8 @@ export class PiHost implements SessionHost {
       return answer();
     }
     // Stored first, then published: a decision can only ever find its call held. A request
-    // that could not be sent is taken back, since nobody could approve it.
+    // that could not be sent is taken back, since nobody could approve it: so is one of a call
+    // stored before a crash, of which no request had been made. That is stored again as it was.
     const kind = LONG_OPS[held[0]!.op] ?? "export";
     const call: HeldCall = {
       approval_id: id,
@@ -1740,8 +1747,8 @@ export class PiHost implements SessionHost {
     };
     await session.root.commit(async (tx) => {
       const turns = await tx.doc(TurnDoc);
-      // Nothing yet (#ask), but for a call made again.
-      const asked = askedWith(NOTHING_ASKED, turns.pending[call.key]?.asked?.[id] ?? NOTHING_ASKED);
+      const before = turns.pending[call.key]?.asked?.[id]; // of a call made again
+      const asked = before === undefined ? null : askedWith(NOTHING_ASKED, before); // see #ask
       turns.held = { ...(turns.held ?? {}), [id]: { ...call, asked } };
       const doc = await tx.doc(AppStateDoc);
       if (doc.state !== null) {
@@ -2037,8 +2044,9 @@ export class PiHost implements SessionHost {
   /**
    * What a request of held call `id` goes out with (`#governance`), joined on the call to what
    * earlier ones had before it is out: the person may answer any of them, and the decision
-   * repeats that one's. Until then the call says nothing was asked, so all that a decision brings
-   * counts as its own. What an earlier build sent is not on the call.
+   * repeats that one's. Until then the call says that nothing was asked, so all that a decision
+   * brings counts as its own, and a replay's request is the first. What an earlier build sent is
+   * not on the call.
    *
    * The record is read once, in the commit that writes it down: a flag set while that waits for
    * its turn is in it, and no reading is on the call that another took the place of.
@@ -2049,7 +2057,7 @@ export class PiHost implements SessionHost {
       const shot = await readShotFlags(this.#options.paths, event.origin);
       const { routing_policy, content_flags } = withRestriction(withShotFlags(event, shot), turns.restricted, event.event_id);
       const held = turns.held?.[id];
-      if (held !== undefined) held.asked = askedWith(held.asked ?? ASKED_UNKNOWN, { routing_policy, content_flags });
+      if (held !== undefined) held.asked = askedWith(askedBy(held), { routing_policy, content_flags });
       return { routing_policy, content_flags: [...content_flags] };
     }, context);
   }
