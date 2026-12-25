@@ -55,7 +55,11 @@ user, 12-14, and the docs' FAQ says so). The spec,
   from `M:` with delivered cameras (12-24, the log), given the delivered focal, Nuke's
   CameraTracker gets the camera back within a few tenths of a degree on the easy moving
   shots in minutes, COLMAP on some; long lenses, nodal pans and WHAL0001 and LIBR0001 (their
-  delivered cameras disagree with every solver) fail. Every track version now
+  delivered cameras disagree with every solver) fail. On twenty-two plates from `G:` (12-24,
+  the log) Nuke gets StaticChair's cameras back within 0.03 to 0.45 deg; COLMAP has no answer
+  for a camera that does not travel, and a rotation-only solve (`nodal_solve.py`) does, so
+  the gate's camera move (ADR-048) picks the solver; TPLS2's delivered cameras disagree with
+  every solver, not explained until a frame is looked at on the user's word. Every track version now
   carries a playblast and per-frame numbers (`playblast_track.py`). ADR-046 is merged
   (https://github.com/byvfx/bjorn/pull/88): `bjorn approval request` and `wait`, and
   `C:\BjornLive\tools\track_run.ps1`, which tracks, asks with the playblast as the preview, waits
