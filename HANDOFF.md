@@ -415,7 +415,8 @@ user, 12-14, and the docs' FAQ says so). The spec,
   (https://github.com/byvfx/bjorn/pull/100, merged on the user's word 12-27, merge `df96fcf`).
   The label `found-in-review` exists. A second pass before the first push (user, 12-27: "add
   fable 5.2 at high"): a fresh agent on Fable 5.2 at high effort with the reviewer's prompt
-  and the checkout to read, added by the pull request from `checks/second-pass`. Not built: a
+  and the checkout to read (https://github.com/byvfx/bjorn/pull/102, waits for the user's
+  word; the user kept Fable after its one measured run found one of the twelve). Not built: a
   reviewer prompt that labels its own findings and is told the settled ones (clippa cannot add
   text after the files yet), and sending less than the whole spec (38% of a review's cost on
   #95, untested). **Not run yet, reported by three reviewers on #95's first push:** two shots can
