@@ -427,7 +427,9 @@ Scene listings fill a context window quickly. The host applies three tiers:
    (never overwrite a published version, validate before publishing, change the scene only
    through `scene_mutate`). The scene's account is what the host read after the last change:
    a USD stage's sublayers and edited prims, a Blender file's scene, camera and collections.
-   It is there so that an agent does not spend its turns asking for it. For an event whose
+   It is there so that an agent does not spend its turns asking for it, and it says that it is
+   read again after each change, so that an agent does not take its own change for the scene it
+   was given. For an event whose
    workfile was opened again because someone saved it, the block says so.
 
 ## The supervisor

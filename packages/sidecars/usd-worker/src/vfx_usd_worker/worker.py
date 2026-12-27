@@ -16,6 +16,7 @@ last, so a read never sees half a batch.
 
 from __future__ import annotations
 
+import json
 import math
 import os
 from collections.abc import Callable
@@ -65,6 +66,9 @@ MAX_DIRTY_PRIMS = 100
 """``dcc_context.dirty_prims`` goes into the session's state, which must stay small."""
 MAX_SUMMARY_OPS = 20
 """``diff_summary`` names this many ops of a batch, then counts the rest."""
+MAX_SUMMARY_LAYERS = 20
+"""And it lists the sublayers before and after a batch that changed them whole up to this many;
+of a longer list, this many of the places that changed."""
 ITEM_FIELDS = ("type", "active", "attributes")
 MAX_ISSUES = 100
 """A failed validation lists this many issues and counts the rest: the agent reads them."""
@@ -200,6 +204,30 @@ def _sublayer_place(scene: _Scene, resolved: Path) -> int | None:
         if os.path.normcase(os.path.realpath(anchored)) == str(resolved):
             return place
     return None
+
+
+def _stack_change(before: list[str], after: list[str], on_top: int) -> str:
+    """What a batch did to the sublayers, both lists as the stage spells them. The answer stays
+    in the agent's history, while its prompt has only the sublayers there are now: without the
+    ones before, an agent takes its own change for a layer that was never there. Of a long list
+    only the places that changed are given, or a change past the cut would show as none.
+    ``on_top`` is how many layers the batch added at the top: an op adds one there or at the
+    bottom or replaces one where it is, so the old list is in the new one that far down."""
+    if max(len(before), len(after)) <= MAX_SUMMARY_LAYERS:
+        return f"; sublayers before: {json.dumps(before, ensure_ascii=False)}, after: {json.dumps(after, ensure_ascii=False)}"
+
+    gone = [i for i, layer in enumerate(before) if layer != after[i + on_top]]
+    end = on_top + len(before)
+    come = [*range(on_top), *(i + on_top for i in gone), *range(end, len(after))]
+
+    def shown(layers: list[str], places: list[int]) -> str:
+        more = f" and {len(places) - MAX_SUMMARY_LAYERS} more" if len(places) > MAX_SUMMARY_LAYERS else ""
+        return json.dumps({i: layers[i] for i in places[:MAX_SUMMARY_LAYERS]}, ensure_ascii=False) + more
+
+    return (
+        f"; sublayers changed, by place from 0: before ({len(before)}): {shown(before, gone)}"
+        f", after ({len(after)}): {shown(after, come)}"
+    )
 
 
 def _version_and_name(path: str) -> str:
@@ -394,7 +422,11 @@ class UsdWorker(SidecarWorker):
                 continue
             total += 1
             if len(items) < limit:
-                items.append(self._item(prim, keep))
+                item = self._item(prim, keep)
+                if prim.IsPseudoRoot() and "sublayer_stack" in (params.fields or ()):
+                    # The stage's own, so on `/` alone, and spelled as `replace_sublayer` takes it.
+                    item["sublayer_stack"] = list(scene.root.subLayerPaths)
+                items.append(item)
         return SceneInspectResult(
             workfile=scene.workfile,
             dirty=dirty,
@@ -477,6 +509,7 @@ class UsdWorker(SidecarWorker):
         # The batch is atomic: a failed, timed-out or cancelled one puts the two layers back
         # as they were and leaves no file.
         before = scene.snapshot()
+        layers = list(scene.root.subLayerPaths)
         batch = Batch(dry_run=dry_run, jail=self.jail)
         notes: list[str] = []
         outputs: list[dict[str, Any]] = []
@@ -503,6 +536,9 @@ class UsdWorker(SidecarWorker):
         summary = "; ".join(notes[:MAX_SUMMARY_OPS])
         if len(notes) > MAX_SUMMARY_OPS:
             summary += f"; and {len(notes) - MAX_SUMMARY_OPS} more"
+        if layers != list(scene.root.subLayerPaths):
+            on_top = sum(isinstance(op, AddSublayerOp) and op.position == "strongest" for op in params.ops)
+            summary += _stack_change(layers, list(scene.root.subLayerPaths), on_top)
 
         if dry_run:
             scene.restore(before)

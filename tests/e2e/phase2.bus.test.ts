@@ -309,7 +309,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !BLENDER)("Phase 2 accept
       messages.flatMap((message) => Object.values((message as { sections?: Record<string, string> }).sections ?? {})).join("\n");
     const requests = seen.filter((messages) => JSON.stringify(messages).includes("was published as"));
     const shown = `"sublayer_stack":[${JSON.stringify(hostPath(publish("v001")))}]`;
-    expect(pinned(requests[0]!)).toContain("Scene, as the usd worker reported it");
+    expect(pinned(requests[0]!)).toContain("Scene, as the usd worker last reported it");
     expect(pinned(requests[0]!)).toContain('"sublayer_stack":[]');
     expect(pinned(requests[0]!)).not.toContain(shown);
     expect(pinned(requests.at(-1)!)).toContain(shown);
