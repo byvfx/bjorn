@@ -413,9 +413,15 @@ user, 12-14, and the docs' FAQ says so). The spec,
   times at most without the user's word, a Minor is fixed only when its fix is small, and a
   ledger comment on the PR has a row for each finding. AGENTS.md (Checks) has the rule
   (https://github.com/byvfx/bjorn/pull/100, merged on the user's word 12-27, merge `df96fcf`).
-  The label `found-in-review` exists. Not built: a reviewer prompt that labels its own
-  findings and is told the settled ones (clippa cannot add text after the files yet), and
-  sending less than the whole spec (38% of a review's cost on #95, untested). Copilot was the
+  The label `found-in-review` exists. A second pass before the first push (user, 12-27: "add
+  fable 5.2 at high"): a fresh agent on Fable 5.2 at high effort with the reviewer's prompt
+  and the checkout to read, added by the pull request from `checks/second-pass`. Not built: a
+  reviewer prompt that labels its own findings and is told the settled ones (clippa cannot add
+  text after the files yet), and sending less than the whole spec (38% of a review's cost on
+  #95, untested). **Not run yet, reported by three reviewers on #95's first push:** two shots can
+  land in one session (the default session id joins the names with `_`, and `bjorn run
+  --session` takes any id), so a cleared shot's cloud request could carry a flagged shot's
+  transcript; it wants a failing test on `main` before anything else. Copilot was the
   second reviewer from 12-09
   (PR #34 was that changeover) to 12-18: its review did not start on #67, #68, #70 and #75
   when asked for. Grok, DeepSeek and Qwen stay in the runner for a review the user asks for

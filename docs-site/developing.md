@@ -138,7 +138,10 @@ collaborators only.
 - Code changes go through a pull request, never straight to `main`.
 - A pull request gets two reviews. The first is the author's own code review: before the first
   push it covers the whole branch against `main` and its findings are fixed before the pull
-  request opens, and on a later push it covers what that push adds.
+  request opens, and on a later push it covers what that push adds. Before the first push a
+  second reviewer of the author's own reads the branch too: a fresh agent (Fable 5.2 at high
+  effort) that knows nothing of the session, with the prompt named below and the checkout to
+  read.
 - The second is another model's review (`openai/gpt-6.3-astra`, through OpenRouter), run once
   the first push that changes code is up. The runner sends the diff against `main` and the
   changed files to the model, with the prompt beside it (`tools/codereview/codereview_v2.md`),
