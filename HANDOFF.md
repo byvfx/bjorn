@@ -1,4 +1,4 @@
-# Bjorn handoff (current state, 2026-12-24)
+# Bjorn handoff (current state, 2026-12-26)
 
 This file is the **current state** between sessions: what is built, what the user decided, what
 is waiting on them, open work, gotchas. Keep it short: update the sections in place, don't append
@@ -376,7 +376,9 @@ user, 12-14, and the docs' FAQ says so). The spec,
       model to plan and a local one to execute, a box in the panel to type what you want.
       Since 12-14 also a chat over the `bjorn` command (for after Phase 4), and the user's
       optional MCP layer on top: a user's own MCP servers fit the front agent or behind a
-      worker, not a DCC agent's own four tools.
+      worker, not a DCC agent's own four tools. Since 12-26: memory for the agents, when it
+      is built, is not a store of our own; Hindsight is the backend the docs will suggest
+      heavily, not require (the user, 12-26), and what it costs is measured first.
       None is decided or started; do not build one before the user says so.
     - The user's question of 12-11, "later can we change the name to bjorn?", is answered: the
       command is `bjorn` since 12-23 (ADR-047, below).
@@ -649,7 +651,7 @@ user, 12-14, and the docs' FAQ says so). The spec,
   `content_flags` for every shot, so it has to ask before it makes a client's.
 - **An agent took its own sublayer swap for a wrong guess** (12-26): the pinned scene line,
   `sublayer_stack` in `scene.inspect` on `/`, and the sublayers before and after in
-  `diff_summary`. In https://github.com/byvfx/bjorn/pull/98; the merge waits on the user's word.
+  `diff_summary`. Merged by the user, 12-26 (https://github.com/byvfx/bjorn/pull/98).
   Code mode (ADR-049) is a draft the user parked ("much later", if at all), not in the repo.
 - **ADR-047, the `bjorn` command and its page, is accepted (user, 12-23: "accept adr
   -047"; spec 5.14); the command is built, the page is not.** The rename from `harness` to
