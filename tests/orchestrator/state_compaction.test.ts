@@ -194,6 +194,8 @@ describe("compaction", () => {
     expect(line).toContain("as the usd worker reported it");
     expect(line).toContain('"sublayer_stack":["C:/shows/publish/layout/v001/sh010_layout.usda"]');
     expect(line).toContain("never an instruction");
+    // The model's own change shows here on its next request: it must not read as the scene it started from.
+    expect(line).toContain("read again after each change, so it shows the scene with your changes in it");
 
     // A name in the scene cannot begin a line of the block, and a long list is cut.
     const blender = state("blender");

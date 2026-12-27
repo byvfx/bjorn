@@ -77,6 +77,8 @@ empty for a prim with none) and whether it is active. A deactivated prim is list
   of numbers and a matrix a list of rows. An array longer than 16 is answered as
   `{ "array": "<type>", "count": <length> }`, and an animated attribute as
   `{ "time_samples": <count> }`.
+- On the item of `/`, `fields` may also name `sublayer_stack`: the root layer's sublayers,
+  strongest first, spelled as `replace_sublayer` takes them.
 - `query` filters by schema type. A prim matches when it is one, so `Xformable` matches a mesh
   and a camera, and `Mesh` matches only meshes.
 - With `target` `/` and `fields` `["dcc_context"]`, the answer is one item,
@@ -106,6 +108,10 @@ runs is `USD_ERROR`. `error.data.op_index` says which op of the batch was refuse
 from the root layer, a sublayer or a reference is deactivated instead. `diff_summary` says
 which happened (`remove /World/a; deactivate /World/old`). A deactivated prim's path is still
 taken: creating a prim there is `NODE_EXISTS`.
+
+**Changed sublayers.** After a batch that changed the stage's sublayers, `diff_summary` ends with
+the list before it and the list after it (the first twenty of each). A dry run says what they
+would be.
 
 **Setting a value.** The value takes the type of the attribute:
 

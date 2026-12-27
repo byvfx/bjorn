@@ -303,6 +303,13 @@ async def test_dcc_context_is_the_usd_context_of_the_app_state(usd: RpcClient, s
     )
     edited = await context()
     assert edited["sublayer_stack"] == [show.layout.as_posix()]
+    # The same list for an agent that asks by the name its prompt shows, on the stage alone.
+    asked = await usd.result("scene.inspect", {"target": "/", "fields": ["sublayer_stack"]}, key="stack")
+    assert asked["items"][0] == {"path": "/", "sublayer_stack": [show.layout.as_posix()]}
+    assert len(asked["items"]) > 1
+    assert all(list(item) == ["path"] for item in asked["items"][1:])
+    plain = await usd.result("scene.inspect", {"target": "/"}, key="plain")
+    assert "sublayer_stack" not in plain["items"][0]
     # The prims the edit layer says something about, not the ones it only passes through.
     assert edited["dirty_prims"] == ["/World/Set/chair_01", "/World/old"]
 
@@ -412,6 +419,7 @@ async def test_add_sublayer_stages_a_layer_without_writing_the_root(usd: RpcClie
     )
     assert added["diff_summary"] == (
         "add sublayer sh010_layout_v001.usda (weakest); add sublayer sh010_layout_v001_b.usda (strongest)"
+        f'; sublayers before: [], after: ["{other.as_posix()}", "{show.layout.as_posix()}"]'
     )
     assert {"/World/Layout/box", "/World/Layout/crate"} <= set(await prims(usd))
     context = await usd.result("scene.inspect", {"target": "/", "fields": ["dcc_context"]}, key="ctx")
@@ -476,7 +484,12 @@ async def test_replace_sublayer_puts_a_newer_layer_where_the_older_one_was(usd: 
     )
     replace = {"op": "replace_sublayer", "layer_uri": show.layout.as_posix(), "with_layer_uri": newer.as_posix()}
     replaced = await mutate(usd, replace, key="replace")
-    assert replaced["diff_summary"] == "replace sublayer v001/sh010_layout_v001.usda with v002/sh010_layout_v001.usda"
+    # The sublayers before as well as after: the agent's prompt only has the ones there are now.
+    assert replaced["diff_summary"] == (
+        "replace sublayer v001/sh010_layout_v001.usda with v002/sh010_layout_v001.usda"
+        f'; sublayers before: ["{lights.as_posix()}", "{show.layout.as_posix()}"]'
+        f', after: ["{lights.as_posix()}", "{newer.as_posix()}"]'
+    )
     assert await stack() == [lights.as_posix(), newer.as_posix()]  # the place in the order is kept
     seen = set(await prims(usd))
     assert "/World/Layout/tower" in seen and "/World/Lights" in seen
@@ -515,6 +528,7 @@ async def test_replace_sublayer_puts_a_newer_layer_where_the_older_one_was(usd: 
     assert await stack() == [lights.as_posix(), show.layout.as_posix()]
     dry = await mutate(usd, replace, key="dry", dry_run=True)  # says what it would do, does nothing
     assert dry["diff_summary"].startswith("dry run: replace sublayer v001/")
+    assert dry["diff_summary"].endswith(f'after: ["{lights.as_posix()}", "{newer.as_posix()}"]')
     assert await stack() == [lights.as_posix(), show.layout.as_posix()]
 
     # The sublayer that goes is found by its file, however the request spells the path, and
@@ -688,7 +702,7 @@ async def test_export_of_the_stage_is_the_commit_a_new_file_with_the_edits_merge
     assert result["outputs"] == [
         {"op_index": 4, "op": "export", "artifact_uri": output, "frame_range": [1001, 1120]}
     ]
-    assert result["diff_summary"].endswith("export / -> sh010_usd.usda")
+    assert "; export / -> sh010_usd.usda; sublayers before: [], after: [" in result["diff_summary"]
     assert show.workfile.read_bytes() == root_before  # the root layer's file is never written
     folder = Path(output).parent
     assert [path.name for path in folder.iterdir()] == ["sh010_usd.usda"]  # no temporary file

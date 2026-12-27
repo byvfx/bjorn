@@ -16,6 +16,7 @@ last, so a read never sees half a batch.
 
 from __future__ import annotations
 
+import json
 import math
 import os
 from collections.abc import Callable
@@ -65,6 +66,8 @@ MAX_DIRTY_PRIMS = 100
 """``dcc_context.dirty_prims`` goes into the session's state, which must stay small."""
 MAX_SUMMARY_OPS = 20
 """``diff_summary`` names this many ops of a batch, then counts the rest."""
+MAX_SUMMARY_LAYERS = 20
+"""And this many of the sublayers the stage had before a batch that changed them, and after."""
 ITEM_FIELDS = ("type", "active", "attributes")
 MAX_ISSUES = 100
 """A failed validation lists this many issues and counts the rest: the agent reads them."""
@@ -200,6 +203,18 @@ def _sublayer_place(scene: _Scene, resolved: Path) -> int | None:
         if os.path.normcase(os.path.realpath(anchored)) == str(resolved):
             return place
     return None
+
+
+def _stack_change(before: list[str], after: list[str]) -> str:
+    """What a batch did to the sublayers, both lists as the stage spells them. The answer stays
+    in the agent's history, while its prompt has only the sublayers there are now: without the
+    ones before, an agent takes its own change for a layer that was never there."""
+
+    def shown(layers: list[str]) -> str:
+        more = f" and {len(layers) - MAX_SUMMARY_LAYERS} more" if len(layers) > MAX_SUMMARY_LAYERS else ""
+        return json.dumps(layers[:MAX_SUMMARY_LAYERS], ensure_ascii=False) + more
+
+    return f"; sublayers before: {shown(before)}, after: {shown(after)}"
 
 
 def _version_and_name(path: str) -> str:
@@ -394,7 +409,11 @@ class UsdWorker(SidecarWorker):
                 continue
             total += 1
             if len(items) < limit:
-                items.append(self._item(prim, keep))
+                item = self._item(prim, keep)
+                if prim.IsPseudoRoot() and "sublayer_stack" in (params.fields or ()):
+                    # The stage's own, so on `/` alone, and spelled as `replace_sublayer` takes it.
+                    item["sublayer_stack"] = list(scene.root.subLayerPaths)
+                items.append(item)
         return SceneInspectResult(
             workfile=scene.workfile,
             dirty=dirty,
@@ -477,6 +496,7 @@ class UsdWorker(SidecarWorker):
         # The batch is atomic: a failed, timed-out or cancelled one puts the two layers back
         # as they were and leaves no file.
         before = scene.snapshot()
+        layers = list(scene.root.subLayerPaths)
         batch = Batch(dry_run=dry_run, jail=self.jail)
         notes: list[str] = []
         outputs: list[dict[str, Any]] = []
@@ -503,6 +523,8 @@ class UsdWorker(SidecarWorker):
         summary = "; ".join(notes[:MAX_SUMMARY_OPS])
         if len(notes) > MAX_SUMMARY_OPS:
             summary += f"; and {len(notes) - MAX_SUMMARY_OPS} more"
+        if layers != list(scene.root.subLayerPaths):
+            summary += _stack_change(layers, list(scene.root.subLayerPaths))
 
         if dry_run:
             scene.restore(before)
