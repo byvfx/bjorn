@@ -647,6 +647,10 @@ user, 12-14, and the docs' FAQ says so). The spec,
   is read as flagged. BjornIO stays a repository of its own for now, and writing a shot's facts
   in this format is its next step (user, 12-24). `shot_create.py` still writes an empty
   `content_flags` for every shot, so it has to ask before it makes a client's.
+- **An agent took its own sublayer swap for a wrong guess** (12-26): the pinned scene line,
+  `sublayer_stack` in `scene.inspect` on `/`, and the sublayers before and after in
+  `diff_summary`. In https://github.com/byvfx/bjorn/pull/98; the merge waits on the user's word.
+  Code mode (ADR-049) is a draft the user parked ("much later", if at all), not in the repo.
 - **ADR-047, the `bjorn` command and its page, is accepted (user, 12-23: "accept adr
   -047"; spec 5.14); the command is built, the page is not.** The rename from `harness` to
   `bjorn` is merged (12-23, https://github.com/byvfx/bjorn/pull/90; OQ-017: "rename out right"):
