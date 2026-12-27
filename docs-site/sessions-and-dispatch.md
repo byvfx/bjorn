@@ -76,7 +76,11 @@ digits, `_`, `.` and `-`, because it names that file.
 
 The agent for an event is `routing.target_agent`, looked up in `agents.json`. Without one, the
 host reads the DCC from an id of the form `pi_sess_<dcc>_...`. An event whose agent drives a
-different DCC than the session's is refused. The convention `bjorn run` and
+different DCC than the session's is refused. So is an event of another shot than the
+session's first event: a session is one agent's work on one shot, and its transcript and
+scene are that shot's. The try fails with `session <id> belongs to
+<show>/<sequence>/<shot>, not <the event's shot>`, the event is dead-lettered after its
+`max_attempts`, and nothing of it is written into the session. The convention `bjorn run` and
 `bjorn schedule add` use is `pi_sess_<dcc>_<show>_<sequence>_<shot>`: one session per DCC per
 shot, the agent's own. `bjorn run --session <id>` names another, which gets
 [a sidecar of its own](#a-sessions-workfile).

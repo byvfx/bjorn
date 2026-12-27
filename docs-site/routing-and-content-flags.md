@@ -234,6 +234,13 @@ writes the record that was missing, the sessions that only the record kept local
 cloud model again. One case stays: a handoff made while the shot had no valid record is
 `local_only`, and restricts the next agent's session for good.
 
+The record that counts is the one of the event's own shot, so a session takes events of one
+shot only. An event of another shot that names the session is
+[refused](sessions-and-dispatch.md#the-pi-durable-host): otherwise it would send the
+session's transcript to a cloud model by its own shot's record. Two shots whose names join to
+the same default session id (`a_b/c/d` and `a/b_c/d`) meet this too: give the second one
+another id with `--session`.
+
 !!! warning "Write the shot's record first, and flag the shot, not one event"
     The restriction follows the session, not the files. Another session that opens a workfile
     or an export of the restricted one is not restricted by it. A flag in `shot.json` covers

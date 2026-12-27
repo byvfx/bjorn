@@ -117,7 +117,9 @@ first, agreed with the user, then the schema, then the code.
   sends, asks or hands on takes its flags from there, never from the pending event. A record
   that does not say is `local_only`. So is every event of a session that has taken up one whose
   own envelope is restricted, for good (`src/session_restriction.ts`): written with the session's
-  turns in the commit that moves it to the event, joined in by `#governance`. What must refuse a model request goes in `guardedModels`
+  turns in the commit that moves it to the event, joined in by `#governance`. A session takes
+  events of one shot, its first event's (`refuseOtherShot` in `src/pi_host.ts`): the record
+  read is the one of the event's own shot. What must refuse a model request goes in `guardedModels`
   (`src/llm_models.ts`): Pi Durable skips a hook that throws and sends the request.
   A session no event has given a workfile opens its agent's own, the `workfile` template of
   its `agents.json` entry (`agentWorkfile` in `src/agents.ts`, spec 5.12, ADR-033), and the

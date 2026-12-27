@@ -401,6 +401,23 @@ interface OpenSession {
 const SESSION_ID = /^[A-Za-z0-9_.-]+$/;
 const SESSION_DCC = /^pi_sess_(houdini|blender|nuke|usd|comfyui)_/;
 
+/**
+ * A session is one agent's work on one shot (section 1): the shot of its first event. Its
+ * transcript and its scene are that shot's, and an event's governance is read from the record of
+ * the event's own shot (6.14), so an event of another shot would send what a flagged shot left in
+ * the session by its own shot's word. Two shots get to one session id by `bjorn run --session`,
+ * or by names that join to the same default id (`a_b/c/d` and `a/b_c/d`).
+ */
+function refuseOtherShot(sessionId: string, state: PiDccAppState | null | undefined, envelope: EventEnvelope): void {
+  if (state === null || state === undefined) return;
+  const { show, sequence, shot } = state.pipeline_target;
+  const { pipeline } = envelope;
+  if (show === pipeline.show && sequence === pipeline.sequence && shot === pipeline.shot) return;
+  throw new TurnFailedError(
+    `session ${sessionId} belongs to ${show}/${sequence}/${shot}, not ${pipeline.show}/${pipeline.sequence}/${pipeline.shot}`,
+  );
+}
+
 /** The last `:` segment of `{shot}:{department}:{dcc}:{version}:{action}` (guardrail 2). */
 const actionOf = (key: string): string => key.slice(key.lastIndexOf(":") + 1) || key;
 
@@ -637,6 +654,8 @@ export class PiHost implements SessionHost {
         else fresh.pipeline_target.workfile = this.#workfileOr(session, fresh.pipeline_target);
         return fresh;
       }
+      // Again, in the commit: an event of another shot may have made the session since `#open` looked.
+      refuseOtherShot(session.sessionId, current, envelope);
       if (current.lease.owner_id !== this.#ownerId) {
         if (!leaseExpired(current.lease, now)) {
           throw new LeaseHeldError(`session ${session.sessionId} is leased to ${current.lease.owner_id}`);
@@ -1411,7 +1430,7 @@ export class PiHost implements SessionHost {
       if (this.#closed) throw new TurnFailedError("the Pi host is closed");
       let opening = this.#opening.get(sessionId);
       if (opening === undefined) {
-        opening = this.#start(sessionId, agent).finally(() => this.#opening.delete(sessionId));
+        opening = this.#start(sessionId, agent, envelope).finally(() => this.#opening.delete(sessionId));
         this.#opening.set(sessionId, opening);
       }
       session = await opening;
@@ -1419,10 +1438,12 @@ export class PiHost implements SessionHost {
     if (session.agent.name !== agent.name) {
       throw new TurnFailedError(`session ${sessionId} is ${session.agent.name}'s, not ${agent.name}'s`);
     }
+    // One this host has open already: `#start` looked at one it opened for this event.
+    refuseOtherShot(sessionId, (await session.harness.snapshot(AppStateDoc, context))?.state, envelope);
     return session;
   }
 
-  async #start(sessionId: string, agent: NamedAgent): Promise<OpenSession> {
+  async #start(sessionId: string, agent: NamedAgent, envelope: EventEnvelope): Promise<OpenSession> {
     if (!SESSION_ID.test(sessionId)) throw new TurnFailedError(`session_id ${sessionId} cannot name a file`);
     const file = join(this.#options.dataDir, `${sessionId}.sqlite`);
     // Opening to write recovers the session's tasks, which is a write: look at the lease first, as
@@ -1432,12 +1453,15 @@ export class PiHost implements SessionHost {
       { models: this.#options.models, registry: createRegistry(), readOnly: true },
       context,
     );
-    let lease: PiDccAppState["lease"] | undefined;
+    let state: PiDccAppState | null | undefined;
     try {
-      lease = (await viewer.snapshot(AppStateDoc, context))?.state?.lease;
+      state = (await viewer.snapshot(AppStateDoc, context))?.state;
     } finally {
       await viewer.close(context);
     }
+    // Before the lease, and before anything of the session is touched: no wait makes it this shot's.
+    refuseOtherShot(sessionId, state, envelope);
+    const lease = state?.lease;
     if (lease !== undefined && lease.owner_id !== this.#ownerId && !leaseExpired(lease, this.#now())) {
       throw new LeaseHeldError(`session ${sessionId} is leased to ${lease.owner_id}`);
     }
