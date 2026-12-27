@@ -23,7 +23,7 @@ requests and reviews. The last section covers editing these docs.
 | `infra/` | Docker Compose for NATS, and the stream and consumer settings as JSON files. |
 | `tests/contract` | Contract tests, vitest (`*.test.ts`) and pytest (`test_*.py`) side by side, and the shared fixtures. |
 | `tests/orchestrator`, `tests/cron-bridge`, `tests/cli` | The TypeScript packages' tests. |
-| `tools/codereview` | A runner and a prompt that send a pull request to another model: the second review of every push that changes code. |
+| `tools/codereview` | A runner and a prompt that send a pull request to another model: the second review of a pull request that changes code. |
 | `tools/workspace-packages.mjs` | A Node resolve hook that maps the workspace package names to their sources. |
 | `docs/ARCHITECTURE_SPEC.md` | The architecture spec: the design, the build plan and the decision log. |
 | `docs/log/` | The session diary, one file per month. |
@@ -136,14 +136,14 @@ This is the project's own process, as `AGENTS.md` states it. Pull requests are o
 collaborators only.
 
 - Code changes go through a pull request, never straight to `main`.
-- Every push gets two reviews. The first is the author's own code review: before the first
+- A pull request gets two reviews. The first is the author's own code review: before the first
   push it covers the whole branch against `main` and its findings are fixed before the pull
   request opens, and on a later push it covers what that push adds.
 - The second is another model's review (`openai/gpt-6.3-astra`, through OpenRouter), run once
-  the push is up and again after a later push that changes code. The runner sends the diff
-  against `main` and the changed files to the model, with the prompt beside it
-  (`tools/codereview/codereview_v2.md`), and posts the review as a single comment on the pull
-  request, edited in place on a later run:
+  the first push that changes code is up. The runner sends the diff against `main` and the
+  changed files to the model, with the prompt beside it (`tools/codereview/codereview_v2.md`),
+  and posts the review as a single comment on the pull request, edited in place on a later
+  run:
 
     ```sh
     uv run python tools/codereview/run.py --pr <number>
@@ -151,8 +151,27 @@ collaborators only.
 
 - `--model grok`, `--model deepseek` or `--model qwen` prints another model's review and posts
   nothing.
-- Each finding is checked by running it, not by reading it. The real ones are fixed, and every
-  finding and what became of it goes in the log under `docs/log/`.
+- Each finding is checked by running it, not by reading it, and then gets a tier and an origin
+  (the change as first pushed, a fix made for an earlier round, or `main`):
+
+    | Tier | What it is |
+    |---|---|
+    | Blocker | Restricted content or a secret gets out, work is lost without a word, or stored state is corrupted, on a path the repository ships |
+    | Major | The same where it takes a narrow moment, a crash or an upgrade with work unfinished; or a wrong result, crash or hang a person meets on a shipped path |
+    | Minor | Any other real finding, anything that takes an input nothing shipped makes, and a test that checks less than it claims |
+    | Note | `main` has it too, or it cannot happen on the pinned dependencies |
+
+- A Blocker and a Major are always fixed. A Minor is fixed only when its fix is small and adds
+  no loop, retry or stored state; any other Minor, and a Note about `main`, becomes an issue
+  labelled `found-in-review`.
+- The other model reviews again only after a push that fixes a Blocker or a Major, or one that
+  adds work of its own to the pull request, and three times on a pull request at most: a
+  fourth round is the maintainer's to ask for. When two
+  rounds running find most of their bugs in the fix of the round before, the fixing stops and
+  that code is made simpler.
+- One ledger comment on the pull request has a row for each finding: its tier, its origin and
+  what became of it. Every finding also goes in the log under `docs/log/`, with each run's time
+  and cost.
 - A pull request merges only when both reviews are handled, CI is green and the maintainer
   says so. Green CI alone is not enough.
 - Notes-only changes and Dependabot pull requests need no review.

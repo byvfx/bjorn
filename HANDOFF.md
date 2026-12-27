@@ -404,10 +404,19 @@ user, 12-14, and the docs' FAQ says so). The spec,
   (PR https://github.com/byvfx/bjorn/pull/1, merge `f13a14b`). Its five items are checked off
   in spec section 9. The reviews it went through and what each found are in the 12-07 log
   entry.
-- **Reviews (user, 12-07; the outside one changed 12-08, 12-09 and 12-18):** the local
-  `code-review` and Astra 6.3 on every push that changes code (user, 12-18: "we use astra 6.3
-  for code review"), run with `uv run python tools/codereview/run.py --pr N`, which posts it
-  as one comment. AGENTS.md (Checks) has the rule. Copilot was the second reviewer from 12-09
+- **Reviews (user, 12-07; the outside one changed 12-08, 12-09 and 12-18; its rounds 12-26):**
+  the local `code-review` on every push, and Astra 6.3 (user, 12-18: "we use astra 6.3 for
+  code review") on the first push that changes code, run with
+  `uv run python tools/codereview/run.py --pr N`, which posts it as one comment. Since 12-26
+  (user: "My main concern with code review is cost. It's my biggest expense") a finding gets a
+  tier and an origin, Astra reviews again only after a Blocker or Major was fixed and three
+  times at most without the user's word, a Minor is fixed only when its fix is small, and a
+  ledger comment on the PR has a row for each finding. AGENTS.md (Checks) has the rule, in
+  https://github.com/byvfx/bjorn/pull/100 (its own two reviews are done; it waits for the
+  user's word). The label `found-in-review` exists. Not built: a reviewer prompt that labels its own
+  findings and is told the settled ones (clippa cannot add text after the files yet), and
+  sending less than the whole spec (38% of a review's cost on #95, untested). Copilot was the
+  second reviewer from 12-09
   (PR #34 was that changeover) to 12-18: its review did not start on #67, #68, #70 and #75
   when asked for. Grok, DeepSeek and Qwen stay in the runner for a review the user asks for
   (`--model`, printed, not posted).

@@ -26,7 +26,7 @@ HERE = Path(os.path.abspath(__file__)).parent
 ROOT = HERE.parents[1]
 
 MODELS = {
-    "astra": "openrouter:openai/gpt-6.3-astra",  # every push that changes code
+    "astra": "openrouter:openai/gpt-6.3-astra",  # the posted review (AGENTS.md, Checks)
     "grok": "openrouter:x-ai/grok-4.7",
     "deepseek": "openrouter:deepseek/deepseek-v4.1-flash-1017",
     "qwen": "openrouter:qwen/qwen4-max",
