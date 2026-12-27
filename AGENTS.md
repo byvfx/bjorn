@@ -249,6 +249,14 @@ first, agreed with the user, then the schema, then the code.
   - **Yours:** the `code-review` skill at high effort. Before the first push, on the branch
     against main, with its findings fixed before the PR opens; on a later push, on what that
     push adds. A fix made for a review gets this review, and no round of Astra's by itself.
+  - **A second pass, before the first push** (user, 2026-12-27): a fresh agent on Fable 5.2
+    at high effort, started with none of the session's context (not a fork). Give it the
+    reviewer's prompt (`tools/codereview/codereview_v2.md`), the branch's diff against main
+    and the checkout to read, and ask for every bug it can trace. Its findings are run and
+    fixed like the first review's, before the PR opens. It finds other things than Astra
+    does and does not stand in for Astra's round: on #95's first push three passes of this
+    kind (Opus, Sonnet and Fable 5.2) had one finding in common with Astra's looks at that
+    push.
   - **Astra's** (`openai/gpt-6.3-astra`; user, 2026-12-18, in place of Copilot, whose review
     did not start on #67, #68, #70 and #75 when asked for): once the first push that changes
     code is up, `uv run python tools/codereview/run.py --pr N`. It sends the diff against
