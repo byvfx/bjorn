@@ -1545,10 +1545,17 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(run.seen.map((s) => s.model)).toEqual(["ollama/primary-14b"]);
     await first.close();
 
-    // It is stopped and its lease has run out. The open shot's orchestrator gets an event that starts escalated.
+    // It is stopped. The open shot's orchestrator gets an event that starts escalated: refused while
+    // the lease is still live, not handed back to wait for it, and with the session not opened here.
+    const other = envelope({ shot: open, session: named ? session : shotSessionId("usd", open), key: KEY2, event_id: "evt_test_0002", mode: "a2a_task", max_attempts: 1 });
+    const live = run.host({ paths, sidecars, ownerId: "host-open:2", leaseTtlSec: 60 });
+    await expect(live.prepare(other)).rejects.toThrow(`session ${session} belongs to`);
+    expect(await live.state(session)).toBeNull();
+    await live.close();
+
+    // And once the lease has run out.
     const after = new Date(Date.now() + 61_000);
     const second = run.host({ paths, sidecars, ownerId: "host-open:2", leaseTtlSec: 60, now: () => after });
-    const other = envelope({ shot: open, session: named ? session : shotSessionId("usd", open), key: KEY2, event_id: "evt_test_0002", mode: "a2a_task", max_attempts: 1 });
     expect(await run.dispatcher(second).handle(new Message_(other))).toBe("dead_lettered");
     const sent = JSON.stringify(run.seen.filter((s) => s.model.startsWith("openrouter/")).map((s) => s.messages));
     expect(sent).not.toContain("staged the talent closeup");
