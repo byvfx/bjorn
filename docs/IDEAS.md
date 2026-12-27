@@ -375,6 +375,46 @@ Would be replaced by the chat above, if that is built.
   would go through the same gate an export does, and be measured on real runs first.
   Its examples of agents going wrong (a deleted production database, an inbox deleted
   after being told to confirm) are the speaker's and not checked here.
+- **Where such a memory would be kept:** the next section.
+
+## Memory for the agents: Hindsight suggested as the backend, not a store of our own
+
+- **The user (2026-12-26):** "not a requirement, but a heavy suggestion": someone who plans to
+  use memory uses Hindsight as its backend, "to keep costs low", and because it "keeps notes
+  on a per project level". "There's no sense in really making our own when something like
+  that just exists."
+- **So, when memory is built:** Bjorn writes no memory store. It is off unless configured, and
+  Bjorn with none runs as it does today. With one configured, the host reaches it through one
+  small interface (store, recall), so another backend can stand there; Hindsight is the one
+  the docs recommend and the tests run against.
+- **What Hindsight is** (<https://github.com/hindsightai/hindsight>, MIT; read from its README
+  on 2026-12-26): an open-source memory server for agents. Three operations: retain (store),
+  recall (search by meaning, by keyword, by its graph of entities and by time, together),
+  reflect (a longer answer reasoned over what is stored). Memories live in banks, each a
+  store of its own with nothing crossing between two. Self-hosted on PostgreSQL with pgvector
+  (a Docker image, or `pip`); clients for Python, Node and Go, a REST API and an MCP server.
+  Its LLM is set by the person running it and may be a local one (Ollama, LM Studio,
+  llama.cpp, or any OpenAI-compatible endpoint).
+- **Where it meets Bjorn:** "per project" is a bank per show as a first guess (a bank per
+  agent within a show is the other); not decided. It is the store for the loop the section
+  above says Bjorn has not got.
+- **What must hold, whatever the backend:**
+  - *Routing.* Storing a memory calls a model: retain has an LLM pull the facts out. So what
+    a flagged or `local_only` session writes goes to a memory whose model is local, or is not
+    written (spec 6.14 holds for the memory's model as for the agent's).
+  - *Recalled text is data.* It goes into a session under the provenance header like
+    everything else the host writes, and a memory an agent wrote for itself passes a gate
+    before another agent reads it (the section above).
+  - *Secrets.* What is stored goes through the `Redactor` first.
+  - *The wire.* A key in `agents.json` that names a memory is a contract change: an ADR row
+    first.
+- **To measure before a design:** "costs low" is the case for it, so it is measured: the
+  tokens a recall adds to each request against the requests it saves, the model calls retain
+  makes, and the time a recall takes (seconds on a small machine, most of it the reranker,
+  on the server the user runs for the coding agents of all their projects).
+- **To check, not remembered:** the version to pin; whether recall and reflect call the LLM
+  (the README does not say); which embedding model a default install uses; how it runs on
+  Windows beside the orchestrator.
 
 ## Harness²: an optimizer for the harness that learns across tasks
 
