@@ -21,6 +21,7 @@ import math
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from importlib import metadata
 from pathlib import Path
 from typing import Any
@@ -67,7 +68,8 @@ MAX_DIRTY_PRIMS = 100
 MAX_SUMMARY_OPS = 20
 """``diff_summary`` names this many ops of a batch, then counts the rest."""
 MAX_SUMMARY_LAYERS = 20
-"""And this many of the sublayers the stage had before a batch that changed them, and after."""
+"""And it lists the sublayers before and after a batch that changed them whole up to this many;
+of a longer list, this many of the places that changed."""
 ITEM_FIELDS = ("type", "active", "attributes")
 MAX_ISSUES = 100
 """A failed validation lists this many issues and counts the rest: the agent reads them."""
@@ -208,13 +210,20 @@ def _sublayer_place(scene: _Scene, resolved: Path) -> int | None:
 def _stack_change(before: list[str], after: list[str]) -> str:
     """What a batch did to the sublayers, both lists as the stage spells them. The answer stays
     in the agent's history, while its prompt has only the sublayers there are now: without the
-    ones before, an agent takes its own change for a layer that was never there."""
+    ones before, an agent takes its own change for a layer that was never there. Of a long list
+    only the places that changed are given, or a change past the cut would show as none."""
+    if max(len(before), len(after)) <= MAX_SUMMARY_LAYERS:
+        return f"; sublayers before: {json.dumps(before, ensure_ascii=False)}, after: {json.dumps(after, ensure_ascii=False)}"
 
-    def shown(layers: list[str]) -> str:
-        more = f" and {len(layers) - MAX_SUMMARY_LAYERS} more" if len(layers) > MAX_SUMMARY_LAYERS else ""
-        return json.dumps(layers[:MAX_SUMMARY_LAYERS], ensure_ascii=False) + more
+    changed = [op for op in SequenceMatcher(None, before, after, autojunk=False).get_opcodes() if op[0] != "equal"]
 
-    return f"; sublayers before: {shown(before)}, after: {shown(after)}"
+    def shown(layers: list[str], places: list[int]) -> str:
+        more = f" and {len(places) - MAX_SUMMARY_LAYERS} more" if len(places) > MAX_SUMMARY_LAYERS else ""
+        return json.dumps({i: layers[i] for i in places[:MAX_SUMMARY_LAYERS]}, ensure_ascii=False) + more
+
+    old = shown(before, [i for _, start, end, _, _ in changed for i in range(start, end)])
+    new = shown(after, [i for _, _, _, start, end in changed for i in range(start, end)])
+    return f"; sublayers changed, by place from 0: before ({len(before)}): {old}, after ({len(after)}): {new}"
 
 
 def _version_and_name(path: str) -> str:

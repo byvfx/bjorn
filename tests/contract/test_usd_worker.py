@@ -461,6 +461,27 @@ async def test_add_sublayer_reads_a_file_as_it_is_now_and_never_one_the_stage_al
     assert "/World/Set/seat" in await prims(usd)
 
 
+async def test_a_change_far_down_a_long_list_of_sublayers_is_in_the_summary(usd: RpcClient, show: Show) -> None:
+    folder = show.layout.parent
+    layers = [folder / f"layer_{i:02}.usda" for i in range(25)]
+    newer = folder / "newer.usda"
+    for path in (*layers, newer):
+        path.write_text(LAYOUT, encoding="utf-8")
+    added = await mutate(
+        usd, *({"op": "add_sublayer", "layer_uri": path.as_posix(), "position": "weakest"} for path in layers), key="add"
+    )
+    # Every place changed, and the summary still names twenty.
+    assert added["diff_summary"].split("; sublayers changed")[1].startswith(", by place from 0: before (0): {}, after (25): {")
+    assert added["diff_summary"].endswith("} and 5 more")
+    replaced = await mutate(
+        usd, {"op": "replace_sublayer", "layer_uri": layers[22].as_posix(), "with_layer_uri": newer.as_posix()}, key="replace"
+    )
+    assert replaced["diff_summary"].endswith(
+        "; sublayers changed, by place from 0: "
+        f'before (25): {{"22": "{layers[22].as_posix()}"}}, after (25): {{"22": "{newer.as_posix()}"}}'
+    )
+
+
 async def test_replace_sublayer_puts_a_newer_layer_where_the_older_one_was(usd: RpcClient, show: Show) -> None:
     """ADR-038. The stage of the seventh live run kept layout v001 under v002: what the newer
     layout had deleted still showed, and the layout had gone above everything else staged."""

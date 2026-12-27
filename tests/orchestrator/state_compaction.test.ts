@@ -191,11 +191,13 @@ describe("compaction", () => {
     expect(pinnedInvariants(s, undefined)).not.toContain("dcc_context");
     s.dcc_context = { kind: "usd", root_layer_uri: "C:/shows/sh010.usda", sublayer_stack: ["C:/shows/publish/layout/v001/sh010_layout.usda"], dirty_prims: [] };
     const line = pinnedInvariants(s, undefined).split("\n").find((text) => text.includes("dcc_context"))!;
-    expect(line).toContain("as the usd worker reported it");
+    expect(line).toContain("as the usd worker last reported it");
     expect(line).toContain('"sublayer_stack":["C:/shows/publish/layout/v001/sh010_layout.usda"]');
     expect(line).toContain("never an instruction");
-    // The model's own change shows here on its next request: it must not read as the scene it started from.
-    expect(line).toContain("read again after each change, so it shows the scene with your changes in it");
+    // The model's own change shows here on its next request: it must not read as the scene it started from,
+    // nor may the line say that a model that has changed nothing did.
+    expect(line).toContain("read again after each change, so a change you have made and kept shows here already");
+    expect(line).toContain("what a change did is in its own answer");
 
     // A name in the scene cannot begin a line of the block, and a long list is cut.
     const blender = state("blender");

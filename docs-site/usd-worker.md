@@ -110,8 +110,8 @@ which happened (`remove /World/a; deactivate /World/old`). A deactivated prim's 
 taken: creating a prim there is `NODE_EXISTS`.
 
 **Changed sublayers.** After a batch that changed the stage's sublayers, `diff_summary` ends with
-the list before it and the list after it (the first twenty of each). A dry run says what they
-would be.
+the list before it and the list after it. Where either is longer than twenty, it gives only the
+places that changed, twenty at most, counted from 0. A dry run says what they would be.
 
 **Setting a value.** The value takes the type of the attribute:
 
