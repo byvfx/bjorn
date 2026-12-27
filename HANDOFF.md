@@ -411,9 +411,9 @@ user, 12-14, and the docs' FAQ says so). The spec,
   (user: "My main concern with code review is cost. It's my biggest expense") a finding gets a
   tier and an origin, Astra reviews again only after a Blocker or Major was fixed and three
   times at most without the user's word, a Minor is fixed only when its fix is small, and a
-  ledger comment on the PR has a row for each finding. AGENTS.md (Checks) has the rule, in
-  https://github.com/byvfx/bjorn/pull/100 (its own two reviews are done; it waits for the
-  user's word). The label `found-in-review` exists. Not built: a reviewer prompt that labels its own
+  ledger comment on the PR has a row for each finding. AGENTS.md (Checks) has the rule
+  (https://github.com/byvfx/bjorn/pull/100, merged on the user's word 12-27, merge `df96fcf`).
+  The label `found-in-review` exists. Not built: a reviewer prompt that labels its own
   findings and is told the settled ones (clippa cannot add text after the files yet), and
   sending less than the whole spec (38% of a review's cost on #95, untested). Copilot was the
   second reviewer from 12-09
