@@ -2,7 +2,7 @@
 // and OpenRouter: a turn's mutation reaches the sidecar once, a replayed key is a no-op, escalation
 // follows sidecar errors and is hard-blocked for a flagged shot, and a host that dies mid-turn is
 // picked up by another without the mutation applied twice.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -36,10 +36,11 @@ import {
   SidecarSupervisor,
   TurnDoc,
   currentPlatform,
+  shotSessionId,
 } from "../../packages/orchestrator/src/index.ts";
 import { listSessionIds, readSession, sessionDetail, sessionLine } from "../../packages/cli/src/sessions.ts";
 import { approvalDecision, webhookMessage } from "../../packages/orchestrator/src/approvals.ts";
-import { type EnvelopeOverrides, bytes, envelope, shotRecord, writeShotRecord } from "./envelopes.ts";
+import { type EnvelopeOverrides, SHOT, bytes, envelope, shotRecord, writeShotRecord } from "./envelopes.ts";
 
 const python = resolve(
   process.env.VFX_PYTHON ?? (process.platform === "win32" ? ".venv/Scripts/python.exe" : ".venv/bin/python"),
@@ -1518,6 +1519,161 @@ describe("PiHost", { timeout: 120_000 }, () => {
     run.ollama.setResponses([answers(run, "locally")]);
     expect(await run.dispatcher(host).handle(later(2))).toBe("completed");
     expect(run.seen.map((s) => s.model)).toEqual(["ollama/fallback-32b"]);
+  });
+
+  // Two shots in one session (three reviewers on #95's first push, 2026-12-27). A flag that is
+  // only in a shot's record leaves nothing on the session, and the host reads the record of the
+  // event's own shot: the session's transcript is the other shot's too.
+  test.each<[string, typeof SHOT, typeof SHOT, boolean]>([
+    ["names its session (bjorn run --session)", SHOT, { ...SHOT, shot: "sh020" }, true],
+    ["has names that join to the same session id", { show: "A_B", sequence: "C", shot: "sh010" }, { show: "A", sequence: "B_C", shot: "sh010" }, false],
+  ])("a flagged shot's transcript stays off the cloud model when an open shot's event %s", async (_label, flagged, open, named) => {
+    const run = await setup();
+    const paths = recorded(run, null);
+    writeShotRecord(join(run.root, "shows"), shotRecord({ ...flagged, content_flags: ["talent_nda"] }), flagged);
+    writeShotRecord(join(run.root, "shows"), shotRecord(open), open);
+    // The run's one sidecar, whatever the session is called: the scene is not what is looked at.
+    const sidecars: PiHostOptions["sidecars"] = { client: () => run.supervisor.client(SESSION), get: () => run.supervisor.get(SESSION) };
+    const session = shotSessionId("usd", flagged);
+    run.ollama.setResponses([answers(run, "staged the talent closeup"), answers(run, "kept local")]);
+    run.openrouter.setResponses([answers(run, "negotiated")]);
+
+    // The flagged shot's orchestrator: its event has no flag of its own, and runs on a local model.
+    const first = run.host({ paths, sidecars, ownerId: "host-flagged:1", leaseTtlSec: 60 });
+    const own = envelope({ shot: flagged, session, payload: { artifact_uri: "/shows/plates/talent_closeup_v001.usd" } });
+    expect(await run.dispatcher(first).handle(new Message_(own))).toBe("completed");
+    expect(run.seen.map((s) => s.model)).toEqual(["ollama/primary-14b"]);
+    await first.close();
+
+    // It is stopped. The open shot's orchestrator gets an event that starts escalated: refused while
+    // the lease is still live, not handed back to wait for it, and with the session not opened here.
+    const other = envelope({ shot: open, session: named ? session : shotSessionId("usd", open), key: KEY2, event_id: "evt_test_0002", mode: "a2a_task", max_attempts: 1 });
+    const live = run.host({ paths, sidecars, ownerId: "host-open:2", leaseTtlSec: 60 });
+    await expect(live.prepare(other)).rejects.toThrow(`session ${session} belongs to`);
+    expect(await live.state(session)).toBeNull();
+    await live.close();
+
+    // And once the lease has run out.
+    const after = new Date(Date.now() + 61_000);
+    const second = run.host({ paths, sidecars, ownerId: "host-open:2", leaseTtlSec: 60, now: () => after });
+    expect(await run.dispatcher(second).handle(new Message_(other))).toBe("dead_lettered");
+    const sent = JSON.stringify(run.seen.filter((s) => s.model.startsWith("openrouter/")).map((s) => s.messages));
+    expect(sent).not.toContain("staged the talent closeup");
+    expect(sent).not.toContain("talent_closeup_v001");
+    // Refused before any model was asked, and the reason names both shots.
+    expect(run.seen).toHaveLength(1);
+    const names = (shot: typeof SHOT) => `${shot.show}/${shot.sequence}/${shot.shot}`;
+    expect(run.letters).toEqual([expect.stringContaining(`session ${session} belongs to ${names(flagged)}, not ${names(open)}`)]);
+
+    // The session is still the flagged shot's, with nothing of the refused event in it.
+    expect(await run.dispatcher(second).handle(later(2, { shot: flagged, session }))).toBe("completed");
+    expect(run.seen.map((s) => s.model)).toEqual(["ollama/primary-14b", "ollama/fallback-32b"]);
+    const state = await second.state(session);
+    expect(state?.pipeline_target).toMatchObject(flagged);
+    expect(Object.keys(state?.processed_keys ?? {})).toEqual([KEY, "sh010:layout:usd:v001:later_2"]);
+    expect(run.openrouter.state.callCount).toBe(0);
+  });
+
+  test("a session this host has open refuses another shot's event too, and keeps no key of it", async () => {
+    const run = await setup();
+    const host = run.host({ paths: recorded(run) });
+    run.ollama.setResponses([answers(run, "staged")]);
+    expect(await run.dispatcher(host).handle(new Message_(envelope()))).toBe("completed");
+    const other = envelope({ shot: { ...SHOT, shot: "sh020" }, key: KEY2, event_id: "evt_test_0002", max_attempts: 1 });
+    await expect(host.prepare(other)).rejects.toThrow("session pi_sess_usd_sh010 belongs to TEST_SHOW/sq010/sh010, not TEST_SHOW/sq010/sh020");
+    await expect(host.runTurn(other, { working: () => {} })).rejects.toThrow("belongs to TEST_SHOW/sq010/sh010");
+    expect(await run.dispatcher(host).handle(new Message_(other))).toBe("dead_lettered");
+    expect(Object.keys((await host.state(SESSION))?.processed_keys ?? {})).toEqual([KEY]);
+    expect(run.ollama.state.callCount).toBe(1);
+  });
+
+  test("of two shots' first events that reach a new session at once, the session is one's and the other is refused", async () => {
+    const run = await setup();
+    const host = run.host({ paths: recorded(run) });
+    const other = envelope({ shot: { ...SHOT, shot: "sh020" }, key: KEY2, event_id: "evt_test_0002" });
+    // Both find no state when the session is opened: the commit that makes it decides.
+    const prepared = await Promise.allSettled([host.prepare(envelope()), host.prepare(other)]);
+    expect(prepared.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const refused = prepared.find((result): result is PromiseRejectedResult => result.status === "rejected");
+    expect(String(refused?.reason)).toMatch(/session pi_sess_usd_sh010 belongs to TEST_SHOW\/sq010\/sh0[12]0, not TEST_SHOW\/sq010\/sh0[12]0/);
+    const shot = (await host.state(SESSION))?.pipeline_target.shot;
+    expect(shot).toBe(prepared[0]?.status === "fulfilled" ? "sh010" : "sh020");
+  });
+
+  test("the host whose event is refused lets go of a session another host made for its shot meanwhile", async () => {
+    const run = await setup();
+    const hosts = [run.host({ paths: recorded(run), ownerId: "host:a" }), run.host({ paths: recorded(run), ownerId: "host:b" })] as const;
+    const other = envelope({ shot: { ...SHOT, shot: "sh020" }, key: KEY2, event_id: "evt_test_0002" });
+    // Both look before either has made it, so the refused one has it open to write when it is refused.
+    const prepared = await Promise.allSettled([hosts[0].prepare(envelope()), hosts[1].prepare(other)]);
+    expect(prepared.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const refused = prepared[0]?.status === "rejected" ? 0 : 1;
+    // Refused for its shot wherever it got to, not handed back to wait for the other's lease.
+    expect(String((prepared[refused] as PromiseRejectedResult).reason)).toContain(`session ${SESSION} belongs to`);
+    expect(await hosts[refused].state(SESSION)).toBeNull();
+    expect((await hosts[1 - refused]!.state(SESSION))?.lease.owner_id).toBe(refused === 0 ? "host:b" : "host:a");
+  });
+
+  const OPEN = { ...SHOT, shot: "sh020" };
+  test.each<[string, Partial<Turns["pending"][string]>]>([
+    ["its origin", { origin: { initiator: "user:test", ...OPEN, hop_count: 0, max_hops: 4 } }],
+    [
+      "its gate, from a build that kept no origin",
+      { gate: { initiator: "user:test", pipeline: OPEN, hop_count: 0, max_hops: 4, max_attempts: 3, backoff_ms: 1000, ttl_sec: 3600 } },
+    ],
+  ])("a session two shots shared before, with an event of the other one unfinished in it (by %s), runs nothing more", async (_by, shotOf) => {
+    const run = await setup();
+    const paths = recorded(run, null);
+    const open = OPEN;
+    writeShotRecord(join(run.root, "shows"), shotRecord({ ...SHOT, content_flags: ["talent_nda"] }), SHOT);
+    writeShotRecord(join(run.root, "shows"), shotRecord(open), open);
+    run.ollama.setResponses([answers(run, "staged the talent closeup"), answers(run, "anew")]);
+    run.openrouter.setResponses([answers(run, "negotiated")]);
+    const first = run.host({ paths, ownerId: "host:1", leaseTtlSec: 60 });
+    expect(await run.dispatcher(first).handle(new Message_(envelope()))).toBe("completed");
+    await first.close();
+    // As an earlier build left it: the open shot's event was admitted to this session, and never asked.
+    await leftByAnEarlierBuild(run, (turns) => {
+      turns.pending[KEY2] = {
+        event_id: "evt_test_0009",
+        topic: "workflow.requested",
+        trace_id: "trace_test_0009",
+        idempotency_key: KEY2,
+        agent: "usd_agent",
+        auth_scope: ["scene.read"],
+        routing_policy: "allow_cloud_escalation",
+        content_flags: [],
+        tries: 1,
+        restriction_kept: true,
+        ...shotOf,
+      };
+    });
+    // The flagged shot's own event with that key would find the entry, and be governed by the open
+    // shot's record: on the cloud model, with the entry's scope and gate. One with another key would
+    // go on with it first. Neither is run, while the first host's lease is live or after.
+    const refusal = `session ${SESSION} is TEST_SHOW/sq010/sh010's and holds an unfinished event of TEST_SHOW/sq010/sh020 (evt_test_0009)`;
+    const live = run.host({ paths, ownerId: "host:2", leaseTtlSec: 60 });
+    await expect(live.prepare(envelope({ key: "sh010:layout:usd:v001:third", event_id: "evt_test_0003" }))).rejects.toThrow(refusal);
+    // The other shot's own event is told the same, not only that the session is not its shot's.
+    await expect(live.prepare(envelope({ shot: open, key: KEY2, event_id: "evt_test_0009" }))).rejects.toThrow(refusal);
+    expect(await live.state(SESSION)).toBeNull();
+    await live.close();
+    const after = new Date(Date.now() + 61_000);
+    const second = run.host({ paths, ownerId: "host:2", leaseTtlSec: 60, now: () => after });
+    const mine = envelope({ key: KEY2, event_id: "evt_test_0002", mode: "a2a_task", max_attempts: 1 });
+    expect(await run.dispatcher(second).handle(new Message_(mine))).toBe("dead_lettered");
+    expect(run.letters).toEqual([expect.stringContaining(refusal)]);
+    expect(run.seen).toHaveLength(1);
+    expect(run.openrouter.state.callCount).toBe(0);
+    await second.close();
+
+    // The way on: the session's file moved away, and the shot's next event starts the session anew.
+    const sessions = join(run.root, "sessions");
+    for (const name of readdirSync(sessions)) if (name.startsWith(`${SESSION}.sqlite`)) rmSync(join(sessions, name));
+    const third = run.host({ paths, ownerId: "host:3", leaseTtlSec: 60, now: () => after });
+    expect(await run.dispatcher(third).handle(later(2))).toBe("completed");
+    expect(run.seen.map((s) => s.model)).toEqual(["ollama/primary-14b", "ollama/fallback-32b"]);
+    expect((await third.state(SESSION))?.pipeline_target).toMatchObject(SHOT);
   });
 
   test("a host that dies mid-turn is taken over once its lease runs out, without applying the mutation twice", async () => {

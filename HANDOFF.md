@@ -420,10 +420,17 @@ user, 12-14, and the docs' FAQ says so). The spec,
   the twelve). Not built: a
   reviewer prompt that labels its own findings and is told the settled ones (clippa cannot add
   text after the files yet), and sending less than the whole spec (38% of a review's cost on
-  #95, untested). **Not run yet, reported by three reviewers on #95's first push:** two shots can
-  land in one session (the default session id joins the names with `_`, and `bjorn run
-  --session` takes any id), so a cleared shot's cloud request could carry a flagged shot's
-  transcript; it wants a failing test on `main` before anything else. Copilot was the
+  #95, untested). **Two shots in one session (three reviewers on #95's first push; a test on
+  `main` showed it 12-27):** the default session id joins the names with `_`, and `bjorn run
+  --session` takes any id, so an open shot's cloud request carried a flagged shot's
+  transcript. https://github.com/byvfx/bjorn/pull/104 refuses an event of another shot than
+  the session's, and runs nothing more in a session two shots shared before that still
+  holds an unfinished event of the other one (its files moved away start it anew). Both
+  reviews are handled: Astra's three rounds are used ($5.67, five Major findings, all
+  fixed), the ledger is on the pull request, and what is left is
+  https://github.com/byvfx/bjorn/issues/105. **It waits for green CI and the user's word.**
+  OpenRouter refuses a run whose worst case (the input and 200,000 tokens out, about $10
+  here) is more than the credit, though a run costs about $1.90. Copilot was the
   second reviewer from 12-09
   (PR #34 was that changeover) to 12-18: its review did not start on #67, #68, #70 and #75
   when asked for. Grok, DeepSeek and Qwen stay in the runner for a review the user asks for

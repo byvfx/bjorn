@@ -66,7 +66,9 @@ Also check the project's own rules, where the change breaks one:
   come from `PiHost`'s `#governance`, which joins in the flags of the shot's `shot.json` and
   the session's restriction, never from the pending event's own two fields; whatever takes
   something of an event into a session writes that restriction in the same commit, and nothing
-  lifts it; a check that must stop a model request is in
+  lifts it; a session takes events of one shot only, the shot of its first event
+  (`refuseOtherShot`), since the record read is the one of the event's own shot; a check that
+  must stop a model request is in
   `guardedModels`, since Pi Durable reports a hook that throws, skips it and sends the request;
 - the cockpit holds no API key and changes no scene. Its `core.py` imports no `bpy`; it runs
   the `bjorn` command as Node on the source, never through a shell, with `--json --via
