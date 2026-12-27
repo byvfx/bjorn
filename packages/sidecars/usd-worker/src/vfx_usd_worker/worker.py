@@ -206,23 +206,19 @@ def _sublayer_place(scene: _Scene, resolved: Path) -> int | None:
     return None
 
 
-def _stack_change(before: list[str], after: list[str]) -> str:
+def _stack_change(before: list[str], after: list[str], on_top: int) -> str:
     """What a batch did to the sublayers, both lists as the stage spells them. The answer stays
     in the agent's history, while its prompt has only the sublayers there are now: without the
     ones before, an agent takes its own change for a layer that was never there. Of a long list
-    only the places that changed are given, or a change past the cut would show as none."""
+    only the places that changed are given, or a change past the cut would show as none.
+    ``on_top`` is how many layers the batch added at the top: an op adds one there or at the
+    bottom or replaces one where it is, so the old list is in the new one that far down."""
     if max(len(before), len(after)) <= MAX_SUMMARY_LAYERS:
         return f"; sublayers before: {json.dumps(before, ensure_ascii=False)}, after: {json.dumps(after, ensure_ascii=False)}"
 
-    # An op adds a layer at the top or the bottom or replaces one where it is, so the old list is
-    # in the new one moved down by the layers added at the top: as many as leave the fewest changed.
-    def changed(down: int) -> list[int]:
-        return [i for i, layer in enumerate(before) if layer != after[i + down]]
-
-    down = min(range(len(after) - len(before) + 1), key=lambda n: len(changed(n)))
-    gone = changed(down)
-    kept = {i + down for i in range(len(before))} - {i + down for i in gone}
-    come = [i for i in range(len(after)) if i not in kept]
+    gone = [i for i, layer in enumerate(before) if layer != after[i + on_top]]
+    end = on_top + len(before)
+    come = [*range(on_top), *(i + on_top for i in gone), *range(end, len(after))]
 
     def shown(layers: list[str], places: list[int]) -> str:
         more = f" and {len(places) - MAX_SUMMARY_LAYERS} more" if len(places) > MAX_SUMMARY_LAYERS else ""
@@ -541,7 +537,8 @@ class UsdWorker(SidecarWorker):
         if len(notes) > MAX_SUMMARY_OPS:
             summary += f"; and {len(notes) - MAX_SUMMARY_OPS} more"
         if layers != list(scene.root.subLayerPaths):
-            summary += _stack_change(layers, list(scene.root.subLayerPaths))
+            on_top = sum(isinstance(op, AddSublayerOp) and op.position == "strongest" for op in params.ops)
+            summary += _stack_change(layers, list(scene.root.subLayerPaths), on_top)
 
         if dry_run:
             scene.restore(before)

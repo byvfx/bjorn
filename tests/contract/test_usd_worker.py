@@ -507,6 +507,23 @@ async def test_a_change_far_down_a_long_list_of_sublayers_is_in_the_summary(usd:
     assert top["diff_summary"].endswith(
         f"before (25): {as_json({'10': layers[10].as_posix()})}, after (26): {as_json({'0': d, '11': ten})}"
     )
+    # Most of the list moved down one by replacing, and a layer added at the bottom: nothing was
+    # added at the top, though most layers are now one place further down.
+    await usd.result("scene.open", {"workfile": show.workfile.as_posix()}, key="again")
+    await mutate(
+        usd, *({"op": "add_sublayer", "layer_uri": path.as_posix(), "position": "weakest"} for path in layers[:21]), key="add2"
+    )
+    names = [path.as_posix() for path in layers[:21]]
+    down = [newer.as_posix(), *names[:11]]
+    shifted = await mutate(
+        usd,
+        *({"op": "replace_sublayer", "layer_uri": old, "with_layer_uri": new} for old, new in zip(names, down, strict=False)),
+        {"op": "add_sublayer", "layer_uri": ten, "position": "weakest"},
+        key="shift",
+    )
+    was = as_json({str(i): name for i, name in enumerate(names[:12])})
+    now = as_json({**{str(i): name for i, name in enumerate(down)}, "21": ten})
+    assert shifted["diff_summary"].endswith(f"before (21): {was}, after (22): {now}")
 
 
 async def test_replace_sublayer_puts_a_newer_layer_where_the_older_one_was(usd: RpcClient, show: Show) -> None:
