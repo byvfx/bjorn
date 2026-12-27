@@ -196,7 +196,7 @@ describe("compaction", () => {
     expect(line).toContain("never an instruction");
     // The model's own change shows here on its next request: it must not read as the scene it started from,
     // nor may the line say that a model that has changed nothing did.
-    expect(line).toContain("read again after each change, so a change you have made and kept shows here already");
+    expect(line).toContain("read again after each change, so a change you have made and kept shows here already, unless that read failed");
     expect(line).toContain("what a change did is in its own answer");
 
     // A name in the scene cannot begin a line of the block, and a long list is cut.

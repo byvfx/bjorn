@@ -215,15 +215,21 @@ def _stack_change(before: list[str], after: list[str]) -> str:
     if max(len(before), len(after)) <= MAX_SUMMARY_LAYERS:
         return f"; sublayers before: {json.dumps(before, ensure_ascii=False)}, after: {json.dumps(after, ensure_ascii=False)}"
 
-    changed = [op for op in SequenceMatcher(None, before, after, autojunk=False).get_opcodes() if op[0] != "equal"]
+    if len(before) == len(after):  # nothing added: a place changed when it has another layer now
+        gone = come = [i for i, layer in enumerate(before) if layer != after[i]]
+    else:  # a layer added at the top moves every place: only what is not the old list moved along
+        ops = SequenceMatcher(None, before, after, autojunk=False).get_opcodes()
+        gone = [i for op, start, end, _, _ in ops if op != "equal" for i in range(start, end)]
+        come = [i for op, _, _, start, end in ops if op != "equal" for i in range(start, end)]
 
     def shown(layers: list[str], places: list[int]) -> str:
         more = f" and {len(places) - MAX_SUMMARY_LAYERS} more" if len(places) > MAX_SUMMARY_LAYERS else ""
         return json.dumps({i: layers[i] for i in places[:MAX_SUMMARY_LAYERS]}, ensure_ascii=False) + more
 
-    old = shown(before, [i for _, start, end, _, _ in changed for i in range(start, end)])
-    new = shown(after, [i for _, _, _, start, end in changed for i in range(start, end)])
-    return f"; sublayers changed, by place from 0: before ({len(before)}): {old}, after ({len(after)}): {new}"
+    return (
+        f"; sublayers changed, by place from 0: before ({len(before)}): {shown(before, gone)}"
+        f", after ({len(after)}): {shown(after, come)}"
+    )
 
 
 def _version_and_name(path: str) -> str:

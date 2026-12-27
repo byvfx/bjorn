@@ -471,8 +471,10 @@ async def test_a_change_far_down_a_long_list_of_sublayers_is_in_the_summary(usd:
         usd, *({"op": "add_sublayer", "layer_uri": path.as_posix(), "position": "weakest"} for path in layers), key="add"
     )
     # Every place changed, and the summary still names twenty.
-    assert added["diff_summary"].split("; sublayers changed")[1].startswith(", by place from 0: before (0): {}, after (25): {")
-    assert added["diff_summary"].endswith("} and 5 more")
+    listed = json.dumps({str(i): path.as_posix() for i, path in enumerate(layers[:20])})
+    assert added["diff_summary"].endswith(
+        f"; sublayers changed, by place from 0: before (0): {{}}, after (25): {listed} and 5 more"
+    )
     replaced = await mutate(
         usd, {"op": "replace_sublayer", "layer_uri": layers[22].as_posix(), "with_layer_uri": newer.as_posix()}, key="replace"
     )
@@ -480,6 +482,20 @@ async def test_a_change_far_down_a_long_list_of_sublayers_is_in_the_summary(usd:
         "; sublayers changed, by place from 0: "
         f'before (25): {{"22": "{layers[22].as_posix()}"}}, after (25): {{"22": "{newer.as_posix()}"}}'
     )
+    # A layer moved from place 0 to 3 in one batch: those two places, and none between them.
+    a, d = layers[0].as_posix(), layers[3].as_posix()
+    moved = await mutate(
+        usd,
+        {"op": "replace_sublayer", "layer_uri": a, "with_layer_uri": layers[22].as_posix()},
+        {"op": "replace_sublayer", "layer_uri": d, "with_layer_uri": a},
+        key="move",
+    )
+    assert moved["diff_summary"].endswith(
+        f"before (25): {json.dumps({'0': a, '3': d})}, after (25): {json.dumps({'0': layers[22].as_posix(), '3': a})}"
+    )
+    # One added at the top moves every other place, and is the one that is named.
+    top = await mutate(usd, {"op": "add_sublayer", "layer_uri": d, "position": "strongest"}, key="top")
+    assert top["diff_summary"].endswith(f"before (25): {{}}, after (26): {json.dumps({'0': d})}")
 
 
 async def test_replace_sublayer_puts_a_newer_layer_where_the_older_one_was(usd: RpcClient, show: Show) -> None:
