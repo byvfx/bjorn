@@ -21,7 +21,6 @@ import math
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
-from difflib import SequenceMatcher
 from importlib import metadata
 from pathlib import Path
 from typing import Any
@@ -215,12 +214,15 @@ def _stack_change(before: list[str], after: list[str]) -> str:
     if max(len(before), len(after)) <= MAX_SUMMARY_LAYERS:
         return f"; sublayers before: {json.dumps(before, ensure_ascii=False)}, after: {json.dumps(after, ensure_ascii=False)}"
 
-    if len(before) == len(after):  # nothing added: a place changed when it has another layer now
-        gone = come = [i for i, layer in enumerate(before) if layer != after[i]]
-    else:  # a layer added at the top moves every place: only what is not the old list moved along
-        ops = SequenceMatcher(None, before, after, autojunk=False).get_opcodes()
-        gone = [i for op, start, end, _, _ in ops if op != "equal" for i in range(start, end)]
-        come = [i for op, _, _, start, end in ops if op != "equal" for i in range(start, end)]
+    # An op adds a layer at the top or the bottom or replaces one where it is, so the old list is
+    # in the new one moved down by the layers added at the top: as many as leave the fewest changed.
+    def changed(down: int) -> list[int]:
+        return [i for i, layer in enumerate(before) if layer != after[i + down]]
+
+    down = min(range(len(after) - len(before) + 1), key=lambda n: len(changed(n)))
+    gone = changed(down)
+    kept = {i + down for i in range(len(before))} - {i + down for i in gone}
+    come = [i for i in range(len(after)) if i not in kept]
 
     def shown(layers: list[str], places: list[int]) -> str:
         more = f" and {len(places) - MAX_SUMMARY_LAYERS} more" if len(places) > MAX_SUMMARY_LAYERS else ""

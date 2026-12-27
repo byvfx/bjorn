@@ -462,16 +462,19 @@ async def test_add_sublayer_reads_a_file_as_it_is_now_and_never_one_the_stage_al
 
 
 async def test_a_change_far_down_a_long_list_of_sublayers_is_in_the_summary(usd: RpcClient, show: Show) -> None:
+    def as_json(places: dict[str, str]) -> str:  # as the worker writes it: a path keeps its letters
+        return json.dumps(places, ensure_ascii=False)
+
     folder = show.layout.parent
     layers = [folder / f"layer_{i:02}.usda" for i in range(25)]
     newer = folder / "newer.usda"
-    for path in (*layers, newer):
+    for path in (*layers, newer, folder / "ten.usda"):
         path.write_text(LAYOUT, encoding="utf-8")
     added = await mutate(
         usd, *({"op": "add_sublayer", "layer_uri": path.as_posix(), "position": "weakest"} for path in layers), key="add"
     )
     # Every place changed, and the summary still names twenty.
-    listed = json.dumps({str(i): path.as_posix() for i, path in enumerate(layers[:20])})
+    listed = as_json({str(i): path.as_posix() for i, path in enumerate(layers[:20])})
     assert added["diff_summary"].endswith(
         f"; sublayers changed, by place from 0: before (0): {{}}, after (25): {listed} and 5 more"
     )
@@ -491,11 +494,19 @@ async def test_a_change_far_down_a_long_list_of_sublayers_is_in_the_summary(usd:
         key="move",
     )
     assert moved["diff_summary"].endswith(
-        f"before (25): {json.dumps({'0': a, '3': d})}, after (25): {json.dumps({'0': layers[22].as_posix(), '3': a})}"
+        f"before (25): {as_json({'0': a, '3': d})}, after (25): {as_json({'0': layers[22].as_posix(), '3': a})}"
     )
-    # One added at the top moves every other place, and is the one that is named.
-    top = await mutate(usd, {"op": "add_sublayer", "layer_uri": d, "position": "strongest"}, key="top")
-    assert top["diff_summary"].endswith(f"before (25): {{}}, after (26): {json.dumps({'0': d})}")
+    # One added at the top moves every other place: it is named, with what changed below it.
+    top = await mutate(
+        usd,
+        {"op": "replace_sublayer", "layer_uri": layers[10].as_posix(), "with_layer_uri": layers[10].with_name("ten.usda").as_posix()},
+        {"op": "add_sublayer", "layer_uri": d, "position": "strongest"},
+        key="top",
+    )
+    ten = layers[10].with_name("ten.usda").as_posix()
+    assert top["diff_summary"].endswith(
+        f"before (25): {as_json({'10': layers[10].as_posix()})}, after (26): {as_json({'0': d, '11': ten})}"
+    )
 
 
 async def test_replace_sublayer_puts_a_newer_layer_where_the_older_one_was(usd: RpcClient, show: Show) -> None:
