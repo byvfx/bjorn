@@ -1614,10 +1614,17 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect((await hosts[1 - refused]!.state(SESSION))?.lease.owner_id).toBe(refused === 0 ? "host:b" : "host:a");
   });
 
-  test("a session two shots shared before, with an event of the other one unfinished in it, runs nothing more", async () => {
+  const OPEN = { ...SHOT, shot: "sh020" };
+  test.each<[string, Partial<Turns["pending"][string]>]>([
+    ["its origin", { origin: { initiator: "user:test", ...OPEN, hop_count: 0, max_hops: 4 } }],
+    [
+      "its gate, from a build that kept no origin",
+      { gate: { initiator: "user:test", pipeline: OPEN, hop_count: 0, max_hops: 4, max_attempts: 3, backoff_ms: 1000, ttl_sec: 3600 } },
+    ],
+  ])("a session two shots shared before, with an event of the other one unfinished in it (by %s), runs nothing more", async (_by, shotOf) => {
     const run = await setup();
     const paths = recorded(run, null);
-    const open = { ...SHOT, shot: "sh020" };
+    const open = OPEN;
     writeShotRecord(join(run.root, "shows"), shotRecord({ ...SHOT, content_flags: ["talent_nda"] }), SHOT);
     writeShotRecord(join(run.root, "shows"), shotRecord(open), open);
     run.ollama.setResponses([answers(run, "staged the talent closeup"), answers(run, "anew")]);
@@ -1637,8 +1644,8 @@ describe("PiHost", { timeout: 120_000 }, () => {
         routing_policy: "allow_cloud_escalation",
         content_flags: [],
         tries: 1,
-        origin: { initiator: "user:test", ...open, hop_count: 0, max_hops: 4 },
         restriction_kept: true,
+        ...shotOf,
       };
     });
     // The flagged shot's own event with that key would find the entry, and be governed by the open
@@ -1647,6 +1654,8 @@ describe("PiHost", { timeout: 120_000 }, () => {
     const refusal = `session ${SESSION} is TEST_SHOW/sq010/sh010's and holds an unfinished event of TEST_SHOW/sq010/sh020 (evt_test_0009)`;
     const live = run.host({ paths, ownerId: "host:2", leaseTtlSec: 60 });
     await expect(live.prepare(envelope({ key: "sh010:layout:usd:v001:third", event_id: "evt_test_0003" }))).rejects.toThrow(refusal);
+    // The other shot's own event is told the same, not only that the session is not its shot's.
+    await expect(live.prepare(envelope({ shot: open, key: KEY2, event_id: "evt_test_0009" }))).rejects.toThrow(refusal);
     expect(await live.state(SESSION)).toBeNull();
     await live.close();
     const after = new Date(Date.now() + 61_000);

@@ -433,12 +433,15 @@ function refuseOtherShot(sessionId: string, state: PiDccAppState | null | undefi
  */
 function refuseShared(sessionId: string, state: PiDccAppState | null | undefined, pending: Readonly<Record<string, PendingEvent>>): void {
   if (state === null || state === undefined) return;
-  const other = Object.values(pending).find((event) => event.origin !== undefined && !sameShot(state.pipeline_target, event.origin));
-  if (other?.origin === undefined) return;
-  throw new TurnFailedError(
-    `session ${sessionId} is ${shotName(state.pipeline_target)}'s and holds an unfinished event of ${shotName(other.origin)} (${other.event_id}): ` +
-      "two shots shared it before a session was one shot's, and nothing more is run in it",
-  );
+  for (const event of Object.values(pending)) {
+    // Its origin, or its gate from a build that kept no origin: what says whose event it is.
+    const shot = event.origin ?? event.gate?.pipeline;
+    if (shot === undefined || sameShot(state.pipeline_target, shot)) continue;
+    throw new TurnFailedError(
+      `session ${sessionId} is ${shotName(state.pipeline_target)}'s and holds an unfinished event of ${shotName(shot)} (${event.event_id}): ` +
+        "two shots shared it before a session was one shot's, and nothing more is run in it",
+    );
+  }
 }
 
 type ShotName = { show: string; sequence: string; shot: string };
@@ -810,14 +813,21 @@ export class PiHost implements SessionHost {
   async recordKey(envelope: EventEnvelope, status: ProcessedKeyStatus): Promise<void> {
     const session = await this.#open(envelope);
     const key = envelope.durability.idempotency_key;
-    await session.root.commit(async (tx) => {
-      const doc = await tx.doc(AppStateDoc);
-      if (doc.state !== null) recordProcessedKey(doc.state, key, { status, completed_at: utcTimestamp(this.#now()) });
-      const turns = await tx.doc(TurnDoc);
-      restrictSession(turns, envelope);
-      delete turns.pending[key];
-      pushCycle(turns, { event_id: envelope.event_id, action: actionOf(key), status });
-    }, context);
+    try {
+      await session.root.commit(async (tx) => {
+        const doc = await tx.doc(AppStateDoc);
+        // Again, in the commit: another shot's event may have made the session since `#open` looked.
+        refuseOtherShot(session.sessionId, doc.state as PiDccAppState | null, envelope);
+        if (doc.state !== null) recordProcessedKey(doc.state, key, { status, completed_at: utcTimestamp(this.#now()) });
+        const turns = await tx.doc(TurnDoc);
+        restrictSession(turns, envelope);
+        delete turns.pending[key];
+        pushCycle(turns, { event_id: envelope.event_id, action: actionOf(key), status });
+      }, context);
+    } catch (error) {
+      if (this.#othersSession(error)) await this.#evict(session);
+      throw error;
+    }
   }
 
   /**
@@ -1506,9 +1516,10 @@ export class PiHost implements SessionHost {
       await viewer.close(context);
     }
     // Before the lease, and before anything of the session is touched: no wait makes it this shot's.
-    refuseOtherShot(sessionId, state, envelope);
-    // Here alone: opening to write goes on with an interrupted turn, the other shot's too.
+    // What two shots shared first, and here alone: it is told to either shot's event, and opening
+    // to write goes on with an interrupted turn, the other shot's too.
     refuseShared(sessionId, state, pending);
+    refuseOtherShot(sessionId, state, envelope);
     const lease = state?.lease;
     if (lease !== undefined && lease.owner_id !== this.#ownerId && !leaseExpired(lease, this.#now())) {
       throw new LeaseHeldError(`session ${sessionId} is leased to ${lease.owner_id}`);
