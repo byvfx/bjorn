@@ -426,6 +426,21 @@ function refuseOtherShot(sessionId: string, state: PiDccAppState | null | undefi
   );
 }
 
+/**
+ * A session two shots shared before `refuseOtherShot`, with an event of the other one unfinished in
+ * it: that event's route, its approval, its gate and what it hands on are all read by its own
+ * shot, in a transcript and a scene that are both shots'. Nothing more is run in such a session.
+ */
+function refuseShared(sessionId: string, state: PiDccAppState | null | undefined, pending: Readonly<Record<string, PendingEvent>>): void {
+  if (state === null || state === undefined) return;
+  const other = Object.values(pending).find((event) => event.origin !== undefined && !sameShot(state.pipeline_target, event.origin));
+  if (other?.origin === undefined) return;
+  throw new TurnFailedError(
+    `session ${sessionId} is ${shotName(state.pipeline_target)}'s and holds an unfinished event of ${shotName(other.origin)} (${other.event_id}): ` +
+      "two shots shared it before a session was one shot's, and nothing more is run in it",
+  );
+}
+
 type ShotName = { show: string; sequence: string; shot: string };
 const sameShot = (a: ShotName, b: ShotName): boolean => a.show === b.show && a.sequence === b.sequence && a.shot === b.shot;
 const shotName = (of: ShotName): string => `${of.show}/${of.sequence}/${of.shot}`;
@@ -640,6 +655,8 @@ export class PiHost implements SessionHost {
     if (previous !== null && previous.dcc !== session.agent.dcc) {
       throw new TurnFailedError(`session ${session.sessionId} belongs to ${previous.dcc}, not ${session.agent.dcc}`);
     }
+    // Before the lease, as where the session is opened: another host may have made it for its shot since.
+    await this.#refuseOtherShot(session, previous, envelope);
     const takeover = previous !== null && previous.lease.owner_id !== this.#ownerId;
     if (takeover && !leaseExpired(previous.lease, now)) {
       // Taken while this process had it open: let go of the session, so a later takeover reads it afresh.
@@ -1451,13 +1468,18 @@ export class PiHost implements SessionHost {
       throw new TurnFailedError(`session ${sessionId} is ${session.agent.name}'s, not ${agent.name}'s`);
     }
     // One this host has open already: `#start` looked at one it opened for this event.
+    await this.#refuseOtherShot(session, (await session.harness.snapshot(AppStateDoc, context))?.state, envelope);
+    return session;
+  }
+
+  /** `refuseOtherShot` for a session this host has open. */
+  async #refuseOtherShot(session: OpenSession, state: PiDccAppState | null | undefined, envelope: EventEnvelope): Promise<void> {
     try {
-      refuseOtherShot(sessionId, (await session.harness.snapshot(AppStateDoc, context))?.state, envelope);
+      refuseOtherShot(session.sessionId, state, envelope);
     } catch (error) {
       if (this.#othersSession(error)) await this.#evict(session);
       throw error;
     }
-    return session;
   }
 
   /** Refused as another shot's, and another host's: made there while this host was opening it, so this one lets go of it. */
@@ -1476,13 +1498,17 @@ export class PiHost implements SessionHost {
       context,
     );
     let state: PiDccAppState | null | undefined;
+    let pending: Readonly<Record<string, PendingEvent>>;
     try {
       state = (await viewer.snapshot(AppStateDoc, context))?.state;
+      pending = (await viewer.snapshot(TurnDoc, context))?.pending ?? {};
     } finally {
       await viewer.close(context);
     }
     // Before the lease, and before anything of the session is touched: no wait makes it this shot's.
     refuseOtherShot(sessionId, state, envelope);
+    // Here alone: opening to write goes on with an interrupted turn, the other shot's too.
+    refuseShared(sessionId, state, pending);
     const lease = state?.lease;
     if (lease !== undefined && lease.owner_id !== this.#ownerId && !leaseExpired(lease, this.#now())) {
       throw new LeaseHeldError(`session ${sessionId} is leased to ${lease.owner_id}`);
@@ -2145,16 +2171,7 @@ export class PiHost implements SessionHost {
   async #governance(harness: Harness, event: Readonly<PendingEvent>): Promise<RouteGovernance> {
     const shot = await readShotFlags(this.#options.paths, event.origin);
     const restricted = (await harness.snapshot(TurnDoc, context))?.restricted;
-    const governance = withRestriction(withShotFlags(event, shot), restricted, event.event_id);
-    // An event another shot left unfinished here, in a session two shots shared before
-    // `refuseOtherShot`: the record read is its shot's, and says nothing of what the session holds.
-    const session = (await harness.snapshot(AppStateDoc, context))?.state?.pipeline_target;
-    if (session === undefined || event.origin === undefined || sameShot(session, event.origin)) return governance;
-    return {
-      ...governance,
-      routing_policy: "local_only",
-      shot_record: `the event is of ${shotName(event.origin)}, its session of ${shotName(session)}: no record read speaks for both`,
-    };
+    return withRestriction(withShotFlags(event, shot), restricted, event.event_id);
   }
 
   /**
