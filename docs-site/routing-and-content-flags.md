@@ -127,7 +127,7 @@ writes a `cloud_escalation_blocked` audit line at level `warn`. Its `data` holds
 | `requested` | The blocked model, as `provider/model`. |
 | `routed_to` | The fallback model, or `null` when there is none to use. |
 | `content_flags` | The event's flags, its shot record's and its session's together. |
-| `shot_record` | Why the shot's record does not say which flags apply, such as `shows://TEST_SHOW/sq010/sh010/shot.json is not there`. Left out when it does say. |
+| `shot_record` | Why the shot's record does not say which flags apply, such as `shows://TEST_SHOW/sq010/sh010/shot.json is not there`. Also that the event is of another shot than its session, which only a session two shots shared before [the host refused that](sessions-and-dispatch.md#the-pi-durable-host) can hold. Left out when the record does say. |
 | `session_restricted_by` | The `event_id` of the earlier event that restricted the session. Left out when none did. |
 
 If `local_fallback_llm` is not a local model either, there is nothing safe to route to. The

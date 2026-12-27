@@ -1600,6 +1600,58 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(shot).toBe(prepared[0]?.status === "fulfilled" ? "sh010" : "sh020");
   });
 
+  test("the host whose event is refused lets go of a session another host made for its shot meanwhile", async () => {
+    const run = await setup();
+    const hosts = [run.host({ paths: recorded(run), ownerId: "host:a" }), run.host({ paths: recorded(run), ownerId: "host:b" })] as const;
+    const other = envelope({ shot: { ...SHOT, shot: "sh020" }, key: KEY2, event_id: "evt_test_0002" });
+    // Both look before either has made it, so the refused one has it open to write when it is refused.
+    const prepared = await Promise.allSettled([hosts[0].prepare(envelope()), hosts[1].prepare(other)]);
+    expect(prepared.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const refused = prepared[0]?.status === "rejected" ? 0 : 1;
+    expect(await hosts[refused].state(SESSION)).toBeNull();
+    expect((await hosts[1 - refused]!.state(SESSION))?.lease.owner_id).toBe(refused === 0 ? "host:b" : "host:a");
+  });
+
+  test("an event another shot left unfinished, in a session two shots shared before, runs on the local models", async () => {
+    const run = await setup();
+    const paths = recorded(run, null);
+    const open = { ...SHOT, shot: "sh020" };
+    writeShotRecord(join(run.root, "shows"), shotRecord({ ...SHOT, content_flags: ["talent_nda"] }), SHOT);
+    writeShotRecord(join(run.root, "shows"), shotRecord(open), open);
+    run.ollama.setResponses([answers(run, "staged the talent closeup"), answers(run, "kept local")]);
+    run.openrouter.setResponses([answers(run, "negotiated")]);
+    const first = run.host({ paths, ownerId: "host:1", leaseTtlSec: 60 });
+    expect(await run.dispatcher(first).handle(new Message_(envelope()))).toBe("completed");
+    await first.close();
+    // As an earlier build left it: the open shot's event was admitted to this session, and never asked.
+    await leftByAnEarlierBuild(run, (turns) => {
+      turns.pending[KEY2] = {
+        event_id: "evt_test_0009",
+        topic: "workflow.requested",
+        trace_id: "trace_test_0009",
+        idempotency_key: KEY2,
+        agent: "usd_agent",
+        auth_scope: ["scene.read"],
+        routing_policy: "allow_cloud_escalation",
+        content_flags: [],
+        tries: 1,
+        origin: { initiator: "user:test", ...open, hop_count: 0, max_hops: 4 },
+        restriction_kept: true,
+      };
+    });
+    // The flagged shot's own event has that key: the entry it finds says the open shot's record governs it.
+    const after = new Date(Date.now() + 61_000);
+    const second = run.host({ paths, ownerId: "host:2", leaseTtlSec: 60, now: () => after });
+    const mine = envelope({ key: KEY2, event_id: "evt_test_0002", mode: "a2a_task" });
+    expect(await run.dispatcher(second).handle(new Message_(mine))).toBe("completed");
+    expect(run.seen.map((s) => s.model)).toEqual(["ollama/primary-14b", "ollama/fallback-32b"]);
+    expect(run.openrouter.state.callCount).toBe(0);
+    const blocked = run.lines().filter((line) => line.kind === "cloud_escalation_blocked");
+    expect(blocked.map((line) => line.data?.shot_record)).toEqual([
+      "the event is of TEST_SHOW/sq010/sh020, its session of TEST_SHOW/sq010/sh010: no record read speaks for both",
+    ]);
+  });
+
   test("a host that dies mid-turn is taken over once its lease runs out, without applying the mutation twice", async () => {
     const run = await setup();
     const first = run.host({ ownerId: "host-a:1", leaseTtlSec: 60 });

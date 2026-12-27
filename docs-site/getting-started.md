@@ -285,7 +285,7 @@ closes the sessions and reaps the sidecars. A second Ctrl+C kills the sidecars a
 | `orchestrator: no sidecar of agents.json started for ...` | No `sidecar_cmd` worked. Give `--agents` a file whose commands exist, such as the mock worker's. |
 | `bjorn: no orchestrator is running: ...` | `bjorn workers` found nothing listening. Start an orchestrator. |
 | `bjorn: no orchestrator serves <show>/<sequence>/<shot>` | Orchestrators are running, but none for that `--target`. |
-| An agent does not use its cloud model, and `audit.jsonl` has `cloud_escalation_blocked` with a `shot_record` | The shot has no `shot.json` that says which content flags apply. [The shot's record](routing-and-content-flags.md#the-shots-record) says what to write. |
+| An agent does not use its cloud model, and `audit.jsonl` has `cloud_escalation_blocked` with a `shot_record` | The shot has no `shot.json` that says which content flags apply. [The shot's record](routing-and-content-flags.md#the-shots-record) says what to write. When the `shot_record` names two shots, the event was left in a session that another shot shared with it in an earlier build, and stays local. |
 | The same, with a `session_restricted_by` | An earlier event of the session had a content flag or was `local_only`. [Its session stays local](routing-and-content-flags.md#a-restricted-event-restricts-its-session); a new one starts with `bjorn run --session <id>`, but on the same workfile it opens the same scene: if that must stay local too, put the flag in `shot.json`. |
 
 The audit trail is `audit.jsonl`, written by the orchestrator's `AuditLog`. `pnpm orchestrator`

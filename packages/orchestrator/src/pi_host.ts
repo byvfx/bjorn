@@ -331,6 +331,16 @@ export class TurnFailedError extends Error {
   override name = "TurnFailedError";
 }
 
+/** The session is another shot's than the event's (`refuseOtherShot`); `owner` holds, or held, its lease. */
+export class OtherShotError extends TurnFailedError {
+  override name = "OtherShotError";
+  readonly owner: string;
+  constructor(message: string, owner: string) {
+    super(message);
+    this.owner = owner;
+  }
+}
+
 /** An event's turn is answered and its handoff could not be published (6.9): the event's own try fails. */
 export class HandoffNotPublishedError extends TurnFailedError {
   override name = "HandoffNotPublishedError";
@@ -409,14 +419,16 @@ const SESSION_DCC = /^pi_sess_(houdini|blender|nuke|usd|comfyui)_/;
  * or by names that join to the same default id (`a_b/c/d` and `a/b_c/d`).
  */
 function refuseOtherShot(sessionId: string, state: PiDccAppState | null | undefined, envelope: EventEnvelope): void {
-  if (state === null || state === undefined) return;
-  const { show, sequence, shot } = state.pipeline_target;
-  const { pipeline } = envelope;
-  if (show === pipeline.show && sequence === pipeline.sequence && shot === pipeline.shot) return;
-  throw new TurnFailedError(
-    `session ${sessionId} belongs to ${show}/${sequence}/${shot}, not ${pipeline.show}/${pipeline.sequence}/${pipeline.shot}`,
+  if (state === null || state === undefined || sameShot(state.pipeline_target, envelope.pipeline)) return;
+  throw new OtherShotError(
+    `session ${sessionId} belongs to ${shotName(state.pipeline_target)}, not ${shotName(envelope.pipeline)}`,
+    state.lease.owner_id,
   );
 }
+
+type ShotName = { show: string; sequence: string; shot: string };
+const sameShot = (a: ShotName, b: ShotName): boolean => a.show === b.show && a.sequence === b.sequence && a.shot === b.shot;
+const shotName = (of: ShotName): string => `${of.show}/${of.sequence}/${of.shot}`;
 
 /** The last `:` segment of `{shot}:{department}:{dcc}:{version}:{action}` (guardrail 2). */
 const actionOf = (key: string): string => key.slice(key.lastIndexOf(":") + 1) || key;
@@ -689,7 +701,7 @@ export class PiHost implements SessionHost {
         return JSON.parse(JSON.stringify(next)) as PiDccAppState;
       }, context);
     } catch (error) {
-      if (error instanceof LeaseHeldError) await this.#evict(session);
+      if (error instanceof LeaseHeldError || this.#othersSession(error)) await this.#evict(session);
       throw error;
     }
     // A duplicate the dispatcher acks, a rejection, a request or an approval that finds nothing to
@@ -1439,8 +1451,18 @@ export class PiHost implements SessionHost {
       throw new TurnFailedError(`session ${sessionId} is ${session.agent.name}'s, not ${agent.name}'s`);
     }
     // One this host has open already: `#start` looked at one it opened for this event.
-    refuseOtherShot(sessionId, (await session.harness.snapshot(AppStateDoc, context))?.state, envelope);
+    try {
+      refuseOtherShot(sessionId, (await session.harness.snapshot(AppStateDoc, context))?.state, envelope);
+    } catch (error) {
+      if (this.#othersSession(error)) await this.#evict(session);
+      throw error;
+    }
     return session;
+  }
+
+  /** Refused as another shot's, and another host's: made there while this host was opening it, so this one lets go of it. */
+  #othersSession(error: unknown): boolean {
+    return error instanceof OtherShotError && error.owner !== this.#ownerId;
   }
 
   async #start(sessionId: string, agent: NamedAgent, envelope: EventEnvelope): Promise<OpenSession> {
@@ -2123,7 +2145,16 @@ export class PiHost implements SessionHost {
   async #governance(harness: Harness, event: Readonly<PendingEvent>): Promise<RouteGovernance> {
     const shot = await readShotFlags(this.#options.paths, event.origin);
     const restricted = (await harness.snapshot(TurnDoc, context))?.restricted;
-    return withRestriction(withShotFlags(event, shot), restricted, event.event_id);
+    const governance = withRestriction(withShotFlags(event, shot), restricted, event.event_id);
+    // An event another shot left unfinished here, in a session two shots shared before
+    // `refuseOtherShot`: the record read is its shot's, and says nothing of what the session holds.
+    const session = (await harness.snapshot(AppStateDoc, context))?.state?.pipeline_target;
+    if (session === undefined || event.origin === undefined || sameShot(session, event.origin)) return governance;
+    return {
+      ...governance,
+      routing_policy: "local_only",
+      shot_record: `the event is of ${shotName(event.origin)}, its session of ${shotName(session)}: no record read speaks for both`,
+    };
   }
 
   /**
