@@ -243,27 +243,57 @@ first, agreed with the user, then the schema, then the code.
     skipped: CI has no Nuke, so they only ever run here
   - when a docs page, `mkdocs.yml` or `overrides/` changed (CI: `docs.yml`):
     `uv run --no-project --python 3.12 --with-requirements requirements-docs.txt mkdocs build --strict`
-- Code changes go through a pull request, never straight to main. Every push gets two reviews
-  (user, 2026-12-07):
+- Code changes go through a pull request, never straight to main, with two reviews (user,
+  2026-12-07). The rounds have an end (user, 2026-12-26: the outside review is the largest
+  cost, and #96 took fourteen rounds of it; the numbers are in that day's log entry):
   - **Yours:** the `code-review` skill at high effort. Before the first push, on the branch
     against main, with its findings fixed before the PR opens; on a later push, on what that
-    push adds.
+    push adds. A fix made for a review gets this review, and no round of Astra's by itself.
   - **Astra's** (`openai/gpt-6.3-astra`; user, 2026-12-18, in place of Copilot, whose review
-    did not start on #67, #68, #70 and #75 when asked for): once the push is up,
-    `uv run python tools/codereview/run.py --pr N`, and again after a later push that changes
-    code; a push that changes no code is not reviewed again. It sends the diff against main
-    and the changed files to the model through clippa's `codereview` and posts the review as
-    one comment on the PR, edited in place on a later run. Answer in a comment of your own
-    with what changed for each finding, or with the run that shows it wrong. `--dry-run`
-    makes no model call and says what would be sent and its cost.
+    did not start on #67, #68, #70 and #75 when asked for): once the first push that changes
+    code is up, `uv run python tools/codereview/run.py --pr N`. It sends the diff against
+    main and the changed files to the model through clippa's `codereview` and posts the
+    review as one comment on the PR, edited in place on a later run. `--dry-run` makes no
+    model call and says what would be sent and its cost.
+  - **A later round of Astra's** only after a push that fixes a Blocker or a Major of the
+    round before. Three rounds on a pull request at most: a fourth is the user's to ask for,
+    with the ledger's count in front of them. A push that adds work of its own to the pull
+    request, not a fix for a review, gets a round as a first push does, and that round counts
+    as one of the three. A push that changes no code is never reviewed again.
   - Check each finding by running it, not by reading it: on PR #1 half of what three models
-    reported was wrong, stated with confidence. Fix the real ones, and put every finding and
-    what became of it in the log.
+    reported was wrong, stated with confidence. Then give it a tier and an origin.
+  - **The tier** is what goes wrong and what it takes:
+    - **Blocker:** restricted content or a secret gets out, work is lost without a word, or
+      stored state is corrupted, on a path the repository ships.
+    - **Major:** the same where it takes a narrow moment, a crash or restart, or an upgrade
+      with work unfinished; or a wrong result, a crash or a hang that a person meets on a
+      path the repository ships.
+    - **Minor:** any other real finding. What takes an input nothing shipped makes (a damaged
+      or hostile file, an envelope made by hand, a call order or consumer the repository does
+      not have, an earlier build put back) is Minor whatever goes wrong. So is a test that
+      checks less than it claims.
+    - **Note:** `main` has it too, or it cannot happen on the pinned dependencies.
+  - **The origin** is the change as first pushed, a fix made for an earlier round, or `main`.
+  - **What is fixed:** a Blocker and a Major, always. A Minor only when its fix is small and
+    stays where the finding is, with no new loop, retry or stored state: on #96 the fix of one
+    Minor added a re-read loop that drew five findings before it was taken out. Any other
+    Minor, and a Note about `main`, becomes an issue labelled `found-in-review`.
+  - **When the fixes are what is being found:** two rounds running with most of the findings
+    in the fix of the round before, stop. Tell the user, and make that corner simpler instead
+    of patching it again.
+  - **The ledger:** one comment of your own on the PR, edited in place. Its first line is the
+    round and the count by tier; then a row for each finding with its look, tier, origin and
+    what became of it (the commit that fixed it, its issue, or why it was declined, with the
+    run that shows it wrong). The same table goes to the user here after each round. A finding
+    with a row is settled: when a later look reports it again, its row says so and nothing
+    more is written.
+  - Every finding and what became of it goes in the log, with each run's time and cost.
   - The runner needs the `clippa` command with its OpenRouter key on this machine. Its
     prompt, `tools/codereview/codereview_v2.md`, has its own list of project rules, not this
     file: a change to the rules here is a change there in the same pull request. Another
     model's review, when the user asks for one: `--model grok`, `--model deepseek` or
     `--model qwen` prints it, posting nothing.
-- Merge only when both reviews are handled, CI is green and the user says so. Green CI alone
-  isn't enough. Notes-only changes (HANDOFF.md, the log) and Dependabot PRs need no review: merge on
-  green CI where it runs and the user's word.
+- Merge only when both reviews are handled (every Blocker and Major fixed, every other finding
+  with its row in the ledger), CI is green and the user says so. Green CI alone isn't enough.
+  Notes-only changes (HANDOFF.md, the log) and Dependabot PRs need no review: merge on green CI
+  where it runs and the user's word.
