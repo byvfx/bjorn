@@ -34,7 +34,7 @@ requests and reviews. The last section covers editing these docs.
 
 | Side | Tools |
 | :--- | :--- |
-| TypeScript | pnpm (pinned by `packageManager`), Node 22, TypeScript in strict mode, vitest, zod, ajv, and the `@nats-io/transport-node` and `@nats-io/jetstream` clients |
+| TypeScript | pnpm (pinned by `packageManager`), Node 22, TypeScript in strict mode, oxlint, vitest, zod, ajv, and the `@nats-io/transport-node` and `@nats-io/jetstream` clients |
 | Python | uv workspaces, Python 3.11 or newer, pydantic v2, jsonschema, pytest with pytest-asyncio, ruff |
 | Bus | NATS JetStream in Docker Compose |
 
@@ -44,22 +44,29 @@ uv sync
 pnpm bus:up
 ```
 
-ruff's version and rule set are pinned in the root `pyproject.toml`, so lint is the same on
-every machine and in CI. The Pi Durable packages are pinned to an exact version.
+ruff's version and rule set are pinned in the root `pyproject.toml`, and oxlint's in
+`package.json` and `.oxlintrc.json`, so lint is the same on every machine and in CI. The
+Pi Durable packages are pinned to an exact version.
 
 ## Checks
 
-These four commands are what CI runs
+These five commands are what CI runs
 ([`.github/workflows/check.yml`](https://github.com/byvfx/bjorn/blob/main/.github/workflows/check.yml)).
 Run them before pushing:
 
 ```sh
 uv run ruff check packages tests tools recipes
+pnpm lint
 pnpm typecheck
 pnpm test
 uv run pytest -q
 ```
 
+- `pnpm lint` runs oxlint with one rule, a limit on a function's branches, as ruff has for
+  Python. A file with a function that was over the limit when it was set has a ceiling of its
+  own in `.oxlintrc.json`, which is lowered and never raised. `pnpm typecheck` also refuses
+  unused variables, parameters and imports; an unused parameter an interface asks for starts
+  with `_`.
 - `pnpm test` needs `pnpm bus:up` for its live-bus tests. `SKIP_NATS_TESTS=1` skips them.
 - `VFX_PYTHON` names the Python that runs the mock worker in the vitest suites when it is not
   the one in `.venv`.
@@ -173,11 +180,13 @@ collaborators only.
   rounds running find most of their bugs in the fix of the round before, the fixing stops and
   that code is made simpler.
 - One ledger comment on the pull request has a row for each finding: its tier, its origin and
-  what became of it. Every finding also goes in the log under `docs/log/`, with each run's time
-  and cost.
+  what became of it. The row of a Blocker or a Major also names the test, type or lint rule that
+  catches it from now on, or says why nothing can. Every finding also goes in the log under
+  `docs/log/`, with each run's time and cost.
 - A pull request merges only when both reviews are handled, CI is green and the maintainer
   says so. Green CI alone is not enough.
-- Notes-only changes and Dependabot pull requests need no review.
+- A pull request with no code in it (notes, docs, a decision in the spec) gets no review, nor does
+  a Dependabot one. A schema, a recipe, a config file and CI count as code.
 
 The runner needs the `clippa` command and its OpenRouter key on the machine. `--dry-run` makes
 no model call and reports the size and cost.

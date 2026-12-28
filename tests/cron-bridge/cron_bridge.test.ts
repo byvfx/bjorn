@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { EventEnvelope } from "@vfx-harness/contracts";
-import { afterEach, describe, expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import {
   CronBridge,
   CronExpression,
@@ -433,7 +433,7 @@ class FakeBus implements Publisher {
   failOn: ((count: number) => boolean) | null = null;
   calls = 0;
 
-  async publish(subject: string, data: Uint8Array, msgId: string): Promise<{ duplicate: boolean }> {
+  async publish(_subject: string, data: Uint8Array, msgId: string): Promise<{ duplicate: boolean }> {
     this.calls += 1;
     if (this.failOn?.(this.calls)) throw new Error("no responders");
     EventEnvelope.parse(JSON.parse(new TextDecoder().decode(data)));

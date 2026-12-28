@@ -234,7 +234,9 @@ first, agreed with the user, then the schema, then the code.
 
 - The same commands as CI (`.github/workflows/check.yml`, ubuntu + windows):
   - `uv run ruff check packages tests tools recipes` (version and rules pinned in `pyproject.toml`)
-  - `pnpm typecheck`
+  - `pnpm lint` (a function's branches; the limits are in `.oxlintrc.json`, where a file's own
+    ceiling is only ever lowered)
+  - `pnpm typecheck` (unused code too)
   - `pnpm test` (needs `pnpm bus:up`; `SKIP_NATS_TESTS=1` skips the live-bus tests, and
     `VFX_PYTHON` names the Python that runs the mock worker when it isn't `.venv`)
   - `uv run pytest -q`
@@ -296,7 +298,8 @@ first, agreed with the user, then the schema, then the code.
     what became of it (the commit that fixed it, its issue, or why it was declined, with the
     run that shows it wrong). The same table goes to the user here after each round. A finding
     with a row is settled: when a later look reports it again, its row says so and nothing
-    more is written.
+    more is written. The row of a Blocker or a Major also names what catches it from now on (a
+    test, a type, a lint rule), or says why nothing can.
   - Every finding and what became of it goes in the log, with each run's time and cost.
   - The runner needs the `clippa` command with its OpenRouter key on this machine. Its
     prompt, `tools/codereview/codereview_v2.md`, has its own list of project rules, not this
@@ -305,5 +308,6 @@ first, agreed with the user, then the schema, then the code.
     `--model qwen` prints it, posting nothing.
 - Merge only when both reviews are handled (every Blocker and Major fixed, every other finding
   with its row in the ledger), CI is green and the user says so. Green CI alone isn't enough.
-  Notes-only changes (HANDOFF.md, the log) and Dependabot PRs need no review: merge on green CI
-  where it runs and the user's word.
+  A pull request with no code in it (notes, docs, a decision in the spec) gets no review of any
+  kind (user, 2026-12-28), nor does a Dependabot PR: merge on green CI where it runs and the
+  user's word. A schema, a recipe, a config file and CI count as code.

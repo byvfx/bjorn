@@ -191,6 +191,7 @@ function parse(argv: readonly string[]) {
   }
 }
 
+// oxlint-disable-next-line complexity -- one flat case per command
 async function dispatch(argv: readonly string[], io: Io): Promise<number> {
   const { values, positionals } = parse(argv);
   const option = (name: Exclude<keyof typeof OPTIONS, "param" | "target" | "json" | "help">) => values[name];

@@ -106,10 +106,11 @@ uv sync
 pnpm bus:up        # NATS JetStream on 127.0.0.1:4222, streams created
 ```
 
-Then the checks, the same four CI runs:
+Then the checks, the same five CI runs:
 
 ```sh
 uv run ruff check packages tests tools recipes
+pnpm lint
 pnpm typecheck
 pnpm test          # vitest; the live-bus tests need `pnpm bus:up`
 uv run pytest -q
