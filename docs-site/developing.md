@@ -64,7 +64,8 @@ uv run pytest -q
 
 - `pnpm lint` runs oxlint with one rule, a limit on a function's branches, as ruff has for
   Python. A file with a function that was over the limit when it was set has a ceiling of its
-  own in `.oxlintrc.json`, which is lowered and never raised. `pnpm typecheck` also refuses
+  own in `.oxlintrc.json`, which is lowered and never raised; the CLI's `dispatch`, one flat case
+  per command, is excused by a comment and is the only one. `pnpm typecheck` also refuses
   unused variables, parameters and imports; an unused parameter an interface asks for starts
   with `_`.
 - `pnpm test` needs `pnpm bus:up` for its live-bus tests. `SKIP_NATS_TESTS=1` skips them.

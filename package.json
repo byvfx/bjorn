@@ -16,7 +16,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "lint": "oxlint --report-unused-disable-directives packages tests tools vitest.config.ts",
+    "lint": "oxlint --report-unused-disable-directives-severity=error packages tests tools vitest.config.ts",
     "test": "vitest run",
     "bus:up": "docker compose -f infra/docker-compose.yml up -d --wait nats && docker compose -f infra/docker-compose.yml run --rm --build nats-init",
     "bus:down": "docker compose -f infra/docker-compose.yml down",

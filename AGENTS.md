@@ -235,7 +235,7 @@ first, agreed with the user, then the schema, then the code.
 - The same commands as CI (`.github/workflows/check.yml`, ubuntu + windows):
   - `uv run ruff check packages tests tools recipes` (version and rules pinned in `pyproject.toml`)
   - `pnpm lint` (a function's branches; the limits are in `.oxlintrc.json`, where a file's own
-    ceiling is only ever lowered)
+    ceiling is only ever lowered; `dispatch` in `cli.ts` alone is excused by a comment)
   - `pnpm typecheck` (unused code too)
   - `pnpm test` (needs `pnpm bus:up`; `SKIP_NATS_TESTS=1` skips the live-bus tests, and
     `VFX_PYTHON` names the Python that runs the mock worker when it isn't `.venv`)

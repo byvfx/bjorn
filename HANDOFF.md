@@ -55,6 +55,8 @@ Decisions, each open until the user answers:
   An ADR's row changes only on the user's word.
 - **ADR-031's amendment** (12-09: after a rollback the worker keeps the workfile's name, a batch is
   made atomic by a copy, the added tokens) was merged with #29 and never said to be accepted.
+- **ADR-037** (a workfile saved under a session is opened again) was written as accepted on "Yes, build
+  both" (12-11); the user has not read its text.
 - **ADR-047's page:** before or after the rest of the demo. The command is built, the page is not.
 - **The tracking gate of ADR-048** is accepted and not built; the schema and the joining of its
   flags are.
@@ -109,6 +111,9 @@ What the user decided and a session has to know:
 
 ## Open, not started
 
+- **A bug in the approval gate** (log, 12-20): an event keeps the workfile it was admitted in, so one
+  that is retried after another event moved its session works and previews in the new workfile, and
+  its approved export then runs in the old one (`PendingEvent.workfile`, `pi_host.ts`).
 - **Known gaps:** a session's lease has no cross-process lock, so two orchestrators on one sessions
   folder could both take an expired one. A message whose last delivery (the 250th) ends with the
   host dying is dropped by the bus. The dispatcher knows "the event under way, delivered again" by
@@ -118,6 +123,7 @@ What the user decided and a session has to know:
   approval requests; the Nuke worker removes the file an open request names when the same Write is
   previewed again. Several orchestrators on one `logs/audit.jsonl` may put a new day's first lines
   in the day before's rotated file (the docs' security page points here).
+- **An event counts as completed when the model answers**, whether or not it did what the recipe asks.
 - **The recipes:** the layout sweep's export names no frame range, so the published layout has the
   camera and not its move. A render cannot come from the Blender agent yet: every exported file
   fires all of its agent's handoffs.
@@ -126,6 +132,10 @@ What the user decided and a session has to know:
 - **ComfyUI:** the list "Next, after Phase 3's acceptance" in spec 6.12.
 - **Nuke:** a full licence, nodes inside groups, a script of a real size.
 - **Not measured:** a `--scratch-dir` on another drive than the workfile.
+- **The outside review:** not built, a prompt that is told the settled findings (clippa cannot add
+  text after the files yet) and a request without the whole spec.
+- **A cancel** waits 30 s for a call that is moving its files into place: a disk that hangs longer and
+  then recovers leaves a published file behind an answer that says it failed.
 - **Not built, on purpose:** one orchestrator for a whole sequence (ADR-026). A restarted
   orchestrator waits out its sessions' leases (120 s).
 - **Agent optimization** (user, 12-08): issues #12 to #15. Until then: when an agent misbehaves, look

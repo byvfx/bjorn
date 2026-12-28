@@ -6,8 +6,10 @@
   "categories": { "correctness": "off" },
   "plugins": [],
   "rules": { "eslint/complexity": ["error", { "max": 20 }] },
-  // The files with a function over the limit when it was set (2026-12-28), each held at what it
-  // had: lower a number when its function gets simpler, never raise one.
+  // The files with a function over the limit when it was set (2026-12-28). A number is what that
+  // function had, and holds for its whole file: lower it when the function gets simpler, never
+  // raise one. `dispatch` in packages/cli/src/cli.ts has a comment instead, since a ceiling of
+  // its 94 would excuse the rest of that file: no other function gets such a comment.
   "overrides": [
     { "files": ["packages/orchestrator/src/tool_schema.ts"], "rules": { "eslint/complexity": ["error", { "max": 31 }] } },
     { "files": ["packages/cli/src/schedule.ts"], "rules": { "eslint/complexity": ["error", { "max": 27 }] } },
