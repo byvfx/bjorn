@@ -448,5 +448,4 @@ Would be replaced by the chat above, if that is built.
 
 ## Elsewhere
 
-- The `bjorn` command named after the product: HANDOFF.md, "For later".
 - Ingest, shot creation and show setup: ADR-036.

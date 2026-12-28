@@ -9,7 +9,7 @@ ComfyUI and Nuke are built, and each has a page that says what it needs.
 
 | Thing | Status |
 | :--- | :--- |
-| The four checks (lint, typecheck, vitest, pytest) | <span class="bj-badge bj-badge-built">Built</span> |
+| The five checks (ruff, oxlint, typecheck, vitest, pytest) | <span class="bj-badge bj-badge-built">Built</span> |
 | Local NATS JetStream with its three streams (`pnpm bus:up`) | <span class="bj-badge bj-badge-built">Built</span> |
 | The mock worker, started by hand | <span class="bj-badge bj-badge-built">Built</span> |
 | `pnpm bjorn ...`, `bjorn workers` included, and `pnpm cron-bridge` | <span class="bj-badge bj-badge-built">Built</span> |
@@ -67,10 +67,11 @@ stops it. The [event bus](event-bus.md) page describes the streams.
 
 ## Run the checks
 
-These are the same four commands CI runs:
+These are the same five commands CI runs:
 
 ```sh
 uv run ruff check packages tests tools recipes
+pnpm lint
 pnpm typecheck
 pnpm test
 uv run pytest -q

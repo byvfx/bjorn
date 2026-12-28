@@ -34,7 +34,8 @@ MODELS = {
 POSTED = "astra"  # the user, 2026-12-18
 PROMPT_VERSION = "v2"  # codereview_v2.md, beside this file
 
-# What counts as code. The fixtures are left out: with them the files no longer fit in one
+# What is sent: the code, and the spec to judge it by (a pull request that changes the spec and
+# no code gets no review: AGENTS.md, Checks). The fixtures are left out: with them the files no longer fit in one
 # call and clippa sends the diff alone, without the spec in full.
 PATHS = [
     "packages/",
@@ -43,6 +44,7 @@ PATHS = [
     "tools/",
     "recipes/",
     ".github/",
+    ".oxlintrc.json",
     "pyproject.toml",
     "package.json",
     "pnpm-workspace.yaml",

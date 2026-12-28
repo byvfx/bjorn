@@ -49,7 +49,7 @@ class Host implements SessionHost {
   /** Called by `prepare` with the signals it was given. */
   preparing: (signals: { working: () => void }) => void = () => {};
 
-  async prepare(e: EventEnvelope, signals: { working: () => void }): Promise<PiDccAppState | null> {
+  async prepare(_e: EventEnvelope, signals: { working: () => void }): Promise<PiDccAppState | null> {
     this.preparing(signals);
     if (this.prepareError) throw this.prepareError;
     return this.state ?? null;
