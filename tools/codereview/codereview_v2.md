@@ -21,7 +21,9 @@ it supervises the sidecars, runs the agents' sessions and writes `logs/audit.jso
 through a redactor), the `bjorn` command (`packages/cli`), the cockpit
 (`packages/cockpit/blender`: an add-on that is a panel in the artist's own Blender), the
 recipes (`recipes/`: the YAML an agent follows, and `recipes/nuke/shot_comp.py`, which runs
-inside Nuke and writes a shot's comp script), the local bus topology (`infra/`) and the tests
+inside Nuke and writes a shot's comp script), the shot tools (`tools/shot`: `shot_create.py` makes a
+shot from the show's template and the facts file another tool, BjornIO, writes; the tracking scripts
+beside it run inside Blender 5.2), the local bus topology (`infra/`) and the tests
 (`tests/`). A real sidecar runs its blocking DCC calls on one thread beside the
 server's asyncio loop (`DccThread` in common-py): a call that is cancelled or times out while
 the DCC works on it is answered and then the process ends itself, by design, so that the
@@ -78,6 +80,10 @@ Also check the project's own rules, where the change breaks one:
   with the operating system's handler only at a click and only what `core.look_at` passes: in
   a root of the path map or the scratch folder, a known picture or movie type, there, judged
   by name before any lookup and again by what it resolves to;
+- `shot_create.py` takes the facts BjornIO wrote as they are and lets none be typed over them; it
+  leaves `content_flags` out where nobody has said, and never writes an empty list that no person
+  gave; it changes nothing in the client's `in/`, writes over no file, and leaves the whole shot or
+  none of it;
 - what `bpy` does is measured in Blender, not remembered: a claim about it is library behavior;
   so is a claim about what Nuke does, which the worker's comments say was measured in Nuke Indie;
   so is a claim about what ComfyUI does, which is measured in a running ComfyUI or read in its

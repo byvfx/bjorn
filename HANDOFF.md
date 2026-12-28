@@ -1,4 +1,4 @@
-# Bjorn handoff (current state, 2026-12-27)
+# Bjorn handoff (current state, 2026-12-28)
 
 This file is the **current state** between sessions: what is built, what the user decided, what
 is waiting on them, open work, gotchas. Keep it short: update the sections in place, don't append
@@ -39,7 +39,8 @@ user, 12-14, and the docs' FAQ says so). The spec,
   render of `sh010` yet (user, 12-24: "no render yet"). Next: the hero placed and saved by the
   user, the render, the background, then the comp. The recipe `nuke_shot_comp` sets three Reads
   and this script has a fourth, `roto`, so the recipe stops at `read_files` on it: it needs a
-  `roto_uri`, not built. `shot_create.py --nuke` writes the cryptomatte script still, and
+  `roto_uri`, not built. `shot_create.py --nuke` writes the cryptomatte script still (it and the
+  tracking scripts are in `tools/shot` since 12-28, below), and
   `comp_run.ps1` is `sh000`'s alone. BjornIO's `track` kind is merged
   (byvfx/bjornio#7, 12-22, after seven Astra looks; the user stopped the reviews there, so its
   last push was not looked at); the worktree `C:\bjornio-track` can go. BjornIO's own
@@ -67,7 +68,7 @@ user, 12-14, and the docs' FAQ says so). The spec,
   every solver, not explained until a frame is looked at on the user's word. Every track version now
   carries a playblast and per-frame numbers (`playblast_track.py`). ADR-046 is merged
   (https://github.com/byvfx/bjorn/pull/88): `bjorn approval request` and `wait`, and
-  `C:\BjornLive\tools\track_run.ps1`, which tracks, asks with the playblast as the preview, waits
+  `tools/shot/track_run.ps1`, which tracks, asks with the playblast as the preview, waits
   for the user's decision in the cockpit and only then runs `import_track.py`, which now
   refuses a track without an approval and writes its id and `decision_by` on `shotcam`.
   (4) The MCP front. Houdini waits for a heavy scene
@@ -670,9 +671,18 @@ user, 12-14, and the docs' FAQ says so). The spec,
   record before a shot's first run. A tool's `suggested`
   sits beside `gate`, not in it (user, 12-24), so a gate is always a person's. `frames` includes
   the handles and `handles` says how many; `content_flags` left out means nobody has said, and
-  is read as flagged. BjornIO stays a repository of its own for now, and writing a shot's facts
-  in this format is its next step (user, 12-24). `shot_create.py` still writes an empty
-  `content_flags` for every shot, so it has to ask before it makes a client's.
+  is read as flagged. BjornIO stays a repository of its own for now (user, 12-24), and the two are
+  kept in step by this record: BjornIO writes each shot's facts in it (byvfx/bjornio#10) and
+  tests them against this contract (byvfx/bjornio#11), and `tools/shot/shot_create.py` makes the
+  shot from them (branch `shots/create-from-facts`, 12-28). What to know: a shot is made once, so
+  flags said in BjornIO afterwards are put in its `shot.json` by hand (run again, the script lists
+  the differences); a facts file is never typed over; the plate must be in
+  `<sequence>/<shot>/in/plate`, BjornIO's folder setting `{sequence}/{shot}/in/{kind}/{name}`; and
+  a shot with more than one plate is tracked only with `-Plate`, since the record does
+  not say which is the hero; `track_run.ps1` stops where nobody has said the content flags; and a
+  track made before 12-28 is taken as one at 24 fps, so it comes into no layout at another rate. It is
+  still the trial, a script: `bjorn shot create`, by the workers' ops (6.11), is not built. The old
+  copies in `C:\BjornLive\tools` can go once this is merged.
 - **An agent took its own sublayer swap for a wrong guess** (12-26): the pinned scene line,
   `sublayer_stack` in `scene.inspect` on `/`, and the sublayers before and after in
   `diff_summary`. Merged by the user, 12-26 (https://github.com/byvfx/bjorn/pull/98).

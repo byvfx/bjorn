@@ -152,6 +152,17 @@ first, agreed with the user, then the schema, then the code.
   `infra/nats/` with the stream and consumer settings as JSON files in the JetStream API's own
   format (durations in nanoseconds). The tests read the same files.
 - `tests/contract`: vitest (`*.test.ts`) and pytest (`test_*.py`) side by side.
+- `tools/shot`: a shot before any agent works on it, with no model in it (a trial of ADR-036).
+  `shot_create.py` makes a shot from the show's `_template` and its facts: those BjornIO wrote
+  (`<show root>/bjornio/facts/<shot>.facts.json`, a `ShotRecord`), else typed ones. It writes
+  `shot.json` last, all of the shot or nothing, and leaves `content_flags` out where nobody has
+  said. `track_shot.py`, `playblast_track.py` and `import_track.py` run inside Blender 5.2, and
+  `track_run.ps1` runs them in order with a person's approval between (ADR-046). `rate.py` is a
+  frame rate as Blender keeps it: whatever sets a scene's rate takes it from there, since an
+  Alembic camera read at another rate is at the wrong frames. `plates.py` picks the plate and names
+  its other frames; `ending.py` ends a script that Blender runs, since Blender leaves with 0 after
+  a script's error. Tests: `tests/contract/test_shot_create.py`; the tracking itself has none, it is
+  measured on `SYNTH`.
 - `tools/codereview`: the second review of a pull request (see Checks): a prompt and a runner
   for clippa's `codereview`, which sends the pull request to another model.
 - `docs-site/`, `overrides/`, `mkdocs.yml`: the docs site, MkDocs Material, published to

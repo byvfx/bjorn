@@ -51,7 +51,7 @@ flowchart LR
 | :-- | :-- | :-- | :-- |
 | 1 | You type "a delivery came in for SYNTH, bring it in" | MCP front, then `bjornio.py scan` with Gemma on this machine | Scan works. **No MCP front** |
 | 2 | Messy names beside ours, with the evidence and the pictures. You fix one, tick the rest | BjornIO's review page | Works for plates and mattes. A track (when a client sends one) is its own kind (byvfx/bjornio#7, merged 12-22) |
-| 3 | The shot's folders and scenes appear, the camera is solved from the plate, and it sits in the scene with the plate behind it | `shot_create.py`, `track_shot.py`, `import_track.py` in `C:\BjornLive\tools` | Built 12-22 on `sh010`, no model in it. Tracking needs the plate alone; a roto, where one came, checks the line-up |
+| 3 | The shot's folders and scenes appear, the camera is solved from the plate, and it sits in the scene with the plate behind it | `shot_create.py`, `track_shot.py`, `import_track.py` in `tools/shot` | Built 12-22 on `sh010`, no model in it. Tracking needs the plate alone; a roto, where one came, checks the line-up |
 | 4 | You open the scene, place the hero, save. You leave a scale unapplied, on purpose | Your own Blender, with the cockpit panel | Works |
 | 5 | You send it. It is refused, nothing is published. You ask why, apply the scale, save, send again | Blender agent, then the USD agent stages the new version | Works, seen live on 12-11. **The audit log does not say which object failed** |
 | 6 | "Render it" | `C:\BjornLive\tools\render_shot.ps1`: renders the saved scene to the next `render/lighting/<version>` | Works, by hand (12-21). The Blender worker refuses to render |
@@ -99,8 +99,9 @@ Renew before rehearsing if it has come round.
      so a render would also be sent to the USD agent as a layout. Choosing handoffs by what was
      exported is a change to `agents.json`'s contract, so a decision row.
    - *Done when* a saved change shows in the next comp.
-3. **The delivery, the shot and its track.** Built 12-22, outside the repo in `C:\BjornLive\tools`
-   (Blender 5.2), a trial of `bjorn shot create` (ADR-036) and of a tracking step:
+3. **The delivery, the shot and its track.** Built 12-22 in `C:\BjornLive\tools`
+   (Blender 5.2); `shot_create.py` and the tracking are in `tools/shot` since 12-28, and what makes the
+   invented show is still there. A trial of `bjorn shot create` (ADR-036) and of a tracking step:
    - `make_sh010_delivery.py`: the client's plate (`A007C004_261222_R1XX`, 24 RGB EXRs) and roto
      (`A007C004_bg_roto_v2`, 1 on the background) of SYNTH's set (`synth_set.py`: the checker floor
      with a fine noise on it, crate, ball, box, post), on a small dolly; the email; and the camera
@@ -111,7 +112,7 @@ Renew before rehearsing if it has come round.
      survey (the floor catches shadows, the props hold out, the film is transparent), no camera;
      an empty stage; the client-plate ComfyUI workflow. `shot_create.py` copies it into a shot,
      writes the shot record `shot.json` (frames, fps, size, lens, sensor, colour config, flags)
-     and sets the facts in Blender and with `pxr`. It can write the comp script too, with Nuke,
+     and sets the facts in Blender and with `pxr`. Since 12-28 it takes them from the file BjornIO writes. It can write the comp script too, with Nuke,
      but the one keyed by the render's cryptomatte.
    - `sh010`'s comp script was written on 12-24 by `recipes/nuke/shot_comp.py --roto forward.v`:
      the background goes in where the client's roto is 1, and the render goes over by its own
@@ -161,7 +162,7 @@ Renew before rehearsing if it has come round.
      (`playblast.json`: markers, reprojection through the shipped camera, jitter). On `sh010`'s
      track: 0.114 px through the published camera against the solve's 0.113, 6 s. A track that
      passes its checks waits for the user's approval in the cockpit with it as the preview
-     (ADR-046, built and merged 12-23, #88; `C:\BjornLive\tools\track_run.ps1`).
+     (ADR-046, built and merged 12-23, #88; `tools/shot/track_run.ps1`).
    - *Done when* the track's camera lines up with the plate in Blender and in the render: in the
      render, yes; in Blender, `sh010_layout.blend` opens with the camera and the plate behind it
      (looking through it is the user's).
