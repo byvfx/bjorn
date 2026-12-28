@@ -24,6 +24,7 @@ requests and reviews. The last section covers editing these docs.
 | `tests/contract` | Contract tests, vitest (`*.test.ts`) and pytest (`test_*.py`) side by side, and the shared fixtures. |
 | `tests/orchestrator`, `tests/cron-bridge`, `tests/cli` | The TypeScript packages' tests. |
 | `tools/codereview` | A runner and a prompt that send a pull request to another model: the second review of a pull request that changes code. |
+| `tools/shot` | Scripts with no model in them: `shot_create.py` makes a shot from the show's template and its facts, and the rest track its plate in Blender and bring the approved camera into its layout. A trial: there is no `bjorn` command for them yet. |
 | `tools/workspace-packages.mjs` | A Node resolve hook that maps the workspace package names to their sources. |
 | `docs/ARCHITECTURE_SPEC.md` | The architecture spec: the design, the build plan and the decision log. |
 | `docs/log/` | The session diary, one file per month. |

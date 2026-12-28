@@ -199,6 +199,18 @@ loosens what an envelope says.
     }
     ```
 
+`tools/shot/shot_create.py` writes the record when it makes a shot from the show's template:
+
+```bash
+uv run python tools/shot/shot_create.py --show-root <show root> --shot sh010 --blender <blender>
+```
+
+It takes the shot's facts from `<show root>/bjornio/facts/sh010.facts.json`, the file BjornIO
+writes of a client's delivery, or from its own flags where there is no such file (`--help` lists
+them). Where nobody has said which content flags apply, it leaves `content_flags` out and says so.
+It makes a shot once: facts that change later do not reach the record by themselves. Run again, it
+changes nothing and lists where the two differ.
+
 The file is read again each time it matters: when a model is chosen, before each request to a
 cloud model, when an approval is asked for and when an export is handed on. An edit needs no
 restart. It is found through [`path_map.json`](configuration.md#path_mapjson).
