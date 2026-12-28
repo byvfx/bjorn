@@ -85,8 +85,8 @@ Decisions, each open until the user answers:
 - **Plates with camera info** the user may have, to take the lens and sensor from. The Meta drive's
   headers are not read: they are client work.
 - **Things that can be deleted, on the user's word:** the old checkout on the `G:` share, the
-  worktree `C:\bjornio-track`, merged branches on the remote. BjornIO's `frame-checks` branch
-  (three commits, `C:\bjornio`) is not pushed.
+  worktree `C:\bjornio-track`, merged branches on the remote, the copies of `tools/shot`'s scripts in
+  `C:\BjornLive\tools`.
 
 What the user decided and a session has to know:
 
@@ -96,9 +96,15 @@ What the user decided and a session has to know:
   the next agent's session for good ("For good, no lift"), so write the record before a shot's
   first run.
 - `frames` includes the handles, `handles` says how many. `content_flags` left out means nobody has
-  said, and is read as flagged; `shot_create.py` writes an empty list for every shot, so it has to
-  ask before it makes a client's. A tool's `suggested` sits beside `gate`, never in it: a gate is a
+  said, and is read as flagged. A tool's `suggested` sits beside `gate`, never in it: a gate is a
   person's.
+- **A shot is made by `tools/shot/shot_create.py`** (12-28, a trial of ADR-036; `bjorn shot create` is
+  not built) from the facts BjornIO writes, whose format is the shot record; BjornIO stays a
+  repository of its own for now. A shot is made once: flags said in BjornIO afterwards go in its
+  `shot.json` by hand (run again, the script lists the differences). The plate must be in
+  `<sequence>/<shot>/in/plate`. A shot with more than one plate is tracked only with `-Plate`,
+  `track_run.ps1` stops where nobody has said the content flags, and a track made before 12-28 is
+  taken as one at 24 fps, so it comes into no layout at another rate.
 - **Review cost is the user's biggest expense** (12-26): AGENTS.md, Checks, has the rounds' rule.
   OpenRouter refuses a run whose worst case (about $10) is more than the credit, though a run costs
   about $1.90. Open from reviews: https://github.com/byvfx/bjorn/issues/105.
@@ -153,8 +159,8 @@ What the user decided and a session has to know:
   `sh000` and `sh010`; `agents.json` and `path_map.json` are passed with `--agents` and
   `--path-map`; runs are kept in `runs\`. `pwsh -File C:\BjornLive\tools\live_run.ps1` in a window
   with the key set is one live run (`-KeepLast` keeps the sessions, `-ComfyUI` the ComfyUI recipe);
-  `comp_run.ps1`, `track_run.ps1` and `model_sweep.ps1` are beside it. `reset_run.ps1` puts a run
-  aside and deletes nothing. The cockpit's zip is packed again after a change to the add-on.
+  `comp_run.ps1` and `model_sweep.ps1` are beside it (`track_run.ps1` is in `tools/shot` now).
+  `reset_run.ps1` puts a run aside and deletes nothing. The cockpit's zip is packed again after a change to the add-on.
 - **DCCs:** Blender 4.2 LTS, 5.1 and 5.2 (the live Blender agent runs 5.2: 4.2 cannot read a file 5.x
   saved). Nuke Indie 17.1v3, renewed each quarter. Houdini 21.0.671, commercial, `hython` at
   `C:\Program Files\Side Effects Software\Houdini 21.0.671\bin\hython.exe`. Resolve Studio 21.2.
