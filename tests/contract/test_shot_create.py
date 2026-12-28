@@ -244,7 +244,7 @@ def test_a_show_named_in_other_letters_prints_on_any_console(show: Path) -> None
 
 def test_a_folder_that_cannot_be_made_is_told(show: Path) -> None:
     (show / "s010").write_text("a file")
-    with pytest.raises(SystemExit, match="could not be put at"):
+    with pytest.raises(SystemExit, match="could not be made|is a file, where"):
         create(show, *TYPED)
 
 
@@ -263,9 +263,13 @@ def test_the_plate_to_track_is_the_newest_and_never_a_guess(tmp_path: Path) -> N
     came(f"{shot}_pl01_v001")
     with pytest.raises(SystemExit, match="which is the hero"):
         plates.newest(tmp_path)
-    came(f"{shot}_el01_v001", "element")
     came(f"{shot}_el02_v002", "element")
-    assert plates.newest(tmp_path, "element", "el").name == f"{shot}_el01_v001.1001.exr"
+    assert plates.roto(tmp_path) is None
+    came(f"{shot}_el01_v001", "element")
+    assert plates.roto(tmp_path).name == f"{shot}_el01_v001.1001.exr"
+    (tmp_path / "in" / "element" / f"{shot}_el01_v002").mkdir()
+    with pytest.raises(SystemExit, match="has no numbered EXR"):
+        plates.roto(tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -318,6 +322,38 @@ def test_folders_are_one_a_line(show: Path) -> None:
     made = show / "s010" / "sh010"
     assert (made / "in" / "plate").is_dir() and (made / "render" / "final comp").is_dir()
     assert sorted(p.name for p in made.iterdir()) == ["in", "render", "shot.json", "usd"]
+
+
+def test_a_clients_file_where_a_folder_goes_makes_nothing(show: Path) -> None:
+    there = show / "s010" / "sh010" / "in"
+    there.mkdir(parents=True)
+    (there / "plate").write_text("a file")
+    with pytest.raises(SystemExit, match="is a file, where the shot has a folder"):
+        create(show, *TYPED)
+    assert [p.name for p in there.parent.iterdir()] == ["in"]
+
+
+def test_a_shot_that_is_being_made_is_left_to_the_other_run(show: Path) -> None:
+    other = show / "s010" / ".sh010.creating"
+    other.mkdir(parents=True)
+    (other / "half.usda").touch()
+    with pytest.raises(SystemExit, match="is being made now"):
+        create(show, *TYPED)
+    assert (other / "half.usda").exists() and not (show / "s010" / "sh010").exists()
+
+
+@pytest.mark.parametrize("name", ["usd/sh010.usda", "shot.json"])
+def test_two_template_files_of_one_name_make_nothing(show: Path, name: str) -> None:
+    (show / "_template" / name).write_text(STAGE)
+    with pytest.raises(SystemExit, match="and so would"):
+        create(show, *TYPED)
+    assert not (show / "s010").exists()
+
+
+def test_whole_numbers_are_written_whole(show: Path) -> None:
+    say(show, {**FACTS, "frames": [1001.0, 1040.0]})
+    create(show)
+    assert "1001.0" not in (show / "s010" / "sh010" / "shot.json").read_text("utf-8")
 
 
 @pytest.mark.parametrize("folder", ["../../out", "/out", "C:/out", "a/../../out"])

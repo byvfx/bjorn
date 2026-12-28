@@ -39,7 +39,6 @@ import argparse
 import json
 import os
 import re
-import secrets
 import shutil
 import subprocess
 import sys
@@ -192,6 +191,7 @@ def check(facts: dict, a: argparse.Namespace, source: str) -> None:
         raise SystemExit(f"{source} is of {facts['shot']}, not {a.shot}")
     if os.path.normcase(facts["show"]) != os.path.normcase(a.show_root.name):
         raise SystemExit(f"{source} is of the show {facts['show']}, not {a.show_root.name}")
+    facts["frames"] = [int(f) for f in facts["frames"]]  # 1001.0 is a whole number in JSON, not in Python's range
     for name in (facts["sequence"], facts["shot"]):
         if not NAME.fullmatch(name):
             raise SystemExit(f"{name!r} is in files' names: letters, digits, _, - and . only")
@@ -227,6 +227,11 @@ def template_files(template: Path, shot: str) -> dict[Path, Path]:
         if to.parts[0] == "in":
             raise SystemExit(f"{src}: in/ is the client's, and a template puts nothing there")
         files[src] = to.with_name(src.name.replace("template", shot))
+    taken = {Path("shot.json"): "the shot's record"}
+    for src, to in files.items():
+        if (same := Path(os.path.normcase(to))) in taken:
+            raise SystemExit(f"{src} would be {to} in the shot, and so would {taken[same]}")
+        taken[same] = str(src)
     return files
 
 
@@ -298,6 +303,27 @@ def made_already(shot_dir: Path, facts: dict) -> None:
     raise SystemExit("\n".join(says))
 
 
+def clients_folders(shot_dir: Path, folders: list[str]) -> list[Path]:
+    """The template's folders in ``in/``, the client's, none of them where a file of theirs is."""
+    clients = [shot_dir / f for f in folders if Path(f).parts[0] == "in"]
+    for folder in clients:
+        for path in (folder, *folder.parents):
+            if path.exists() and not path.is_dir():
+                raise SystemExit(f"{path} is a file, where the shot has a folder: no shot was made")
+    return clients
+
+
+def claim(staging: Path) -> None:
+    """Makes the folder a shot is built in. It has one name, so one run at a time makes the shot."""
+    try:
+        staging.mkdir(parents=True)
+    except OSError as e:
+        if staging.is_dir():
+            why = "this shot is being made now, or a run broke off: remove it then"
+            raise SystemExit(f"{staging} is there: {why}") from e
+        raise SystemExit(f"{staging} could not be made, so no shot was: {e}") from e
+
+
 def place(staging: Path, shot_dir: Path) -> None:
     """The finished shot where it belongs. All of it or nothing, and its record last."""
     if not shot_dir.exists():
@@ -326,6 +352,8 @@ def main(argv: list[str]) -> int:
     files = template_files(template, a.shot)
     folders = template_folders(template)
     made_already(shot_dir, facts)
+    ours = [f for f in folders if Path(f).parts[0] != "in"]
+    clients = clients_folders(shot_dir, folders)
     record = dict(facts)
     if (a.show_root / "config.ocio").is_file():
         record["colour_config"] = "../../config.ocio"
@@ -350,13 +378,12 @@ def main(argv: list[str]) -> int:
         a.blender = program(a.blender, "blender")
     if a.nuke:
         a.nuke = program(a.nuke, "nuke")
-    staging = shot_dir.with_name(f".{a.shot}.{secrets.token_hex(4)}.creating")
+    staging = shot_dir.with_name(f".{a.shot}.creating")  # one name: whoever makes it makes the shot
+    claim(staging)
     try:
-        staging.mkdir(parents=True)
         build(staging, files, record, a)
-        for folder in folders:
-            if Path(folder).parts[0] != "in":
-                (staging / folder).mkdir(parents=True, exist_ok=True)
+        for folder in ours:
+            (staging / folder).mkdir(parents=True, exist_ok=True)
         if (read_json(facts_file(a.show_root, a.shot)) or typed_facts(a)) != facts:
             raise SystemExit("The facts changed while the shot was made, so none was. Run it again.")
         made_already(shot_dir, facts)
@@ -365,9 +392,12 @@ def main(argv: list[str]) -> int:
         raise SystemExit(f"The shot could not be put at {shot_dir}, and none was made: {e}") from e
     finally:
         shutil.rmtree(staging, ignore_errors=True)
-    for folder in folders:  # those in in/, the client's, which may be there already
-        (shot_dir / folder).mkdir(parents=True, exist_ok=True)
     print("SHOT_CREATED", shot_dir)
+    for folder in clients:  # they may be there already
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            print(f"The shot is made, but not its folder {folder}: {e}", file=sys.stderr)
     return 0
 
 

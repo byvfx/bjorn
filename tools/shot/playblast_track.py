@@ -171,7 +171,7 @@ def playblast(clip, cam, set_collection, plate: Path, record: dict, out: Path, n
               keep_frames: bool = False) -> dict:
     scene = bpy.context.scene
     size = tuple(clip.size)
-    first = record["frames"][0]
+    first, last = record["frames"]
     scene.render.resolution_x, scene.render.resolution_y = size
     scene.render.resolution_percentage = 100
     scene.render.pixel_aspect_x = scene.render.pixel_aspect_y = 1.0
@@ -186,7 +186,7 @@ def playblast(clip, cam, set_collection, plate: Path, record: dict, out: Path, n
     frames_dir.mkdir(parents=True)
     solved = {c.frame for c in clip.tracking.objects.active.reconstruction.cameras}
     per_frame, positions, turns = [], [], []
-    for local in range(1, clip.frame_duration + 1):
+    for local in range(1, last - first + 2):
         frame = local + first - 1
         scene.frame_set(frame)
         positions.append(np.array(cam.matrix_world.to_translation()))

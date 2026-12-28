@@ -73,7 +73,8 @@ $blast = $report.playblast
 $summary = "bring $name's track $Track into its layout: solve $($report.error_px) px, $($report.frames_solved) of $($report.frames) frames, reprojection $($blast.reprojection_px.mean) px (worst $($blast.reprojection_px.worst)), jitter $($blast.jitter_cm.median) cm"
 
 # The camera's own hash is in what is asked: a version made again under a number is another question
-$hash = (Get-FileHash -LiteralPath (Join-Path $folder "${name}_track_${Track}.abc")).Hash.Substring(0, 12).ToLowerInvariant()
+function Get-CameraHash { (Get-FileHash -LiteralPath (Join-Path $folder "${name}_track_${Track}.abc")).Hash.Substring(0, 12).ToLowerInvariant() }
+$hash = Get-CameraHash
 $asked = Invoke-Harness (@('approval', 'request', '--target', $target, '--tool', 'track_shot', '--subject', "track_${Track}_$hash",
     '--summary', $summary, '--preview', $movie, '--ttl', "$TtlSec", '--shot-record', (Join-Path $Shot 'shot.json'), '--json') + $mapArgs + $logArgs)
 if ($asked.Code -ne 0) { $asked.Lines | Write-Host; throw 'The approval request failed' }
@@ -95,6 +96,10 @@ if ($waited.Code -ne 0) {
     exit $waited.Code
 }
 Write-Host "Approved by $($outcome.decision_by)" -ForegroundColor Green
+if ((Get-CameraHash) -ne $hash) {
+    Write-Host "NOT IMPORTED: $Track was made again while its approval was open, so what was approved is not what is there. Run this again to ask about it" -ForegroundColor Red
+    exit 1
+}
 $layout = Join-Path $Shot "layout\${name}_layout.blend"
 & $Blender --background --factory-startup $layout --python (Join-Path $PSScriptRoot 'import_track.py') -- $Shot --track $Track `
     --approval $request.approval_id --approved-by $outcome.decision_by @plateArgs 2>&1 |

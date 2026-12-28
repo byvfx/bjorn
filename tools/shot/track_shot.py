@@ -54,7 +54,7 @@ from mathutils import Matrix, Vector, kdtree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ending import end
-from plates import frame_of, newest, whole
+from plates import frame_of, newest, roto, whole
 from playblast_track import playblast
 from rate import blender_rate
 
@@ -79,11 +79,11 @@ def options(argv: list[str]) -> dict:
 # ---- tracking ----
 
 def track_and_solve(plate: Path, record: dict) -> tuple[bpy.types.MovieClip, dict]:
-    first = record["frames"][0]
+    first, last = record["frames"]
     clip = bpy.data.movieclips.load(str(plate))
     clip.frame_start = first
     scene = bpy.context.scene
-    n = clip.frame_duration
+    n = last - first + 1  # the shot's frames: the plate may have more
     scene.frame_start, scene.frame_end = first, first + n - 1
     # An Alembic file keeps seconds: written at another rate than the layout scene's, the camera
     # would be read there at the wrong frames.
@@ -299,6 +299,8 @@ def line_up(bundles: np.ndarray, cameras: np.ndarray, survey: np.ndarray, score,
                         continue
                     s, r = k * s0, rz @ r0
                     tried.append((score(s, r, k * rz @ t0 + (dx, dy, 0)), s, r, k * rz @ t0 + (dx, dy, 0)))
+    if not tried:
+        raise SystemExit("the solve's floor does not fit on the set's at any scale tried: this shot is for a person to track")
     tried.sort(key=lambda c: -c[0])
 
     def polish(start, score_, tilt=False):
@@ -478,6 +480,11 @@ def main(argv: list[str]) -> int:
     track_dir = shot / "track"
     taken = [int(m[1]) for p in track_dir.iterdir() if (m := VERSION.match(p.name))] if track_dir.is_dir() else []
     version = f"v{max(taken, default=0) + 1:03d}"
+    if len(version) > 4:
+        raise SystemExit(f"{track_dir} has v999, the last number there is")
+    matte_first = None if str(o["matte"]) == "none" else o["matte"] or roto(shot)
+    if matte_first:  # a roto is a check of the line-up when there is one, never needed for it
+        matte_first = whole(matte_first, record["frames"], "--matte none tracks without it")
     print(f"plate {plate}; next track {version}")
     if o["dry_run"]:
         return 0
@@ -488,10 +495,6 @@ def main(argv: list[str]) -> int:
     bundles = np.array([list(tr.bundle) for tr in tracks])
     cameras = np.array([list(c.matrix.to_translation()) for c in clip.tracking.objects.active.reconstruction.cameras])
     survey = survey_points(layout, 120000)
-    try:  # a roto is a check of the line-up when there is one, never needed for it
-        matte_first = None if str(o["matte"]) == "none" else o["matte"] or newest(shot, "element", "el")
-    except SystemExit:
-        matte_first = None
     first = record["frames"][0]
     matte = read_frames(plate, matte_first, list(range(first, first + report["frames"], 4)), clip.size)
     pick = np.random.default_rng(2).choice(len(survey[0]), 6000, replace=False)
@@ -510,7 +513,7 @@ def main(argv: list[str]) -> int:
         report["against_truth"] = against_truth(cam, o["truth"])
 
     failed = [why for ok, why in (
-        (report["error_px"] <= o["max_error"], f"error {report['error_px']} px is above {o['max_error']}"),
+        (clip.tracking.objects.active.reconstruction.average_error <= o["max_error"], f"error {report['error_px']} px is above {o['max_error']}"),
         (report["frames_solved"] == report["frames"], f"{report['frames_solved']} of {report['frames']} frames solved"),
         (plate_score >= MIN_PLATE_SCORE, f"the set seen through the track matches the plate {plate_score:.3f}, under {MIN_PLATE_SCORE}"),
         (roto_check is None or roto_check >= MIN_ROTO_OVERLAP, f"the set's silhouette overlaps the roto {roto_check or 0:.3f}, under {MIN_ROTO_OVERLAP}"),
