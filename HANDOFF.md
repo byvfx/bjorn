@@ -1,4 +1,4 @@
-# Bjorn handoff (current state, 2026-12-28)
+# Bjorn handoff (current state, 2026-12-29)
 
 This file is the **current state** between sessions: what is next, what is waiting on the user,
 what is open, gotchas. A thing that is done leaves this file: its story is in
@@ -108,6 +108,10 @@ What the user decided and a session has to know:
 - **Review cost is the user's biggest expense** (12-26): AGENTS.md, Checks, has the rounds' rule.
   OpenRouter refuses a run whose worst case (about $10) is more than the credit, though a run costs
   about $1.90. Open from reviews: https://github.com/byvfx/bjorn/issues/105.
+- **`run.py --slice` is on trial** (12-29, branch `review/sliced-round-and-claude-loop`): about half
+  of Astra's cost on #95 and #96 with the findings of a full look. Whether it becomes the default is
+  the user's. The Claude reviews before a push are one workflow now (`.claude/workflows/review-loop.js`),
+  not run yet. No local model reviews (12-29: none found anything real).
 - **A pull request with no code gets no review** (12-28: "No code should get no review"), a decision
   in the spec among them.
 - **Code mode (ADR-049)** is a draft the user parked ("much later", if at all), not in the repo.
@@ -139,7 +143,8 @@ What the user decided and a session has to know:
 - **Nuke:** a full licence, nodes inside groups, a script of a real size.
 - **Not measured:** a `--scratch-dir` on another drive than the workfile.
 - **The outside review:** not built, a prompt that is told the settled findings (clippa cannot add
-  text after the files yet) and a request without the whole spec.
+  text after the files yet), and clippa sending the parts that stay the same first, so a later
+  round could get the cached price (an exact repeat costs $0.16 to $0.28; a changed one, full).
 - **A cancel** waits 30 s for a call that is moving its files into place: a disk that hangs longer and
   then recovers leaves a published file behind an answer that says it failed.
 - **Not built, on purpose:** one orchestrator for a whole sequence (ADR-026). A restarted

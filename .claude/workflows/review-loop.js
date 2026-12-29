@@ -1,0 +1,152 @@
+export const meta = {
+  name: 'review-loop',
+  description: "Bjorn's reviews before the first push (AGENTS.md, Checks): checks, Claude's code-review and a fresh Fable pass, each finding run and tiered, Blockers and Majors fixed and committed locally, the fix's diff reviewed again, three rounds at most. Pushes nothing; Astra's round is run.py's.",
+  whenToUse: 'On a branch ready for its first push, or after a push to review what it adds. args: {base?: "origin/main", rounds?: 3}',
+  phases: [
+    { title: 'Checks', detail: 'ruff, lint, typecheck and the tests of what changed' },
+    { title: 'Review', detail: "code-review at high effort and a fresh Fable 5.2 pass" },
+    { title: 'Verify', detail: 'each new finding run, then given a tier and an origin' },
+    { title: 'Fix', detail: 'Blockers, Majors and small Minors, a failing test first, committed locally' },
+  ],
+}
+
+const BASE = (args && args.base) || 'origin/main'
+const ROUNDS = Math.min((args && args.rounds) || 3, 3) // AGENTS.md: three rounds at most
+
+const FINDINGS = {
+  type: 'object',
+  properties: {
+    findings: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          file: { type: 'string' },
+          line: { type: 'integer' },
+          summary: { type: 'string', description: 'the defect, one sentence' },
+          scenario: { type: 'string', description: 'concrete inputs or state, and what goes wrong' },
+        },
+        required: ['file', 'line', 'summary', 'scenario'],
+      },
+    },
+  },
+  required: ['findings'],
+}
+
+const VERDICTS = {
+  type: 'object',
+  properties: {
+    verdicts: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          index: { type: 'integer', description: 'the finding number given in the prompt' },
+          real: { type: 'boolean', description: 'shown by running it (a failing test or a script), not by reading' },
+          evidence: { type: 'string', description: 'what was run and what it printed, or why it is wrong' },
+          tier: { type: 'string', enum: ['Blocker', 'Major', 'Minor', 'Note', 'none'] },
+          origin: { type: 'string', enum: ['change', 'fix', 'main', 'none'] },
+          small_fix: { type: 'boolean', description: 'for a Minor: the fix is small, stays where the finding is, adds no loop, retry or stored state' },
+          test: { type: 'string', description: 'for a Blocker or Major: the test, type or lint rule that catches it from now on, or why nothing can' },
+        },
+        required: ['index', 'real', 'evidence', 'tier', 'origin', 'small_fix'],
+      },
+    },
+  },
+  required: ['verdicts'],
+}
+
+const SHA = { type: 'object', properties: { sha: { type: 'string' } }, required: ['sha'] }
+const CHECKS = {
+  type: 'object',
+  properties: { green: { type: 'boolean' }, failures: { type: 'string' } },
+  required: ['green', 'failures'],
+}
+const FIXED = {
+  type: 'object',
+  properties: {
+    fixed: { type: 'array', items: { type: 'object', properties: { index: { type: 'integer' }, commit: { type: 'string' } }, required: ['index', 'commit'] } },
+    not_fixed: { type: 'array', items: { type: 'object', properties: { index: { type: 'integer' }, why: { type: 'string' } }, required: ['index', 'why'] } },
+  },
+  required: ['fixed', 'not_fixed'],
+}
+
+const head = () => agent('Run `git rev-parse HEAD` in the repository and return its output as sha. Change nothing.',
+  { label: 'head', schema: SHA, model: 'haiku', effort: 'low' }).then(r => r.sha.trim())
+
+const key = f => `${f.file}:${f.summary.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 80)}`
+
+const ledger = []
+const seen = new Set()
+let since = BASE // round 1 reviews the branch; a later round the fix's commits alone
+let fixHeavy = 0
+
+for (let round = 1; round <= ROUNDS; round++) {
+  const span = since === BASE ? `the branch against ${BASE} (\`git diff ${BASE}...HEAD\`)` : `what the last round's fixes added (\`git diff ${since}..HEAD\`)`
+  log(`Round ${round}: ${span}`)
+  const start = await head()
+
+  phase('Checks')
+  const checks = await agent(
+    `In this repository, run the checks of AGENTS.md (Checks) that bear on ${span}: \`uv run ruff check packages tests tools recipes\`, \`pnpm lint\`, \`pnpm typecheck\`, and the vitest and pytest files of the changed areas (SKIP_NATS_TESTS=1 when the bus is not up; the Blender and Nuke tests only where VFX_BLENDER or VFX_NUKE is set). Change nothing. green is true only if every command passed; failures has each failing command and its first lines of output.`,
+    { label: `checks:${round}`, phase: 'Checks', schema: CHECKS, effort: 'low' })
+  if (!checks.green) {
+    log(`Round ${round}: checks fail; the review waits for them`)
+    return { stopped: 'checks fail', failures: checks.failures, ledger }
+  }
+
+  phase('Review')
+  const [own, fable] = await parallel([
+    () => agent(
+      `Review ${span} for correctness bugs with the code-review skill at high effort (invoke the Skill tool: skill "code-review", args "high ${since === BASE ? BASE + '...HEAD' : since + '..HEAD'}"). Report every finding it gives, each with file, line, a one-sentence summary and a concrete failure scenario. Change no file.`,
+      { label: `code-review:${round}`, phase: 'Review', schema: FINDINGS }),
+    () => agent(
+      `You review a change to this repository and know nothing else of it. Read tools/codereview/codereview_v2.md: it is your brief, but unlike its reader you can read any file of the checkout and run read-only commands. The change: ${span}. Find every correctness bug you can trace, each with file, line, a one-sentence summary and a concrete failure scenario. Change no file.`,
+      { label: `fable:${round}`, phase: 'Review', schema: FINDINGS, model: 'fable', effort: 'high', agentType: 'general-purpose' }),
+  ])
+  const found = [own, fable].filter(Boolean).flatMap(r => r.findings)
+  const fresh = found.filter(f => !seen.has(key(f)))
+  fresh.forEach(f => seen.add(key(f)))
+  log(`Round ${round}: ${found.length} findings, ${fresh.length} not seen before`)
+  if (!fresh.length) break
+
+  phase('Verify')
+  const list = fresh.map((f, i) => `${i + 1}. ${f.file}:${f.line}: ${f.summary}\n   ${f.scenario}`).join('\n')
+  const v = await agent(
+    `Check each finding below on this checkout by running it: a failing test or a short script, never by reading alone (AGENTS.md, Checks: on PR #1 half of what three models reported was wrong). Leave any test you wrote uncommitted and say where it is. Then give each real one its tier and origin by AGENTS.md's definitions (Blocker, Major, Minor, Note; origin: the change as first pushed, a fix of an earlier round, or main). Round ${round}; ${round === 1 ? 'nothing has been fixed yet, so no origin is "fix"' : `the fixes of earlier rounds are the commits after ${since === BASE ? BASE : since}`}. Return one verdict per finding, by its number.\n\n${list}`,
+    { label: `verify:${round}`, phase: 'Verify', schema: VERDICTS, effort: 'high' })
+  const verdicts = new Map((v ? v.verdicts : []).map(x => [x.index, x]))
+  const rows = fresh.map((f, i) => ({ round, ...f, ...(verdicts.get(i + 1) || { real: false, evidence: 'no verdict: unverified', tier: 'none', origin: 'none', small_fix: false }) }))
+  const real = rows.filter(r => r.real && r.tier !== 'none')
+  const toFix = real.filter(r => r.tier === 'Blocker' || r.tier === 'Major' || (r.tier === 'Minor' && r.small_fix))
+  const big = real.filter(r => r.tier === 'Blocker' || r.tier === 'Major')
+  log(`Round ${round}: ${real.length} real (${big.length} Blocker or Major), ${toFix.length} to fix`)
+
+  // AGENTS.md: two rounds running with most findings in the fix of the round before, stop.
+  fixHeavy = real.length && real.filter(r => r.origin === 'fix').length * 2 > real.length ? fixHeavy + 1 : 0
+  if (fixHeavy >= 2) {
+    rows.forEach(r => ledger.push({ ...r, outcome: 'stopped: two rounds running found mostly their fixes' }))
+    return { stopped: 'two rounds running found mostly the fixes of the round before: make that corner simpler', ledger }
+  }
+
+  let fixedBy = new Map()
+  if (toFix.length) {
+    phase('Fix')
+    const work = toFix.map((r, i) => `${i + 1}. [${r.tier}] ${r.file}:${r.line}: ${r.summary}\n   ${r.scenario}\n   shown by: ${r.evidence}`).join('\n')
+    const fx = await agent(
+      `Fix each finding below on this branch, a failing test first where there is none yet (the verify step may have left one uncommitted). Keep each fix where its finding is: no new loop, retry or stored state for a Minor. Run the checks of what you touched. Commit each fix locally with a plain descriptive sentence as its message and the repository's attribution line; push nothing. Return the commit of each fix by its number, and what you did not fix and why.\n\n${work}`,
+      { label: `fix:${round}`, phase: 'Fix', schema: FIXED })
+    fixedBy = new Map((fx ? fx.fixed : []).map(x => [toFix[x.index - 1], x.commit]))
+    const notFixed = new Map((fx ? fx.not_fixed : []).map(x => [toFix[x.index - 1], x.why]))
+    rows.forEach(r => ledger.push({ ...r, outcome: fixedBy.get(r) ? `fixed in ${fixedBy.get(r)}` : notFixed.get(r) ? `not fixed: ${notFixed.get(r)}` : !r.real ? 'wrong' : r.tier === 'Minor' || r.tier === 'Note' ? 'an issue labelled found-in-review' : 'not fixed' }))
+  } else {
+    rows.forEach(r => ledger.push({ ...r, outcome: !r.real ? 'wrong' : 'an issue labelled found-in-review' }))
+  }
+
+  // AGENTS.md: again only after a push that fixes a Blocker or a Major.
+  if (!big.some(r => fixedBy.get(r))) break
+  since = start
+  if (round === ROUNDS) log('Three rounds: a fourth is the user\'s to ask for')
+}
+
+return { ledger }

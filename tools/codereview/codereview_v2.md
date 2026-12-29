@@ -32,7 +32,10 @@ place: a worker passes `commit_point()` first, which raises in a cancelled call.
 may add the next phase's packages.
 
 You get the PR's diff against main, then the changed files in full (some may be left out when
-the PR is large). `docs/ARCHITECTURE_SPEC.md` is the single source of truth for the wire; its
+the PR is large). A long file may come cut to the parts near the diff, with its line numbers and
+a marker where lines are left out, and the spec to its headings and the sections the diff names
+or changes: what a marker stands for is still in the file, so report no bug that rests only on
+code or a rule you were not shown. `docs/ARCHITECTURE_SPEC.md` is the single source of truth for the wire; its
 section 6.7 lists the wire details the prose of sections 3 to 6 leaves open. The fixture files
 under `tests/contract/fixtures` are not sent: each is one value judged by four validators (ajv,
 zod, jsonschema, pydantic), which CI requires to agree. You can't run anything or read more
