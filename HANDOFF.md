@@ -109,7 +109,8 @@ What the user decided and a session has to know:
   OpenRouter refuses a run whose worst case (about $10) is more than the credit, though a run costs
   about $1.90. Open from reviews: https://github.com/byvfx/bjorn/issues/105.
 - **`run.py --slice` is on trial** (12-29, branch `review/sliced-round-and-claude-loop`): about half
-  of Astra's cost on #95 and #96 with the findings of a full look. Whether it becomes the default is
+  of Astra's cost on #95 and #96, finding about what a full look did (each lost one the full looks
+  had). A pull request whose long files are new or rewritten saves nothing. Whether it becomes the default is
   the user's. The Claude reviews before a push are one workflow now (`.claude/workflows/review-loop.js`),
   not run yet. No local model reviews (12-29: none found anything real).
 - **A pull request with no code gets no review** (12-28: "No code should get no review"), a decision

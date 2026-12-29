@@ -163,7 +163,9 @@ collaborators only.
     ```
 
 - `--slice` sends the long files cut to the parts near the diff, with their line numbers, and
-  the spec cut to the sections the diff names or changes: about half the cost, on trial.
+  the spec cut to the sections the diff names or changes: about half the cost where long files
+  change in places (nothing where they are new or rewritten, which go whole), on trial. A
+  sliced review says so in its last line.
 
 - `--model grok`, `--model deepseek` or `--model qwen` prints another model's review and posts
   nothing.

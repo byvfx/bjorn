@@ -3,9 +3,11 @@
 No model: plain text work. The diff always goes whole. A file over `LONG` characters is cut:
 code to its first `TOP` lines and `WINDOW` lines either side of each changed line, with its line
 numbers kept; the spec to its headings, the sections the diff names by number ("spec 6.14",
-"section 5.12") in full, and the other sections the diff changes, whole when short and a few lines
-around each change when long. Measured on #95's first push (2026-12-29): about 184k tokens in
-became 82k, $2.04 became $1.06, with the findings of a full look (docs/log/2026-12.md).
+"sections 5.10 and 5.11", "§6.2.1") with their subsections, and the other sections the diff
+changes, whole when short and a few lines around each change when long. A file the cut would not
+make shorter goes whole. Measured on the first pushes of #95 and #96 (2026-12-29): about 184k
+and 166k tokens in became 82k and 48k, and the findings were about what a full look's were
+(docs/log/2026-12.md).
 """
 
 from __future__ import annotations
@@ -17,27 +19,49 @@ TOP = 60  # lines kept at the top of a code file (its imports)
 WINDOW = 40  # lines kept either side of a changed line in a code file
 SECTION_LONG = 8_000  # characters: a changed spec section longer than this is cut too
 SECTION_WINDOW = 3  # lines kept either side of a change in such a section
+WORTH = 0.9  # a cut longer than this share of the file is not worth it: the file goes whole
 SPEC = "docs/ARCHITECTURE_SPEC.md"
 
 _HUNK = re.compile(r"^@@ -[0-9]+(?:,[0-9]+)? \+([0-9]+)(?:,([0-9]+))? @@")
-_HEADING = re.compile(r"^#{1,4} ")
+_HEADING = re.compile(r"^(#{1,4}) ")
 _NUMBER = re.compile(r"^#{1,4} \**([0-9]+(?:\\?\.[0-9]+)*)")
-_NAMED = re.compile(r"\b(?:spec|section|§)\s*([0-9]+\.[0-9]+)", re.IGNORECASE)
+_DOTTED = r"[0-9]+(?:\.[0-9]+)+"
+_NAMED = re.compile(rf"(?:\b(?:spec|sections?)\b|§)\s*({_DOTTED}(?:\s*(?:,|and|or|&)\s*{_DOTTED})*)",
+                    re.IGNORECASE)
+_FENCE = re.compile(r"^\s*(```|~~~)")
+
+
+def lines_of(text: str) -> list[str]:
+    """Lines as git counts them: split at "\\n" only (str.splitlines also splits at a form feed,
+    U+2028 and others, which would move every line number after one)."""
+    rows = text.split("\n")
+    if rows and rows[-1] == "":
+        rows.pop()
+    return [r[:-1] if r.endswith("\r") else r for r in rows]
+
+
+def _path(name: str) -> str:
+    """A `+++` header's path: git quotes a name with other than plain ASCII, with C escapes."""
+    if len(name) > 1 and name[0] == name[-1] == '"':
+        raw = name[1:-1].encode("latin-1", "backslashreplace").decode("unicode_escape")
+        name = raw.encode("latin-1").decode("utf-8", "replace")
+    return name.removeprefix("b/")
 
 
 def changed_lines(diff: str) -> dict[str, set[int]]:
     """For each file of a unified diff, the lines of the new file that were added (1-based), and
-    for each removed line the new file's line after it, so a deletion is near something too."""
+    for each removed line the new file's lines either side of it, so a deletion is near something
+    too, whichever section or function it ended."""
     out: dict[str, set[int]] = {}
     lines: set[int] | None = None
     new = 0
-    for row in diff.splitlines():
+    for row in diff.split("\n"):
         if row.startswith("diff --git "):
             lines, new = None, 0
             continue
         if row.startswith("+++ ") and not new:
-            name = row[4:].strip()
-            lines = None if name == "/dev/null" else out.setdefault(name.removeprefix("b/"), set())
+            name = row[4:].rstrip("\r").strip()
+            lines = None if name == "/dev/null" else out.setdefault(_path(name), set())
             continue
         hunk = _HUNK.match(row)
         if hunk:
@@ -49,7 +73,7 @@ def changed_lines(diff: str) -> dict[str, set[int]]:
             lines.add(new)
             new += 1
         elif row.startswith("-"):
-            lines.add(new)
+            lines.update(n for n in (new - 1, new) if n >= 1)
         elif row.startswith(" "):
             new += 1
     return out
@@ -58,7 +82,7 @@ def changed_lines(diff: str) -> dict[str, set[int]]:
 def slice_code(text: str, changed: set[int], top: int = TOP, window: int = WINDOW) -> str:
     """The file's first `top` lines and `window` lines either side of each changed line, each with
     its line number, and a marker where lines are left out."""
-    rows = text.splitlines()
+    rows = lines_of(text)
     keep = set(range(min(top, len(rows))))
     for n in changed:
         keep |= set(range(max(0, n - 1 - window), min(len(rows), n + window)))
@@ -74,21 +98,54 @@ def slice_code(text: str, changed: set[int], top: int = TOP, window: int = WINDO
     return "\n".join(out)
 
 
+def _headings(rows: list[str]) -> list[tuple[int, int, str]]:
+    """(line, level, number) of each heading outside a code fence."""
+    out, fenced = [], False
+    for i, row in enumerate(rows):
+        if _FENCE.match(row):
+            fenced = not fenced
+            continue
+        head = _HEADING.match(row)
+        if head and not fenced:
+            number = _NUMBER.match(row)
+            out.append((i, len(head[1]), number[1].replace("\\", "") if number else ""))
+    return out
+
+
+def named_sections(diff: str, numbers: set[str]) -> set[str]:
+    """The section numbers the diff names, each taken to the nearest heading that has one
+    ("6.2.1" is 6.2 where the spec has no 6.2.1)."""
+    out = set()
+    for group in _NAMED.findall(diff):
+        for n in re.findall(_DOTTED, group):
+            while n not in numbers and "." in n:
+                n = n.rsplit(".", 1)[0]
+            if n in numbers:
+                out.add(n)
+    return out
+
+
 def slice_spec(text: str, changed: set[int], diff: str) -> str:
     """The spec's headings, the sections the diff names by number, and the sections it changes."""
-    rows = text.splitlines()
-    heads = [i for i, row in enumerate(rows) if _HEADING.match(row)]
-    named = set(_NAMED.findall(diff))
+    rows = lines_of(text)
+    heads = _headings(rows)
+    named = named_sections(diff, {n for _, _, n in heads if n})
     touched = {n - 1 for n in changed}
     parts = ["[The spec, cut: the sections the diff names or changes. Its headings in full:]",
-             "\n".join(rows[h] for h in heads)]
-    for k, start in enumerate(heads):
-        end = heads[k + 1] if k + 1 < len(heads) else len(rows)
-        number = _NUMBER.match(rows[start])
+             "\n".join(rows[h] for h, _, _ in heads)]
+    whole_until = -1  # the end of a named section taken with its subsections
+    for k, (start, level, number) in enumerate(heads):
+        end = heads[k + 1][0] if k + 1 < len(heads) else len(rows)
+        if start < whole_until:
+            continue
+        if number and number in named:
+            # with its subsections: up to the next heading of its level or above
+            stop = next((h for h, lv, _ in heads[k + 1:] if lv <= level), len(rows))
+            parts.append("\n".join(rows[start:stop]))
+            whole_until = stop
+            continue
         hit = sorted(t for t in touched if start <= t < end)
-        if number and number[1].replace("\\", "") in named:
-            parts.append("\n".join(rows[start:end]))
-        elif hit and sum(len(r) + 1 for r in rows[start:end]) > SECTION_LONG:
+        if hit and sum(len(r) + 1 for r in rows[start:end]) > SECTION_LONG:
             keep = sorted({start} | {i for t in hit for i in range(max(start, t - SECTION_WINDOW),
                                                                    min(end, t + SECTION_WINDOW + 1))})
             out, last = [], start - 1
@@ -97,6 +154,8 @@ def slice_spec(text: str, changed: set[int], diff: str) -> str:
                     out.append("[... part of this section left out ...]")
                 out.append(rows[i])
                 last = i
+            if last < end - 1:
+                out.append("[... the rest of this section left out ...]")
             parts.append("\n".join(out))
         elif hit:
             parts.append("\n".join(rows[start:end]))
@@ -104,14 +163,15 @@ def slice_spec(text: str, changed: set[int], diff: str) -> str:
 
 
 def slice_files(files: dict[str, str], diff: str) -> dict[str, str]:
-    """Each changed file as it goes in the request: whole when short, cut when long."""
+    """Each changed file as it goes in the request: whole when short or when the cut would keep
+    most of it (a new or rewritten file), cut otherwise."""
     changed = changed_lines(diff)
     out = {}
     for name, text in files.items():
-        if len(text) <= LONG:
-            out[name] = text
-        elif name == SPEC:
-            out[name] = slice_spec(text, changed.get(name, set()), diff)
-        else:
-            out[name] = slice_code(text, changed.get(name, set()))
+        out[name] = text
+        if len(text) > LONG:
+            cut = (slice_spec(text, changed.get(name, set()), diff) if name == SPEC
+                   else slice_code(text, changed.get(name, set())))
+            if len(cut) < WORTH * len(text):
+                out[name] = cut
     return out

@@ -42,10 +42,24 @@ def gather(cfg: dict, base: str, head: str, root: Path) -> dict:
     user = user[:head_len] + rest
     print(f"codereview: sliced {len(g['user']):,} characters to {len(user):,} "
           f"({len(shown)} files cut)", file=sys.stderr, flush=True)
-    return {**g, "user": user, "left_out": left_out}
+    return {**g, "user": user, "left_out": left_out, "sliced": shown}
+
+
+_call = codereview.call
+
+
+def call(cfg: dict, g: dict, dry_run: bool = False) -> tuple[str, dict]:
+    """clippa's call, and a last line saying the review was of a cut request: the comment on the
+    pull request would read the same as a full look's otherwise."""
+    text, info = _call(cfg, g, dry_run)
+    if text and g.get("sliced"):
+        text += (f"\n\n_A sliced look (`run.py --slice`): {', '.join(g['sliced'])} sent cut to the "
+                 "parts near the diff._")
+    return text, info
 
 
 if __name__ == "__main__":
     codereview.gather = gather
+    codereview.call = call
     sys.argv = ["clippa", *sys.argv[1:]]
     cli.main()

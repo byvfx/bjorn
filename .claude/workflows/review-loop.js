@@ -109,8 +109,8 @@ for (let round = 1; round <= ROUNDS; round++) {
       `You review a change to this repository and know nothing else of it. Read tools/codereview/codereview_v2.md: it is your brief, but unlike its reader you can read any file of the checkout and run read-only commands. The change: ${span}. Find every correctness bug you can trace, each with file, line, a one-sentence summary and a concrete failure scenario. Change no file.`,
       { label: `fable:${round}`, phase: 'Review', schema: FINDINGS, model: 'fable', effort: 'high', agentType: 'general-purpose' }),
   ])
-  if (!own && !fable) return stop('neither review gave anything')
-  if (!own || !fable) log(`Round ${round}: ${own ? 'the Fable pass' : 'code-review'} gave nothing; going on with the other`)
+  // AGENTS.md wants both: one that gave nothing is no clean round.
+  if (!own || !fable) return stop(`${own ? 'the Fable pass' : fable ? 'code-review' : 'neither review'} gave nothing: the round is not done`)
   unreviewed = []
   const found = [own, fable].filter(Boolean).flatMap(r => r.findings)
   const fresh = found.filter(f => !seen.has(key(f)))
@@ -121,7 +121,7 @@ for (let round = 1; round <= ROUNDS; round++) {
   phase('Verify')
   const list = fresh.map((f, i) => `${i + 1}. ${f.file}:${f.line}: ${f.summary}\n   ${f.scenario}`).join('\n')
   const v = await agent(
-    `Check each finding below on this checkout by running it: a failing test or a short script, never by reading alone (AGENTS.md, Checks: on PR #1 half of what three models reported was wrong). Write what you run in a folder outside the checkout (the system's temporary folder), not in the repository, leave the checkout as you found it, and give the path in the evidence. Then give each real one its tier and origin by AGENTS.md's definitions (Blocker, Major, Minor, Note; origin: the change as first pushed, a fix of an earlier round, or main). Round ${round}; ${round === 1 ? 'nothing has been fixed yet, so no origin is "fix"' : `the fixes of earlier rounds are the commits after ${since}`}. Return one verdict per finding, by its number.\n\n${list}`,
+    `Check each finding below on this checkout by running it: a failing test or a short script, never by reading alone (AGENTS.md, Checks: on PR #1 half of what three models reported was wrong). Write what you run in a folder outside the checkout (the system's temporary folder), not in the repository, leave the checkout as you found it, and give the path in the evidence. Then give each real one its tier and origin by AGENTS.md's definitions (Blocker, Major, Minor, Note; origin: the change as first pushed, a fix of an earlier round, or main). Round ${round}; ${round === 1 ? `a commit after ${BASE} that fixed a finding of an earlier review (its message says so) is a "fix" too` : `the fixes of earlier rounds are the commits after ${since}`}. Return one verdict per finding, by its number.\n\n${list}`,
     { label: `verify:${round}`, phase: 'Verify', schema: VERDICTS, effort: 'high' })
   if (!v) {
     fresh.forEach(r => ledger.push({ round, ...r, outcome: 'unverified: the verify step gave nothing' }))
@@ -129,6 +129,9 @@ for (let round = 1; round <= ROUNDS; round++) {
   }
   const verdicts = new Map(v.verdicts.map(x => [x.index, x]))
   const rows = fresh.map((f, i) => ({ round, ...f, ...(verdicts.get(i + 1) || { unverified: true, real: false, evidence: 'no verdict', tier: 'none', origin: 'none', small_fix: false }) }))
+  // Seen means settled: a finding with no verdict, or one this round fixes, may be reported again
+  // (a fix that did not hold), and is then judged again.
+  rows.filter(r => r.unverified).forEach(r => seen.delete(key(r)))
   const real = rows.filter(r => r.real && r.tier !== 'none')
   const toFix = real.filter(r => r.tier === 'Blocker' || r.tier === 'Major' || (r.tier === 'Minor' && r.small_fix))
   const big = real.filter(r => r.tier === 'Blocker' || r.tier === 'Major')
@@ -138,7 +141,8 @@ for (let round = 1; round <= ROUNDS; round++) {
   // AGENTS.md: two rounds running with most findings in the fix of the round before, stop.
   fixHeavy = real.length && real.filter(r => r.origin === 'fix').length * 2 > real.length ? fixHeavy + 1 : 0
   if (fixHeavy >= 2) {
-    rows.forEach(r => ledger.push({ ...r, outcome: 'stopped: two rounds running found mostly their fixes' }))
+    rows.forEach(r => ledger.push({ ...r, outcome: r.unverified ? 'unverified: no verdict' : !r.real ? 'wrong'
+      : `not fixed: the loop stopped (two rounds running found mostly their fixes)` }))
     return stop('two rounds running found mostly the fixes of the round before: make that corner simpler')
   }
 
@@ -151,10 +155,11 @@ for (let round = 1; round <= ROUNDS; round++) {
       `Fix each finding below on this branch, a failing test in the repository first (the verify step's scripts are outside the checkout; use them as a guide). Keep each fix where its finding is: no new loop, retry or stored state for a Minor. Run the checks of what you touched. Commit each fix locally with a plain descriptive sentence as its message and the repository's attribution line; push nothing. Return the commit of each fix by its number, and what you did not fix and why.\n\n${work}`,
       { label: `fix:${round}`, phase: 'Fix', schema: FIXED })
     if (!fx) {
-      rows.forEach(r => ledger.push({ ...r, outcome: toFix.includes(r) ? 'not fixed: the fix step gave nothing; check the branch for its commits' : !r.real ? (r.unverified ? 'unverified' : 'wrong') : 'an issue labelled found-in-review' }))
+      rows.forEach(r => ledger.push({ ...r, outcome: toFix.includes(r) ? 'not fixed: the fix step gave nothing; check the branch for its commits' : r.unverified ? 'unverified' : !r.real ? 'wrong' : 'not fixed: the loop stopped' }))
       return stop('the fix step gave nothing: check the branch for commits it may have made')
     }
     fixedBy = new Map(fx.fixed.filter(x => toFix[x.index - 1]).map(x => [toFix[x.index - 1], x.commit]))
+    fixedBy.forEach((_, r) => seen.delete(key(r)))
     notFixed = new Map(fx.not_fixed.filter(x => toFix[x.index - 1]).map(x => [toFix[x.index - 1], x.why]))
   }
   rows.forEach(r => ledger.push({ ...r, outcome:
@@ -163,14 +168,16 @@ for (let round = 1; round <= ROUNDS; round++) {
       : r.unverified ? 'unverified: no verdict'
       : !r.real ? 'wrong'
       : toFix.includes(r) ? 'not fixed: the fix step did not say'
-      : 'an issue labelled found-in-review' }))
+      : r.tier === 'none' ? 'real, with no tier: give it one'
+      : r.tier === 'Note' && r.origin !== 'main' ? 'a Note: no issue'
+      : 'to become an issue labelled found-in-review (not made by the loop)' }))
 
   // AGENTS.md: a fix made for a review gets this review. (Astra's later round is another rule:
   // only after a fix of a Blocker or a Major.)
   unreviewed = [...fixedBy.values()]
   if (!unreviewed.length) break
   since = start
-  if (round === ROUNDS) log("Three rounds: the last round's fixes are unreviewed, and a fourth is the user's to ask for")
+  if (round === ROUNDS) log(`${ROUNDS} round${ROUNDS === 1 ? '' : 's'}: the last round's fixes are unreviewed, and another is the user's to ask for`)
 }
 
 return { ledger, unreviewed_fixes: unreviewed }

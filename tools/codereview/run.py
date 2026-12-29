@@ -6,6 +6,7 @@ project's prompt and paths. One model call on the diff against the base plus the
     uv run python tools/codereview/run.py --model qwen     Qwen, printed (a second opinion)
     uv run python tools/codereview/run.py --slice --pr 1   the long files cut to what is near
                                                            the diff (slicing.py): about half the cost
+                                                           where long files change in places
 
 Needs the `clippa` command and its OpenRouter key (clippa's own config). clippa keeps one review
 comment on a pull request and edits it in place, so only the default model is posted.
@@ -47,6 +48,7 @@ PATHS = [
     "tools/",
     "recipes/",
     ".github/",
+    ".claude/workflows/",
     ".oxlintrc.json",
     "pyproject.toml",
     "package.json",
