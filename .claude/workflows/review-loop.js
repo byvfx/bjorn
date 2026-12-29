@@ -82,6 +82,15 @@ const seen = new Set()
 let since = BASE // round 1 reviews the branch; a later round the fixes' commits alone
 let fixHeavy = 0
 let unreviewed = [] // fix commits no review has seen yet
+// What became of a row that the fix step did not fix, whether the loop goes on or stops.
+const settled = (r, stopped) =>
+  r.unverified ? 'unverified: no verdict'
+    : !r.real ? 'wrong'
+    : stopped && r.toFix ? `not fixed: the loop stopped (${stopped})`
+    : r.toFix ? 'not fixed: the fix step did not say'
+    : r.tier === 'none' ? 'real, with no tier: give it one'
+    : r.tier === 'Note' && r.origin !== 'main' ? 'a Note: no issue'
+    : 'to become an issue labelled found-in-review (not made by the loop)'
 const stop = (why, more) => ({ stopped: why, ...(more || {}), ledger, unreviewed_fixes: unreviewed })
 
 for (let round = 1; round <= ROUNDS; round++) {
@@ -129,11 +138,12 @@ for (let round = 1; round <= ROUNDS; round++) {
   }
   const verdicts = new Map(v.verdicts.map(x => [x.index, x]))
   const rows = fresh.map((f, i) => ({ round, ...f, ...(verdicts.get(i + 1) || { unverified: true, real: false, evidence: 'no verdict', tier: 'none', origin: 'none', small_fix: false }) }))
-  // Seen means settled: a finding with no verdict, or one this round fixes, may be reported again
-  // (a fix that did not hold), and is then judged again.
+  // Seen means settled (AGENTS.md: a finding with a row is not written again), but for one with
+  // no verdict, which is judged again when reported again.
   rows.filter(r => r.unverified).forEach(r => seen.delete(key(r)))
   const real = rows.filter(r => r.real && r.tier !== 'none')
   const toFix = real.filter(r => r.tier === 'Blocker' || r.tier === 'Major' || (r.tier === 'Minor' && r.small_fix))
+  toFix.forEach(r => { r.toFix = true })
   const big = real.filter(r => r.tier === 'Blocker' || r.tier === 'Major')
   const missing = rows.filter(r => r.unverified).length
   log(`Round ${round}: ${real.length} real (${big.length} Blocker or Major), ${toFix.length} to fix${missing ? `, ${missing} with no verdict` : ''}`)
@@ -141,8 +151,7 @@ for (let round = 1; round <= ROUNDS; round++) {
   // AGENTS.md: two rounds running with most findings in the fix of the round before, stop.
   fixHeavy = real.length && real.filter(r => r.origin === 'fix').length * 2 > real.length ? fixHeavy + 1 : 0
   if (fixHeavy >= 2) {
-    rows.forEach(r => ledger.push({ ...r, outcome: r.unverified ? 'unverified: no verdict' : !r.real ? 'wrong'
-      : `not fixed: the loop stopped (two rounds running found mostly their fixes)` }))
+    rows.forEach(r => ledger.push({ ...r, outcome: settled(r, 'two rounds running found mostly their fixes') }))
     return stop('two rounds running found mostly the fixes of the round before: make that corner simpler')
   }
 
@@ -155,22 +164,14 @@ for (let round = 1; round <= ROUNDS; round++) {
       `Fix each finding below on this branch, a failing test in the repository first (the verify step's scripts are outside the checkout; use them as a guide). Keep each fix where its finding is: no new loop, retry or stored state for a Minor. Run the checks of what you touched. Commit each fix locally with a plain descriptive sentence as its message and the repository's attribution line; push nothing. Return the commit of each fix by its number, and what you did not fix and why.\n\n${work}`,
       { label: `fix:${round}`, phase: 'Fix', schema: FIXED })
     if (!fx) {
-      rows.forEach(r => ledger.push({ ...r, outcome: toFix.includes(r) ? 'not fixed: the fix step gave nothing; check the branch for its commits' : r.unverified ? 'unverified' : !r.real ? 'wrong' : 'not fixed: the loop stopped' }))
+      rows.forEach(r => ledger.push({ ...r, outcome: settled(r, 'the fix step gave nothing; check the branch for its commits') }))
       return stop('the fix step gave nothing: check the branch for commits it may have made')
     }
     fixedBy = new Map(fx.fixed.filter(x => toFix[x.index - 1]).map(x => [toFix[x.index - 1], x.commit]))
-    fixedBy.forEach((_, r) => seen.delete(key(r)))
     notFixed = new Map(fx.not_fixed.filter(x => toFix[x.index - 1]).map(x => [toFix[x.index - 1], x.why]))
   }
   rows.forEach(r => ledger.push({ ...r, outcome:
-    fixedBy.get(r) ? `fixed in ${fixedBy.get(r)}`
-      : notFixed.get(r) ? `not fixed: ${notFixed.get(r)}`
-      : r.unverified ? 'unverified: no verdict'
-      : !r.real ? 'wrong'
-      : toFix.includes(r) ? 'not fixed: the fix step did not say'
-      : r.tier === 'none' ? 'real, with no tier: give it one'
-      : r.tier === 'Note' && r.origin !== 'main' ? 'a Note: no issue'
-      : 'to become an issue labelled found-in-review (not made by the loop)' }))
+    fixedBy.get(r) ? `fixed in ${fixedBy.get(r)}` : notFixed.get(r) ? `not fixed: ${notFixed.get(r)}` : settled(r) }))
 
   // AGENTS.md: a fix made for a review gets this review. (Astra's later round is another rule:
   // only after a fix of a Blocker or a Major.)

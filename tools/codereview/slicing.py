@@ -26,7 +26,7 @@ _HUNK = re.compile(r"^@@ -[0-9]+(?:,[0-9]+)? \+([0-9]+)(?:,([0-9]+))? @@")
 _HEADING = re.compile(r"^(#{1,4}) ")
 _NUMBER = re.compile(r"^#{1,4} \**([0-9]+(?:\\?\.[0-9]+)*)")
 _DOTTED = r"[0-9]+(?:\.[0-9]+)+"
-_NAMED = re.compile(rf"(?:\b(?:spec|sections?)\b|§)\s*({_DOTTED}(?:\s*(?:,|and|or|&)\s*{_DOTTED})*)",
+_NAMED = re.compile(rf"(?:\b(?:spec|sections?)\b|§)\s*({_DOTTED}(?:\s*(?:,\s*(?:and|or)?|and|or|&)\s*{_DOTTED})*)",
                     re.IGNORECASE)
 _FENCE = re.compile(r"^\s*(```|~~~)")
 
@@ -113,12 +113,12 @@ def _headings(rows: list[str]) -> list[tuple[int, int, str]]:
 
 
 def named_sections(diff: str, numbers: set[str]) -> set[str]:
-    """The section numbers the diff names, each taken to the nearest heading that has one
-    ("6.2.1" is 6.2 where the spec has no 6.2.1)."""
+    """The section numbers the diff names that the spec has. One it has not is taken to its
+    nearest parent with a dot ("6.6.4" is 6.6), never to a whole chapter ("6.15" is nothing)."""
     out = set()
     for group in _NAMED.findall(diff):
         for n in re.findall(_DOTTED, group):
-            while n not in numbers and "." in n:
+            while n not in numbers and n.count(".") > 1:
                 n = n.rsplit(".", 1)[0]
             if n in numbers:
                 out.add(n)
@@ -139,8 +139,9 @@ def slice_spec(text: str, changed: set[int], diff: str) -> str:
         if start < whole_until:
             continue
         if number and number in named:
-            # with its subsections: up to the next heading of its level or above
-            stop = next((h for h, lv, _ in heads[k + 1:] if lv <= level), len(rows))
+            # with its subsections, by number: the spec writes 6.2.1 at 6.2's own level
+            stop = next((h for h, lv, n in heads[k + 1:]
+                         if lv <= level and not n.startswith(number + ".")), len(rows))
             parts.append("\n".join(rows[start:stop]))
             whole_until = stop
             continue

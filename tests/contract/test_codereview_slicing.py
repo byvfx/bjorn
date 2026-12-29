@@ -110,13 +110,17 @@ def test_the_spec_keeps_its_headings_and_the_sections_the_diff_names_or_changes(
     ("spec 5.9, 6.6", ["5.9 Nine", "6.6 Six"], ["6.2 Two"]),
     ("section 6.2.1", ["6.2.1 Ops"], ["6.2 Two"]),  # the subsection, not its parent's first part
     ("§6.2", ["6.2 Two", "6.2.1 Ops"], ["6.6 Six"]),  # a section with its subsections
-    ("section 6.6.4", ["6.6 Six"], ["6.2 Two"]),  # no 6.6.4: the nearest heading that has a number
+    ("section 6.6.4", ["6.6 Six"], ["6.2 Two"]),  # no 6.6.4: its parent
+    ("spec 6.15", [], ["6.2 Two", "6.6 Six", "6.2.1 Ops"]),  # no 6.15, and no whole chapter 6
+    ("sections 5.9, 6.2.1, and 6.6", ["5.9 Nine", "6.2.1 Ops", "6.6 Six"], ["6.2 Two"]),
+    ("section 5.9, or 6.6", ["5.9 Nine", "6.6 Six"], ["6.2 Two"]),
 ])
 def test_the_spec_sections_named_in_this_repositorys_ways(tmp_path: Path, named: str, sent: list[str],
                                                           not_sent: list[str]) -> None:
     filler = "".join(f"A rule, number {i}, that goes on.\n" for i in range(300))
-    text = ("# **Spec**\n\n## **5.9 Nine**\n\nnine body\n\n## **6.2 Two**\n\ntwo body\n\n"
-            "### 6.2.1 Ops\n\nops body\n\n## **6.6 Six**\n\nsix body\n\n## **12 Prompts**\n\n"
+    text = ("# **5\\. Five**\n\n## **5.9 Nine**\n\nnine body\n\n"
+            "# **6\\. Six chapter**\n\nchapter body\n\n## **6.2 Two**\n\ntwo body\n\n"
+            "## **6.2.1 Ops**\n\nops body\n\n## **6.6 Six**\n\nsix body\n\n## **12 Prompts**\n\n"
             "```\n### 6.6 not a heading, in a fence\nfenced body\n```\n\n" + filler)
     diff = diff_of(tmp_path, {"code.ts": "a\n"}, {"code.ts": f"b // {named}\n"})
     out = slicing.slice_spec(text, set(), diff)
@@ -124,7 +128,7 @@ def test_the_spec_sections_named_in_this_repositorys_ways(tmp_path: Path, named:
         assert f"{title.split(' ', 1)[1].lower()} body" in out, title
     for title in not_sent:
         assert f"{title.split(' ', 1)[1].lower()} body" not in out, title
-    assert "fenced body" not in out
+    assert "fenced body" not in out and "chapter body" not in out
     assert "not a heading, in a fence" not in out.split("[The spec, cut")[1].split("\n\n")[1]
 
 
