@@ -123,8 +123,15 @@ for (let round = 1; round <= ROUNDS; round++) {
   unreviewed = []
   const found = [own, fable].filter(Boolean).flatMap(r => r.findings)
   const fresh = found.filter(f => !seen.has(key(f)))
+  // A finding with a row is settled: a repeat is said on its row, never a second row. A repeat of
+  // one fixed means that fix may not hold, so the loop stops there instead of ending clean.
+  const again = ledger.filter(r => found.some(f => key(f) === key(r)))
+  again.forEach(r => { r.outcome += ` (reported again in round ${round})` })
   fresh.forEach(f => seen.add(key(f)))
   log(`Round ${round}: ${found.length} findings, ${fresh.length} not seen before`)
+  if (again.some(r => r.outcome.startsWith('fixed in'))) {
+    return stop('a finding marked fixed was reported again: check that its fix holds')
+  }
   if (!fresh.length) break
 
   phase('Verify')
