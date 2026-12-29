@@ -38,7 +38,15 @@ def test_changed_lines_are_the_new_files_added_lines(tmp_path: Path) -> None:
                    {"x.ts": new, "y.ts": numbered(50).replace("line 30\n", "")})
     changed = slicing.changed_lines(diff)
     assert changed["x.ts"] == {11, 81}
-    assert changed["y.ts"] == {30}  # a hunk that only removes gives the line after it
+    assert changed["y.ts"] == {30}  # a removal gives the line after it
+
+
+def test_every_removal_in_a_hunk_is_near_a_kept_line(tmp_path: Path) -> None:
+    old = numbered(300)
+    new = "".join(f"line {i}\n" for i in range(1, 301) if i % 5 or i > 195)
+    new = new.replace("line 200\n", "line 200\nadded\n")
+    changed = slicing.changed_lines(diff_of(tmp_path, {"x.ts": old}, {"x.ts": new}))["x.ts"]
+    assert {4 * k + 1 for k in range(1, 40)} <= changed  # after each removed line, in the new file
 
 
 def test_a_long_file_is_cut_near_its_changes_and_a_short_one_goes_whole(tmp_path: Path) -> None:

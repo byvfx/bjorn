@@ -26,22 +26,14 @@ _NAMED = re.compile(r"\b(?:spec|section|§)\s*([0-9]+\.[0-9]+)", re.IGNORECASE)
 
 
 def changed_lines(diff: str) -> dict[str, set[int]]:
-    """For each file of a unified diff, the lines of the new file that were added (1-based). A
-    hunk that only removes lines gives the line after the removal, so a deletion is near something
-    too."""
+    """For each file of a unified diff, the lines of the new file that were added (1-based), and
+    for each removed line the new file's line after it, so a deletion is near something too."""
     out: dict[str, set[int]] = {}
     lines: set[int] | None = None
-    new = removed = 0
-    added = False
-
-    def flush() -> None:  # the hunk that ends here removed lines only
-        if lines is not None and removed and not added:
-            lines.add(removed)
-
+    new = 0
     for row in diff.splitlines():
         if row.startswith("diff --git "):
-            flush()
-            lines, new, removed = None, 0, 0
+            lines, new = None, 0
             continue
         if row.startswith("+++ ") and not new:
             name = row[4:].strip()
@@ -49,21 +41,17 @@ def changed_lines(diff: str) -> dict[str, set[int]]:
             continue
         hunk = _HUNK.match(row)
         if hunk:
-            flush()
             new = int(hunk[1])
-            removed, added = 0, False
             continue
         if lines is None or not new:
             continue
         if row.startswith("+"):
             lines.add(new)
-            added = True
             new += 1
         elif row.startswith("-"):
-            removed = removed or max(new, 1)
+            lines.add(new)
         elif row.startswith(" "):
             new += 1
-    flush()
     return out
 
 

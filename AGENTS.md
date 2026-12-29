@@ -280,8 +280,9 @@ first, agreed with the user, then the schema, then the code.
   - **The loop of the two** (2026-12-29): `.claude/workflows/review-loop.js` runs them
     together: the checks, both reviews, a step that runs each finding and gives it a tier and
     an origin, and one that fixes what is fixed (below) and commits it locally, then both
-    reviews again on the fixes' own diff, three rounds at most and with the stop rules below.
-    It pushes nothing and returns the ledger's rows. It runs on the Max plan, not on
+    reviews again on the fixes' own diff after any fix, three rounds at most, stopping as the
+    rounds below do when they run mostly in the fixes. It pushes nothing and returns the
+    ledger's rows and the fixes of a last round that no review has seen. It runs on the Max plan, not on
     OpenRouter. No local model reviews: on 12-29 gemma4 12B and qwen3.5 9B, on this machine's
     GPU, found none of the six real findings in one file of #95 and made up others.
   - **Astra's** (`openai/gpt-6.3-astra`; user, 2026-12-18, in place of Copilot, whose review
