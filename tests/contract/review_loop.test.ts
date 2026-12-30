@@ -42,4 +42,24 @@ describe("review-loop workflow", () => {
     expect(result.stopped).toMatch(/fix step gave nothing/);
     expect(result.unreviewed_fixes).toEqual(["aaaa..HEAD"]);
   });
+
+  it("keeps the fixes as unreviewed, and the fix step's word as not confirmed, when it answers and no head can be read after it", async () => {
+    const heads: Array<string | null> = ["aaaa", null];
+    const result = await run(async (_prompt, { label }) => {
+      if (label === "head") {
+        const sha = heads.shift();
+        return sha ? { sha } : null;
+      }
+      if (label.startsWith("checks")) return { green: true, failures: "" };
+      if (label.startsWith("verify")) {
+        return { verdicts: [{ index: 1, real: true, evidence: "ran it", tier: "Major", origin: "change", small_fix: false }] };
+      }
+      if (label.startsWith("fix")) return { fixed: [{ index: 1, commit: "bbbb" }], not_fixed: [] };
+      return { findings: [{ file: "a.ts", line: 1, summary: "a bug", scenario: "it breaks" }] };
+    });
+    expect(result.stopped).toMatch(/no commit read after the fix step/);
+    expect(result.unreviewed_fixes).toEqual(["aaaa..HEAD"]);
+    const ledger = result.ledger as Array<{ outcome: string }>;
+    expect(ledger[0]?.outcome).toBe("fixed in bbbb, not confirmed (no commit read after the fix step)");
+  });
 });

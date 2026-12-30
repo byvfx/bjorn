@@ -170,27 +170,28 @@ for (let round = 1; round <= ROUNDS; round++) {
 
   let fixedBy = new Map()
   let notFixed = new Map()
+  let fx = null
   if (toFix.length) {
     phase('Fix')
     const work = toFix.map((r, i) => `${i + 1}. [${r.tier}] ${r.file}:${r.line}: ${r.summary}\n   ${r.scenario}\n   shown by: ${r.evidence}`).join('\n')
-    const fx = await agent(
+    fx = await agent(
       `Fix each finding below on this branch, a failing test in the repository first (the verify step's scripts are outside the checkout; use them as a guide). Keep each fix where its finding is: no new loop, retry or stored state for a Minor. Run the checks of what you touched. Commit each fix locally with a plain descriptive sentence as its message and the repository's attribution line; push nothing. Return the commit of each fix by its number, and what you did not fix and why.\n\n${work}`,
       { label: `fix:${round}`, phase: 'Fix', schema: FIXED })
-    if (!fx) {
-      rows.forEach(r => ledger.push({ ...r, outcome: settled(r, 'the fix step gave nothing; check the branch for its commits') }))
-      const after = await head()
-      // No head read: what the fix step committed is unknown, and is no review's yet.
-      unreviewed = !after ? [`${start}..HEAD`] : after !== start ? [`${start}..${after}`] : []
-      return stop('the fix step gave nothing: check the branch for commits it may have made')
+    if (fx) {
+      fixedBy = new Map(fx.fixed.filter(x => toFix[x.index - 1]).map(x => [toFix[x.index - 1], x.commit]))
+      notFixed = new Map(fx.not_fixed.filter(x => toFix[x.index - 1]).map(x => [toFix[x.index - 1], x.why]))
     }
-    fixedBy = new Map(fx.fixed.filter(x => toFix[x.index - 1]).map(x => [toFix[x.index - 1], x.commit]))
-    notFixed = new Map(fx.not_fixed.filter(x => toFix[x.index - 1]).map(x => [toFix[x.index - 1], x.why]))
   }
-  // The branch says what was committed, not the fix step's answer.
+  // The branch says what was committed, not the fix step's answer, which may be missing. One
+  // read decides what is unreviewed, whichever step gave nothing: a range no review has seen,
+  // up to HEAD when no head could be read.
   const end = toFix.length ? await head() : start
-  if (!end) {
-    rows.forEach(r => ledger.push({ ...r, outcome: settled(r, 'no commit read after the fix step') }))
-    return stop('no commit read after the fix step: check the branch for its commits')
+  unreviewed = end === start ? [] : [`${start}..${end || 'HEAD'}`]
+  const lost = !toFix.length ? '' : !fx ? 'the fix step gave nothing' : !end ? 'no commit read after the fix step' : ''
+  if (lost) {
+    rows.forEach(r => ledger.push({ ...r, outcome: fixedBy.get(r)
+      ? `fixed in ${fixedBy.get(r)}, not confirmed (${lost})` : settled(r, lost) }))
+    return stop(`${lost}: check the branch for its commits`)
   }
   if (end === start) fixedBy = new Map()
   rows.forEach(r => ledger.push({ ...r, outcome:
@@ -199,7 +200,6 @@ for (let round = 1; round <= ROUNDS; round++) {
 
   // AGENTS.md: a fix made for a review gets this review. (Astra's later round is another rule:
   // only after a fix of a Blocker or a Major.)
-  unreviewed = end === start ? [] : [`${start}..${end}`]
   if (!unreviewed.length) break
   since = start
   if (round === ROUNDS) log(`${ROUNDS} round${ROUNDS === 1 ? '' : 's'}: the last round's fixes are unreviewed, and another is the user's to ask for`)
