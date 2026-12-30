@@ -377,9 +377,12 @@ catch an `rgba` channel that another Read has.
 The roto has to be the plate's size. Nothing scales it, and no rule compares the two: a roto of
 half the size keys the background in at the wrong place, with no error.
 
-!!! note "Planned"
-    `recipes/nuke_shot_comp.yaml` sets three Reads and not `roto`, so on this script it stops at
-    `read_files`. The script has been run by a test through the worker, with no model.
+`recipes/nuke_shot_comp_roto.yaml` drives this script, step for step as `nuke_shot_comp` drives the
+other: it sets four Reads, and the held export carries all four. It takes `roto_uri`, and
+`roto_channel`, the channel the script was written with, which it puts among the `expected_aovs`
+with the render's beauty layer (`beauty`, default `ViewLayer_Combined`). `nuke_shot_comp` sets no
+`roto`, so on this script it stops at `read_files`. The end-to-end test runs the recipe on a real
+Nuke with a scripted model, to the published movie. No real model has run it yet.
 
 ## What is not built or not measured
 

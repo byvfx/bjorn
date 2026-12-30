@@ -17,7 +17,7 @@ with matching zod and pydantic models (see [Contracts](contracts.md)).
 
 ## The shipped recipes
 
-Six recipes ship today. `recipes/comfyui_plate_generate.yaml` has the ComfyUI agent make a
+Seven recipes ship today. `recipes/comfyui_plate_generate.yaml` has the ComfyUI agent make a
 plate from a render's layer, and `recipes/nuke_plate_comp.yaml` is where its handoff,
 `comfyui.plate.ready`, goes (Phase 4's Nuke agent; see the
 [ComfyUI worker](comfyui-worker.md#the-recipe-and-the-shipped-template)).
@@ -29,7 +29,9 @@ agent stage that layer, in the place of an older version of the layout when one 
 (`publish/usd/<version>/<shot>.usda`, the one file to open the shot from, with the layout
 layer as its sublayer) and roll back when it fails. `recipes/nuke_shot_comp.yaml` has the Nuke
 agent comp a shot in the script `recipes/nuke/shot_comp.py` writes, and publish the movie once a
-person approves it (see [the Nuke worker](nuke-worker.md#a-shots-comp)). The last is
+person approves it (see [the Nuke worker](nuke-worker.md#a-shots-comp)).
+`recipes/nuke_shot_comp_roto.yaml` does the same for a shot whose script is
+[keyed by the client's roto](nuke-worker.md#keyed-by-a-clients-roto). The last is
 `recipes/nightly_slapcomp.yaml`:
 
 ```yaml
@@ -204,5 +206,6 @@ session with neither has no scene open, and its scene calls are answered `NO_SCE
     layout layer and shot stage; no test has a real model in it. `comfyui_plate_generate` is
     run by Phase 3's acceptance test, on the fake ComfyUI, with a scripted model.
     `nuke_shot_comp` is run by an end-to-end test on a real Nuke, with a scripted model, and a
-    local model (`gemma4:12b`) has run it by hand as far as the approval. `nightly_slapcomp` and
+    local model (`gemma4:12b`) has run it by hand as far as the approval. The same test runs
+    `nuke_shot_comp_roto`, which no real model has run yet. `nightly_slapcomp` and
     `nuke_plate_comp` have not been run on the [Nuke worker](nuke-worker.md).

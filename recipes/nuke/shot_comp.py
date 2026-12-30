@@ -1,5 +1,6 @@
-"""Write a shot's comp script, the workfile ``recipes/nuke_shot_comp.yaml`` drives. Run inside
-the Nuke that will open it, since an Indie licence writes ``.nkind`` and opens nothing else:
+"""Write a shot's comp script, the workfile ``recipes/nuke_shot_comp.yaml`` drives (with
+``--roto``, ``recipes/nuke_shot_comp_roto.yaml``). Run inside the Nuke that will open it, since
+an Indie licence writes ``.nkind`` and opens nothing else:
 
     nuke [--indie] -t recipes/nuke/shot_comp.py --out <folder>/<shot>_comp --frames 1001-1024
         --size 640x360 [--fps 24] [--beauty ViewLayer_Combined]

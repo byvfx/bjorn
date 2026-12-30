@@ -1,4 +1,4 @@
-# Bjorn handoff (current state, 2026-12-29)
+# Bjorn handoff (current state, 2026-12-30)
 
 This file is the **current state** between sessions: what is next, what is waiting on the user,
 what is open, gotchas. A thing that is done leaves this file: its story is in
@@ -25,10 +25,10 @@ the plan and has each piece's detail: a client's delivery to a comped shot.
 1. The comp: done. Two real models' comps of `sh000` were approved and published.
 2. The render: done, `C:\BjornLive\tools\render_shot.ps1`.
 3. The delivery, `sh010` and its track: built. `sh010`'s comp script is written
-   (`comp/sh010_comp.nkind`, keyed by the client's roto). **Next: the user places and saves the
-   hero, then the render ("no render yet", user, 12-24), the background, the comp.** The recipe
-   `nuke_shot_comp` stops at `read_files` on this script: it sets three Reads, the script has a
-   fourth, `roto`, so it needs a `roto_uri`, not built. `comp_run.ps1` is `sh000`'s alone.
+   (`comp/sh010_comp.nkind`, keyed by the client's roto), the hero is placed and rendered
+   (`render/lighting/v001`, 12-30), and `recipes/nuke_shot_comp_roto.yaml` drives the script
+   (`roto_channel=forward.v`). **Next: the background, then the comp by a real model.**
+   `comp_run.ps1` is `sh000`'s alone.
 4. The MCP front: not started.
 
 After the demo, Phase 4's order: `houdini-worker` (ADR-043), ADR-045's two keys, the acceptance
