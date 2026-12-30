@@ -26,7 +26,7 @@ the plan and has each piece's detail: a client's delivery to a comped shot.
 2. The render: done, `C:\BjornLive\tools\render_shot.ps1`.
 3. The delivery, `sh010` and its track: built. `sh010`'s comp script is written
    (`comp/sh010_comp.nkind`, keyed by the client's roto), the hero is placed and rendered
-   (`render/lighting/v001`, 12-30), and `recipes/nuke_shot_comp_roto.yaml` drives the script
+   (`render/lighting/v002`, 12-30), and `recipes/nuke_shot_comp_roto.yaml` drives the script
    (`roto_channel=forward.v`). **Next: the background, then the comp by a real model.**
    `comp_run.ps1` is `sh000`'s alone.
 4. The MCP front: not started.
@@ -119,6 +119,10 @@ What the user decided and a session has to know:
   again: on 12-29 the Workflow tool ran the copy of `review-loop.js` it had loaded before
   `1ed1d17`, though the file on disk no longer parsed. `tests/contract/review_loop.test.ts` is what
   catches a broken script.
+- **The review loop can call a round clean without `code-review`** (12-30): the skill, run inside
+  the loop's agent, ended with no report in both rounds, the agent read the diff itself, and the
+  loop does not tell the two apart. Until that is fixed, look in the run's journal, and run the
+  skill in the session when it gave no report.
 - **A pull request with no code gets no review** (12-28: "No code should get no review"), a decision
   in the spec among them.
 - **Code mode (ADR-049)** is a draft the user parked ("much later", if at all), not in the repo.
