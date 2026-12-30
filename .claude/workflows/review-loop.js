@@ -179,7 +179,8 @@ for (let round = 1; round <= ROUNDS; round++) {
     if (!fx) {
       rows.forEach(r => ledger.push({ ...r, outcome: settled(r, 'the fix step gave nothing; check the branch for its commits') }))
       const after = await head()
-      unreviewed = after && after !== start ? [`${start}..${after}`] : []
+      // No head read: what the fix step committed is unknown, and is no review's yet.
+      unreviewed = !after ? [`${start}..HEAD`] : after !== start ? [`${start}..${after}`] : []
       return stop('the fix step gave nothing: check the branch for commits it may have made')
     }
     fixedBy = new Map(fx.fixed.filter(x => toFix[x.index - 1]).map(x => [toFix[x.index - 1], x.commit]))
