@@ -22,11 +22,11 @@ function run(agent: Agent): Promise<Record<string, unknown>> {
 
 const BUG = { file: "a.ts", line: 1, summary: "a bug", scenario: "it breaks" };
 
-// What each reviewer answers: the code-review agent text, the Fable pass its schema's object.
+// What each review step answers: the code-review agent text, the step that copies it out and
+// the Fable pass their schema's object.
 function review(label: string, findings: unknown[], skillReport = true): unknown {
-  return label.startsWith("code-review")
-    ? `\`\`\`json\n${JSON.stringify({ skill_report: skillReport, findings })}\n\`\`\``
-    : { findings };
+  if (label.startsWith("code-review")) return "the review, as text";
+  return label.startsWith("findings") ? { findings, skill_report: skillReport } : { findings };
 }
 
 // A run whose head never moves and whose checks pass, with the reviews answered by the test.
@@ -86,33 +86,34 @@ describe("review-loop workflow", () => {
 
   // The skill runs in a fork that inherits its caller's tools: with a schema that is
   // StructuredOutput, the fork puts its findings there and the skill reports nothing.
-  it("gives the code-review agent no schema, and reads the findings from its text", async () => {
+  it("gives the code-review agent no schema, and has its text copied out by a step that has one", async () => {
     const schemas = new Map<string, unknown>();
     const result = await runReviews((label, opts) => {
       schemas.set(label, opts.schema);
-      return review(label, label.startsWith("code-review") ? [BUG] : []);
+      return review(label, label.startsWith("findings") ? [BUG] : []);
     });
     expect(schemas.has("code-review:1")).toBe(true);
     expect(schemas.get("code-review:1")).toBeUndefined();
+    expect(schemas.get("findings:1")).toMatchObject({ required: ["findings", "skill_report"] });
     expect(result.ledger).toMatchObject([BUG]);
     expect(result).not.toHaveProperty("no_skill_review");
   });
 
   it("says which rounds had no report from the skill, and keeps the agent's own findings", async () => {
-    const result = await runReviews((label) => review(label, label.startsWith("code-review") ? [BUG] : [], false));
-    expect(result.no_skill_review).toMatch(/round 1\b.*code-review skill gave no report/);
+    const result = await runReviews((label) => review(label, label.startsWith("findings") ? [BUG] : [], false));
+    expect(result.no_skill_review).toMatch(/^round 1 \(origin\/main\.\.\.aaaa\): the code-review skill gave no report/);
     expect(result.ledger).toMatchObject([BUG]);
   });
 
-  it("says so in a round that found nothing too", async () => {
+  it("says so of a round that found nothing too", async () => {
     const result = await runReviews((label) => review(label, [], false));
-    expect(result.no_skill_review).toMatch(/round 1\b/);
+    expect(result.no_skill_review).toMatch(/^round 1 /);
   });
 
-  it("stops on a code-review answer it cannot read, and returns the answer", async () => {
-    const result = await runReviews((label) => (label.startsWith("code-review") ? "No bugs {here}." : { findings: [BUG] }));
-    expect(result.stopped).toMatch(/code-review.*could not be read/);
-    expect(result.code_review_answer).toBe("No bugs {here}.");
+  it("returns the code-review agent's text when the step that copies it out gives nothing", async () => {
+    const result = await runReviews((label) => (label.startsWith("findings") ? null : review(label, [BUG])));
+    expect(result.stopped).toMatch(/code-review gave nothing/);
+    expect(result.code_review_text).toBe("the review, as text");
     expect(result.ledger).toMatchObject([BUG]);
   });
 });
