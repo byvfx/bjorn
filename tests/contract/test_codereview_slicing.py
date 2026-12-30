@@ -61,6 +61,11 @@ def test_every_removal_in_a_hunk_is_near_a_kept_line(tmp_path: Path) -> None:
     assert {4 * k + 1 for k in range(1, 40)} <= changed  # after each removed line, in the new file
 
 
+def test_a_deletion_with_no_context_is_near_the_lines_either_side() -> None:
+    diff = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -100,2 +99,0 @@\n-x\n-y\n@@ -1,1 +0,0 @@\n-z\n"
+    assert slicing.changed_lines(diff) == {"f": {1, 99, 100}}
+
+
 def test_a_long_file_is_cut_near_its_changes_and_a_short_one_goes_whole(tmp_path: Path) -> None:
     old = numbered(4000)
     new = old.replace("line 1500\n", "changed 1500\n")
@@ -85,7 +90,7 @@ def spec(sections: dict[str, str]) -> str:
 def test_the_spec_keeps_its_headings_and_the_sections_the_diff_names_or_changes(tmp_path: Path) -> None:
     filler = "".join(f"A rule of its own, number {i}, that goes on for a while.\n" for i in range(400))
     before = spec({"5.1 Named": filler, "5.2 Touched short": "old\n", "5.3 Touched long": filler,
-                   "5.4 Neither": filler})
+                   "5.4 Neither": "".join(f"Untouched, line {i}.\n" for i in range(400))})
     after = before.replace("old\n", "new\n").replace("number 200,", "number two hundred,")
     assert len(after) > slicing.LONG
     diff = diff_of(tmp_path, {slicing.SPEC: before, "code.ts": "a\n"},
@@ -102,7 +107,13 @@ def test_the_spec_keeps_its_headings_and_the_sections_the_diff_names_or_changes(
     assert "number two hundred," in long and "number 196," in long
     assert "number 195," not in long and "[... part of this section left out ...]" in long
     assert long.rstrip().endswith("[... the rest of this section left out ...]")
-    assert out.count("number 50,") == 1  # 5.1 alone: 5.4 is left out
+    assert "Untouched, line" not in out  # 5.4: its heading alone
+
+
+def test_a_fence_inside_a_longer_fence_hides_no_heading() -> None:
+    rows = ["## **6.6 Six**", "````markdown", "```", "## **9.9 Not a heading**", "```", "````",
+            "## **6.7 Seven**", "~~~", "## **9.8 Not either**", "~~~"]
+    assert [n for _, _, n in slicing._headings(rows)] == ["6.6", "6.7"]
 
 
 @pytest.mark.parametrize("named, sent, not_sent", [

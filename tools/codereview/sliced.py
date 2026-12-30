@@ -31,7 +31,7 @@ def gather(cfg: dict, base: str, head: str, root: Path) -> dict:
     files, unreadable = codereview.read_files(root, head, g["names"])
     cut = slicing.slice_files(files, diff)
     user, left_out = codereview.message(diff, cut, rc["max_chars"], unreadable)
-    shown = [n for n in cut if cut[n] != files[n]]
+    shown = [n for n in cut if cut[n] != files[n] and n not in left_out]
     # clippa's heading says "whole file". Only after the diff, which could hold the same words.
     head_len = len(codereview.message(diff, {}, rc["max_chars"])[0])
     rest = user[head_len:]

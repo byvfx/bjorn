@@ -28,7 +28,7 @@ _NUMBER = re.compile(r"^#{1,4} \**([0-9]+(?:\\?\.[0-9]+)*)")
 _DOTTED = r"[0-9]+(?:\.[0-9]+)+"
 _NAMED = re.compile(rf"(?:\b(?:spec|sections?)\b|§)\s*({_DOTTED}(?:\s*(?:,\s*(?:and|or)?|and|or|&)\s*{_DOTTED})*)",
                     re.IGNORECASE)
-_FENCE = re.compile(r"^\s*(```|~~~)")
+_FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 
 
 def lines_of(text: str) -> list[str]:
@@ -65,7 +65,8 @@ def changed_lines(diff: str) -> dict[str, set[int]]:
             continue
         hunk = _HUNK.match(row)
         if hunk:
-            new = int(hunk[1])
+            # A new side of no lines starts at the line before the deletion (-U0, or a file emptied).
+            new = int(hunk[1]) + (hunk[2] == "0")
             continue
         if lines is None or not new:
             continue
@@ -100,13 +101,18 @@ def slice_code(text: str, changed: set[int], top: int = TOP, window: int = WINDO
 
 def _headings(rows: list[str]) -> list[tuple[int, int, str]]:
     """(line, level, number) of each heading outside a code fence."""
-    out, fenced = [], False
+    out, fence = [], ""
     for i, row in enumerate(rows):
-        if _FENCE.match(row):
-            fenced = not fenced
+        f = _FENCE.match(row)
+        if f and not fence:
+            fence = f[1]
+            continue
+        # A fence ends at a run of its own character, at least as long, with nothing after it.
+        if f and f[1][0] == fence[0] and len(f[1]) >= len(fence) and not f[2].strip():
+            fence = ""
             continue
         head = _HEADING.match(row)
-        if head and not fenced:
+        if head and not fence:
             number = _NUMBER.match(row)
             out.append((i, len(head[1]), number[1].replace("\\", "") if number else ""))
     return out

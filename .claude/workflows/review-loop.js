@@ -119,10 +119,16 @@ for (let round = 1; round <= ROUNDS; round++) {
       { label: `fable:${round}`, phase: 'Review', schema: FINDINGS, model: 'fable', effort: 'high', agentType: 'general-purpose' }),
   ])
   // AGENTS.md wants both: one that gave nothing is no clean round.
-  if (!own || !fable) return stop(`${own ? 'the Fable pass' : fable ? 'code-review' : 'neither review'} gave nothing: the round is not done`)
-  unreviewed = []
   const found = [own, fable].filter(Boolean).flatMap(r => r.findings)
-  const fresh = found.filter(f => !seen.has(key(f)))
+  // One finding both reviewers gave is one row.
+  const fresh = found.filter((f, i) => !seen.has(key(f)) && found.findIndex(g => key(g) === key(f)) === i)
+  // A stop before the verify step keeps what was found, as rows no one has run.
+  const halt = why => {
+    fresh.forEach(f => ledger.push({ round, ...f, outcome: `unverified: the loop stopped (${why})` }))
+    return stop(why)
+  }
+  if (!own || !fable) return halt(`${own ? 'the Fable pass' : fable ? 'code-review' : 'neither review'} gave nothing: the round is not done`)
+  unreviewed = []
   // A finding with a row is settled: a repeat is said on its row, never a second row. A repeat of
   // one fixed means that fix may not hold, so the loop stops there instead of ending clean.
   const again = ledger.filter(r => found.some(f => key(f) === key(r)))
@@ -130,7 +136,7 @@ for (let round = 1; round <= ROUNDS; round++) {
   fresh.forEach(f => seen.add(key(f)))
   log(`Round ${round}: ${found.length} findings, ${fresh.length} not seen before`)
   if (again.some(r => r.outcome.startsWith('fixed in'))) {
-    return stop('a finding marked fixed was reported again: check that its fix holds')
+    return halt('a finding marked fixed was reported again: check that its fix holds')
   }
   if (!fresh.length) break
 
@@ -177,12 +183,20 @@ for (let round = 1; round <= ROUNDS; round++) {
     fixedBy = new Map(fx.fixed.filter(x => toFix[x.index - 1]).map(x => [toFix[x.index - 1], x.commit]))
     notFixed = new Map(fx.not_fixed.filter(x => toFix[x.index - 1]).map(x => [toFix[x.index - 1], x.why]))
   }
+  // The branch says what was committed, not the fix step's answer.
+  const end = toFix.length ? await head() : start
+  if (!end) {
+    rows.forEach(r => ledger.push({ ...r, outcome: settled(r, 'no commit read after the fix step') }))
+    return stop('no commit read after the fix step: check the branch for its commits')
+  }
+  if (end === start) fixedBy = new Map()
   rows.forEach(r => ledger.push({ ...r, outcome:
-    fixedBy.get(r) ? `fixed in ${fixedBy.get(r)}` : notFixed.get(r) ? `not fixed: ${notFixed.get(r)}` : settled(r) }))
+    fixedBy.get(r) ? `fixed in ${fixedBy.get(r)}` : notFixed.get(r) ? `not fixed: ${notFixed.get(r)}`
+      : r.toFix && end === start ? 'not fixed: no commit on the branch' : settled(r) }))
 
   // AGENTS.md: a fix made for a review gets this review. (Astra's later round is another rule:
   // only after a fix of a Blocker or a Major.)
-  unreviewed = [...fixedBy.values()]
+  unreviewed = end === start ? [] : [`${start}..${end}`]
   if (!unreviewed.length) break
   since = start
   if (round === ROUNDS) log(`${ROUNDS} round${ROUNDS === 1 ? '' : 's'}: the last round's fixes are unreviewed, and another is the user's to ask for`)
