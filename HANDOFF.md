@@ -8,8 +8,9 @@ changed here, take out what is finished, then add a dated entry at the end of th
 under 25 KB; it is read whole at the start of every session.
 
 The VFX AI Agent Harness: one specialist agent per DCC, each driving a persistent sidecar over
-JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (public, MIT; pull requests
-from collaborators only, "not open to collaboration at this point", the user, 12-14).
+JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (public, AGPL-3.0-or-later since
+12-30, MIT before; pull requests from collaborators only, "not open to collaboration at this
+point", the user, 12-14).
 
 ## Where the build is
 
