@@ -22,7 +22,7 @@ def diff_of(tmp_path: Path, before: dict[str, str], after: dict[str, str]) -> st
         for path, text in files.items():
             (tmp_path / name / path).parent.mkdir(parents=True, exist_ok=True)
             (tmp_path / name / path).write_text(text, encoding="utf-8")
-    out = subprocess.run(["git", "diff", "--no-index", "--no-color", "a", "b"], cwd=tmp_path,
+    out = subprocess.run(["git", "-c", "core.quotePath=true", "diff", "--no-index", "--no-color", "a", "b"], cwd=tmp_path,
                          capture_output=True, text=True, encoding="utf-8").stdout
     return out.replace("a/a/", "a/").replace("b/b/", "b/")
 
@@ -170,3 +170,12 @@ def test_clippa_python_says_what_to_set_when_there_is_none(tmp_path: Path, monke
     shim.write_text("#!/bin/sh\nexec clippa-somewhere \"$@\"\n", encoding="utf-8")
     with pytest.raises(FileNotFoundError, match="CLIPPA_PYTHON"):
         run.clippa_python(str(shim))
+
+
+@pytest.mark.parametrize("header, name", [
+    ('"b/tests/\\303\\251.ts"', "tests/é.ts"),
+    ('"b/tests/雪\\tcase.ts"', "tests/雪\tcase.ts"),  # core.quotePath false: the character itself
+    ('"b/a \\"q\\" \\\\ b.ts"', 'a "q" \\ b.ts'),
+])
+def test_a_quoted_header_is_read_whatever_quotePath_is(header: str, name: str) -> None:
+    assert slicing._path(header) == name

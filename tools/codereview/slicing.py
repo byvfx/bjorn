@@ -40,11 +40,21 @@ def lines_of(text: str) -> list[str]:
     return [r[:-1] if r.endswith("\r") else r for r in rows]
 
 
+_ESCAPE = re.compile(r"\\([0-7]{3}|.)")
+_C = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13}
+
+
 def _path(name: str) -> str:
-    """A `+++` header's path: git quotes a name with other than plain ASCII, with C escapes."""
+    """A `+++` header's path: git quotes a name with other than plain ASCII, with C escapes
+    (octal bytes of its UTF-8, or the character itself where `core.quotePath` is false)."""
     if len(name) > 1 and name[0] == name[-1] == '"':
-        raw = name[1:-1].encode("latin-1", "backslashreplace").decode("unicode_escape")
-        name = raw.encode("latin-1").decode("utf-8", "replace")
+        out, last = bytearray(), 1
+        for m in _ESCAPE.finditer(name, 1, len(name) - 1):
+            out += name[last:m.start()].encode()
+            e = m[1]  # an octal byte, a C letter, or the character itself (\" and \\)
+            out += bytes([int(e, 8)]) if len(e) == 3 else bytes([_C[e]]) if e in _C else e.encode()
+            last = m.end()
+        name = (out + name[last:-1].encode()).decode("utf-8", "replace")
     return name.removeprefix("b/")
 
 

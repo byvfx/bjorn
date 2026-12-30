@@ -42,7 +42,9 @@ def gather(cfg: dict, base: str, head: str, root: Path) -> dict:
     user = user[:head_len] + rest
     print(f"codereview: sliced {len(g['user']):,} characters to {len(user):,} "
           f"({len(shown)} files cut)", file=sys.stderr, flush=True)
-    return {**g, "user": user, "left_out": left_out, "sliced": shown}
+    # A digest of its own: a full look at the same code is not "already reviewed" after a sliced
+    # one, nor the reverse.
+    return {**g, "user": user, "left_out": left_out, "sliced": shown, "digest": g["digest"] + "-sliced"}
 
 
 _call = codereview.call

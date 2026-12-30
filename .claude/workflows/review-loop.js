@@ -101,7 +101,7 @@ for (let round = 1; round <= ROUNDS; round++) {
 
   phase('Checks')
   const checks = await agent(
-    `In this repository, run the checks of AGENTS.md (Checks) that bear on ${span}: \`uv run ruff check packages tests tools recipes\`, \`pnpm lint\`, \`pnpm typecheck\`, and the vitest and pytest files of the changed areas (SKIP_NATS_TESTS=1 when the bus is not up; the Blender and Nuke tests only where VFX_BLENDER or VFX_NUKE is set). Judge the committed tree: ignore untracked files. Change nothing. green is true only if every command passed; failures has each failing command and its first lines of output.`,
+    `In this repository, run the checks of AGENTS.md (Checks) that bear on ${span}: \`uv run ruff check packages tests tools recipes\`, \`pnpm lint\`, \`pnpm typecheck\`, and the vitest and pytest files of the changed areas (SKIP_NATS_TESTS=1 when the bus is not up; the Blender and Nuke tests only where VFX_BLENDER or VFX_NUKE is set). Judge the committed tree: ignore untracked files, and first run `git status --porcelain --untracked-files=no`: any line it prints is a tracked file changed and not committed, which the reviews and the fix step would take for the branch, so then green is false and failures says which files. Change nothing. green is true only if every command passed; failures has each failing command and its first lines of output.`,
     { label: `checks:${round}`, phase: 'Checks', schema: CHECKS, effort: 'low' })
   if (!checks) return stop('the checks step gave nothing')
   if (!checks.green) {
@@ -178,6 +178,8 @@ for (let round = 1; round <= ROUNDS; round++) {
       { label: `fix:${round}`, phase: 'Fix', schema: FIXED })
     if (!fx) {
       rows.forEach(r => ledger.push({ ...r, outcome: settled(r, 'the fix step gave nothing; check the branch for its commits') }))
+      const after = await head()
+      unreviewed = after && after !== start ? [`${start}..${after}`] : []
       return stop('the fix step gave nothing: check the branch for commits it may have made')
     }
     fixedBy = new Map(fx.fixed.filter(x => toFix[x.index - 1]).map(x => [toFix[x.index - 1], x.commit]))
