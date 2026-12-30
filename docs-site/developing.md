@@ -23,7 +23,7 @@ requests and reviews. The last section covers editing these docs.
 | `infra/` | Docker Compose for NATS, and the stream and consumer settings as JSON files. |
 | `tests/contract` | Contract tests, vitest (`*.test.ts`) and pytest (`test_*.py`) side by side, and the shared fixtures. |
 | `tests/orchestrator`, `tests/cron-bridge`, `tests/cli` | The TypeScript packages' tests. |
-| `tools/codereview` | A runner and a prompt that send a pull request to another model: the second review of a pull request that changes code. |
+| `tools/codereview` | A runner and a prompt that send a pull request to another model: the second review of a pull request that changes code. `--slice` cuts its long files to what is near the diff. |
 | `tools/shot` | Scripts with no model in them: `shot_create.py` makes a shot from the show's template and its facts, and the rest track its plate in Blender and bring the approved camera into its layout. A trial: there is no `bjorn` command for them yet. |
 | `tools/workspace-packages.mjs` | A Node resolve hook that maps the workspace package names to their sources. |
 | `docs/ARCHITECTURE_SPEC.md` | The architecture spec: the design, the build plan and the decision log. |
@@ -150,7 +150,8 @@ collaborators only.
   request opens, and on a later push it covers what that push adds. Before the first push
   another reviewer of the author's own reads the branch too: a fresh agent (Fable 5.2 at high
   effort) that knows nothing of the session, with the prompt named below and the checkout to
-  read.
+  read. The Claude Code workflow `.claude/workflows/review-loop.js` runs the two together, runs
+  each finding, fixes what is fixed and reviews the fixes again, three rounds at most.
 - The second is another model's review (`openai/gpt-6.3-astra`, through OpenRouter), run once
   the first push that changes code is up. The runner sends the diff against `main` and the
   changed files to the model, with the prompt beside it (`tools/codereview/codereview_v2.md`),
@@ -160,6 +161,11 @@ collaborators only.
     ```sh
     uv run python tools/codereview/run.py --pr <number>
     ```
+
+- `--slice` sends the long files cut to the parts near the diff, with their line numbers, and
+  the spec cut to the sections the diff names or changes: about half the cost where long files
+  change in places (nothing where they are new or rewritten, which go whole), on trial. A
+  sliced review says so in its last line.
 
 - `--model grok`, `--model deepseek` or `--model qwen` prints another model's review and posts
   nothing.

@@ -164,7 +164,12 @@ first, agreed with the user, then the schema, then the code.
   a script's error. Tests: `tests/contract/test_shot_create.py`; the tracking itself has none, it is
   measured on `SYNTH`.
 - `tools/codereview`: the second review of a pull request (see Checks): a prompt and a runner
-  for clippa's `codereview`, which sends the pull request to another model.
+  for clippa's `codereview`, which sends the pull request to another model. `slicing.py` cuts
+  the long changed files to what is near the diff, with no model in it, and `sliced.py` runs
+  clippa's `codereview` on clippa's own Python with that cut (`run.py --slice`). Its tests:
+  `tests/contract/test_codereview_slicing.py`.
+- `.claude/workflows/review-loop.js`: the reviews before the first push as one Claude Code
+  workflow (Checks).
 - `docs-site/`, `overrides/`, `mkdocs.yml`: the docs site, MkDocs Material, published to
   <https://byvfx.github.io/bjorn/> by `.github/workflows/docs.yml`. A page says what the code
   does today and marks the rest "Planned": a change that makes a page wrong edits the page in
@@ -272,12 +277,24 @@ first, agreed with the user, then the schema, then the code.
     does and does not stand in for Astra's round: on #95's first push three passes of this
     kind (Opus, Sonnet and Fable 5.2) had one finding in common with Astra's looks at that
     push.
+  - **The loop of the two** (2026-12-29): `.claude/workflows/review-loop.js` runs them
+    together: the checks, both reviews, a step that runs each finding and gives it a tier and
+    an origin, and one that fixes what is fixed (below) and commits it locally, then both
+    reviews again on the fixes' own diff after any fix, three rounds at most, stopping as the
+    rounds below do when they run mostly in the fixes. It pushes nothing and returns the
+    ledger's rows and the fixes of a last round that no review has seen. It runs on the Max plan, not on
+    OpenRouter. No local model reviews: on 12-29 gemma4 12B and qwen3.5 9B, on this machine's
+    GPU, found none of the six real findings in one file of #95 and made up others.
   - **Astra's** (`openai/gpt-6.3-astra`; user, 2026-12-18, in place of Copilot, whose review
     did not start on #67, #68, #70 and #75 when asked for): once the first push that changes
     code is up, `uv run python tools/codereview/run.py --pr N`. It sends the diff against
     main and the changed files to the model through clippa's `codereview` and posts the
     review as one comment on the PR, edited in place on a later run. `--dry-run` makes no
-    model call and says what would be sent and its cost.
+    model call and says what would be sent and its cost. `--slice` sends the long files cut
+    to what is near the diff and the spec to the sections the diff names or changes: on the
+    first pushes of #95 and #96 it cost $1.06 and $0.63 against about $2, and found about what
+    a full look did (12-29 in the log). It is on trial: the full request stays the default
+    until the user says otherwise.
   - **A later round of Astra's** only after a push that fixes a Blocker or a Major of the
     round before. Three rounds on a pull request at most: a fourth is the user's to ask for,
     with the ledger's count in front of them. A push that adds work of its own to the pull

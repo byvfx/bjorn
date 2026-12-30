@@ -4,6 +4,9 @@ project's prompt and paths. One model call on the diff against the base plus the
     uv run python tools/codereview/run.py --dry-run        what would be sent, and its cost
     uv run python tools/codereview/run.py --pr 1           Astra, posted on the pull request
     uv run python tools/codereview/run.py --model qwen     Qwen, printed (a second opinion)
+    uv run python tools/codereview/run.py --slice --pr 1   the long files cut to what is near
+                                                           the diff (slicing.py): about half the cost
+                                                           where long files change in places
 
 Needs the `clippa` command and its OpenRouter key (clippa's own config). clippa keeps one review
 comment on a pull request and edits it in place, so only the default model is posted.
@@ -14,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -44,6 +48,7 @@ PATHS = [
     "tools/",
     "recipes/",
     ".github/",
+    ".claude/workflows/",
     ".oxlintrc.json",
     "pyproject.toml",
     "package.json",
@@ -61,6 +66,25 @@ def output(*command: str) -> str:
     ).stdout.strip()
 
 
+def clippa_python(clippa: str) -> str:
+    """The Python clippa runs on, for `sliced.py`: $CLIPPA_PYTHON, else the one beside the
+    clippa.exe that the command (an exe, or a .cmd or shell shim naming one) starts."""
+    if found := os.environ.get("CLIPPA_PYTHON"):
+        return found
+    exe = Path(clippa)
+    if exe.suffix.lower() != ".exe":
+        shim = exe.read_text(encoding="utf-8", errors="replace") if exe.is_file() else ""
+        named = re.search(r"""["']([^"']*clippa(?:\.exe)?)["']""", shim)
+        exe = Path(named[1]) if named else exe
+    # Git Bash shims name /c/... paths
+    if re.match(r"^/[a-zA-Z]/", str(exe.as_posix())) and os.name == "nt":
+        exe = Path(f"{exe.as_posix()[1]}:{exe.as_posix()[2:]}")
+    for name in ("python.exe", "python"):
+        if (exe.parent / name).is_file():
+            return str(exe.parent / name)
+    raise FileNotFoundError(f"no Python beside {exe}: set CLIPPA_PYTHON to clippa's own Python")
+
+
 def repository() -> str:
     """owner/name of the origin remote."""
     url = output("git", "remote", "get-url", "origin").rstrip("/").removesuffix(".git")
@@ -74,11 +98,16 @@ def main() -> int:
     parser.add_argument("--model", choices=sorted(MODELS), default=POSTED)
     parser.add_argument("--pr", type=int, metavar="N", help="post the review on pull request N")
     parser.add_argument("--base", default="origin/main")
+    parser.add_argument("--head", default="HEAD", help="the commit reviewed (not with --pr)")
+    parser.add_argument("--slice", action="store_true",
+                        help="cut the long changed files to what is near the diff (slicing.py)")
     parser.add_argument("--dry-run", action="store_true", help="no model call: size and cost")
     args = parser.parse_args()
 
     if args.pr is not None and args.model != POSTED:
         parser.error(f"only {POSTED}'s review is posted (one comment per pull request)")
+    if args.pr is not None and args.head != "HEAD":
+        parser.error("--pr posts a review of what was pushed: leave --head out")
     clippa = shutil.which("clippa")  # the full path: on Windows it may be a script, not an exe
     if clippa is None:
         parser.error("the clippa command is not on PATH")
@@ -101,7 +130,13 @@ def main() -> int:
         "PYTHONIOENCODING": "utf-8",
     }
     subprocess.run(["git", "fetch", "--quiet", "origin"], cwd=ROOT, check=False)
-    command = [clippa, "codereview", "--base", args.base, "--head", "HEAD"]
+    command = [clippa]
+    if args.slice:
+        try:
+            command = [clippa_python(clippa), str(HERE / "sliced.py")]
+        except (OSError, FileNotFoundError) as e:
+            parser.error(str(e))
+    command += ["codereview", "--base", args.base, "--head", args.head]
     if args.dry_run:
         command.append("--dry-run")
     elif args.pr is not None:
@@ -122,7 +157,8 @@ def main() -> int:
     started = time.monotonic()
     status = subprocess.run(command, cwd=ROOT, env=env, check=False).returncode
     minutes, seconds = divmod(round(time.monotonic() - started), 60)
-    print(f"codereview: {MODELS[args.model]} took {minutes} min {seconds} s", file=sys.stderr)
+    sliced = ", sliced" if args.slice else ""
+    print(f"codereview: {MODELS[args.model]}{sliced} took {minutes} min {seconds} s", file=sys.stderr)
     return status
 
 
