@@ -30,14 +30,14 @@ function review(label: string, findings: unknown[], skillReport = true): unknown
 }
 
 // A run whose head never moves and whose checks pass, with the reviews answered by the test.
-function runReviews(answer: (label: string, opts: Opts) => unknown): Promise<Record<string, unknown>> {
-  return run(async (_prompt, opts) => {
+function runReviews(answer: (label: string, opts: Opts, prompt: string) => unknown): Promise<Record<string, unknown>> {
+  return run(async (prompt, opts) => {
     if (opts.label === "head") return { sha: "aaaa" };
     if (opts.label.startsWith("checks")) return { green: true, failures: "" };
     if (opts.label.startsWith("verify")) {
       return { verdicts: [{ index: 1, real: true, evidence: "ran it", tier: "Note", origin: "main", small_fix: false }] };
     }
-    return answer(opts.label, opts);
+    return answer(opts.label, opts, prompt);
   });
 }
 
@@ -88,13 +88,16 @@ describe("review-loop workflow", () => {
   // StructuredOutput, the fork puts its findings there and the skill reports nothing.
   it("gives the code-review agent no schema, and has its text copied out by a step that has one", async () => {
     const schemas = new Map<string, unknown>();
-    const result = await runReviews((label, opts) => {
+    const prompts = new Map<string, string>();
+    const result = await runReviews((label, opts, prompt) => {
       schemas.set(label, opts.schema);
+      prompts.set(label, prompt);
       return review(label, label.startsWith("findings") ? [BUG] : []);
     });
     expect(schemas.has("code-review:1")).toBe(true);
     expect(schemas.get("code-review:1")).toBeUndefined();
     expect(schemas.get("findings:1")).toMatchObject({ required: ["findings", "skill_report"] });
+    expect(prompts.get("findings:1")).toContain("the review, as text");
     expect(result.ledger).toMatchObject([BUG]);
     expect(result).not.toHaveProperty("no_skill_review");
   });
@@ -105,9 +108,9 @@ describe("review-loop workflow", () => {
     expect(result.ledger).toMatchObject([BUG]);
   });
 
-  it("says so of a round that found nothing too", async () => {
+  it("says so of a round that found nothing too, without saying that the agent read the change", async () => {
     const result = await runReviews((label) => review(label, [], false));
-    expect(result.no_skill_review).toMatch(/^round 1 /);
+    expect(result.no_skill_review).toMatch(/^round 1 .*its agent's own reading, if it gave one/);
   });
 
   it("returns the code-review agent's text when the step that copies it out gives nothing", async () => {

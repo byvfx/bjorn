@@ -100,7 +100,7 @@ const settled = (r, stopped) =>
     : 'to become an issue labelled found-in-review (not made by the loop)'
 const result = more => ({
   ...(more || {}),
-  ...(noSkill.length && { no_skill_review: `${noSkill.join(', ')}: the code-review skill gave no report, and the agent's own reading stands in for it: run the skill in the session` }),
+  ...(noSkill.length && { no_skill_review: `${noSkill.join(', ')}: the code-review skill gave no report, only its agent's own reading, if it gave one: run the skill in the session` }),
   ledger,
   unreviewed_fixes: unreviewed,
 })
@@ -138,7 +138,7 @@ for (let round = 1; round <= ROUNDS; round++) {
     { label: `findings:${round}`, phase: 'Review', schema: REPORT, model: 'haiku', effort: 'low' })
   if (own && !own.skill_report) {
     noSkill.push(`round ${round} (${since === BASE ? `${BASE}...` : `${since}..`}${start})`)
-    log(`Round ${round}: the code-review skill gave no report; its agent read the change itself`)
+    log(`Round ${round}: the code-review skill gave no report`)
   }
   // AGENTS.md wants both: one that gave nothing is no clean round.
   const found = [own, fable].filter(Boolean).flatMap(r => r.findings)
