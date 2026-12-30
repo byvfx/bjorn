@@ -108,11 +108,17 @@ What the user decided and a session has to know:
 - **Review cost is the user's biggest expense** (12-26): AGENTS.md, Checks, has the rounds' rule.
   OpenRouter refuses a run whose worst case (about $10) is more than the credit, though a run costs
   about $1.90. Open from reviews: https://github.com/byvfx/bjorn/issues/105.
-- **`run.py --slice` is on trial** (12-29, branch `review/sliced-round-and-claude-loop`): about half
-  of Astra's cost on #95 and #96, finding about what a full look did (each lost one the full looks
-  had). A pull request whose long files are new or rewritten saves nothing. Whether it becomes the default is
-  the user's. The Claude reviews before a push are one workflow now (`.claude/workflows/review-loop.js`),
-  not run yet. No local model reviews (12-29: none found anything real).
+- **`run.py --slice` is on trial** (12-29, merged in #110): about half of Astra's cost on #95 and
+  #96, finding about what a full look did (each lost one the full looks had); $0.41 and $0.43 a round
+  on #110. A pull request whose long files are new or rewritten saves nothing. Whether it becomes the
+  default is the user's. The Claude reviews before a push are one workflow
+  (`.claude/workflows/review-loop.js`, the `review-loop` skill), on the Max plan; its first run on
+  #110 found a Major in a fix of mine. Open from it: #111, #112, #113. No local model reviews
+  (12-29: none found anything real).
+- **A saved workflow edited in a session is not the one that runs** until the session loads it
+  again: on 12-29 the Workflow tool ran the copy of `review-loop.js` it had loaded before
+  `1ed1d17`, though the file on disk no longer parsed. `tests/contract/review_loop.test.ts` is what
+  catches a broken script.
 - **A pull request with no code gets no review** (12-28: "No code should get no review"), a decision
   in the spec among them.
 - **Code mode (ADR-049)** is a draft the user parked ("much later", if at all), not in the repo.
