@@ -12,14 +12,18 @@ For the Nuke comp (``recipes/nuke_shot_comp.yaml``): the three inputs of
 be judged pixel by pixel:
 
 ``python comfyui_shot.py --comp-render <a.%04d.exr> --comp-plate <b.%04d.exr>
---comp-background <c.exr> --frames FIRST LAST [--missing FRAME] [--size W H]``
+--comp-background <c.exr> [--comp-roto <d.%04d.exr>] [--clear-film] --frames FIRST LAST
+[--missing FRAME] [--size W H]``
 
 - the render, one file a frame, as Blender writes one without a transparent film: the layers
   ``ViewLayer.Combined`` (alpha 1 everywhere, the world's grey around the hero),
   ``ViewLayer.CryptoObject00`` (the hero's coverage split between its two ranks, green and
   alpha) and ``ViewLayer.Depth``. The hero is the left half of the frame. ``--missing`` leaves
-  one frame out;
-- the plate, one plain RGBA file a frame; the background, one plain RGBA file.
+  one frame out. With ``--clear-film`` it is one with a transparent film: nothing, alpha 0,
+  around the hero;
+- the plate, one plain RGBA file a frame; the background, one plain RGBA file;
+- the client's roto (``recipes/nuke_shot_comp_roto.yaml``), one file a frame of the one channel
+  ``V``, as Blender writes a grey EXR: 1, the background's, on the frame's last quarter.
 
 The colours are ``HERO``, ``WORLD``, ``PLATE`` and ``BACKGROUND`` below, linear.
 """
@@ -73,14 +77,22 @@ def _rgba(colour: tuple[float, float, float], width: int, height: int) -> dict[s
     return channels
 
 
-def write_render(path: Path, width: int, height: int) -> None:
+def write_roto(path: Path, width: int, height: int) -> None:
+    roto = np.zeros((height, width), np.float16)
+    roto[:, width * 3 // 4 :] = 1.0
+    _write(path, {"V": roto})
+
+
+def write_render(path: Path, width: int, height: int, clear_film: bool = False) -> None:
     hero = np.zeros((height, width), bool)
     hero[:, : width // 2] = True
+    around = (0.0, 0.0, 0.0) if clear_film else WORLD
     channels = {
         f"ViewLayer.Combined.{c}": np.where(hero, inside, outside).astype(np.float16)
-        for c, inside, outside in zip("RGB", HERO, WORLD, strict=True)
+        for c, inside, outside in zip("RGB", HERO, around, strict=True)
     }
-    channels["ViewLayer.Combined.A"] = np.ones((height, width), np.float16)
+    alpha = hero if clear_film else np.ones((height, width))
+    channels["ViewLayer.Combined.A"] = alpha.astype(np.float16)
     # A cryptomatte rank is an id (red, blue) and its coverage (green, alpha), 32-bit as Blender
     # writes them. The ids are any float: nothing here reads them.
     for c, value in zip("RGBA", (1.5e-12, COVERAGE[0], -2.25e-9, COVERAGE[1]), strict=True):
@@ -97,6 +109,8 @@ def main() -> None:
     parser.add_argument("--comp-render", help="a file name with %%04d in it")
     parser.add_argument("--comp-plate", help="a file name with %%04d in it")
     parser.add_argument("--comp-background", type=Path)
+    parser.add_argument("--comp-roto", help="a file name with %%04d in it")
+    parser.add_argument("--clear-film", action="store_true")
     parser.add_argument("--frames", type=int, nargs=2, metavar=("FIRST", "LAST"))
     parser.add_argument("--missing", type=int)
     args = parser.parse_args()
@@ -105,13 +119,15 @@ def main() -> None:
         write_plate(args.plate, width, height)
     if args.ocio:
         write_config(args.ocio)
-    if (args.comp_render or args.comp_plate) and not args.frames:
-        parser.error("--comp-render and --comp-plate need --frames")
+    if (args.comp_render or args.comp_plate or args.comp_roto) and not args.frames:
+        parser.error("--comp-render, --comp-plate and --comp-roto need --frames")
     for frame in range(args.frames[0], args.frames[1] + 1) if args.frames else ():
         if args.comp_render and frame != args.missing:
-            write_render(Path(args.comp_render % frame), width, height)
+            write_render(Path(args.comp_render % frame), width, height, args.clear_film)
         if args.comp_plate:
             _write(Path(args.comp_plate % frame), _rgba(PLATE, width, height))
+        if args.comp_roto:
+            write_roto(Path(args.comp_roto % frame), width, height)
     if args.comp_background:
         _write(args.comp_background, _rgba(BACKGROUND, width, height))
     print("COMFYUI_SHOT_WRITTEN")

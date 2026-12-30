@@ -8,7 +8,11 @@
 // `bjorn approve`'s decision publishes the comp that was previewed: the held call has the
 // three files in it, so what the script was pointed at since does not change the movie.
 //
-// Real: `bjorn run`'s envelope of the shipped recipe (on a topic of this run's own), JetStream,
+// Then the same shot with a client's roto (recipes/nuke_shot_comp_roto.yaml, on the script
+// shot_comp.py --roto writes, which the run names as its workfile): four Reads, and the next
+// free version.
+//
+// Real: `bjorn run`'s envelope of the shipped recipes (on topics of this run's own), JetStream,
 // the orchestrator, the nuke-worker inside a real Nuke, the script shot_comp.py builds in that
 // Nuke, `bjorn approve`. Stand-in: the model, scripted with the recipe's own ops.
 //
@@ -59,10 +63,16 @@ const RULES = ["read_files", "expected_aovs", "frame_range"];
 const AOVS = ["ViewLayer_Combined", "ViewLayer_CryptoObject00"];
 /** The colours tests/e2e/comfyui_shot.py writes, linear: the hero is the frame's left half. */
 const HERO = [0.8, 0.05, 0.05];
+const PLATE = [0.05, 0.6, 0.05];
 const BACKGROUND = [0.05, 0.1, 0.7];
 /** A pixel inside the hero, where the matte is 1, and one outside it, where it is 0. */
 const IN_HERO = [16, 24] as const;
 const OUTSIDE = [48, 24] as const;
+/** Outside the hero, a pixel the roto keeps the plate on, and one it gives to the background. */
+const ROTO_PLATE = [40, 24] as const;
+const ROTO_BACKGROUND = [56, 24] as const;
+/** The channel Nuke reads a grey EXR's one channel `V` as. */
+const ROTO_CHANNEL = "forward.v";
 /** What 8-bit H.264 and its colourspace there and back may move a value by (measured: 0.011). */
 const TOLERANCE = 0.03;
 /** The lease of a stopped orchestrator runs out this long after its last heartbeat. */
@@ -77,6 +87,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !NUKE)("the Nuke agent co
   const shotUri = `shows://${target.show}/sq010/sh010`;
   const backgroundUri = `${shotUri}/publish/plates/comfyui/v001/sh010_plate.exr`;
   const plateUri = `${shotUri}/in/plate/sh010_pl01_v001/sh010_pl01_v001.%04d.exr`;
+  const rotoUri = `${shotUri}/in/element/sh010_el01_v001/sh010_el01_v001.%04d.exr`;
   const renderUri = (version: string) => `${shotUri}/render/lighting/${version}/sh010_lighting_${version}.%04d.exr`;
   const publish = (version: string) => `${shotUri}/publish/comp/${version}/sh010_comp.mov`;
   const hostPath = (uri: string) => slash(resolver.toHost(uri));
@@ -104,11 +115,10 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !NUKE)("the Nuke agent co
   const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
     step(() => fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" }));
   const say = (text: string) => step(() => fauxAssistantMessage(fauxText(text)));
-  const setFiles = (render: string) => [
-    { op: "set_param", target: "background", param: "file", value: backgroundUri },
-    { op: "set_param", target: "plate", param: "file", value: plateUri },
-    { op: "set_param", target: "render", param: "file", value: render },
-  ];
+  const setFile = (target: string, value: string) => ({ op: "set_param", target, param: "file", value });
+  const setFiles = (render: string) => [setFile("background", backgroundUri), setFile("plate", plateUri), setFile("render", render)];
+  /** An op as the recipes' instructions show it. */
+  const shown = (op: object) => JSON.stringify(op).replaceAll('":', '": ').replaceAll(',"', ', "');
   const validate = { rules: RULES, expected: { expected_aovs: AOVS, frame_range: RANGE } };
   const preview = { op: "cook_or_render", target: "out", frame_range: RANGE, preview: true };
   const exportTo = (version: string) => ({ op: "export", target: "out", output_uri: publish(version), frame_range: RANGE });
@@ -131,17 +141,18 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !NUKE)("the Nuke agent co
       .map((line) => `${line.kind} ${line.method ?? ""} ${JSON.stringify(line.data)}`);
     return `failed:\n${errors.join("\n")}\n--- worker stderr\n${orchestrator().supervisor.get(session)?.stderrTail.join("\n") ?? "(no sidecar)"}`;
   };
-  /** The run of the shipped recipe, as `bjorn run` sends it. */
-  const fire = async (render: string): Promise<EventEnvelope> => {
-    const recipe = loadRecipe(join(dir, "nuke_shot_comp.yaml"));
+  /** The run of a shipped recipe, as `bjorn run` sends it. */
+  const fire = async (render: string, name = "nuke_shot_comp", more: Record<string, string> = {}, workfile?: string): Promise<EventEnvelope> => {
+    const recipe = loadRecipe(join(dir, `${name}.yaml`));
     const values = resolveParameters(recipe, {
       ...target,
       background_uri: backgroundUri,
       plate_uri: plateUri,
       render_uri: render,
       frame_range: `${RANGE[0]}-${RANGE[1]}`,
+      ...more,
     });
-    const envelope = recipeEnvelope(recipe, values, { dcc: "nuke", user: "acceptance", now: new Date() });
+    const envelope = recipeEnvelope(recipe, values, { dcc: "nuke", user: "acceptance", now: new Date(), ...(workfile === undefined ? {} : { workfile }) });
     await js.publish(envelope.topic, new TextEncoder().encode(JSON.stringify(envelope)), { msgID: envelope.durability.idempotency_key });
     return envelope;
   };
@@ -162,8 +173,8 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !NUKE)("the Nuke agent co
   const requestsOf = async (traceId: string) =>
     (await approvals("workflow.approval_requested")).filter(({ envelope }) => (envelope.payload as unknown as ApprovalGatePayload).trace_id === traceId);
   /** The published movie, read back in Nuke: its codec, size, rate, frames and some pixels. */
-  const readMovie = (file: string) => {
-    const points = [IN_HERO, OUTSIDE].map(([x, y]) => `${x}x${y}`);
+  const readMovie = (file: string, at: readonly (readonly [number, number])[] = [IN_HERO, OUTSIDE]) => {
+    const points = at.map(([x, y]) => `${x}x${y}`);
     const read = spawnSync(NUKE!, [...NUKE_ARGS, "-t", resolve("tests/e2e/nuke_movie.py"), ...points, file], {
       encoding: "utf8",
       windowsHide: true,
@@ -175,6 +186,26 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !NUKE)("the Nuke agent co
     return JSON.parse(found) as { codec: string; width: number; height: number; fps: number; first: number; last: number; pixels: Record<string, number[][]> };
   };
   const near = (pixel: number[], colour: number[]) => pixel.every((value, index) => Math.abs(value - colour[index]!) <= TOLERANCE);
+
+  /** The comp script shot_comp.py writes in this Nuke, beside the shot's others: its answer. */
+  const buildScript = (name: string, ...more: string[]) => {
+    const built = spawnSync(
+      NUKE!,
+      [...NUKE_ARGS, "-t", resolve("recipes/nuke/shot_comp.py"), "--out", resolver.toHost(`${shotUri}/comp/${name}`), "--frames", RANGE.join("-"), "--size", SIZE.join("x"), ...more],
+      { encoding: "utf8", windowsHide: true, timeout: 120_000 },
+    );
+    if (built.error) throw built.error; // a Nuke that hangs is a failure, not a skip
+    return { path: /SHOT_COMP_WRITTEN (.+)/.exec(built.stdout ?? "")?.[1]?.trim(), output: `${built.stdout}\n${built.stderr}` };
+  };
+  /** Writes the shot's files with tests/e2e/comfyui_shot.py. */
+  const shoot = (...args: string[]) =>
+    expect(
+      execFileSync(python, [resolve("tests/e2e/comfyui_shot.py"), "--size", ...SIZE.map(String), "--frames", ...RANGE.map(String), ...args], {
+        encoding: "utf8",
+        timeout: 120_000,
+        windowsHide: true,
+      }),
+    ).toContain("COMFYUI_SHOT_WRITTEN");
 
   /** The shot's orchestrator, as `pnpm orchestrator` runs one, its owner `label`. */
   const start = async (label: string) => {
@@ -225,17 +256,11 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !NUKE)("the Nuke agent co
 
     // The shot's comp script, built by the Nuke the worker runs in (Indie writes .nkind). A Nuke
     // that runs no script (no licence, a build past its date) has nothing of the agent's to fail.
-    const built = spawnSync(
-      NUKE!,
-      [...NUKE_ARGS, "-t", resolve("recipes/nuke/shot_comp.py"), "--out", resolver.toHost(`${shotUri}/comp/sh010_comp`), "--frames", RANGE.join("-"), "--size", SIZE.join("x")],
-      { encoding: "utf8", windowsHide: true, timeout: 120_000 },
-    );
-    if (built.error) throw built.error; // a Nuke that hangs is a failure, not a skip
-    workfile = /SHOT_COMP_WRITTEN (.+)/.exec(built.stdout ?? "")?.[1]?.trim();
+    const built = buildScript("sh010_comp");
+    workfile = built.path;
     if (workfile === undefined) {
       // The builder's own failure names it (or is a traceback): that fails, and is no skip.
-      const output = `${built.stdout}\n${built.stderr}`;
-      if (/shot_comp\.py|Traceback/.test(output)) throw new Error(`shot_comp.py wrote no script:\n${output}`);
+      if (/shot_comp\.py|Traceback/.test(built.output)) throw new Error(`shot_comp.py wrote no script:\n${built.output}`);
       return;
     }
     workfileBytes = readFileSync(workfile);
@@ -243,22 +268,16 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !NUKE)("the Nuke agent co
 
     // Its inputs, as Blender and the ComfyUI agent would have left them: a whole render, one with
     // a frame missing, the client's plate and the published background.
-    const shot = (...args: string[]) =>
-      execFileSync(python, [resolve("tests/e2e/comfyui_shot.py"), "--size", ...SIZE.map(String), "--frames", ...RANGE.map(String), ...args], {
-        encoding: "utf8",
-        timeout: 120_000,
-        windowsHide: true,
-      });
-    expect(shot("--comp-render", resolver.toHost(renderUri("v001")), "--comp-plate", resolver.toHost(plateUri), "--comp-background", resolver.toHost(backgroundUri))).toContain(
-      "COMFYUI_SHOT_WRITTEN",
-    );
-    expect(shot("--comp-render", resolver.toHost(renderUri("v002")), "--missing", "1012")).toContain("COMFYUI_SHOT_WRITTEN");
+    shoot("--comp-render", resolver.toHost(renderUri("v001")), "--comp-plate", resolver.toHost(plateUri), "--comp-background", resolver.toHost(backgroundUri));
+    shoot("--comp-render", resolver.toHost(renderUri("v002")), "--missing", "1012");
 
-    // The shipped recipe, on this run's topic.
-    const text = readFileSync(resolve("recipes/nuke_shot_comp.yaml"), "utf8");
-    const moved = text.replace(/^topic: ".*"$/m, `topic: "${topic}"`);
-    expect(moved).not.toBe(text);
-    writeFileSync(join(dir, "nuke_shot_comp.yaml"), moved);
+    // The shipped recipes, on this run's topic.
+    for (const name of ["nuke_shot_comp.yaml", "nuke_shot_comp_roto.yaml"]) {
+      const text = readFileSync(resolve("recipes", name), "utf8");
+      const moved = text.replace(/^topic: ".*"$/m, `topic: "${topic}"`);
+      expect(moved).not.toBe(text);
+      writeFileSync(join(dir, name), moved);
+    }
 
     agents = Agents.from({
       agents: {
@@ -312,7 +331,6 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !NUKE)("the Nuke agent co
 
     // Every op the model sent is one the recipe's instructions show, word for word.
     const instructions = String(event.payload.instructions);
-    const shown = (op: object) => JSON.stringify(op).replaceAll('":', '": ').replaceAll(',"', ', "');
     for (const op of setFiles(renderUri("v001"))) expect(instructions).toContain(shown(op));
     expect(instructions).toContain("the same three set_param ops as in step 2");
     expect(instructions).toContain(`"output_uri": "shows://${target.show}/sq010/sh010/publish/comp/<version>/sh010_comp.mov"`);
@@ -427,5 +445,60 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !NUKE)("the Nuke agent co
     }
     // The workfile was opened, never written.
     expect(readFileSync(workfile).equals(workfileBytes)).toBe(true);
+  });
+
+  test("a shot with a client's roto: four Reads, and the approved comp has the background in the roto alone", async (context) => {
+    if (workfile === undefined) return context.skip();
+    const built = buildScript("sh010_comp_roto", "--roto", ROTO_CHANNEL);
+    if (built.path === undefined) throw new Error(`shot_comp.py --roto wrote no script:\n${built.output}`);
+    const render = renderUri("v003");
+    shoot("--comp-render", resolver.toHost(render), "--clear-film", "--comp-roto", resolver.toHost(rotoUri));
+
+    const files = [setFile("background", backgroundUri), setFile("plate", plateUri), setFile("roto", rotoUri), setFile("render", render)];
+    const aovs = ["ViewLayer_Combined", `roto.${ROTO_CHANNEL}`];
+    // The version after the ones published so far, found as the recipe says: a dry run of each.
+    const comp = resolver.toHost(`${shotUri}/publish/comp`);
+    const published = existsSync(comp) ? readdirSync(comp).sort() : [];
+    const version = `v${String(published.length + 1).padStart(3, "0")}`;
+    ollama.setResponses([
+      call("scene_inspect", { target: "/" }),
+      call("scene_mutate", { ops: files }),
+      call("scene_validate", { rules: RULES, expected: { expected_aovs: aovs, frame_range: RANGE } }),
+      call("scene_mutate", { ops: [preview] }),
+      ...[...published, version].map((each) => call("scene_mutate", { dry_run: true, ops: [...files, exportTo(each)] })),
+      call("scene_mutate", { ops: [...files, exportTo(version)] }),
+      say("the four Reads are set, the preview is rendered, and the export waits for approval"),
+    ]);
+    const event = await fire(render, "nuke_shot_comp_roto", { roto_uri: rotoUri, roto_channel: ROTO_CHANNEL }, slash(built.path));
+    const trace = event.trace.trace_id;
+    await vi.waitFor(async () => expect(await settledWhy(event.durability.idempotency_key)).toBe("completed"), { timeout: 120_000, interval: 250 });
+
+    const instructions = String(event.payload.instructions);
+    for (const op of files) expect(instructions).toContain(shown(op));
+    expect(instructions).toContain(`"expected_aovs": ${JSON.stringify(aovs).replaceAll(",", ", ")}`);
+    expect(calls(trace, "scene.validate").map((line) => line.outcome)).toEqual(["ok"]);
+    // The files, the preview, and the dry runs: refused for each version that is published.
+    expect(calls(trace, "scene.mutate").map((line) => line.outcome)).toEqual(["ok", "ok", ...published.map(() => "error"), "ok"]);
+    expect((await orchestrator().host.state(session))!.dcc_context).toMatchObject({
+      read_node_versions: { background: hostPath(backgroundUri), plate: hostPath(plateUri), roto: hostPath(rotoUri), render: hostPath(render) },
+    });
+    const asked = await requestsOf(trace);
+    expect(asked).toHaveLength(1);
+    expect(existsSync(resolver.toHost(publish(version)))).toBe(false);
+
+    ollama.setResponses([say(`comp ${version} is published`)]);
+    const err: string[] = [];
+    const io: Io = { out: () => {}, err: (line) => err.push(line), env: { NATS_URL: url, BJORN_USER: "e2e" }, now: () => new Date() };
+    expect(await bjorn(["approve", trace], io), err.join("\n")).toBe(0);
+    const { approval_id } = asked[0]!.envelope.payload as unknown as ApprovalGatePayload;
+    await vi.waitFor(async () => expect(await settledWhy(`${approval_id}:approved`)).toBe("completed"), { timeout: 120_000, interval: 250 });
+
+    const movie = readMovie(hostPath(publish(version)), [IN_HERO, ROTO_PLATE, ROTO_BACKGROUND]);
+    expect(movie).toMatchObject({ width: SIZE[0], height: SIZE[1], first: 1, last: RANGE[1] - RANGE[0] + 1 });
+    for (const [frame, pixels] of Object.entries(movie.pixels)) {
+      for (const [index, colour] of [HERO, PLATE, BACKGROUND].entries()) {
+        expect(near(pixels[index]!, colour), `frame ${frame}, point ${index}: ${pixels[index]}`).toBe(true);
+      }
+    }
   });
 });

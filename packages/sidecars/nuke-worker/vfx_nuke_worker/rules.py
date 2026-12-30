@@ -106,8 +106,9 @@ def _read_files(expected: dict[str, Any]) -> list[ValidationIssue]:
 
 
 def _layers() -> set[str]:
-    """Every layer, and every channel, a Read in use gives. A Read whose first file is not
-    there is left out: Nuke answers ``rgba`` for it, which the file may not have."""
+    """Every layer, and every channel, a Read in use gives, and each channel under its Read's
+    name too (``roto.rgba.red``), for one that has to come from that Read. A Read whose first
+    file is not there is left out: Nuke answers ``rgba`` for it, which the file may not have."""
     found: set[str] = set()
     for name in reads():
         if not _in_use(name):
@@ -117,6 +118,7 @@ def _layers() -> set[str]:
             continue
         for channel in script.channels(name):
             found.add(channel)
+            found.add(f"{name}.{channel}")
             found.add(channel.rpartition(".")[0] or channel)
     return found
 

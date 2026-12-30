@@ -164,10 +164,12 @@ and a solid-black or censored frame fails validation before anything is announce
 Its decisions are written: the three DCCs were measured and the workers' shape is in spec
 sections 6.10 and 6.13. The [Nuke worker](nuke-worker.md) is built, on Nuke Indie 17: a
 script's nodes by name, script copies as checkpoints, Read patching, the files and layers
-its Reads carry, a slapcomp preview and a Write's export. One recipe runs on it,
+its Reads carry, a slapcomp preview and a Write's export. A shot's comp runs on it,
 [`nuke_shot_comp`](nuke-worker.md#a-shots-comp): the agent points a shot's comp script at its
 background, plate and render, validates, previews, and the movie is published once a person
-approves it, tested end to end on Nuke Indie with a scripted model. The rest is planned:
+approves it, tested end to end on Nuke Indie with a scripted model. `nuke_shot_comp_roto` does the
+same on a script [keyed by the client's roto](nuke-worker.md#keyed-by-a-clients-roto). The rest is
+planned:
 
 - A `houdini-worker` on `hython`: undo groups, temporary `.hip` checkpoints, Karma AOV
   inspection, cache export.

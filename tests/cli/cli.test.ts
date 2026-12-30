@@ -778,12 +778,31 @@ describe("bjorn where: the shot a file is an agent's workfile of (ADR-040)", () 
   });
 });
 
+describe("the shot comp recipes, on the scripts recipes/nuke/shot_comp.py writes", () => {
+  const uris = { background: "shows://S/q/s/bg.exr", plate: "shows://S/q/s/plate.####.exr", render: "shows://S/q/s/render.####.exr" };
+  test.each([
+    { name: "nuke_shot_comp", files: uris, more: {}, aovs: ["ViewLayer_Combined", "ViewLayer_CryptoObject00"] },
+    { name: "nuke_shot_comp_roto", files: { ...uris, roto: "shows://S/q/s/roto.####.exr" }, more: { roto_channel: "forward.v" }, aovs: ["ViewLayer_Combined", "roto.forward.v"] },
+  ])("$name shows an op for each Read, the layers to validate, and no placeholder left over", ({ name, files, more, aovs }) => {
+    const recipe = loadRecipe(join(REPO, "recipes", `${name}.yaml`));
+    const given = Object.fromEntries(Object.entries(files).map(([read, uri]) => [`${read}_uri`, uri]));
+    const values = resolveParameters(recipe, { show: "S", sequence: "q", shot: "s", frame_range: "1001-1024", ...given, ...more });
+    const instructions = String(recipePayload(recipe, values).instructions);
+    expect(instructions).not.toContain("{{");
+    const ops = [...instructions.matchAll(/\{"op": "set_param"[^}]*\}/g)].map(([op]) => JSON.parse(op));
+    const byRead = (a: { target: string }, b: { target: string }) => a.target.localeCompare(b.target);
+    expect(ops.sort(byRead)).toEqual(Object.entries(files).map(([read, value]) => ({ op: "set_param", target: read, param: "file", value })).sort(byRead));
+    const layers = /"expected_aovs": (\[[^\]]*\])/.exec(instructions)?.[1];
+    expect(JSON.parse(layers ?? "null")).toEqual(aovs);
+  });
+});
+
 describe("bjorn recipes: the recipes of a folder (ADR-040)", () => {
   test("the shipped recipes, by name, each with its agent, its gate and what a run must give", () => {
     const list = listRecipes(join(REPO, "recipes"));
     expect(list.unreadable).toEqual([]);
     expect(list.recipes.map((recipe) => recipe.name)).toEqual([
-      "blender_layout_sweep", "comfyui_plate_generate", "nightly_slapcomp", "nuke_plate_comp", "nuke_shot_comp", "usd_stage_layout",
+      "blender_layout_sweep", "comfyui_plate_generate", "nightly_slapcomp", "nuke_plate_comp", "nuke_shot_comp", "nuke_shot_comp_roto", "usd_stage_layout",
     ]);
     const sweep = list.recipes[0]!;
     expect(sweep).toMatchObject({
@@ -797,7 +816,10 @@ describe("bjorn recipes: the recipes of a folder (ADR-040)", () => {
     expect(recipeLine(list.recipes[1]!)).toContain("for comfyui_agent, needs plate_uri, prompt, resolution");
     expect(recipeLine(list.recipes[2]!)).toContain("for nuke_agent, waits for approval");
     expect(recipeLine(list.recipes[4]!)).toContain("for nuke_agent, waits for approval, needs background_uri, plate_uri, render_uri, frame_range");
-    expect(recipeLine(list.recipes[5]!)).toContain("needs artifact_uri");
+    expect(recipeLine(list.recipes[5]!)).toContain(
+      "for nuke_agent, waits for approval, needs background_uri, plate_uri, roto_uri, render_uri, frame_range, roto_channel",
+    );
+    expect(recipeLine(list.recipes[6]!)).toContain("needs artifact_uri");
     expect(listRecipes(join(REPO, "recipes"), "usd_agent").recipes.map((recipe) => recipe.name)).toEqual(["usd_stage_layout"]);
     expect(listRecipes(join(REPO, "recipes"), "nobody").recipes).toEqual([]);
   });

@@ -71,7 +71,7 @@ built.
 | OpenUSD, on the `usd-core` wheel with no DCC installed | <span class="bj-badge bj-badge-built">Built</span> [The USD worker](usd-worker.md) |
 | Blender 4.2 LTS, with a smoke test on 5.2 | <span class="bj-badge bj-badge-built">Built</span> [The Blender worker](blender-worker.md) |
 | ComfyUI | <span class="bj-badge bj-badge-built">Built</span> [The ComfyUI worker](comfyui-worker.md) |
-| Nuke, on Nuke Indie 17 | <span class="bj-badge bj-badge-built">Built</span> [The Nuke worker](nuke-worker.md). One recipe, `nuke_shot_comp`, runs on it, in a test and by hand with a local model |
+| Nuke, on Nuke Indie 17 | <span class="bj-badge bj-badge-built">Built</span> [The Nuke worker](nuke-worker.md). Two recipes run on it in a test, `nuke_shot_comp` and `nuke_shot_comp_roto`, and the first by hand with a local model |
 | Houdini and DaVinci Resolve | <span class="bj-badge bj-badge-planned">Planned</span> Phase 4 of the [roadmap](roadmap.md) |
 
 There is also the [mock worker](mock-worker.md), a stand-in with a scene in memory, for trying
@@ -104,7 +104,7 @@ To run an agent's turn you also need a model the agent can reach (see
   [of the worker's own](comfyui-worker.md#its-own-comfyui), and a GPU for a real generation.
 - For Nuke, a licensed Nuke (the worker is tested on Nuke Indie 17 only) and
   [the worker's dependencies](nuke-worker.md#installing-what-it-needs). Of the shipped Nuke
-  recipes, only `nuke_shot_comp` runs on it.
+  recipes, only `nuke_shot_comp` and `nuke_shot_comp_roto` run on it.
 
 ### Which operating systems?
 
@@ -205,8 +205,8 @@ That is the recipe's choice. On an event marked `requires_approval`, an export, 
 workflow and a final render [are held](approvals.md#when-a-call-is-held) until someone runs
 `bjorn approve`, and a request nobody decides expires. On an event without the mark nothing
 is held: validation, the path jail and write-once publish still apply. Of the shipped recipes,
-`nightly_slapcomp` and `nuke_shot_comp` ask for approval, and the layout and plate recipes do
-not.
+`nightly_slapcomp`, `nuke_shot_comp` and `nuke_shot_comp_roto` ask for approval, and the layout
+and plate recipes do not.
 
 ### Can a shot under NDA reach a cloud model?
 

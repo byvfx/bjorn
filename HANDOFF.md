@@ -1,4 +1,4 @@
-# Bjorn handoff (current state, 2026-12-29)
+# Bjorn handoff (current state, 2026-12-30)
 
 This file is the **current state** between sessions: what is next, what is waiting on the user,
 what is open, gotchas. A thing that is done leaves this file: its story is in
@@ -8,8 +8,9 @@ changed here, take out what is finished, then add a dated entry at the end of th
 under 25 KB; it is read whole at the start of every session.
 
 The VFX AI Agent Harness: one specialist agent per DCC, each driving a persistent sidecar over
-JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (public, MIT; pull requests
-from collaborators only, "not open to collaboration at this point", the user, 12-14).
+JSON-RPC 2.0, coordinating over NATS JetStream. Repo `byvfx/bjorn` (public, AGPL-3.0-or-later since
+12-30, MIT before; pull requests from collaborators only, "not open to collaboration at this
+point", the user, 12-14).
 
 ## Where the build is
 
@@ -25,10 +26,10 @@ the plan and has each piece's detail: a client's delivery to a comped shot.
 1. The comp: done. Two real models' comps of `sh000` were approved and published.
 2. The render: done, `C:\BjornLive\tools\render_shot.ps1`.
 3. The delivery, `sh010` and its track: built. `sh010`'s comp script is written
-   (`comp/sh010_comp.nkind`, keyed by the client's roto). **Next: the user places and saves the
-   hero, then the render ("no render yet", user, 12-24), the background, the comp.** The recipe
-   `nuke_shot_comp` stops at `read_files` on this script: it sets three Reads, the script has a
-   fourth, `roto`, so it needs a `roto_uri`, not built. `comp_run.ps1` is `sh000`'s alone.
+   (`comp/sh010_comp.nkind`, keyed by the client's roto), the hero is placed and rendered
+   (`render/lighting/v002`, 12-30), and `recipes/nuke_shot_comp_roto.yaml` drives the script
+   (`roto_channel=forward.v`). **Next: the background, then the comp by a real model.**
+   `comp_run.ps1` is `sh000`'s alone.
 4. The MCP front: not started.
 
 After the demo, Phase 4's order: `houdini-worker` (ADR-043), ADR-045's two keys, the acceptance
@@ -119,6 +120,9 @@ What the user decided and a session has to know:
   again: on 12-29 the Workflow tool ran the copy of `review-loop.js` it had loaded before
   `1ed1d17`, though the file on disk no longer parsed. `tests/contract/review_loop.test.ts` is what
   catches a broken script.
+- **The review loop has not run since #119** (12-30), which gets the `code-review` skill's report
+  back. Where the skill still gives none, the result's `no_skill_review` names the round and the
+  range to run the skill on.
 - **A pull request with no code gets no review** (12-28: "No code should get no review"), a decision
   in the spec among them.
 - **Code mode (ADR-049)** is a draft the user parked ("much later", if at all), not in the repo.
