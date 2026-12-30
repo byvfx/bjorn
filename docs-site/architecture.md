@@ -168,9 +168,9 @@ phase it lands in.
 - **Every mutating call and every event is idempotent.** Each carries an `idempotency_key`.
   A replayed call answers with its first result, and a replayed event is acknowledged without
   running.
-- **Every agent-to-agent dispatch counts a hop.** An event with `hop_count` above `max_hops`
-  is dead-lettered. The check is built; the dispatch that increments the count comes with
-  agent-to-agent delegation.
+- **Every agent-to-agent dispatch counts a hop.** A handoff publishes the next agent's event
+  with a `hop_count` one higher, and an event with `hop_count` above `max_hops` is
+  dead-lettered. Agent-to-agent delegation, which is planned, would count a hop the same way.
 - **Every mutation has a checkpoint behind it.** A scene change is backed by a `checkpoint_ref`
   that a rollback can return to. The mock worker refuses a mutation with `auto_checkpoint`
   off when no checkpoint exists.

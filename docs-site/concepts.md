@@ -73,10 +73,11 @@ that stores it. See [Event bus](event-bus.md).
 ### Trace and hop count
 
 `trace.trace_id` ties together the events, sidecar calls and audit lines of one run, so one
-`grep` over the audit log shows its life. `trace.hop_count` is there to count agent-to-agent
-dispatches (nothing increments it yet), and an event whose count is above `trace.max_hops` is
+`grep` over the audit log shows its life. `trace.hop_count` counts the
+[handoffs](sessions-and-dispatch.md#handoffs) behind an event: each one publishes the next
+agent's event with a count one higher. An event whose count is above `trace.max_hops` is
 dead-lettered instead of run, which is what stops two agents from handing work back and forth
-forever. See
+forever. Agent-to-agent delegation, which is planned, would count a hop the same way. See
 [the hop ceiling](event-bus.md#the-hop-ceiling).
 
 ### Idempotency key

@@ -23,7 +23,7 @@ shot overnight is not, because of what goes wrong:
 | A call half-finishes and the scene is left broken | Every mutation is a batch behind a [checkpoint](concepts.md). A failed batch is to leave the scene as it was (the mock worker's does), and a respawned worker is rolled back to the checkpoint. |
 | An event is delivered twice | Every mutating call and event carries an idempotency key. A replayed call gets its first result back, and a replayed event is not run again. |
 | The host or the DCC crashes mid-task | State is committed with each turn, the [supervisor](sessions-and-dispatch.md) respawns the worker, and the bus redelivers. |
-| Two agents ping-pong forever | Every event carries a hop count and a ceiling, and one past its ceiling goes to the [dead-letter stream](event-bus.md). Nothing increments the count yet. |
+| Two agents ping-pong forever | Every event carries a hop count and a ceiling. Each [handoff](sessions-and-dispatch.md#handoffs) adds one to the count, and an event past its ceiling goes to the [dead-letter stream](event-bus.md#the-hop-ceiling). |
 | An agent publishes something nobody looked at | On an event marked `requires_approval`, gated calls are [held for a person](approvals.md). |
 | An NDA shot ends up in a cloud API | A content flag forces [local models only](routing-and-content-flags.md). |
 | A path outside the show gets written | Workers are [jailed](security.md) to allowed roots, and `/publish/` is write-once. |
