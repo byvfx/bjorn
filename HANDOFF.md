@@ -120,10 +120,9 @@ What the user decided and a session has to know:
   again: on 12-29 the Workflow tool ran the copy of `review-loop.js` it had loaded before
   `1ed1d17`, though the file on disk no longer parsed. `tests/contract/review_loop.test.ts` is what
   catches a broken script.
-- **The review loop can call a round clean without `code-review`** (12-30): the skill, run inside
-  the loop's agent, ended with no report in both rounds, the agent read the diff itself, and the
-  loop does not tell the two apart. Until that is fixed, look in the run's journal, and run the
-  skill in the session when it gave no report.
+- **The review loop has not run since #119** (12-30), which gets the `code-review` skill's report
+  back. Where the skill still gives none, the result's `no_skill_review` names the round and the
+  range to run the skill on.
 - **A pull request with no code gets no review** (12-28: "No code should get no review"), a decision
   in the spec among them.
 - **Code mode (ADR-049)** is a draft the user parked ("much later", if at all), not in the repo.
