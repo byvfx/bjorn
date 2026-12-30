@@ -77,11 +77,25 @@ const head = () => agent('Run `git rev-parse HEAD` in the repository and return 
 
 const key = f => `${f.file}:${f.summary.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 80)}`
 
+// The code-review agent has no schema: the skill's fork inherits its caller's tools, and given
+// StructuredOutput it puts its findings there and reports nothing. So its answer is text, read
+// here; null when it is not the JSON asked for.
+const readReview = text => {
+  try {
+    const r = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1))
+    const ok = typeof r.skill_report === 'boolean' && r.findings.every(f => f.file && typeof f.summary === 'string')
+    return ok ? r : null
+  } catch {
+    return null
+  }
+}
+
 const ledger = []
 const seen = new Set()
 let since = BASE // round 1 reviews the branch; a later round the fixes' commits alone
 let fixHeavy = 0
 let unreviewed = [] // fix commits no review has seen yet
+const noSkill = [] // rounds whose code-review agent got no report from the skill
 // What became of a row that the fix step did not fix, whether the loop goes on or stops.
 const settled = (r, stopped) =>
   r.unverified ? 'unverified: no verdict'
@@ -91,7 +105,13 @@ const settled = (r, stopped) =>
     : r.tier === 'none' ? 'real, with no tier: give it one'
     : r.tier === 'Note' && r.origin !== 'main' ? 'a Note: no issue'
     : 'to become an issue labelled found-in-review (not made by the loop)'
-const stop = (why, more) => ({ stopped: why, ...(more || {}), ledger, unreviewed_fixes: unreviewed })
+const result = more => ({
+  ...(more || {}),
+  ...(noSkill.length && { no_skill_review: `round ${noSkill.join(', ')}: the code-review skill gave no report, and the agent's own reading stands in for it: run the skill in the session` }),
+  ledger,
+  unreviewed_fixes: unreviewed,
+})
+const stop = (why, more) => result({ stopped: why, ...(more || {}) })
 
 for (let round = 1; round <= ROUNDS; round++) {
   const span = since === BASE ? `the branch against ${BASE} (\`git diff ${BASE}...HEAD\`)` : `what the last round's fixes added (\`git diff ${since}..HEAD\`)`
@@ -110,23 +130,29 @@ for (let round = 1; round <= ROUNDS; round++) {
   }
 
   phase('Review')
-  const [own, fable] = await parallel([
+  const [answer, fable] = await parallel([
     () => agent(
-      `Review ${span} for correctness bugs with the code-review skill at high effort (invoke the Skill tool: skill "code-review", args "high ${since === BASE ? BASE + '...HEAD' : since + '..HEAD'}"). Report every finding it gives, each with file, line, a one-sentence summary and a concrete failure scenario. Change no file.`,
-      { label: `code-review:${round}`, phase: 'Review', schema: FINDINGS }),
+      `Review ${span} for correctness bugs with the code-review skill at high effort (invoke the Skill tool: skill "code-review", args "high ${since === BASE ? BASE + '...HEAD' : since + '..HEAD'}"). Change no file. A script reads your reply: one JSON object and nothing else, {"skill_report": boolean, "findings": [{"file": string, "line": integer, "summary": the defect in one sentence, "scenario": concrete inputs or state, and what goes wrong}]}. skill_report is true when the skill gave its report, an empty list included; findings then has every finding of it. It is false when the skill could not be run or ended without a report ("No report is included"): then review the change yourself, and findings has your own.`,
+      { label: `code-review:${round}`, phase: 'Review' }),
     () => agent(
       `You review a change to this repository and know nothing else of it. Read tools/codereview/codereview_v2.md: it is your brief, but unlike its reader you can read any file of the checkout and run read-only commands. The change: ${span}. Find every correctness bug you can trace, each with file, line, a one-sentence summary and a concrete failure scenario. Change no file.`,
       { label: `fable:${round}`, phase: 'Review', schema: FINDINGS, model: 'fable', effort: 'high', agentType: 'general-purpose' }),
   ])
+  const own = readReview(answer)
+  if (own && !own.skill_report) {
+    noSkill.push(round)
+    log(`Round ${round}: the code-review skill gave no report; its agent read the change itself`)
+  }
   // AGENTS.md wants both: one that gave nothing is no clean round.
   const found = [own, fable].filter(Boolean).flatMap(r => r.findings)
   // One finding both reviewers gave is one row.
   const fresh = found.filter((f, i) => !seen.has(key(f)) && found.findIndex(g => key(g) === key(f)) === i)
   // A stop before the verify step keeps what was found, as rows no one has run.
-  const halt = why => {
+  const halt = (why, more) => {
     fresh.forEach(f => ledger.push({ round, ...f, outcome: `unverified: the loop stopped (${why})` }))
-    return stop(why)
+    return stop(why, more)
   }
+  if (answer && !own) return halt('the code-review answer could not be read: the round is not done', { code_review_answer: answer })
   if (!own || !fable) return halt(`${own ? 'the Fable pass' : fable ? 'code-review' : 'neither review'} gave nothing: the round is not done`)
   unreviewed = []
   // A finding with a row is settled: a repeat is said on its row, never a second row. A repeat of
@@ -205,4 +231,4 @@ for (let round = 1; round <= ROUNDS; round++) {
   if (round === ROUNDS) log(`${ROUNDS} round${ROUNDS === 1 ? '' : 's'}: the last round's fixes are unreviewed, and another is the user's to ask for`)
 }
 
-return { ledger, unreviewed_fixes: unreviewed }
+return result()

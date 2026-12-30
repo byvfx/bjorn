@@ -282,8 +282,10 @@ first, agreed with the user, then the schema, then the code.
     an origin, and one that fixes what is fixed (below) and commits it locally, then both
     reviews again on the fixes' own diff after any fix, three rounds at most, stopping as the
     rounds below do when they run mostly in the fixes. It pushes nothing and returns the
-    ledger's rows and the fixes of a last round that no review has seen. It runs on the Max plan, not on
-    OpenRouter. No local model reviews: on 12-29 gemma4 12B and qwen3.5 9B, on this machine's
+    ledger's rows and the fixes of a last round that no review has seen. Where its result has
+    `no_skill_review`, the `code-review` skill gave no report in the rounds it names and the
+    loop's agent read the diff itself: the skill's review is still to be run, in the session.
+    It runs on the Max plan, not on OpenRouter. No local model reviews: on 12-29 gemma4 12B and qwen3.5 9B, on this machine's
     GPU, found none of the six real findings in one file of #95 and made up others.
   - **Astra's** (`openai/gpt-6.3-astra`; user, 2026-12-18, in place of Copilot, whose review
     did not start on #67, #68, #70 and #75 when asked for): once the first push that changes
