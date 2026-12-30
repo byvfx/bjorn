@@ -247,7 +247,7 @@ number is a `MISSING_FILE` issue, and such a script range a `FRAME_RANGE_MISMATC
 | Rule | What it checks | Issue code | Issue `target` |
 | :--- | :--- | :--- | :--- |
 | `read_files` | Every file a Read names is there, for each frame from its `first` to its `last` | `MISSING_FILE` | The Read |
-| `expected_aovs` | Each layer in `expected.expected_aovs` is carried by some Read. The layers are read from the files' headers | `MISSING_AOV` | `/` |
+| `expected_aovs` | Each layer or channel in `expected.expected_aovs` is carried by some Read, or by the Read it is named with (`roto.rgba.red`). The layers are read from the files' headers | `MISSING_AOV` | `/` |
 | `frame_range` | The script's frame range is `expected.frame_range` | `FRAME_RANGE_MISMATCH` | `/` |
 
 An issue fails the call with `-32002`: `data.detail` is the first issue's code and
@@ -371,8 +371,8 @@ nuke --indie -t recipes/nuke/shot_comp.py --out <folder>/sh010_comp --frames 100
 | A layer of its own, for example `matte.bg` | `matte.bg` |
 
 A roto without that channel gives the plate with no background, and no error. The
-`expected_aovs` rule catches it when the channel is among the names it is given. It does not
-catch an `rgba` channel that another Read has.
+`expected_aovs` rule catches it when the channel is among the names it is given with its Read, as
+`roto.rgba.red`. Without the Read, an `rgba` channel that another Read has would pass.
 
 The roto has to be the plate's size. Nothing scales it, and no rule compares the two: a roto of
 half the size keys the background in at the wrong place, with no error.
@@ -380,7 +380,7 @@ half the size keys the background in at the wrong place, with no error.
 `recipes/nuke_shot_comp_roto.yaml` drives this script, step for step as `nuke_shot_comp` drives the
 other: it sets four Reads, and the held export carries all four. It takes `roto_uri`, and
 `roto_channel`, the channel the script was written with, which it puts among the `expected_aovs`
-with the render's beauty layer (`beauty`, default `ViewLayer_Combined`). `nuke_shot_comp` sets no
+as the roto's own (`roto.<channel>`), with the render's beauty layer (`beauty`, default `ViewLayer_Combined`). `nuke_shot_comp` sets no
 `roto`, so on this script it stops at `read_files`. The end-to-end test runs the recipe on a real
 Nuke with a scripted model, to the published movie. No real model has run it yet.
 

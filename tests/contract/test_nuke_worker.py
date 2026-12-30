@@ -1155,7 +1155,10 @@ async def test_a_roto_comp_keys_the_background_in_and_puts_the_render_over_by_it
     await client.result("scene.open", opened, key="open")
     rules = {
         "rules": ["read_files", "expected_aovs", "frame_range"],
-        "expected": {"expected_aovs": ["ViewLayer_Combined", in_nuke], "frame_range": [1001, 1002]},
+        "expected": {
+            "expected_aovs": ["ViewLayer_Combined", f"roto.{in_nuke}"],
+            "frame_range": [1001, 1002],
+        },
     }
     # A roto the agent leaves out stops the comp, and so does one with its matte elsewhere:
     # Nuke renders both without an error, the plate with no background in it.
@@ -1163,12 +1166,17 @@ async def test_a_roto_comp_keys_the_background_in_and_puts_the_render_over_by_it
     await mutate(client, *others, key="three")
     error = await client.error(-32002, "scene.validate", rules, key="v1")
     found = {(issue["code"], issue["target"]) for issue in error["data"]["issues"]}
-    other_reads_have_it = in_nuke.startswith("rgba.")
-    assert found == {("MISSING_FILE", "roto")} | (set() if other_reads_have_it else {("MISSING_AOV", "/")})
-    if not other_reads_have_it:
-        await mutate(client, set_param("roto", "file", files["plate"]), key="elsewhere")
-        error = await client.error(-32002, "scene.validate", rules, key="v2")
-        assert error["data"]["detail"] == "MISSING_AOV"
+    assert found == {("MISSING_FILE", "roto"), ("MISSING_AOV", "/")}
+    # Named with its Read, the channel has to be the roto's own: the plate and the background
+    # have an rgba.red too.
+    elsewhere = folder / "in" / "elsewhere.%04d.exr"
+    for frame in (1001, 1002):
+        matte = np.ones((48, 96), np.float16)
+        write_exr(Path(str(elsewhere) % frame), {"other.matte": matte})
+    await mutate(client, set_param("roto", "file", elsewhere.as_posix()), key="elsewhere")
+    error = await client.error(-32002, "scene.validate", rules, key="v2")
+    assert [issue["code"] for issue in error["data"]["issues"]] == ["MISSING_AOV"]
+    assert f"roto.{in_nuke}" in error["data"]["issues"][0]["detail"]
     await mutate(client, set_param("roto", "file", files["roto"]), key="roto")
     assert await client.result("scene.validate", rules, key="v3") == {"passed": True, "issues": []}
 

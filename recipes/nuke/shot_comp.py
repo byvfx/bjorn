@@ -28,10 +28,10 @@ a cryptomatte has not. No cryptomatte is read. ``--roto`` takes the matte's chan
 it, since a client's file may have it in any (measured, Nuke Indie 17.1v3): ``forward.v`` for the
 one channel ``V`` of a grey EXR from Blender, ``rgba.red`` for ``Y`` or an RGB matte,
 ``rgba.alpha`` for one in the alpha. A roto without that channel gives the plate with no
-background and no error, so name the channel in the ``expected_aovs`` rule. That does not catch
-an ``rgba`` one that another Read has. The Read is ``raw``: a matte is no colour, and Nuke would
-take an 8-bit one for sRGB, which makes 0.22 of an edge's 0.5. The roto has to be of the plate's
-size: nothing here scales it, and no rule compares the two.
+background and no error, so name the channel in the ``expected_aovs`` rule, with its Read
+(``roto.rgba.red``): another Read may have an ``rgba`` one. The Read is ``raw``: a matte is no
+colour, and Nuke would take an 8-bit one for sRGB, which makes 0.22 of an edge's 0.5. The roto has
+to be of the plate's size: nothing here scales it, and no rule compares the two.
 
 The Reads name no file and read the shot's range: an agent that leaves one out fails the
 ``read_files`` rule instead of comping an old version. Without a file Nuke knows none of the

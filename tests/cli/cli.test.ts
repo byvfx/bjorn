@@ -782,7 +782,7 @@ describe("the shot comp recipes, on the scripts recipes/nuke/shot_comp.py writes
   const uris = { background: "shows://S/q/s/bg.exr", plate: "shows://S/q/s/plate.####.exr", render: "shows://S/q/s/render.####.exr" };
   test.each([
     { name: "nuke_shot_comp", files: uris, more: {}, aovs: ["ViewLayer_Combined", "ViewLayer_CryptoObject00"] },
-    { name: "nuke_shot_comp_roto", files: { ...uris, roto: "shows://S/q/s/roto.####.exr" }, more: { roto_channel: "forward.v" }, aovs: ["ViewLayer_Combined", "forward.v"] },
+    { name: "nuke_shot_comp_roto", files: { ...uris, roto: "shows://S/q/s/roto.####.exr" }, more: { roto_channel: "forward.v" }, aovs: ["ViewLayer_Combined", "roto.forward.v"] },
   ])("$name shows an op for each Read, the layers to validate, and no placeholder left over", ({ name, files, more, aovs }) => {
     const recipe = loadRecipe(join(REPO, "recipes", `${name}.yaml`));
     const given = Object.fromEntries(Object.entries(files).map(([read, uri]) => [`${read}_uri`, uri]));

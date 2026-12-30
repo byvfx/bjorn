@@ -455,7 +455,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1" || !NUKE)("the Nuke agent co
     shoot("--comp-render", resolver.toHost(render), "--clear-film", "--comp-roto", resolver.toHost(rotoUri));
 
     const files = [setFile("background", backgroundUri), setFile("plate", plateUri), setFile("roto", rotoUri), setFile("render", render)];
-    const aovs = ["ViewLayer_Combined", ROTO_CHANNEL];
+    const aovs = ["ViewLayer_Combined", `roto.${ROTO_CHANNEL}`];
     // The version after the ones published so far, found as the recipe says: a dry run of each.
     const comp = resolver.toHost(`${shotUri}/publish/comp`);
     const published = existsSync(comp) ? readdirSync(comp).sort() : [];
