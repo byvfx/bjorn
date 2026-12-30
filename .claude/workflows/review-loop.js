@@ -33,6 +33,12 @@ const FINDINGS = {
   required: ['findings'],
 }
 
+const REPORT = {
+  type: 'object',
+  properties: { ...FINDINGS.properties, skill_report: { type: 'boolean', description: 'false when the text says the code-review skill gave no report' } },
+  required: ['findings', 'skill_report'],
+}
+
 const VERDICTS = {
   type: 'object',
   properties: {
@@ -82,6 +88,7 @@ const seen = new Set()
 let since = BASE // round 1 reviews the branch; a later round the fixes' commits alone
 let fixHeavy = 0
 let unreviewed = [] // fix commits no review has seen yet
+const noSkill = [] // rounds, with their range, whose code-review agent got no report from the skill
 // What became of a row that the fix step did not fix, whether the loop goes on or stops.
 const settled = (r, stopped) =>
   r.unverified ? 'unverified: no verdict'
@@ -91,7 +98,13 @@ const settled = (r, stopped) =>
     : r.tier === 'none' ? 'real, with no tier: give it one'
     : r.tier === 'Note' && r.origin !== 'main' ? 'a Note: no issue'
     : 'to become an issue labelled found-in-review (not made by the loop)'
-const stop = (why, more) => ({ stopped: why, ...(more || {}), ledger, unreviewed_fixes: unreviewed })
+const result = more => ({
+  ...(more || {}),
+  ...(noSkill.length && { no_skill_review: `${noSkill.join(', ')}: the code-review skill gave no report, only its agent's own reading, if it gave one: run the skill in the session` }),
+  ledger,
+  unreviewed_fixes: unreviewed,
+})
+const stop = (why, more) => result({ stopped: why, ...(more || {}) })
 
 for (let round = 1; round <= ROUNDS; round++) {
   const span = since === BASE ? `the branch against ${BASE} (\`git diff ${BASE}...HEAD\`)` : `what the last round's fixes added (\`git diff ${since}..HEAD\`)`
@@ -110,24 +123,33 @@ for (let round = 1; round <= ROUNDS; round++) {
   }
 
   phase('Review')
-  const [own, fable] = await parallel([
+  // This agent has no schema: the skill's fork inherits its caller's tools, and given
+  // StructuredOutput it puts its findings there and reports nothing. The next one copies them out.
+  const [text, fable] = await parallel([
     () => agent(
-      `Review ${span} for correctness bugs with the code-review skill at high effort (invoke the Skill tool: skill "code-review", args "high ${since === BASE ? BASE + '...HEAD' : since + '..HEAD'}"). Report every finding it gives, each with file, line, a one-sentence summary and a concrete failure scenario. Change no file.`,
-      { label: `code-review:${round}`, phase: 'Review', schema: FINDINGS }),
+      `Review ${span} for correctness bugs with the code-review skill at high effort (invoke the Skill tool: skill "code-review", args "high ${since === BASE ? BASE + '...HEAD' : since + '..HEAD'}"). Report every finding it gives, each with file, line, a one-sentence summary and a concrete failure scenario. Say first whether the skill gave its report (an empty list is one). If it could not be run, or ended without a report ("No report is included"), say so, review the change yourself and report your own findings. Change no file.`,
+      { label: `code-review:${round}`, phase: 'Review' }),
     () => agent(
       `You review a change to this repository and know nothing else of it. Read tools/codereview/codereview_v2.md: it is your brief, but unlike its reader you can read any file of the checkout and run read-only commands. The change: ${span}. Find every correctness bug you can trace, each with file, line, a one-sentence summary and a concrete failure scenario. Change no file.`,
       { label: `fable:${round}`, phase: 'Review', schema: FINDINGS, model: 'fable', effort: 'high', agentType: 'general-purpose' }),
   ])
+  const own = text && await agent(
+    `Copy the review below into the fields asked for: every finding, in its own words, none added, dropped or judged. Run nothing.\n\n${text}`,
+    { label: `findings:${round}`, phase: 'Review', schema: REPORT, model: 'haiku', effort: 'low' })
+  if (own && !own.skill_report) {
+    noSkill.push(`round ${round} (${since === BASE ? `${BASE}...` : `${since}..`}${start})`)
+    log(`Round ${round}: the code-review skill gave no report`)
+  }
   // AGENTS.md wants both: one that gave nothing is no clean round.
   const found = [own, fable].filter(Boolean).flatMap(r => r.findings)
   // One finding both reviewers gave is one row.
   const fresh = found.filter((f, i) => !seen.has(key(f)) && found.findIndex(g => key(g) === key(f)) === i)
   // A stop before the verify step keeps what was found, as rows no one has run.
-  const halt = why => {
+  const halt = (why, more) => {
     fresh.forEach(f => ledger.push({ round, ...f, outcome: `unverified: the loop stopped (${why})` }))
-    return stop(why)
+    return stop(why, more)
   }
-  if (!own || !fable) return halt(`${own ? 'the Fable pass' : fable ? 'code-review' : 'neither review'} gave nothing: the round is not done`)
+  if (!own || !fable) return halt(`${own ? 'the Fable pass' : fable ? 'code-review' : 'neither review'} gave nothing: the round is not done`, !own && text ? { code_review_text: text } : {})
   unreviewed = []
   // A finding with a row is settled: a repeat is said on its row, never a second row. A repeat of
   // one fixed means that fix may not hold, so the loop stops there instead of ending clean.
@@ -205,4 +227,4 @@ for (let round = 1; round <= ROUNDS; round++) {
   if (round === ROUNDS) log(`${ROUNDS} round${ROUNDS === 1 ? '' : 's'}: the last round's fixes are unreviewed, and another is the user's to ask for`)
 }
 
-return { ledger, unreviewed_fixes: unreviewed }
+return result()
