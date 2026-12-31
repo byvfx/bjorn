@@ -1,7 +1,7 @@
 // `bjorn shot show/sequence/shot` (spec 5.16, ADR-050): a shot's facts and its files, for whoever
 // has to name them in a recipe's parameters. Read from disk at each call; nothing is kept, and no
 // file but `shot.json` is opened.
-import { type Dirent, readFileSync, readdirSync } from "node:fs";
+import { type Dirent, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { type ControlTarget, LogicalUri, PathSegment, ShotRecord } from "@vfx-harness/contracts";
 import { type PathResolver, flat, parseTarget, readShotFlags, targetText } from "@vfx-harness/orchestrator";
@@ -224,7 +224,9 @@ function newest(root: string, prefix: string): Pick<ShotReport, "files" | "left_
 function factsOf(paths: PathResolver, target: ControlTarget, uri: string): ShotReport["record"] {
   let data: unknown;
   try {
-    data = JSON.parse(readFileSync(paths.toHost(uri), "utf8"));
+    const file = paths.toHost(uri);
+    if (!statSync(file).isFile()) return undefined; // to read a named pipe is to wait for its writer
+    data = JSON.parse(readFileSync(file, "utf8"));
   } catch {
     return undefined;
   }

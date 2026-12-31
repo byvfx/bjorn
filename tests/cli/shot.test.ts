@@ -1,8 +1,10 @@
 // `bjorn shot` (spec 5.16, ADR-050): a shot's facts and the newest version of each of its files,
 // from a show made in a temporary folder.
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { bjorn } from "../../packages/cli/src/cli.ts";
 import { type ShotReport, sequences, shotLines, shotReport } from "../../packages/cli/src/shot.ts";
@@ -183,6 +185,14 @@ describe("bjorn shot", () => {
     const code = await bjorn(["shot", ...argv, "--path-map", map], { out: (line) => out.push(line), err: (line) => err.push(line), env: {}, now: () => new Date() });
     return { code, out, err };
   };
+
+  // Opening a pipe waits for a writer and holds the whole process, so the command runs in one of its own.
+  test.skipIf(process.platform === "win32")("a record that is a named pipe is said, not waited on", () => {
+    execFileSync("mkfifo", [join(dir, "shows", "SYNTH", "s000", "sh010", "shot.json")]);
+    const command = ["--import", "./tools/workspace-packages.mjs", "packages/cli/src/main.ts", "shot", "SYNTH/s000/sh010", "--path-map", map];
+    const { status, stdout } = spawnSync(process.execPath, command, { cwd: fileURLToPath(new URL("../..", import.meta.url)), encoding: "utf8", timeout: 20_000 });
+    expect({ status, stdout }).toMatchObject({ status: 0, stdout: expect.stringContaining("shot.json is no file") });
+  }, 30_000);
 
   test("lines for a person, one document with --json, 1 for no such shot, 2 for what names none", async () => {
     record({ frames: [1001, 1024], fps: 24, size: [640, 360] });
