@@ -12,7 +12,7 @@ export class ShotError extends Error {
 
 /** One file of the shot, or one sequence of them. */
 export interface ShotFile {
-  /** The folder of `in/` it came to (`plate`, `element`, ...), or `render` or `publish`. */
+  /** The folder of `in/` it came to (`plate`, `element`, ...; `in/render` and `in/publish` in full), or `render` or `publish`. */
   kind: string;
   /** What it is a version of: `sh010_pl01`, `lighting`, `plates/comfyui`. */
   name: string;
@@ -143,7 +143,8 @@ function within(dir: string, path: string, depth = FILE_DEPTH): Group[] {
 
 /** What came in: `in/<kind>/<name>_v001/`, a folder without a version, or a file by itself. */
 function delivered(root: string): Version[] {
-  const named = (kind: string, name: string, files: () => Group[]): Version => {
+  const named = (folder: string, name: string, files: () => Group[]): Version => {
+    const kind = folder === "render" || folder === "publish" ? `in/${folder}` : folder; // not the shot's own
     const [, of, version] = VERSIONED.exec(name) ?? [];
     return of === undefined || version === undefined ? { kind, name, files } : { kind, name: of, version, files };
   };

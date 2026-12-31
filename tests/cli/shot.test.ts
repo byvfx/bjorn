@@ -122,6 +122,16 @@ describe("a shot's report", () => {
     ]);
   });
 
+  test("what came in under in/render or in/publish is not the shot's own", async () => {
+    put("in/render/lighting_v003/a.exr", "render/lighting/v002/b.exr", "in/publish/comp_v002.mov", "publish/comp/v001/comp.mov");
+    expect((await read()).files).toEqual([
+      { kind: "in/publish", name: "comp", version: "v002", uri: `${AT}/in/publish/comp_v002.mov` },
+      { kind: "in/render", name: "lighting", version: "v003", uri: `${AT}/in/render/lighting_v003/a.exr` },
+      { kind: "render", name: "lighting", version: "v002", uri: `${AT}/render/lighting/v002/b.exr` },
+      { kind: "publish", name: "comp", version: "v001", uri: `${AT}/publish/comp/v001/comp.mov` },
+    ]);
+  });
+
   test("a link is not followed: it can lead out of the shot", async () => {
     const outside = join(dir, "elsewhere", "v001");
     mkdirSync(outside, { recursive: true });

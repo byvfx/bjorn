@@ -434,8 +434,9 @@ SYNTH/s000/sh010  frames 1001-1024  24 fps  640x360  content flags: none
   publish  comp v001  shows://SYNTH/s000/sh010/publish/comp/v001/sh010_comp.mov
 ```
 
-- What came in is listed by its folder under `in/` (`plate`, `element` and so on). What was made is
-  a `vNNN` folder under `render/` or `publish/`, at most four folders down.
+- What came in is listed by its folder under `in/` (`plate`, `element` and so on; `in/render` and
+  `in/publish` in full, apart from the shot's own). What was made is a `vNNN` folder under
+  `render/` or `publish/`, at most four folders down.
 - The newest version is the highest number with a file in it, with every file of that number: a
   sequence and its movie are both listed. A version still empty is passed over, and so are links,
   names that start with a dot (a sidecar's files before they are moved into place) and `.json`
