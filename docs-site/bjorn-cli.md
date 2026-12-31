@@ -485,7 +485,10 @@ run. Give it the `--logs` and `--sessions` folders of the orchestrator that serv
 - What cannot be read is a line on stderr and exit code 1, with everything else still printed.
   Without the bus, that is the open approvals and any decision no orchestrator has taken up yet,
   so a run may still read as waiting or expired. A session named with `--session` whose store is not
-  in the sessions folder gets such a line for any shot: nothing else says which shot it is of.
+  in the sessions folder gets such a line for any shot: nothing else says which shot it is of. The
+  exception is an id that reads as another shot's own, `pi_sess_<dcc>_` and three or more names
+  joined by `_` that do not start with this shot's: it is taken for that shot's and passed over
+  without a line, so give a run of your own another kind of id.
 
 With `--json`, the document has `show`, `sequence`, `shot`; `runs` (`trace_id`, `state`, `topic`,
 `started_at`, and `artifacts`, the files it published); `lines` (`ts`, `level`, `session_id`,

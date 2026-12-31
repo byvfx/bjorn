@@ -316,11 +316,13 @@ describe("bjorn activity", () => {
   });
 
   test("a session without a store is missed unless its id reads as another shot's", async () => {
-    const others = ["pi_sess_nuke_SYNTH_s000_sh020", `${SESSION}_test`].map((session_id, at) => `${JSON.stringify(received(`k${at}`, { session_id }))}\n`);
+    // The second is a person's own --session: it reads as another shot's too, which docs-site/bjorn-cli.md says.
+    const others = ["pi_sess_nuke_SYNTH_s000_sh020", "pi_sess_nuke_my_test_run", `${SESSION}_test`].map((session_id, at) => `${JSON.stringify(received(`k${at}`, { session_id }))}\n`);
     writeFileSync(join(dir, "audit.jsonl"), others.join(""));
     const err = (await run("SYNTH/s000/sh010")).err.join("\n");
     expect(err).toContain(`no session ${SESSION}_test in ${join(dir, "sessions")}: which shot it is of is not known, nor how its runs stand (`);
     expect(err).not.toContain("sh020");
+    expect(err).not.toContain("my_test_run");
   });
 
   test("a log that cannot be read is said, and the rest is still told", async () => {
