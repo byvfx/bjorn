@@ -17,7 +17,7 @@ import type { requestSummary } from "./approve.ts";
  * - `approval_expired`: nobody decided in time, so the held call will not run
  * - `finished`: every event was answered. Not that it went well: `artifacts` and the lines say that
  * - `skipped`: no event of it was run: the schedule's overlap policy dropped it behind work in flight
- * - `failed`: an event was given up; where it is a decision, its held call will not run
+ * - `failed`: an event was given up; the lines say what ran before that
  * - `unknown`: the session's ledger cannot tell (no store here, or the event is older than it)
  * - `not_seen`: no line that was read names it: not taken up yet, or older than what was read
  */
@@ -295,7 +295,7 @@ function approvalsOf(
   for (const { kind, data } of entries) {
     if (kind !== "approval_decision" || data === undefined || data.held === false) continue;
     const id = text(data.approval_id);
-    // The keys `approvalDecision` gives. The host leaves such a call held, and nothing will run it.
+    // The keys `approvalDecision` gives. A call still held then has nothing left to run it.
     if (givenUp.has(`${id}:approved`) || givenUp.has(`${id}:rejected`)) requests.set(id, "given_up");
     else if (data.decision !== "requested") requests.set(id, data.decision === "expired" || data.expired === true ? "expired" : "taken_up");
     else if (decided.has(id)) requests.set(id, "decided");

@@ -85,7 +85,7 @@ export function askedById(envelopes: readonly EventEnvelope[]): Map<string, Aske
   return byId;
 }
 
-/** The approval ids decided before they ran out, which is what the host goes by, however late it takes the decision up. */
+/** The approval ids decided before they ran out: the time the host judges a decision by when it takes one up (5.10). */
 export function decidedInTime(envelopes: readonly EventEnvelope[]): Set<string> {
   return new Set(
     [...askedById(envelopes)].flatMap(([id, { request, decision }]) =>

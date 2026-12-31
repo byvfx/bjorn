@@ -472,7 +472,7 @@ run. Give it the `--logs` and `--sessions` folders of the orchestrator that serv
 | `approval_expired` | Nobody decided in time, so the held call will not run. |
 | `finished` | Every event was answered. It does not say that all went well: the lines and the published files do. |
 | `skipped` | Nothing was run: the schedule fired while its session had work in flight, and its overlap policy is `skip`. |
-| `failed` | An event was given up. Where that is a decision, its held call will not run. |
+| `failed` | An event was given up. What ran before that is in the lines. |
 | `unknown` | The session's ledger cannot tell: its store is not in the sessions folder, or the event is older than the last 200 it keeps. |
 | `not_seen` | No line that was read names the trace: no orchestrator has taken it up yet, or it is older than what was read. |
 
