@@ -712,7 +712,7 @@ async function activity(io: Io, { target, trace, logsDir, sessionsDir, mapPath, 
   });
   const report = activityReport(target, entries ?? [], sessions, io.now(), { trace, decided, named: (file) => resolver?.toLogical(file) ?? file });
   if (asked !== 0 || open === undefined) {
-    lacks("the open approvals are not known without the bus");
+    lacks("without the bus the open approvals are not known, nor a decision no orchestrator has taken up: its run may read as waiting or expired");
     say(report, activityLines(report));
     return code;
   }

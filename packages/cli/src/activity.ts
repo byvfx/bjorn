@@ -295,11 +295,14 @@ function approvalsOf(
   for (const { kind, data } of entries) {
     if (kind !== "approval_decision" || data === undefined || data.held === false) continue;
     const id = text(data.approval_id);
-    // The keys `approvalDecision` gives. A call still held then has nothing left to run it.
-    if (givenUp.has(`${id}:approved`) || givenUp.has(`${id}:rejected`)) requests.set(id, "given_up");
-    else if (data.decision !== "requested") requests.set(id, data.decision === "expired" || data.expired === true ? "expired" : "taken_up");
+    if (data.decision !== "requested") requests.set(id, data.decision === "expired" || data.expired === true ? "expired" : "taken_up");
     else if (decided.has(id)) requests.set(id, "decided");
     else requests.set(id, Date.parse(text(data.expires_at)) <= now.getTime() ? "expired" : "open");
+  }
+  // The keys `approvalDecision` gives. A call still held then has nothing left to run it.
+  for (const key of givenUp) {
+    const [, id] = /^(.+):(?:approved|rejected)$/.exec(key) ?? [];
+    if (id !== undefined) requests.set(id, "given_up");
   }
   const states = new Set(requests.values());
   return (["open", "decided", "given_up", "expired"] as const).find((one) => states.has(one)) ?? "none";

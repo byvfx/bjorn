@@ -120,6 +120,8 @@ describe("how a run stands", () => {
         expect(stand([asked(expires_at), ...gone(key)], [])).toBe("failed");
       }
     }
+    // Its request can be out of the part of the log that was read.
+    expect(stand(gone("apr_1:approved"), ["apr_1"])).toBe("failed");
     // Another call of the run is still to be decided, or to be run.
     const second = line({ kind: "approval_decision", data: { decision: "requested", approval_id: "apr_2", action: "export", expires_at: "2026-12-30T13:00:00Z" } });
     expect(stand([asked("2026-12-30T13:00:00Z"), second, ...gone("apr_1:approved")], ["apr_1"])).toBe("waiting_for_approval");
@@ -312,7 +314,7 @@ describe("bjorn activity", () => {
     expect(document).toMatchObject({ ...SHOT, runs: [{ trace_id: TRACE, state: "unknown" }], lines: [{ text: "event received: schedule.nuke.shot_comp" }] });
     expect(document).not.toHaveProperty("approvals");
     expect(err.join("\n")).toContain(`no session ${SESSION}`);
-    expect(err.at(-1)).toBe("bjorn: the open approvals are not known without the bus");
+    expect(err.at(-1)).toBe("bjorn: without the bus the open approvals are not known, nor a decision no orchestrator has taken up: its run may read as waiting or expired");
   });
 
   test("a session without a store is missed unless its id reads as another shot's", async () => {
