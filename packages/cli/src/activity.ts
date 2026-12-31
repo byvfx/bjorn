@@ -17,7 +17,7 @@ import type { requestSummary } from "./approve.ts";
  * - `approval_expired`: nobody decided in time, so the held call will not run
  * - `finished`: every event was answered. Not that it went well: `artifacts` and the lines say that
  * - `skipped`: no event of it was run: the schedule's overlap policy dropped it behind work in flight
- * - `failed`: an event was given up
+ * - `failed`: an event was given up; where it is a decision, its held call will not run
  * - `unknown`: the session's ledger cannot tell (no store here, or the event is older than it)
  * - `not_seen`: no line that was read names it: not taken up yet, or older than what was read
  */
@@ -281,25 +281,33 @@ export interface RunOptions {
 
 /**
  * How the approvals of the trace stand, the most open first: one still waits for a person, one is
- * decided and the host has yet to take that up, one ran out, or none does. One runs out past its
+ * decided and the host has yet to take that up, one was decided and its decision's event given up
+ * (`givenUp` has the keys of such events), one ran out, or none does. One runs out past its
  * expiry, when the host drops its call for that, and when the decision comes too late.
  */
-function approvalsOf(entries: readonly AuditEntry[], now: Date, decided: ReadonlySet<string>): "open" | "decided" | "expired" | "none" {
-  const requests = new Map<string, "open" | "decided" | "expired" | "taken_up">();
+function approvalsOf(
+  entries: readonly AuditEntry[],
+  now: Date,
+  decided: ReadonlySet<string>,
+  givenUp: ReadonlySet<string>,
+): "open" | "decided" | "given_up" | "expired" | "none" {
+  const requests = new Map<string, "open" | "decided" | "given_up" | "expired" | "taken_up">();
   for (const { kind, data } of entries) {
     if (kind !== "approval_decision" || data === undefined || data.held === false) continue;
     const id = text(data.approval_id);
-    if (data.decision !== "requested") requests.set(id, data.decision === "expired" || data.expired === true ? "expired" : "taken_up");
+    // The keys `approvalDecision` gives. The host leaves such a call held, and nothing will run it.
+    if (givenUp.has(`${id}:approved`) || givenUp.has(`${id}:rejected`)) requests.set(id, "given_up");
+    else if (data.decision !== "requested") requests.set(id, data.decision === "expired" || data.expired === true ? "expired" : "taken_up");
     else if (decided.has(id)) requests.set(id, "decided");
     else requests.set(id, Date.parse(text(data.expires_at)) <= now.getTime() ? "expired" : "open");
   }
   const states = new Set(requests.values());
-  return (["open", "decided", "expired"] as const).find((one) => states.has(one)) ?? "none";
+  return (["open", "decided", "given_up", "expired"] as const).find((one) => states.has(one)) ?? "none";
 }
 
 /** How a run stands whose session `holder` holds a call of it; undefined where the call will not run. */
 function heldState(approvals: ReturnType<typeof approvalsOf>, holder: PiDccAppState, now: Date): RunState | undefined {
-  if (approvals === "expired") return undefined;
+  if (approvals === "expired" || approvals === "given_up") return undefined;
   if (approvals !== "decided") return "waiting_for_approval";
   return leaseExpired(holder.lease, now) ? "interrupted" : "working";
 }
@@ -326,9 +334,11 @@ export function runOf(
   const events = eventsOf(entries);
   if (events.length === 0) return { trace_id: traceId, state: "not_seen", artifacts: [] };
   const states = events.map((event) => sessions.get(event.session) ?? null);
-  const standings = new Set(events.map((event, at) => standing(event, states[at]!, now)));
+  const stands = events.map((event, at) => standing(event, states[at]!, now));
+  const standings = new Set(stands);
   const holder = states.find((state) => state?.in_flight.some((task) => task.trace_id === traceId && task.status === "awaiting_approval"));
-  const approvals = approvalsOf(entries, now, decided);
+  const givenUp = new Set(events.filter((_, at) => stands[at] === "failed").map((event) => event.key));
+  const approvals = approvalsOf(entries, now, decided, givenUp);
   const first = (...wanted: Exclude<Standing, "processed">[]) => wanted.find((one) => standings.has(one));
   const state: RunState =
     first("working", "retrying", "interrupted") ??

@@ -108,6 +108,24 @@ describe("how a run stands", () => {
     expect(stand("2026-12-30T11:30:00Z", decided("2026-12-30T11:25:00Z"), { in_flight: [] }, ran)).toBe("finished");
   });
 
+  test("a decision whose own event was given up runs nothing: failed, whether or not the bus says it was made in time", () => {
+    // As the host leaves it when the sidecar does not start: the call still held, and no line of the approval.
+    const gone = (key: string) => [received(key), line({ kind: "dlq_routed", idempotency_key: key, level: "error", data: { reason: "max_attempts_exceeded" } })];
+    const stand = (entries: AuditEntry[], decided: string[], keys: PiDccAppState["processed_keys"] = {}) =>
+      runOf(TRACE, [received(), ...entries], new Map([[SESSION, state({ processed_keys: { k1: done(), ...keys }, in_flight: held() })]]), NOW, { decided: new Set(decided) }).state;
+    for (const expires_at of ["2026-12-30T11:30:00Z", "2026-12-30T13:00:00Z"]) {
+      for (const key of ["apr_1:approved", "apr_1:rejected"]) {
+        expect(stand([asked(expires_at), ...gone(key)], ["apr_1"], { [key]: done("failed") })).toBe("failed");
+        expect(stand([asked(expires_at), ...gone(key)], ["apr_1"])).toBe("failed");
+        expect(stand([asked(expires_at), ...gone(key)], [])).toBe("failed");
+      }
+    }
+    // Another call of the run is still to be decided, or to be run.
+    const second = line({ kind: "approval_decision", data: { decision: "requested", approval_id: "apr_2", action: "export", expires_at: "2026-12-30T13:00:00Z" } });
+    expect(stand([asked("2026-12-30T13:00:00Z"), second, ...gone("apr_1:approved")], ["apr_1"])).toBe("waiting_for_approval");
+    expect(stand([asked("2026-12-30T13:00:00Z"), second, ...gone("apr_1:approved")], ["apr_1", "apr_2"])).toBe("working");
+  });
+
   test("answered is finished; given up is failed, in the ledger or only in the log", () => {
     expect(stands([received()], state({ processed_keys: { k1: done() } }))).toBe("finished");
     expect(stands([received()], state({ processed_keys: { k1: done("failed") } }))).toBe("failed");
