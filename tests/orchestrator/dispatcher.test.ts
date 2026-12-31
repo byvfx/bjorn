@@ -160,6 +160,23 @@ describe("Dispatcher", () => {
     expect(dispatcher.activeSessions.size).toBe(0);
   });
 
+  test("an event that waits behind another of its session has a line that says so, once", async () => {
+    const { host, dispatcher, lines } = setup();
+    let release = () => {};
+    host.turn = () => new Promise<void>((done) => (release = done));
+    const running = dispatcher.handle(new Message(envelope()));
+    const key = "sh010:layout:usd:v001:other";
+    for (const delivery of [1, 2, 3]) expect(await dispatcher.handle(new Message(envelope({ key }), delivery))).toBe("busy");
+    // The event under way, delivered again: it is not waiting.
+    expect(await dispatcher.handle(new Message(envelope(), 2))).toBe("busy");
+    release();
+    await running;
+    expect(lines().map((line) => [line.idempotency_key, line.data])).toEqual([
+      ["sh010:layout:usd:v001:stage_layout", { topic: "blender.layout.published", attempt: 1, delivery: 1 }],
+      [key, { topic: "blender.layout.published", delivery: 1, waits: true }],
+    ]);
+  });
+
   test("a key already in processed_keys is acked without a turn", async () => {
     const { host, dispatcher } = setup();
     host.state = stateWith("sh010:layout:usd:v001:stage_layout");

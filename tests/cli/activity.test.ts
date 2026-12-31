@@ -8,6 +8,8 @@ import { type AuditEntry, MAX_PROCESSED_KEYS, PiDccAppState } from "@vfx-harness
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { activityLines, activityReport, activityText, readAuditLog, runOf, sessionsOf } from "../../packages/cli/src/activity.ts";
 import { bjorn } from "../../packages/cli/src/cli.ts";
+import { AuditLog, Dispatcher } from "../../packages/orchestrator/src/index.ts";
+import { bytes, envelope } from "../orchestrator/envelopes.ts";
 
 const NOW = new Date("2026-12-30T12:00:00Z");
 const SHOT = { show: "SYNTH", sequence: "s000", shot: "sh010" };
@@ -85,6 +87,36 @@ describe("how a run stands", () => {
       [usd, state()],
     ]);
     expect(runOf(TRACE, [received(), received("k2", { session_id: usd })], sessions, NOW)).toMatchObject({ state: "working", artifacts: ["a.mov"] });
+  });
+
+  test("a handoff that waits behind another event of the next session keeps the run open", async () => {
+    const usd = "pi_sess_usd_SYNTH_s000_sh010";
+    const states: Record<string, PiDccAppState> = { [SESSION]: state(), [usd]: state() };
+    let release = () => {};
+    const gate = new Promise<void>((open) => (release = open));
+    const dispatcher = new Dispatcher({
+      audit: new AuditLog({ dir, now: () => NOW }),
+      deadLetters: { publish: async () => {} },
+      host: {
+        prepare: async (event) => states[event.durability.session_id]!,
+        recordKey: async () => {},
+        runTurn: async ({ durability: { session_id, idempotency_key } }) => {
+          if (idempotency_key === "long") await gate;
+          states[session_id]!.processed_keys[idempotency_key] = done();
+        },
+      },
+    });
+    const send = (key: string, session: string, trace_id: string, deliveryCount = 1) =>
+      dispatcher.handle({ subject: "t", data: bytes(envelope({ key, session, trace_id, shot: SHOT })), deliveryCount, ack() {}, nak() {}, working() {}, term() {} });
+    const stand = () => runOf(TRACE, readAuditLog(dir)!.filter((entry) => entry.trace_id === TRACE), new Map(Object.entries(states)), NOW).state;
+    const long = send("long", usd, "trc_other");
+    expect(await send("first", SESSION, TRACE)).toBe("completed");
+    expect(await send("handoff", usd, TRACE)).toBe("busy");
+    expect(stand()).toBe("working");
+    release();
+    await long;
+    expect(await send("handoff", usd, TRACE, 2)).toBe("completed");
+    expect(stand()).toBe("finished");
   });
 
   test("what the ledger cannot say is unknown: no store, or a key older than all it holds", () => {
@@ -165,6 +197,10 @@ describe("the report", () => {
     const words = activityText(line({ kind: "rpc_call", method: "scene.mutate", outcome: "error", level: "error", dcc: "nuke", data: { reason: `a\nb\u2028${"c".repeat(900)}` } }));
     expect(words).toMatch(/^nuke: scene\.mutate failed: a\\nb\\u2028c+…$/);
     expect(words).toHaveLength(400);
+  });
+
+  test("an event that waits says so", () => {
+    expect(activityText(received("k1", { data: { topic: "t", waits: true } }))).toBe("event waits, its session is busy: t");
   });
 
   test("a decision says who, why and what became of the call", () => {

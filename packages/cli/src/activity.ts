@@ -152,6 +152,7 @@ function eventText(entry: AuditEntry, data: JsonObject): string {
     const wait = typeof data.retry_in_ms === "number" ? `, retry in ${data.retry_in_ms / 1000} s` : "";
     return `event failed${attempt === undefined ? "" : ` (attempt ${attempt})`}${wait}: ${text(data.error) || topic}`;
   }
+  if (data.waits === true) return `event waits, its session is busy: ${topic}`;
   return `event received${attempt !== undefined && attempt > 1 ? ` again (attempt ${attempt})` : ""}: ${topic}`;
 }
 

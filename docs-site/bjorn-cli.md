@@ -465,7 +465,7 @@ run. Give it the `--logs` and `--sessions` folders of the orchestrator that serv
 
 | State | Meaning |
 | :--- | :--- |
-| `working` | An event of the run is not answered yet, or waits behind another in its session. |
+| `working` | An event of the run, a handoff's too, is not answered yet, or waits behind another in its session. |
 | `retrying` | Its last try failed and another is to come. |
 | `interrupted` | It is not answered, and no orchestrator holds its session. |
 | `waiting_for_approval` | A call is held until a person decides. |
