@@ -217,3 +217,16 @@ def test_due_report_groups_by_area() -> None:
     assert "cli: 1 open" in lines
     assert "(none): 1 open" in lines
     assert "  #5 [Phase 4] t5" in lines
+
+
+def test_dry_run_prints_any_character_to_a_narrow_stdout() -> None:
+    """Piped on Windows, stdout is cp1252: the script's text must not end the run there."""
+    env = {k: v for k, v in file_issue.os.environ.items()
+           if k not in ("PYTHONUTF8", "PYTHONIOENCODING")}
+    env["PYTHONIOENCODING"] = "cp1252"
+    args = list(ARGS)
+    args[args.index("--what") + 1] = "a \u2192 b"
+    done = subprocess.run([sys.executable, str(REPO / "tools" / "codereview" / "file_issue.py"),
+                           *args, "--dry-run"], cwd=REPO, env=env, capture_output=True)
+    assert done.returncode == 0, done.stderr.decode("utf-8", "replace")
+    assert "a \u2192 b" in done.stdout.decode("utf-8")

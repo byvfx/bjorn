@@ -240,4 +240,7 @@ def main(argv: Sequence[str] | None = None, run: Runner = gh) -> int:
 
 
 if __name__ == "__main__":
+    # Piped on Windows, stdout is cp1252, and an issue's text may hold any character.
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8")
     raise SystemExit(main())
