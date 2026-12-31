@@ -23,15 +23,14 @@ point", the user, 12-14).
 **The demo comes first (user, 12-21: "Demo first"), ahead of `houdini-worker`.** `docs/DEMO.md` is
 the plan and has each piece's detail: a client's delivery to a comped shot.
 
-1. The comp: done. Two real models' comps of `sh000` were approved and published.
+1. The comp: done. Real models' comps of `sh000` (two) and `sh010` (one) were approved and
+   published.
 2. The render: done, `C:\BjornLive\tools\render_shot.ps1`.
-3. The delivery, `sh010` and its track: built. `sh010`'s comp script is written
-   (`comp/sh010_comp.nkind`, keyed by the client's roto), the hero is placed and rendered
-   (`render/lighting/v002`, 12-30), and `recipes/nuke_shot_comp_roto.yaml` drives the script
-   (`roto_channel=forward.v`, which must be the script's `--roto`: the recipe does not compare
-   them, #120). **Next: the background, then the comp by a real model.**
-   `comp_run.ps1` is `sh000`'s alone.
-4. The MCP front: not started.
+3. The delivery, `sh010` and its track: built, and the shot is comped (12-30): hero render `v002`,
+   background `publish/plates/comfyui/v002` (`v001` is a wrong picture: do not comp with it), and
+   `publish/comp/v001`, by Haiku 5.5 with `recipes/nuke_shot_comp_roto.yaml`. Its
+   `roto_channel=forward.v` must be the script's `--roto`: the recipe does not compare them, #120.
+4. **Next: the MCP front**, not started. Then rehearsing and recording the demo (`docs/DEMO.md`, 5).
 
 After the demo, Phase 4's order: `houdini-worker` (ADR-043), ADR-045's two keys, the acceptance
 test, then Resolve (ADR-035). For `houdini-worker`:
@@ -146,6 +145,11 @@ What the user decided and a session has to know:
   previewed again. Several orchestrators on one `logs/audit.jsonl` may put a new day's first lines
   in the day before's rotated file (the docs' security page points here).
 - **An event counts as completed when the model answers**, whether or not it did what the recipe asks.
+- **Nothing checks what a ComfyUI plate shows.** The rules look at size, format, colour and blank
+  frames, and the recipe publishes with no approval: `sh010`'s first background passed as the plate
+  repainted, with no forest in it (log, 12-30). A person looks at a background before it is comped.
+  The shipped template (`recipes/comfyui/plate_img2img.json`) has the `denoise` of 0.5 that did it;
+  on `sh010` a misty forest took 0.85 or more.
 - **The recipes:** the layout sweep's export names no frame range, so the published layout has the
   camera and not its move. A render cannot come from the Blender agent yet: every exported file
   fires all of its agent's handoffs.
@@ -176,7 +180,11 @@ What the user decided and a session has to know:
   `sh000` and `sh010`; `agents.json` and `path_map.json` are passed with `--agents` and
   `--path-map`; runs are kept in `runs\`. `pwsh -File C:\BjornLive\tools\live_run.ps1` in a window
   with the key set is one live run (`-KeepLast` keeps the sessions, `-ComfyUI` the ComfyUI recipe);
-  `comp_run.ps1` and `model_sweep.ps1` are beside it (`track_run.ps1` is in `tools/shot` now).
+  `comp_run.ps1` (`sh000`'s alone) and `model_sweep.ps1` are beside it (`track_run.ps1` is in
+  `tools/shot` now). `sh010` has its own: `sh010_background.ps1` and `sh010_comp.ps1` (`-Check`
+  starts nothing, `-Approve` publishes). Those two keep the last run and take the key from the
+  machine's variable `OPENROUTER` when `OPENROUTER_API_KEY` is not set. `live_run.ps1` on `sh010`
+  without `-KeepLast` puts all of `scratch\` aside, the tracking work with it.
   `reset_run.ps1` puts a run aside and deletes nothing. The cockpit's zip is packed again after a change to the add-on.
 - **DCCs:** Blender 4.2 LTS, 5.1 and 5.2 (the live Blender agent runs 5.2: 4.2 cannot read a file 5.x
   saved). Nuke Indie 17.1v3, renewed each quarter. Houdini 21.0.671, commercial, `hython` at
