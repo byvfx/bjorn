@@ -1,8 +1,9 @@
 // `bjorn shot show/sequence/shot` (spec 5.16, ADR-050): a shot's facts and its files, for whoever
 // has to name them in a recipe's parameters. Read from disk at each call; nothing is kept, and no
 // file but `shot.json` is opened.
-import { type Dirent, readFileSync, readdirSync, statSync } from "node:fs";
+import { type Dirent, lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { type ControlTarget, LogicalUri, PathSegment, ShotRecord } from "@vfx-harness/contracts";
 import { type PathResolver, flat, parseTarget, readShotFlags, targetText } from "@vfx-harness/orchestrator";
 
@@ -50,6 +51,8 @@ const VERSION_DEPTH = 4;
 
 const VERSION = /^v[0-9]+$/i;
 const VERSIONED = /^(.+)[_.-](v[0-9]+)$/i;
+/** The version's name of a frame that came by itself (`plate_v002.1001`). */
+const ONE_FRAME = /^(.+[_.-]v[0-9]+)[._][0-9]{1,9}$/i;
 /** A frame's file: its number stands alone before the file type. */
 const NUMBERED = /^(.*[._])([0-9]{1,9})(\.[^.]+)$/;
 
@@ -152,7 +155,7 @@ function delivered(root: string): Version[] {
     return [
       ...foldersOf(list).map((name) => named(kind, name, () => within(join(dir, name), `in/${kind}/${name}`))),
       ...sequences(filesOf(list)).map((group) =>
-        named(kind, group.file.replace(/(?:[._]#+)?\.[^.]+$/, ""), () => [{ ...group, file: `in/${kind}/${group.file}` }]),
+        named(kind, group.file.replace(/(?:[._]#+)?\.[^.]+$/, "").replace(ONE_FRAME, "$1"), () => [{ ...group, file: `in/${kind}/${group.file}` }]),
       ),
     ];
   });
@@ -181,7 +184,10 @@ function rank(kind: string): number {
 /** The newest version of each thing that has files: a version's folder that is still empty is none. */
 function newest(root: string, prefix: string): Pick<ShotReport, "files" | "left_out"> {
   const things = new Map<string, Version[]>();
-  for (const version of [...delivered(root), ...made(root, "render"), ...made(root, "publish")]) {
+  // To read a folder by its path is to follow a link that stands in its place.
+  const own = (name: string) => lstatSync(join(root, name), { throwIfNoEntry: false })?.isDirectory() === true;
+  const all = [...(own("in") ? delivered(root) : []), ...(["render", "publish"] as const).flatMap((kind) => (own(kind) ? made(root, kind) : []))];
+  for (const version of all) {
     const key = JSON.stringify([version.kind, version.name]);
     things.set(key, [...(things.get(key) ?? []), version]);
   }
@@ -220,8 +226,8 @@ function newest(root: string, prefix: string): Pick<ShotReport, "files" | "left_
   return { files, left_out: leftOut };
 }
 
-/** The facts of the shot's own valid record. Why there are none is `readShotFlags`' to say. */
-function factsOf(paths: PathResolver, target: ControlTarget, uri: string): ShotReport["record"] {
+/** The shot's own valid record. Why there is none is `readShotFlags`' to say. */
+function recordOf(paths: PathResolver, target: ControlTarget, uri: string): ShotRecord | undefined {
   let data: unknown;
   try {
     const file = paths.toHost(uri);
@@ -232,8 +238,14 @@ function factsOf(paths: PathResolver, target: ControlTarget, uri: string): ShotR
   }
   const parsed = ShotRecord.safeParse(data);
   if (!parsed.success) return undefined;
-  const { show, sequence, shot, frames, handles, fps, size } = parsed.data;
-  if (show !== target.show || sequence !== target.sequence || shot !== target.shot) return undefined;
+  const { show, sequence, shot } = parsed.data;
+  return show === target.show && sequence === target.sequence && shot === target.shot ? parsed.data : undefined;
+}
+
+/** The facts of a record that says `flags`: one replaced between the two reads is not mixed with the other. */
+function factsOf(record: ShotRecord | undefined, flags: string[]): ShotReport["record"] {
+  if (record === undefined || !isDeepStrictEqual(record.content_flags ?? [], flags)) return undefined;
+  const { frames, handles, fps, size } = record;
   return { frames, ...(handles === undefined ? {} : { handles }), fps, size };
 }
 
@@ -248,9 +260,10 @@ export async function shotReport(paths: PathResolver, target: ControlTarget): Pr
     if (code === "ENOENT" || code === "ENOTDIR") return null;
     throw new ShotError(`cannot read ${root} (${code ?? (error as Error).message})`);
   }
-  // The host's own reading of the flags, so that this never calls a shot clear that a run would not.
+  const read = recordOf(paths, target, `${prefix}/shot.json`);
+  // The host's own reading of the flags, and the last, so that this never calls a shot clear that a run would not.
   const flags = await readShotFlags(paths, target);
-  const record = factsOf(paths, target, `${prefix}/shot.json`);
+  const record = factsOf(read, flags.content_flags);
   return {
     ...target,
     ...(record === undefined ? {} : { record }),

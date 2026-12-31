@@ -150,6 +150,24 @@ describe("a shot's report", () => {
     expect((await read()).files.map((file) => file.name)).toEqual(["lighting"]);
   });
 
+  test("nor is a link in place of in/, render/ or publish/ itself", async () => {
+    const other = join(dir, "shows", "SYNTH", "s000", "sh020");
+    for (const file of ["in/plate/p_v001/p.exr", "render/lighting/v001/a.exr", "publish/comp/v001/c.mov"]) {
+      mkdirSync(dirname(join(other, file)), { recursive: true });
+      writeFileSync(join(other, file), "x");
+    }
+    for (const name of ["in", "render", "publish"]) symlinkSync(join(other, name), join(dir, "shows", "SYNTH", "s000", "sh010", name), "junction");
+    expect((await read()).files).toEqual([]);
+  });
+
+  test("a single numbered file is a version of its name, as a sequence is", async () => {
+    put(...frames("in/plate/plate_v001.####.exr", 1001, 1002), "in/plate/plate_v002.1001.exr", "in/plate/still.1001.exr");
+    expect((await read()).files).toEqual([
+      { kind: "plate", name: "plate", version: "v002", uri: `${AT}/in/plate/plate_v002.1001.exr`, older: ["v001"] },
+      { kind: "plate", name: "still.1001", uri: `${AT}/in/plate/still.1001.exr` },
+    ]);
+  });
+
   test("what is over the limit of one version is counted", async () => {
     put(...Array.from({ length: 11 }, (_, at) => `publish/layout/v001/part_${String.fromCharCode(97 + at)}.usda`));
     const report = await read();
@@ -175,6 +193,26 @@ describe("a shot's report", () => {
     expect(shotLines(unsaid)[1]).toMatch(/^ {2}runs on local models only: /);
     record({ content_flags: ["client_nda"] });
     expect(await read()).toMatchObject({ content_flags: ["client_nda"] });
+  });
+
+  test("a record replaced while it is read: never one version's facts under the other's flags", async () => {
+    record();
+    let reads = 0;
+    const replaced: Pick<PathResolver, "toHost"> = {
+      toHost: (uri) => {
+        if (uri.endsWith("/shot.json") && ++reads === swapAt) record({ content_flags: ["client_nda"], frames: [1001, 1200] });
+        return paths.toHost(uri);
+      },
+    };
+    let swapAt = 0;
+    for (swapAt of [1, 2, 3, 4]) {
+      reads = 0;
+      record();
+      const report = (await shotReport(replaced as PathResolver, SHOT))!;
+      if (report.record === undefined) continue;
+      const flagged = report.content_flags?.length !== 0;
+      expect([swapAt, report.record.frames[1] === 1200]).toEqual([swapAt, flagged]);
+    }
   });
 });
 
