@@ -48,7 +48,7 @@ test, then Resolve (ADR-035). For `houdini-worker`:
 
 **The course (user, 12-12):** "ship Bjorn to a good production testing point then we can branch off
 from there to do all these ideas". The ideas are in `docs/IDEAS.md`; none is to be built before the
-user says so. ADR-024 (BIF and Floki) waits for Phase 5; ADR-036's ingest, shot creation and show
+user says so; which run counts as that point is not named yet (#130). ADR-024 (BIF and Floki) waits for Phase 5; ADR-036's ingest, shot creation and show
 setup is a direction, each part put to the user again when it is built.
 
 ## Waiting on the user
@@ -68,12 +68,13 @@ Decisions, each open until the user answers:
 - **The live config's model.** Haiku 5.5 and GPT-6 Luna did the ComfyUI run right for under a cent;
   `deepseek/deepseek-v4-pro` and `qwen/qwen4-35b-a3b` lose `patches` written after `input_plates`
   from their own tool call, cause unknown (log, 12-14). With it: a `queue_workflow` result names
-  files and seeds, not the prompt or plates in effect, so a model that doubts its call runs it again.
+  files and seeds, not the prompt or plates in effect, so a model that doubts its call runs it again
+  (#127).
 - **A crash after a mutation costs that mutation.** A respawn restores the newest checkpoint, the
   scene before the last mutation, and since ADR-032 a slow read that times out does it too. If that
   mutation published a file, the same export again answers `PUBLISH_IMMUTABLE`. A fix is an ADR: a
   copy after each mutation, at a second save each. Whether a replayed publish should be recognised
-  is a question of its own.
+  is a question of its own (#125).
 - **The replay policy:** a new shot's durables replay `VFX_EVENTS`' seven days, which dead-letters
   any non-envelope in it again, and nothing expires an event by `ttl_sec`. A start time for new
   durables, and expiry, are the user's call. (The docs' event bus page points here.)
@@ -99,7 +100,7 @@ What the user decided and a session has to know:
   them until a person writes one with `content_flags: []`; the live config's local fallback,
   `qwen3:14b`, is not installed in Ollama. A handoff made meanwhile is `local_only` and restricts
   the next agent's session for good ("For good, no lift"), so write the record before a shot's
-  first run.
+  first run. A warning from `bjorn run` where it is missing is proposed in #126.
 - `frames` includes the handles, `handles` says how many. `content_flags` left out means nobody has
   said, and is read as flagged. A tool's `suggested` sits beside `gate`, never in it: a gate is a
   person's.
@@ -112,7 +113,8 @@ What the user decided and a session has to know:
   taken as one at 24 fps, so it comes into no layout at another rate.
 - **Review cost is the user's biggest expense** (12-26): AGENTS.md, Checks, has the rounds' rule.
   OpenRouter refuses a run whose worst case (about $10) is more than the credit, though a run costs
-  about $1.90. Open from reviews: https://github.com/byvfx/bjorn/issues/105.
+  about $1.90. Open from reviews: https://github.com/byvfx/bjorn/issues/105. A size budget on a pull request
+  before its first review is proposed in #128.
 - **`run.py --slice` is on trial** (12-29, merged in #110): about half of Astra's cost on #95 and
   #96, finding about what a full look did (each lost one the full looks had); $0.41 and $0.43 a round
   on #110. A pull request whose long files are new or rewritten saves nothing. Whether it becomes the
@@ -144,7 +146,8 @@ What the user decided and a session has to know:
 
 - **A bug in the approval gate** (log, 12-20): an event keeps the workfile it was admitted in, so one
   that is retried after another event moved its session works and previews in the new workfile, and
-  its approved export then runs in the old one (`PendingEvent.workfile`, `pi_host.ts`).
+  its approved export then runs in the old one (`PendingEvent.workfile`, `pi_host.ts`): #124.
+- **A docs page that follows `sh010`'s comp run end to end**, for learning the harness: #129.
 - **Known gaps:** a session's lease has no cross-process lock, so two orchestrators on one sessions
   folder could both take an expired one. A message whose last delivery (the 250th) ends with the
   host dying is dropped by the bus. The dispatcher knows "the event under way, delivered again" by
