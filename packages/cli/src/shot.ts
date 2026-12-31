@@ -47,8 +47,6 @@ const MAX_FILES = 80;
 const MAX_OLDER = 10;
 /** How far under `render/` and `publish/` a version's folder is looked for. */
 const VERSION_DEPTH = 4;
-/** How far inside a version's folder its files are looked for (`v001/beauty/...`). */
-const FILE_DEPTH = 2;
 
 const VERSION = /^v[0-9]+$/i;
 const VERSIONED = /^(.+)[_.-](v[0-9]+)$/i;
@@ -134,11 +132,11 @@ interface Version {
   files(): Group[];
 }
 
-function within(dir: string, path: string, depth = FILE_DEPTH): Group[] {
+/** The files of a version's folder, however far down (`v001/exr/2048x1080/...`): a version is empty only when it has none. */
+function within(dir: string, path: string): Group[] {
   const list = entries(dir);
   const here = sequences(filesOf(list)).map((group) => ({ ...group, file: `${path}/${group.file}` }));
-  if (depth === 0) return here;
-  return [...here, ...foldersOf(list).flatMap((name) => within(join(dir, name), `${path}/${name}`, depth - 1))];
+  return [...here, ...foldersOf(list).flatMap((name) => within(join(dir, name), `${path}/${name}`))];
 }
 
 /** What came in: `in/<kind>/<name>_v001/`, a folder without a version, or a file by itself. */

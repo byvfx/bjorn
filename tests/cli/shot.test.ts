@@ -132,6 +132,13 @@ describe("a shot's report", () => {
     ]);
   });
 
+  test("a version is not empty for having its files many folders down", async () => {
+    put("in/plate/sh010_pl01_v001/p.exr", ...frames("in/plate/sh010_pl01_v002/exr/2048x1080/aces/graded/p.####.exr", 1001, 1002));
+    expect((await read()).files).toEqual([
+      { kind: "plate", name: "sh010_pl01", version: "v002", uri: `${AT}/in/plate/sh010_pl01_v002/exr/2048x1080/aces/graded/p.####.exr`, frames: [1001, 1002], older: ["v001"] },
+    ]);
+  });
+
   test("a link is not followed: it can lead out of the shot", async () => {
     const outside = join(dir, "elsewhere", "v001");
     mkdirSync(outside, { recursive: true });
