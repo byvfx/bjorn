@@ -68,10 +68,11 @@ const byName = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 /**
  * The entries of a folder, by name; none where it is not there. A name that starts with a dot is
  * passed over: a sidecar writes a batch's files under such names until it moves them into place.
- * So is a link, which can lead out of the shot.
+ * So is a link, which can lead out of the shot, `dir` itself among them.
  */
 function entries(dir: string): Dirent[] {
   try {
+    if (lstatSync(dir).isSymbolicLink()) return [];
     return readdirSync(dir, { withFileTypes: true })
       .filter((entry) => !entry.name.startsWith("."))
       .sort((a, b) => byName(a.name, b.name));
@@ -184,10 +185,7 @@ function rank(kind: string): number {
 /** The newest version of each thing that has files: a version's folder that is still empty is none. */
 function newest(root: string, prefix: string): Pick<ShotReport, "files" | "left_out"> {
   const things = new Map<string, Version[]>();
-  // To read a folder by its path is to follow a link that stands in its place.
-  const own = (name: string) => lstatSync(join(root, name), { throwIfNoEntry: false })?.isDirectory() === true;
-  const all = [...(own("in") ? delivered(root) : []), ...(["render", "publish"] as const).flatMap((kind) => (own(kind) ? made(root, kind) : []))];
-  for (const version of all) {
+  for (const version of [...delivered(root), ...made(root, "render"), ...made(root, "publish")]) {
     const key = JSON.stringify([version.kind, version.name]);
     things.set(key, [...(things.get(key) ?? []), version]);
   }
