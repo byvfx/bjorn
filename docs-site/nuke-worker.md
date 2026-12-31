@@ -382,7 +382,7 @@ other: it sets four Reads, and the held export carries all four. It takes `roto_
 `roto_channel`, the channel the script was written with, which it puts among the `expected_aovs`
 as the roto's own (`roto.<channel>`), with the render's beauty layer (`beauty`, default `ViewLayer_Combined`). `nuke_shot_comp` sets no
 `roto`, so on this script it stops at `read_files`. The end-to-end test runs the recipe on a real
-Nuke with a scripted model, to the published movie. No real model has run it yet.
+Nuke with a scripted model, to the published movie. A real model has run it by hand, to a published comp.
 
 ## What is not built or not measured
 

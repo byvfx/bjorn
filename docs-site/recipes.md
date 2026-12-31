@@ -207,5 +207,5 @@ session with neither has no scene open, and its scene calls are answered `NO_SCE
     run by Phase 3's acceptance test, on the fake ComfyUI, with a scripted model.
     `nuke_shot_comp` is run by an end-to-end test on a real Nuke, with a scripted model, and a
     local model (`gemma4:12b`) has run it by hand as far as the approval. The same test runs
-    `nuke_shot_comp_roto`, which no real model has run yet. `nightly_slapcomp` and
+    `nuke_shot_comp_roto`, which a real model has run by hand to a published comp. `nightly_slapcomp` and
     `nuke_plate_comp` have not been run on the [Nuke worker](nuke-worker.md).
