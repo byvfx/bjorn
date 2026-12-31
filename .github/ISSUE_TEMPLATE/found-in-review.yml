@@ -1,0 +1,96 @@
+# A review finding the pull request leaves (AGENTS.md, Checks). The usual way to file one is
+# tools/codereview/file_issue.py, which adds the area label and the phase's milestone. Filed by
+# hand from this form, the issue has neither: add both, or `file_issue.py --due` lists it under
+# (none) and no area's pass picks it up. The area list must match tools/codereview/areas.json
+# (tests/contract/test_codereview_file_issue.py checks it).
+name: Found in review
+description: A finding from a code review that its pull request does not fix
+labels: [found-in-review]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: From tools/codereview/areas.json. Add the matching area:<name> label too.
+      options:
+        - review-tooling
+        - nuke
+        - comfyui
+        - blender
+        - usd
+        - sidecar-server
+        - shot-tools
+        - bus
+        - contracts
+        - cockpit
+        - cli
+        - cron-bridge
+        - orchestrator
+        - docs
+        - build-and-ci
+    validations:
+      required: true
+  - type: textarea
+    id: where
+    attributes:
+      label: Where
+      description: Repository paths with their lines, one to a line.
+    validations:
+      required: true
+  - type: dropdown
+    id: tier
+    attributes:
+      label: Tier
+      options:
+        - Blocker
+        - Major
+        - Minor
+        - Note
+    validations:
+      required: true
+  - type: input
+    id: why
+    attributes:
+      label: Why that tier
+      description: What goes wrong, and what it takes.
+    validations:
+      required: true
+  - type: input
+    id: origin
+    attributes:
+      label: Origin
+      description: The change as first pushed, a fix for an earlier round, or main, with the commit.
+    validations:
+      required: true
+  - type: dropdown
+    id: corner
+    attributes:
+      label: Why the pull request leaves it
+      options:
+        - fix-is-not-small
+        - outside-diff
+        - not-its-purpose
+        - fix-is-new-machinery
+        - after-smallest-fix
+        - note-about-main
+    validations:
+      required: true
+  - type: input
+    id: found-by
+    attributes:
+      label: Found by
+      description: Which review, round and finding, or the run that showed it.
+    validations:
+      required: true
+  - type: input
+    id: needs
+    attributes:
+      label: What would make it worse
+      description: The input or change that would make it reachable or raise its tier. Leave empty if it is reachable now.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: The inputs or state, and the wrong result. Enough to run it again without the pull request.
+    validations:
+      required: true
