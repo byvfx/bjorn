@@ -28,7 +28,8 @@ the plan and has each piece's detail: a client's delivery to a comped shot.
 3. The delivery, `sh010` and its track: built. `sh010`'s comp script is written
    (`comp/sh010_comp.nkind`, keyed by the client's roto), the hero is placed and rendered
    (`render/lighting/v002`, 12-30), and `recipes/nuke_shot_comp_roto.yaml` drives the script
-   (`roto_channel=forward.v`). **Next: the background, then the comp by a real model.**
+   (`roto_channel=forward.v`, which must be the script's `--roto`: the recipe does not compare
+   them, #120). **Next: the background, then the comp by a real model.**
    `comp_run.ps1` is `sh000`'s alone.
 4. The MCP front: not started.
 
@@ -120,9 +121,9 @@ What the user decided and a session has to know:
   again: on 12-29 the Workflow tool ran the copy of `review-loop.js` it had loaded before
   `1ed1d17`, though the file on disk no longer parsed. `tests/contract/review_loop.test.ts` is what
   catches a broken script.
-- **The review loop has not run since #119** (12-30), which gets the `code-review` skill's report
-  back. Where the skill still gives none, the result's `no_skill_review` names the round and the
-  range to run the skill on.
+- **The review loop gets the `code-review` skill's report back** (#119; its first run with the change,
+  `wf_7ec58e07-f13` on 12-30, had no `no_skill_review` and no `code_review_text`). Where the skill
+  gives none, the result's `no_skill_review` names the round and the range to run the skill on.
 - **A pull request with no code gets no review** (12-28: "No code should get no review"), a decision
   in the spec among them.
 - **Code mode (ADR-049)** is a draft the user parked ("much later", if at all), not in the repo.
