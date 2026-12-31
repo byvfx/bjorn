@@ -7,8 +7,9 @@ import { join } from "node:path";
 import { type AuditEntry, MAX_PROCESSED_KEYS, PiDccAppState } from "@vfx-harness/contracts";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { activityLines, activityReport, activityText, readAuditLog, runOf, sessionsOf } from "../../packages/cli/src/activity.ts";
+import { decidedInTime } from "../../packages/cli/src/approve.ts";
 import { bjorn } from "../../packages/cli/src/cli.ts";
-import { AuditLog, Dispatcher } from "../../packages/orchestrator/src/index.ts";
+import { AuditLog, Dispatcher, approvalDecision, approvalRequest } from "../../packages/orchestrator/src/index.ts";
 import { bytes, envelope } from "../orchestrator/envelopes.ts";
 
 const NOW = new Date("2026-12-30T12:00:00Z");
@@ -25,6 +26,24 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 const line = (change: Partial<AuditEntry> = {}): AuditEntry => ({ ts: "2026-12-30T11:00:00Z", level: "info", kind: "event_received", session_id: SESSION, trace_id: TRACE, ...change });
 const received = (key = "k1", change: Partial<AuditEntry> = {}) => line({ idempotency_key: key, data: { topic: "schedule.nuke.shot_comp", attempt: 1 }, outcome: "ok", ...change });
 const asked = (expires_at: string) => line({ kind: "approval_decision", data: { decision: "requested", approval_id: "apr_1", action: "export out", expires_at } });
+
+const ASK: Parameters<typeof approvalRequest>[0] = {
+  approval_id: "apr_1",
+  agent: "nuke_agent",
+  parent_event_id: "evt_1",
+  trace_id: TRACE,
+  hop_count: 1,
+  max_hops: 5,
+  session_id: SESSION,
+  max_attempts: 3,
+  backoff_ms: 5000,
+  ttl_sec: 3600,
+  pipeline: { ...SHOT },
+  governance: { initiator: "cli:t", auth_scope: [], requires_approval: true, routing_policy: "local_only", content_flags: [] },
+  action_summary: "export out",
+  preview_uri: null,
+  expires_at: "2026-12-30T13:00:00Z",
+};
 
 function state(change: Partial<PiDccAppState> = {}): PiDccAppState {
   const fixture = JSON.parse(readFileSync(new URL("../contract/fixtures/valid/app_state.PiDccAppState.nuke.json", import.meta.url), "utf8")) as { data: PiDccAppState };
@@ -67,6 +86,26 @@ describe("how a run stands", () => {
     expect(stands([received(), asked("2026-12-30T11:30:00Z"), decided({ decision: "expired" })], dropped)).toBe("approval_expired");
     expect(stands([received(), asked("2026-12-30T11:30:00Z"), decided({ decision: "approved", expired: true })], dropped)).toBe("approval_expired");
     expect(stands([received(), asked("2026-12-30T11:30:00Z"), decided({ decision: "rejected" })], dropped)).toBe("finished");
+  });
+
+  test("a decision made in time that no host has taken up yet: the held call is still to run", () => {
+    const asks = (expires_at: string) => approvalRequest({ ...ASK, expires_at }, new Date("2026-12-30T11:00:00Z"));
+    const request = asks("2026-12-30T11:30:00Z");
+    const decided = (at: string) => decidedInTime([request, approvalDecision(request, "approved", "cli:t", null, new Date(at))]);
+    const stand = (expires_at: string, taken: ReadonlySet<string>, change: Partial<PiDccAppState> = {}, ...more: AuditEntry[]) =>
+      runOf(TRACE, [received(), asked(expires_at), ...more], new Map([[SESSION, state({ processed_keys: { k1: done() }, in_flight: held(), ...change })]]), NOW, { decided: taken }).state;
+    // Past the expiry and before it: neither expired nor waiting for a person.
+    expect(stand("2026-12-30T11:30:00Z", decided("2026-12-30T11:25:00Z"))).toBe("working");
+    expect(stand("2026-12-30T13:00:00Z", decided("2026-12-30T11:25:00Z"))).toBe("working");
+    const dead = { ...state().lease, heartbeat_at: "2026-12-30T10:00:00Z" };
+    expect(stand("2026-12-30T11:30:00Z", decided("2026-12-30T11:25:00Z"), { lease: dead })).toBe("interrupted");
+    // The host goes by when the decision was made: one made too late runs nothing.
+    expect(stand("2026-12-30T11:30:00Z", decided("2026-12-30T11:30:00Z"))).toBe("approval_expired");
+    // Another call of the run that nobody has decided still waits, and a decision taken up is the host's to tell.
+    const second = line({ kind: "approval_decision", data: { decision: "requested", approval_id: "apr_2", action: "export", expires_at: "2026-12-30T13:00:00Z" } });
+    expect(stand("2026-12-30T11:30:00Z", decided("2026-12-30T11:25:00Z"), {}, second)).toBe("waiting_for_approval");
+    const ran = line({ kind: "approval_decision", data: { decision: "approved", approval_id: "apr_1", action: "export", ran: true } });
+    expect(stand("2026-12-30T11:30:00Z", decided("2026-12-30T11:25:00Z"), { in_flight: [] }, ran)).toBe("finished");
   });
 
   test("answered is finished; given up is failed, in the ledger or only in the log", () => {

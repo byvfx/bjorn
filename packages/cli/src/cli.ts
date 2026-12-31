@@ -45,6 +45,7 @@ import {
   askedById,
   chooseRequest,
   decide,
+  decidedInTime,
   describeRequest,
   openRequests,
   previewIsLogical,
@@ -701,12 +702,15 @@ async function activity(io: Io, { target, trace, logsDir, sessionsDir, mapPath, 
     }
   });
   const resolver = pathMapFor(io, mapPath, "files and previews are listed as they were recorded");
-  const report = activityReport(target, entries ?? [], sessions, io.now(), { trace, named: (file) => resolver?.toLogical(file) ?? file });
   let open: EventEnvelope[] | undefined;
+  let decided: ReadonlySet<string> = new Set();
   const asked = await withBus(io, async ({ js, jsm }) => {
-    open = openRequests(await readApprovals(js, jsm), io.now(), trace).filter(({ pipeline }) => targetText(pipeline) === targetText(target));
+    const approvals = await readApprovals(js, jsm);
+    decided = decidedInTime(approvals);
+    open = openRequests(approvals, io.now(), trace).filter(({ pipeline }) => targetText(pipeline) === targetText(target));
     return 0;
   });
+  const report = activityReport(target, entries ?? [], sessions, io.now(), { trace, decided, named: (file) => resolver?.toLogical(file) ?? file });
   if (asked !== 0 || open === undefined) {
     lacks("the open approvals are not known without the bus");
     say(report, activityLines(report));

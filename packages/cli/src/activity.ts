@@ -9,7 +9,8 @@ import type { requestSummary } from "./approve.ts";
 
 /**
  * How a run stands:
- * - `working`: an event of it is not answered yet, or waits behind another event of its session
+ * - `working`: an event of it is not answered yet, or waits behind another event of its session;
+ *   a decision that the host has not taken up yet is one
  * - `retrying`: its last try failed and another is to come
  * - `interrupted`: not answered, and no orchestrator holds its session
  * - `waiting_for_approval`: a call is held until a person decides
@@ -270,20 +271,37 @@ function standing(event: Seen, state: PiDccAppState | null, now: Date): Standing
   return event.last === "failed" ? "retrying" : "working";
 }
 
+/** What `bjorn activity` knows besides the log and the sessions. */
+export interface RunOptions {
+  /** An exported file as an address, where it has one: a sidecar names it by its path. */
+  named?: (file: string) => string;
+  /** The approval ids a person decided in time (`decidedInTime`): the log has a decision only once the host takes it up. */
+  decided?: ReadonlySet<string>;
+}
+
 /**
- * Whether the approvals of the trace ran out: one did and none is open still. One runs out past its
+ * How the approvals of the trace stand, the most open first: one still waits for a person, one is
+ * decided and the host has yet to take that up, one ran out, or none does. One runs out past its
  * expiry, when the host drops its call for that, and when the decision comes too late.
  */
-function ranOut(entries: readonly AuditEntry[], now: Date): boolean {
-  const requests = new Map<string, "open" | "expired" | "decided">();
+function approvalsOf(entries: readonly AuditEntry[], now: Date, decided: ReadonlySet<string>): "open" | "decided" | "expired" | "none" {
+  const requests = new Map<string, "open" | "decided" | "expired" | "taken_up">();
   for (const { kind, data } of entries) {
     if (kind !== "approval_decision" || data === undefined || data.held === false) continue;
     const id = text(data.approval_id);
-    if (data.decision === "requested") requests.set(id, Date.parse(text(data.expires_at)) <= now.getTime() ? "expired" : "open");
-    else requests.set(id, data.decision === "expired" || data.expired === true ? "expired" : "decided");
+    if (data.decision !== "requested") requests.set(id, data.decision === "expired" || data.expired === true ? "expired" : "taken_up");
+    else if (decided.has(id)) requests.set(id, "decided");
+    else requests.set(id, Date.parse(text(data.expires_at)) <= now.getTime() ? "expired" : "open");
   }
-  const states = [...requests.values()];
-  return states.includes("expired") && !states.includes("open");
+  const states = new Set(requests.values());
+  return (["open", "decided", "expired"] as const).find((one) => states.has(one)) ?? "none";
+}
+
+/** How a run stands whose session `holder` holds a call of it; undefined where the call will not run. */
+function heldState(approvals: ReturnType<typeof approvalsOf>, holder: PiDccAppState, now: Date): RunState | undefined {
+  if (approvals === "expired") return undefined;
+  if (approvals !== "decided") return "waiting_for_approval";
+  return leaseExpired(holder.lease, now) ? "interrupted" : "working";
 }
 
 /** The events that `entries` tell of, by session and key. */
@@ -297,24 +315,26 @@ function eventsOf(entries: readonly AuditEntry[]): Seen[] {
   return [...events.values()];
 }
 
-/** How the run `traceId` stands, from its lines (oldest first) and the sessions they name; its files as `named` has them. */
+/** How the run `traceId` stands, from its lines (oldest first) and the sessions they name. */
 export function runOf(
   traceId: string,
   entries: readonly AuditEntry[],
   sessions: ReadonlyMap<string, PiDccAppState | null>,
   now: Date,
-  named: (file: string) => string = (file) => file,
+  { named = (file) => file, decided = new Set() }: RunOptions = {},
 ): Run {
   const events = eventsOf(entries);
   if (events.length === 0) return { trace_id: traceId, state: "not_seen", artifacts: [] };
   const states = events.map((event) => sessions.get(event.session) ?? null);
   const standings = new Set(events.map((event, at) => standing(event, states[at]!, now)));
-  const held = states.some((state) => state?.in_flight.some((task) => task.trace_id === traceId && task.status === "awaiting_approval"));
+  const holder = states.find((state) => state?.in_flight.some((task) => task.trace_id === traceId && task.status === "awaiting_approval"));
+  const approvals = approvalsOf(entries, now, decided);
   const first = (...wanted: Exclude<Standing, "processed">[]) => wanted.find((one) => standings.has(one));
   const state: RunState =
     first("working", "retrying", "interrupted") ??
-    (held && !ranOut(entries, now) ? "waiting_for_approval" : first("failed", "unknown")) ??
-    (ranOut(entries, now) ? "approval_expired" : standings.has("processed") ? "finished" : "skipped");
+    (holder ? heldState(approvals, holder, now) : undefined) ??
+    first("failed", "unknown") ??
+    (approvals === "expired" ? "approval_expired" : standings.has("processed") ? "finished" : "skipped");
   const artifacts = events.flatMap(({ key }, at) => {
     const ledger = states[at]?.processed_keys ?? {};
     const uri = Object.hasOwn(ledger, key) ? ledger[key]!.artifact_uri : undefined;
@@ -330,13 +350,9 @@ export function activityReport(
   entries: readonly AuditEntry[],
   sessions: ReadonlyMap<string, PiDccAppState | null>,
   now: Date,
-  options: {
-    trace?: string | undefined;
-    /** An exported file as an address, where it has one: a sidecar names it by its path. */
-    named?: (file: string) => string;
-  } = {},
+  options: RunOptions & { trace?: string | undefined } = {},
 ): ActivityReport {
-  const { trace: traceId, named } = options;
+  const { trace: traceId } = options;
   const mine = entries.filter(
     (entry) => entry.session_id !== undefined && sessions.has(entry.session_id) && (traceId === undefined || entry.trace_id === traceId),
   );
@@ -350,7 +366,7 @@ export function activityReport(
   }
   // The supervisor's own calls have a trace and no event: they are nobody's run.
   const seen = [...traces].reverse().filter(([, lines]) => eventsOf(lines).length > 0);
-  const runs = seen.slice(0, MAX_RUNS).map(([id, lines]) => runOf(id, lines, sessions, now, named));
+  const runs = seen.slice(0, MAX_RUNS).map(([id, lines]) => runOf(id, lines, sessions, now, options));
   if (traceId !== undefined && runs.length === 0) runs.push(runOf(traceId, [], sessions, now));
   const told = mine.filter((entry) => !routine(entry)).reverse();
   return {

@@ -85,6 +85,15 @@ export function askedById(envelopes: readonly EventEnvelope[]): Map<string, Aske
   return byId;
 }
 
+/** The approval ids decided before they ran out, which is what the host goes by, however late it takes the decision up. */
+export function decidedInTime(envelopes: readonly EventEnvelope[]): Set<string> {
+  return new Set(
+    [...askedById(envelopes)].flatMap(([id, { request, decision }]) =>
+      decision !== null && Date.parse(decision.timestamp) < Date.parse(payloadOf(request).expires_at) ? [id] : [],
+    ),
+  );
+}
+
 /** Requests with no decision yet, still open at `now`; for one trace when it is given. */
 export function openRequests(envelopes: readonly EventEnvelope[], now: Date, traceId?: string): EventEnvelope[] {
   return [...askedById(envelopes).values()]

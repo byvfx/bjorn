@@ -8,15 +8,20 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { Harness, createRegistry } from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { type ConsumerConfig, type JetStreamClient, type JetStreamManager, jetstream, jetstreamManager } from "@nats-io/jetstream";
 import { type NatsConnection, connect } from "@nats-io/transport-node";
-import { AuditEntry, EventEnvelope } from "@vfx-harness/contracts";
+import { AuditEntry, EventEnvelope, PiDccAppState } from "@vfx-harness/contracts";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { readApprovals } from "../../packages/cli/src/approve.ts";
 import { type Io, bjorn } from "../../packages/cli/src/cli.ts";
 import { printableNatsUrl } from "../../packages/cron-bridge/src/index.ts";
 import { approvalMessages } from "../orchestrator/envelopes.ts";
 import {
+  AppStateDoc,
   Dispatcher,
   JetStreamDeadLetters,
   type SessionHost,
@@ -234,9 +239,10 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the bjorn CLI on a live bu
     const logs = join(dir, "activity_logs");
     mkdirSync(logs, { recursive: true });
     writeFileSync(join(logs, "audit.jsonl"), "");
+    const sessions = join(dir, "activity_sessions");
     const activity = async (shot: string) => {
       const { out, io } = streams();
-      expect(await bjorn(["activity", shot, "--trace", trace, "--logs", logs, "--json"], io)).toBe(0);
+      expect(await bjorn(["activity", shot, "--trace", trace, "--logs", logs, "--sessions", sessions, "--json"], io)).toBe(0);
       return JSON.parse(out[0]!) as { runs: unknown[]; approvals: unknown[] };
     };
     expect(await activity("TEST_SHOW/sq010/sh010")).toMatchObject({
@@ -318,9 +324,39 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the bjorn CLI on a live bu
     expect(await bjorn(["reject", trace], bare.io)).toBe(2);
     expect(bare.err[0]).toBe("bjorn: a rejection needs --reason");
 
+    // The run as the host leaves it while the call is held: answered, with the request's line.
+    const said = { ts: request.timestamp, level: "info", trace_id: trace, session_id: "pi_sess_nuke_sh010", idempotency_key: `k_${run}` } as const;
+    const asked = { decision: "requested", approval_id: approval, action: "render", expires_at: String(request.payload.expires_at) };
+    const story: AuditEntry[] = [
+      { ...said, kind: "event_received", data: { topic, attempt: 1 } },
+      { ...said, kind: "approval_decision", data: asked },
+    ];
+    writeFileSync(join(logs, "audit.jsonl"), story.map((entry) => `${JSON.stringify(entry)}\n`).join(""));
+    const fixture = JSON.parse(readFileSync(new URL("../contract/fixtures/valid/app_state.PiDccAppState.nuke.json", import.meta.url), "utf8")) as { data: PiDccAppState };
+    mkdirSync(sessions);
+    const harness = await Harness.open(
+      await openNodeSqliteStorage(join(sessions, "pi_sess_nuke_sh010.sqlite")),
+      { models: createModels(), registry: createRegistry() },
+      BACKGROUND_CONTEXT,
+    );
+    const root = await harness.root(BACKGROUND_CONTEXT, { agent: { model: { provider: "ollama", modelId: "none" } } });
+    await root.commit(async (tx) => {
+      (await tx.doc(AppStateDoc)).state = PiDccAppState.parse({
+        ...fixture.data,
+        pipeline_target: { ...fixture.data.pipeline_target, show: "TEST_SHOW", sequence: "sq010", shot: "sh010" },
+        lease: { ...fixture.data.lease, heartbeat_at: request.timestamp, ttl_sec: 3600 },
+        in_flight: [{ task_id: "t1", trace_id: trace, kind: "render", started_at: request.timestamp, timeout_sec: 3600, status: "awaiting_approval" }],
+        processed_keys: { [said.idempotency_key]: { status: "completed", completed_at: request.timestamp } },
+      });
+    }, BACKGROUND_CONTEXT);
+    await harness.close(BACKGROUND_CONTEXT);
+    expect(await activity("TEST_SHOW/sq010/sh010")).toMatchObject({ runs: [{ state: "waiting_for_approval" }], approvals: [{ approval_id: approval }] });
+
     const approved = streams();
     expect(await bjorn(["approve", trace, "--reason", "looks right"], approved.io)).toBe(0);
     expect(approved.out).toEqual([`approved ${approval} for trace ${trace}: render /Write1 (1001-1010)`]);
+    // Decided, and no host has taken the decision up: the run goes on, and waits for nobody.
+    expect(await activity("TEST_SHOW/sq010/sh010")).toMatchObject({ runs: [{ state: "working" }], approvals: [] });
     const stored = await jsm.streams.getMessage("VFX_APPROVALS", { last_by_subj: "workflow.approved" });
     const decision = EventEnvelope.parse(JSON.parse(new TextDecoder().decode(stored!.data)));
     if (decision.payload.approval_id === approval) approvalSeqs.push(stored!.seq); // never another's
