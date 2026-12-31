@@ -201,7 +201,7 @@ describe("bjorn activity", () => {
     const out: string[] = [];
     const err: string[] = [];
     const io = { out: (one: string) => out.push(one), err: (one: string) => err.push(one), env: { NATS_URL: "nats://127.0.0.1:1" }, now: () => NOW };
-    return { code: await bjorn(["activity", ...argv, "--logs", dir, "--sessions", join(dir, "sessions")], io), out, err };
+    return { code: await bjorn(["activity", "--logs", dir, "--sessions", join(dir, "sessions"), ...argv], io), out, err };
   };
 
   test("without the bus and the session's store it tells what the log has, says what is missing, and exits 1", async () => {
@@ -222,6 +222,14 @@ describe("bjorn activity", () => {
     const err = (await run("SYNTH/s000/sh010")).err.join("\n");
     expect(err).toContain(`no session ${SESSION}_test in ${join(dir, "sessions")}: which shot it is of is not known, nor how its runs stand (`);
     expect(err).not.toContain("sh020");
+  });
+
+  test("a log that cannot be read is said, and the rest is still told", async () => {
+    writeFileSync(join(dir, "audit.jsonl"), "");
+    const { code, out, err } = await run("SYNTH/s000/sh010", "--trace", TRACE, "--json", "--logs", join(dir, "audit.jsonl"));
+    expect(code).toBe(1);
+    expect(JSON.parse(out[0]!)).toMatchObject({ runs: [{ trace_id: TRACE, state: "not_seen" }], lines: [] });
+    expect(err[0]).toMatch(/^bjorn: cannot read the audit log in .*audit\.jsonl \(ENOTDIR\)$/);
   });
 
   test("a session with no event in the log is not missed, no log is said, and a usage error is 2", async () => {

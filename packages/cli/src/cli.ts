@@ -684,8 +684,13 @@ async function activity(io: Io, { target, trace, logsDir, sessionsDir, mapPath, 
     io.err(`bjorn: ${what}`);
     code = 1;
   };
-  const entries = readAuditLog(logsDir);
-  if (entries === null) lacks(`no audit log in ${logsDir}: name the orchestrator's with --logs`);
+  let entries: ReturnType<typeof readAuditLog> = null;
+  try {
+    entries = readAuditLog(logsDir);
+    if (entries === null) lacks(`no audit log in ${logsDir}: name the orchestrator's with --logs`);
+  } catch (error) {
+    lacks(`cannot read the audit log in ${logsDir} (${(error as NodeJS.ErrnoException).code ?? (error as Error).message})`);
+  }
   const sessions = await sessionsOf(target, entries ?? [], async (id, hadEvent, reads) => {
     try {
       return await readSession(sessionsDir, id);
