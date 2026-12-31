@@ -182,6 +182,16 @@ collaborators only.
 - A Blocker and a Major are always fixed. A Minor is fixed only when its fix is small and adds
   no loop, retry or stored state; any other Minor, and a Note about `main`, becomes an issue
   labelled `found-in-review`.
+- A finding that turns a new corner is left to an issue whatever the size of its fix: one in
+  code the pull request does not change, about behaviour it is not for, or whose fix needs a
+  new loop, retry, stored state, contract change or file. A Blocker or a Major there still gets
+  the smallest fix that closes the hole, and the proper design becomes an issue.
+- Such issues are filed with `tools/codereview/file_issue.py`, which labels each with its area
+  (`tools/codereview/areas.json`, by the file it is about) and gives it the milestone of the
+  phase it was found in. They are fixed by area, not one by one: an area is due at the end of
+  its phase, or once it has three open issues, and one pull request then closes that area's
+  issues after its findings are run again and the cause they share is looked for.
+  `file_issue.py --due` lists the open ones by area.
 - The other model reviews again only after a push that fixes a Blocker or a Major, or one that
   adds work of its own to the pull request, and three times on a pull request at most: a
   fourth round is the maintainer's to ask for. When two

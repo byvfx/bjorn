@@ -117,4 +117,6 @@ Answer in Markdown. For each bug, most severe first:
 <a concrete failure: the inputs or state, and the wrong result>
 
 If you are fairly sure but could not trace it all the way, add "(not fully traced)" to the
-summary line. If you find no real bugs, answer with exactly: No correctness bugs found.
+summary line. If the bug is in code the diff does not change, still report it, and add
+"(outside the diff)" to the summary line.
+If you find no real bugs, answer with exactly: No correctness bugs found.

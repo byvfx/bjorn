@@ -166,8 +166,11 @@ first, agreed with the user, then the schema, then the code.
 - `tools/codereview`: the second review of a pull request (see Checks): a prompt and a runner
   for clippa's `codereview`, which sends the pull request to another model. `slicing.py` cuts
   the long changed files to what is near the diff, with no model in it, and `sliced.py` runs
-  clippa's `codereview` on clippa's own Python with that cut (`run.py --slice`). Its tests:
-  `tests/contract/test_codereview_slicing.py`.
+  clippa's `codereview` on clippa's own Python with that cut (`run.py --slice`).
+  `file_issue.py` files a finding a pull request leaves as an issue with its area
+  (`areas.json`: every tracked file has one) and its phase's milestone, and `--due` lists the
+  open ones by area (Checks). The issue form beside it is
+  `.github/ISSUE_TEMPLATE/found-in-review.yml`. Its tests: `tests/contract/test_codereview_*.py`.
 - `.claude/workflows/review-loop.js`: the reviews before the first push as one Claude Code
   workflow (Checks).
 - `docs-site/`, `overrides/`, `mkdocs.yml`: the docs site, MkDocs Material, published to
@@ -320,6 +323,30 @@ first, agreed with the user, then the schema, then the code.
     stays where the finding is, with no new loop, retry or stored state: on #96 the fix of one
     Minor added a re-read loop that drew five findings before it was taken out. Any other
     Minor, and a Note about `main`, becomes an issue labelled `found-in-review`.
+  - **A new corner is left** (user, 2026-12-30). A finding turns a new corner when it is in code
+    the pull request does not change, or about behaviour the pull request is not for, or its
+    fix needs a new loop, retry, stored state, contract change or file. Whatever its fix's
+    size, it becomes an issue and the pull request moves on, unless it is a Blocker or a
+    Major. Those get the smallest fix that closes the hole (refuse or guard, not redesign),
+    and the proper design becomes an issue; one from `main` that the pull request has no part
+    in gets a pull request of its own. A finding inside the diff whose fix is a few lines is
+    no new corner: fix it there.
+  - **Filing:** `uv run python tools/codereview/file_issue.py` (`--help`; `--dry-run` files
+    nothing). It labels the issue `found-in-review` and `area:<name>`, the area from
+    `tools/codereview/areas.json` by the first file named, and gives it the milestone of the
+    phase it was found in (made by hand, once a phase). The issue holds where, the tier and
+    why, the origin, why the pull request leaves it, who found it, what would make it worse
+    and what happens: enough to run it again without the pull request. Filed by hand, from
+    the issue form, it needs the area label and the milestone added.
+  - **Fixed by area, not one by one:** an area is due at the end of its phase (the phase is
+    not done until each area with open issues has had its pass), or earlier once it has
+    three open issues or one of them is re-tiered to a Major. `file_issue.py --due` lists them
+    by area. An area's pass runs each issue again, tiers it again (an input nothing shipped
+    may ship now), looks for the cause they share, and puts a plan for the area to the user;
+    then one pull request closes that area's issues. Its own findings in the area are fixed
+    in it; a new corner it turns is filed for the next phase. At the pass, an issue is fixed,
+    closed as won't-fix with the reason, or moved to the next phase's milestone with the
+    reason; one moved twice is closed or put to the user.
   - **When the fixes are what is being found:** two rounds running with most of the findings
     in the fix of the round before, stop. Tell the user, and make that corner simpler instead
     of patching it again.

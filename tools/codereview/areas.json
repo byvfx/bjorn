@@ -1,0 +1,152 @@
+{
+  "why": "The area of a found-in-review issue, from the file it is about (AGENTS.md, Checks: findings are fixed by area). The first area with a matching glob wins, so a narrow glob goes before a wide one. Every tracked file has an area: tests/contract/test_codereview_file_issue.py fails on one that has none. '*' is within one folder, '**' any depth.",
+  "areas": [
+    {
+      "area": "review-tooling",
+      "about": "the reviews: the runner, its prompt and slicer, the review loop, the issue form",
+      "paths": [
+        "tools/codereview/**",
+        ".claude/workflows/review-loop.js",
+        ".github/ISSUE_TEMPLATE/**",
+        "tests/contract/test_codereview_*.py",
+        "tests/contract/review_loop.test.ts"
+      ]
+    },
+    {
+      "area": "nuke",
+      "about": "the Nuke worker, its recipes and the comp script builder",
+      "paths": [
+        "packages/sidecars/nuke-worker/**",
+        "recipes/nuke/**",
+        "recipes/nuke_*",
+        "tests/contract/nuke_scene.py",
+        "tests/contract/test_nuke_*.py",
+        "tests/e2e/nuke_*"
+      ]
+    },
+    {
+      "area": "comfyui",
+      "about": "the ComfyUI worker, its recipes, templates and the fake ComfyUI",
+      "paths": [
+        "packages/sidecars/comfyui-worker/**",
+        "recipes/comfyui/**",
+        "recipes/comfyui_*",
+        "tests/contract/comfyui/**",
+        "tests/contract/test_comfyui_*.py",
+        "tests/e2e/comfyui_*",
+        "tests/e2e/phase3.bus.test.ts"
+      ]
+    },
+    {
+      "area": "blender",
+      "about": "the Blender worker and its recipe",
+      "paths": [
+        "packages/sidecars/blender-worker/**",
+        "recipes/blender_*",
+        "tests/contract/blender_scene.py",
+        "tests/contract/test_blender_*.py"
+      ]
+    },
+    {
+      "area": "usd",
+      "about": "the USD worker and its recipe",
+      "paths": [
+        "packages/sidecars/usd-worker/**",
+        "recipes/usd_*",
+        "tests/contract/test_usd_*.py"
+      ]
+    },
+    {
+      "area": "sidecar-server",
+      "about": "vfx_sidecar_common and the mock worker: framing, the lock, idempotency, DccThread, checkpoints",
+      "paths": [
+        "packages/sidecars/common-py/**",
+        "packages/sidecars/mock-worker/**",
+        "tests/contract/stalling_worker.py",
+        "tests/contract/test_dcc_thread.py",
+        "tests/contract/test_idempotency_cache.py",
+        "tests/contract/test_mock_*.py",
+        "tests/contract/test_sidecar_*.py",
+        "tests/contract/sidecar_wire.test.ts"
+      ]
+    },
+    {
+      "area": "contracts",
+      "about": "the wire contracts: schemas, zod and pydantic models, fixtures",
+      "paths": [
+        "packages/contracts/**",
+        "tests/contract/**"
+      ]
+    },
+    {
+      "area": "cockpit",
+      "about": "the Blender cockpit add-on",
+      "paths": [
+        "packages/cockpit/**",
+        "tests/cockpit/**"
+      ]
+    },
+    {
+      "area": "cli",
+      "about": "the bjorn command",
+      "paths": [
+        "packages/cli/**",
+        "tests/cli/**"
+      ]
+    },
+    {
+      "area": "cron-bridge",
+      "about": "the cron bridge",
+      "paths": [
+        "packages/cron-bridge/**",
+        "tests/cron-bridge/**"
+      ]
+    },
+    {
+      "area": "orchestrator",
+      "about": "the orchestrator: the host, governance, supervisor, audit log, handoffs, and the end-to-end runs of it",
+      "paths": [
+        "packages/orchestrator/**",
+        "tests/orchestrator/**",
+        "tests/e2e/**",
+        "recipes/**"
+      ]
+    },
+    {
+      "area": "shot-tools",
+      "about": "tools/shot: shot creation and tracking",
+      "paths": [
+        "tools/shot/**"
+      ]
+    },
+    {
+      "area": "bus",
+      "about": "the NATS bus: compose, streams and consumers",
+      "paths": [
+        "infra/**"
+      ]
+    },
+    {
+      "area": "docs",
+      "about": "the spec, the notes and the docs site",
+      "paths": [
+        "docs/**",
+        "docs-site/**",
+        "overrides/**",
+        "mkdocs.yml",
+        "requirements-docs.txt",
+        "*.md",
+        "LICENSE"
+      ]
+    },
+    {
+      "area": "build-and-ci",
+      "about": "the workspace, toolchain, lint config and CI",
+      "paths": [
+        ".github/**",
+        "tools/*",
+        "*"
+      ]
+    }
+  ]
+}
