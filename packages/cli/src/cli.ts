@@ -686,11 +686,11 @@ async function activity(io: Io, { target, trace, logsDir, sessionsDir, mapPath, 
   };
   const entries = readAuditLog(logsDir);
   if (entries === null) lacks(`no audit log in ${logsDir}: name the orchestrator's with --logs`);
-  const sessions = await sessionsOf(target, entries ?? [], async (id, hadEvent) => {
+  const sessions = await sessionsOf(target, entries ?? [], async (id, hadEvent, reads) => {
     try {
       return await readSession(sessionsDir, id);
     } catch (error) {
-      if (hadEvent) lacks(`${(error as Error).message.split("\n")[0]}: how its runs stand is not known (name the orchestrator's folder with --sessions)`);
+      if (hadEvent && reads !== "another") lacks(`${(error as Error).message.split("\n")[0]}: how its runs stand is not known (name the orchestrator's folder with --sessions)`);
       return null;
     }
   });

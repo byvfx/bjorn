@@ -95,17 +95,21 @@ describe("how a run stands", () => {
 describe("whose session a line is", () => {
   const from = (id: string) => line({ session_id: id });
 
-  test("the agents' own by id, others by their store; another shot's own is not opened, a tool's is left out", async () => {
+  test("by its store, whatever its id; by its id where there is no store; a tool's is left out", async () => {
     const opened: string[] = [];
     const other = state({ pipeline_target: { ...state().pipeline_target, shot: "sh020" } });
-    const stores: Record<string, PiDccAppState> = { mine: state(), theirs: other };
-    const found = await sessionsOf(
-      SHOT,
-      [from(SESSION), from("mine"), from("theirs"), from("unknown"), from("pi_sess_nuke_SYNTH_s000_sh020"), from("tool_sess_track_SYNTH_s000_sh010")],
-      async (id) => (opened.push(id), stores[id] ?? null),
-    );
-    expect([...found.keys()]).toEqual([SESSION, "mine"]);
-    expect(opened).toEqual([SESSION, "mine", "theirs", "unknown"]);
+    // `bjorn run --session` may give a run any id, one that reads like an agent's own too.
+    const stores: Record<string, PiDccAppState> = {
+      mine: state(),
+      theirs: other,
+      [`${SESSION}_test`]: state(),
+      pi_sess_nuke_sh010: state(),
+      pi_sess_usd_sh010: other,
+    };
+    const ids = [SESSION, ...Object.keys(stores), "unknown", "pi_sess_nuke_SYNTH_s000_sh020"];
+    const found = await sessionsOf(SHOT, [...ids, "tool_sess_track_SYNTH_s000_sh010"].map(from), async (id) => (opened.push(id), stores[id] ?? null));
+    expect([...found.keys()]).toEqual([SESSION, "mine", `${SESSION}_test`, "pi_sess_nuke_sh010"]);
+    expect(opened).toEqual(ids);
   });
 
   test("a store settles an id that two shots spell alike", async () => {
@@ -210,6 +214,14 @@ describe("bjorn activity", () => {
     expect(document).not.toHaveProperty("approvals");
     expect(err.join("\n")).toContain(`no session ${SESSION}`);
     expect(err.at(-1)).toBe("bjorn: the open approvals are not known without the bus");
+  });
+
+  test("a session without a store is missed unless its id reads as another shot's", async () => {
+    const others = ["pi_sess_nuke_SYNTH_s000_sh020", `${SESSION}_test`].map((session_id, at) => `${JSON.stringify(received(`k${at}`, { session_id }))}\n`);
+    writeFileSync(join(dir, "audit.jsonl"), others.join(""));
+    const err = (await run("SYNTH/s000/sh010")).err.join("\n");
+    expect(err).toContain(`no session ${SESSION}_test`);
+    expect(err).not.toContain("sh020");
   });
 
   test("a session with no event in the log is not missed, no log is said, and a usage error is 2", async () => {

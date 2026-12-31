@@ -206,31 +206,40 @@ const routine = (entry: AuditEntry) => entry.kind === "rpc_call" && entry.outcom
 
 const AGENTS_OWN = new RegExp(`^pi_sess_(?:${DccKind.options.join("|")})_`);
 
+/** Whose an id reads as, by itself: the shot's own, another shot's in full, or no telling. */
+export type IdReads = "own" | "another" | "unsaid";
+
+function idReads(id: string, { show, sequence, shot }: ControlTarget): IdReads {
+  const agents = AGENTS_OWN.exec(id);
+  if (agents === null) return "unsaid";
+  const names = id.slice(agents[0].length);
+  const own = `${show}_${sequence}_${shot}`;
+  if (names === own) return "own";
+  return names.startsWith(`${own}_`) || names.split("_").length < 3 ? "unsaid" : "another";
+}
+
 /**
  * The sessions of the shot among those the log names, each with its state (null where its store
  * is not there or has none yet). A session's state names its shot and settles it: a session id
- * joins the names with `_`, so `a_b/c` and `a/b_c` spell one alike. Without a state the id is
- * taken at its word. Another shot's own session is known by its id and not opened. A tool's
- * (ADR-046) is left out: its id does not say where the tool's name ends, and nothing here can.
- * `read` is told whether the log has an event of the session: one whose sidecar was only started
- * has no store yet.
+ * joins the names with `_`, so `a_b/c` and `a/b_c` spell one alike, and `bjorn run --session` may
+ * give a run any id. Without a state the id is taken at its word. A tool's (ADR-046) is left out:
+ * its id does not say where the tool's name ends, and nothing here can.
+ * `read` is told whether the log has an event of the session (one whose sidecar was only started
+ * has no store yet) and whose its id reads as.
  */
 export async function sessionsOf(
   target: ControlTarget,
   entries: readonly AuditEntry[],
-  read: (sessionId: string, hadEvent: boolean) => Promise<PiDccAppState | null>,
+  read: (sessionId: string, hadEvent: boolean, reads: IdReads) => Promise<PiDccAppState | null>,
 ): Promise<Map<string, PiDccAppState | null>> {
-  const names = `${target.show}_${target.sequence}_${target.shot}`;
   const found = new Map<string, PiDccAppState | null>();
   const eventful = new Set(eventsOf(entries).map((event) => event.session));
   for (const id of new Set(entries.flatMap((entry) => (entry.session_id === undefined ? [] : [entry.session_id])))) {
     if (id.startsWith("tool_sess_")) continue;
-    const agents = AGENTS_OWN.exec(id);
-    const own = agents !== null && id.slice(agents[0].length) === names;
-    if (agents !== null && !own) continue;
-    const state = await read(id, eventful.has(id));
+    const reads = idReads(id, target);
+    const state = await read(id, eventful.has(id), reads);
     const at = state?.pipeline_target;
-    const shots = at === undefined ? own : at.show === target.show && at.sequence === target.sequence && at.shot === target.shot;
+    const shots = at === undefined ? reads === "own" : at.show === target.show && at.sequence === target.sequence && at.shot === target.shot;
     if (shots) found.set(id, state);
   }
   return found;
