@@ -690,7 +690,8 @@ async function activity(io: Io, { target, trace, logsDir, sessionsDir, mapPath, 
     try {
       return await readSession(sessionsDir, id);
     } catch (error) {
-      if (hadEvent && reads !== "another") lacks(`${(error as Error).message.split("\n")[0]}: how its runs stand is not known (name the orchestrator's folder with --sessions)`);
+      const unknown = reads === "own" ? "how its runs stand is not known" : "which shot it is of is not known, nor how its runs stand";
+      if (hadEvent && reads !== "another") lacks(`${(error as Error).message.split("\n")[0]}: ${unknown} (name the orchestrator's folder with --sessions)`);
       return null;
     }
   });

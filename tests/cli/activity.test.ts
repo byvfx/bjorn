@@ -220,7 +220,7 @@ describe("bjorn activity", () => {
     const others = ["pi_sess_nuke_SYNTH_s000_sh020", `${SESSION}_test`].map((session_id, at) => `${JSON.stringify(received(`k${at}`, { session_id }))}\n`);
     writeFileSync(join(dir, "audit.jsonl"), others.join(""));
     const err = (await run("SYNTH/s000/sh010")).err.join("\n");
-    expect(err).toContain(`no session ${SESSION}_test`);
+    expect(err).toContain(`no session ${SESSION}_test in ${join(dir, "sessions")}: which shot it is of is not known, nor how its runs stand (`);
     expect(err).not.toContain("sh020");
   });
 

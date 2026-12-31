@@ -482,7 +482,8 @@ run. Give it the `--logs` and `--sessions` folders of the orchestrator that serv
 - A tool's request ([bjorn approval](#bjorn-approval)) is listed while it is open, and has no lines
   here: its session id does not tell for certain which shot it is of.
 - What cannot be read is a line on stderr and exit code 1, with everything else still printed.
-  Without the bus, that is the open approvals.
+  Without the bus, that is the open approvals. A session named with `--session` whose store is not
+  in the sessions folder gets such a line for any shot: nothing else says which shot it is of.
 
 With `--json`, the document has `show`, `sequence`, `shot`; `runs` (`trace_id`, `state`, `topic`,
 `started_at`, and `artifacts`, the files it published); `lines` (`ts`, `level`, `session_id`,
