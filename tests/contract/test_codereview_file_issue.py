@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import subprocess
 import sys
@@ -263,3 +264,15 @@ def test_a_minor_in_the_diff_whose_fix_is_not_small_has_a_true_reason(
     args[args.index("--corner") + 1] = "fix-is-not-small"
     assert file_issue.main([*args, "--dry-run"], run=FakeGh()) == 0
     assert "(`fix-is-not-small`)" in capsys.readouterr().out
+
+
+def test_utf8_streams_keep_their_error_handler(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Made UTF-8, stderr still prints a lone surrogate (an argument not valid text) escaped."""
+    err = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(io.BytesIO(), encoding="cp1252"))
+    monkeypatch.setattr(sys, "stderr", io.TextIOWrapper(err, encoding="cp1252", newline="\n",
+                                                        errors="backslashreplace"))
+    file_issue.utf8_streams()
+    print("x\udcff \u2192", file=sys.stderr)
+    sys.stderr.flush()
+    assert err.getvalue() == "x\\udcff \u2192\n".encode()

@@ -247,8 +247,15 @@ def main(argv: Sequence[str] | None = None, run: Runner = gh) -> int:
         return 1
 
 
-if __name__ == "__main__":
-    # Piped on Windows, stdout is cp1252, and an issue's text may hold any character.
+def utf8_streams() -> None:
+    """Piped on Windows, stdout is cp1252, and an issue's text may hold any character.
+
+    Each stream keeps its error handler: stderr's escapes an argument that is not valid text.
+    """
     for stream in (sys.stdout, sys.stderr):
-        stream.reconfigure(encoding="utf-8")
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
+
+
+if __name__ == "__main__":
+    utf8_streams()
     raise SystemExit(main())
