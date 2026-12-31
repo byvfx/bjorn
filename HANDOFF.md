@@ -32,8 +32,8 @@ the plan and has each piece's detail: a client's delivery to a comped shot.
    `roto_channel=forward.v` must be the script's `--roto`: the recipe does not compare them, #120.
 4. **Next: the MCP front**, decided (ADR-050, spec 5.16, accepted 12-30). Two pull requests. The
    first is up from `feature/shot-and-activity`, reviewed by the loop (log, 12-30): a `description`
-   on a recipe's parameter (`recipe.v1`), `bjorn shot`, `bjorn activity`. It is merged on the user's
-   word once Astra's round is handled. The second is `bjorn mcp`,
+   on a recipe's parameter (`recipe.v1`), `bjorn shot`, `bjorn activity`. It is #134, merged on the user's
+   word: both reviews are handled. The second is `bjorn mcp`,
    which calls `shotReport` and `activityReport` in process; the gate on the shot's record and
    leaving out sessions restricted for good are its own to add. The demo also needs a render started by a
    `bjorn` command and a BjornIO scan started by BjornIO's own MCP server: neither is in ADR-050,
