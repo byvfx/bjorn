@@ -55,6 +55,8 @@ def test_glob(glob: str, path: str, matches: bool) -> None:
     (".claude/workflows/review-loop.js", "review-tooling"),
     (".github/workflows/check.yml", "build-and-ci"),
     ("tools/shot/shot_create.py", "shot-tools"),
+    ("tests/contract/test_shot_create.py", "shot-tools"),
+    ("tests/contract/jetstream.test.ts", "bus"),
     ("tests/e2e/phase3.bus.test.ts", "comfyui"),
     ("tests/e2e/phase1.bus.test.ts", "orchestrator"),
     ("AGENTS.md", "docs"),

@@ -71,6 +71,22 @@
       ]
     },
     {
+      "area": "shot-tools",
+      "about": "tools/shot: shot creation and tracking",
+      "paths": [
+        "tools/shot/**",
+        "tests/contract/test_shot_create.py"
+      ]
+    },
+    {
+      "area": "bus",
+      "about": "the NATS bus: compose, streams and consumers",
+      "paths": [
+        "infra/**",
+        "tests/contract/jetstream.test.ts"
+      ]
+    },
+    {
       "area": "contracts",
       "about": "the wire contracts: schemas, zod and pydantic models, fixtures",
       "paths": [
@@ -110,20 +126,6 @@
         "tests/orchestrator/**",
         "tests/e2e/**",
         "recipes/**"
-      ]
-    },
-    {
-      "area": "shot-tools",
-      "about": "tools/shot: shot creation and tracking",
-      "paths": [
-        "tools/shot/**"
-      ]
-    },
-    {
-      "area": "bus",
-      "about": "the NATS bus: compose, streams and consumers",
-      "paths": [
-        "infra/**"
       ]
     },
     {

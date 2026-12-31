@@ -19,13 +19,13 @@ body:
         - blender
         - usd
         - sidecar-server
+        - shot-tools
+        - bus
         - contracts
         - cockpit
         - cli
         - cron-bridge
         - orchestrator
-        - shot-tools
-        - bus
         - docs
         - build-and-ci
     validations:
