@@ -119,4 +119,40 @@ describe("review-loop workflow", () => {
     expect(result.code_review_text).toBe("the review, as text");
     expect(result.ledger).toMatchObject([BUG]);
   });
+  // AGENTS.md, Checks: a new corner is left. A Minor there is filed whatever its fix's size;
+  // a Blocker or a Major there gets the smallest fix, and its proper design an issue.
+  function cornerRun(tier: string, prompts: Map<string, string>): Promise<Record<string, unknown>> {
+    return run(async (prompt, { label }) => {
+      prompts.set(label, prompt);
+      if (label === "head") return { sha: "aaaa" };
+      if (label.startsWith("checks")) return { green: true, failures: "" };
+      if (label.startsWith("verify")) {
+        return { verdicts: [{ index: 1, real: true, evidence: "ran it", tier, origin: "change", small_fix: true, new_corner: true }] };
+      }
+      if (label.startsWith("fix")) return null;
+      return review(label, [BUG]);
+    });
+  }
+
+  it("leaves a small Minor that turns a new corner to an issue filed with file_issue.py", async () => {
+    const prompts = new Map<string, string>();
+    const result = await cornerRun("Minor", prompts);
+    expect([...prompts.keys()].some((l) => l.startsWith("fix"))).toBe(false);
+    const ledger = result.ledger as Array<{ outcome: string }>;
+    expect(ledger[0]?.outcome).toMatch(/new corner/);
+    expect(ledger[0]?.outcome).toMatch(/tools\/codereview\/file_issue\.py/);
+  });
+
+  it("asks only the smallest fix of a Major that turns a new corner", async () => {
+    const prompts = new Map<string, string>();
+    await cornerRun("Major", prompts);
+    expect(prompts.get("fix:1")).toMatch(/new corner/);
+    expect(prompts.get("fix:1")).toMatch(/smallest fix that closes the hole/);
+  });
+
+  it("asks the verify step whether a finding turns a new corner", async () => {
+    const prompts = new Map<string, string>();
+    await cornerRun("Minor", prompts);
+    expect(prompts.get("verify:1")).toMatch(/new corner/);
+  });
 });

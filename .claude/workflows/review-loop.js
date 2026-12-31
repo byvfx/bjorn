@@ -6,7 +6,7 @@ export const meta = {
     { title: 'Checks', detail: 'ruff, lint, typecheck and the tests of what changed' },
     { title: 'Review', detail: "code-review at high effort and a fresh Fable 5.2 pass" },
     { title: 'Verify', detail: 'each new finding run, then given a tier and an origin' },
-    { title: 'Fix', detail: 'Blockers, Majors and small Minors, a failing test first, committed locally' },
+    { title: 'Fix', detail: 'Blockers, Majors and small Minors that turn no new corner, a failing test first, committed locally' },
   ],
 }
 
@@ -53,9 +53,10 @@ const VERDICTS = {
           tier: { type: 'string', enum: ['Blocker', 'Major', 'Minor', 'Note', 'none'] },
           origin: { type: 'string', enum: ['change', 'fix', 'main', 'none'] },
           small_fix: { type: 'boolean', description: 'for a Minor: the fix is small, stays where the finding is, adds no loop, retry or stored state' },
+          new_corner: { type: 'boolean', description: 'AGENTS.md, Checks, a new corner is left: in code the change does not touch, about behaviour the change is not for, or its fix needs a new loop, retry, stored state, contract change or file' },
           test: { type: 'string', description: 'for a Blocker or Major: the test, type or lint rule that catches it from now on, or why nothing can' },
         },
-        required: ['index', 'real', 'evidence', 'tier', 'origin', 'small_fix'],
+        required: ['index', 'real', 'evidence', 'tier', 'origin', 'small_fix', 'new_corner'],
       },
     },
   },
@@ -97,7 +98,7 @@ const settled = (r, stopped) =>
     : r.toFix ? 'not fixed: the fix step did not say'
     : r.tier === 'none' ? 'real, with no tier: give it one'
     : r.tier === 'Note' && r.origin !== 'main' ? 'a Note: no issue'
-    : 'to become an issue labelled found-in-review (not made by the loop)'
+    : `${r.new_corner ? 'a new corner: ' : ''}to become an issue: file it with tools/codereview/file_issue.py (the loop files none)`
 const result = more => ({
   ...(more || {}),
   ...(noSkill.length && { no_skill_review: `${noSkill.join(', ')}: the code-review skill gave no report, only its agent's own reading, if it gave one: run the skill in the session` }),
@@ -165,19 +166,19 @@ for (let round = 1; round <= ROUNDS; round++) {
   phase('Verify')
   const list = fresh.map((f, i) => `${i + 1}. ${f.file}:${f.line}: ${f.summary}\n   ${f.scenario}`).join('\n')
   const v = await agent(
-    `Check each finding below on this checkout by running it: a failing test or a short script, never by reading alone (AGENTS.md, Checks: on PR #1 half of what three models reported was wrong). Write what you run in a folder outside the checkout (the system's temporary folder), not in the repository, leave the checkout as you found it, and give the path in the evidence. Then give each real one its tier and origin by AGENTS.md's definitions (Blocker, Major, Minor, Note; origin: the change as first pushed, a fix of an earlier round, or main). Round ${round}; ${round === 1 ? `a commit after ${BASE} that fixed a finding of an earlier review (its message says so) is a "fix" too` : `the fixes of earlier rounds are the commits after ${since}`}. Return one verdict per finding, by its number.\n\n${list}`,
+    `Check each finding below on this checkout by running it: a failing test or a short script, never by reading alone (AGENTS.md, Checks: on PR #1 half of what three models reported was wrong). Write what you run in a folder outside the checkout (the system's temporary folder), not in the repository, leave the checkout as you found it, and give the path in the evidence. Then give each real one its tier and origin by AGENTS.md's definitions (Blocker, Major, Minor, Note; origin: the change as first pushed, a fix of an earlier round, or main). Round ${round}; ${round === 1 ? `a commit after ${BASE} that fixed a finding of an earlier review (its message says so) is a "fix" too` : `the fixes of earlier rounds are the commits after ${since}`}. Say of each whether it turns a new corner (AGENTS.md, Checks: in code the change does not touch, about behaviour the change is not for, or a fix that needs a new loop, retry, stored state, contract change or file). Return one verdict per finding, by its number.\n\n${list}`,
     { label: `verify:${round}`, phase: 'Verify', schema: VERDICTS, effort: 'high' })
   if (!v) {
     fresh.forEach(r => ledger.push({ round, ...r, outcome: 'unverified: the verify step gave nothing' }))
     return stop('the verify step gave nothing: these findings are unverified, not wrong')
   }
   const verdicts = new Map(v.verdicts.map(x => [x.index, x]))
-  const rows = fresh.map((f, i) => ({ round, ...f, ...(verdicts.get(i + 1) || { unverified: true, real: false, evidence: 'no verdict', tier: 'none', origin: 'none', small_fix: false }) }))
+  const rows = fresh.map((f, i) => ({ round, ...f, ...(verdicts.get(i + 1) || { unverified: true, real: false, evidence: 'no verdict', tier: 'none', origin: 'none', small_fix: false, new_corner: false }) }))
   // Seen means settled (AGENTS.md: a finding with a row is not written again), but for one with
   // no verdict, which is judged again when reported again.
   rows.filter(r => r.unverified).forEach(r => seen.delete(key(r)))
   const real = rows.filter(r => r.real && r.tier !== 'none')
-  const toFix = real.filter(r => r.tier === 'Blocker' || r.tier === 'Major' || (r.tier === 'Minor' && r.small_fix))
+  const toFix = real.filter(r => r.tier === 'Blocker' || r.tier === 'Major' || (r.tier === 'Minor' && r.small_fix && !r.new_corner))
   toFix.forEach(r => { r.toFix = true })
   const big = real.filter(r => r.tier === 'Blocker' || r.tier === 'Major')
   const missing = rows.filter(r => r.unverified).length
@@ -195,9 +196,9 @@ for (let round = 1; round <= ROUNDS; round++) {
   let fx = null
   if (toFix.length) {
     phase('Fix')
-    const work = toFix.map((r, i) => `${i + 1}. [${r.tier}] ${r.file}:${r.line}: ${r.summary}\n   ${r.scenario}\n   shown by: ${r.evidence}`).join('\n')
+    const work = toFix.map((r, i) => `${i + 1}. [${r.tier}${r.new_corner ? ', a new corner' : ''}] ${r.file}:${r.line}: ${r.summary}\n   ${r.scenario}\n   shown by: ${r.evidence}`).join('\n')
     fx = await agent(
-      `Fix each finding below on this branch, a failing test in the repository first (the verify step's scripts are outside the checkout; use them as a guide). Keep each fix where its finding is: no new loop, retry or stored state for a Minor. Run the checks of what you touched. Commit each fix locally with a plain descriptive sentence as its message and the repository's attribution line; push nothing. Return the commit of each fix by its number, and what you did not fix and why.\n\n${work}`,
+      `Fix each finding below on this branch, a failing test in the repository first (the verify step's scripts are outside the checkout; use them as a guide). Keep each fix where its finding is: no new loop, retry or stored state for a Minor. A finding marked a new corner gets only the smallest fix that closes the hole (refuse or guard, not redesign): its proper design is left to an issue. Run the checks of what you touched. Commit each fix locally with a plain descriptive sentence as its message and the repository's attribution line; push nothing. Return the commit of each fix by its number, and what you did not fix and why.\n\n${work}`,
       { label: `fix:${round}`, phase: 'Fix', schema: FIXED })
     if (fx) {
       fixedBy = new Map(fx.fixed.filter(x => toFix[x.index - 1]).map(x => [toFix[x.index - 1], x.commit]))
@@ -217,7 +218,7 @@ for (let round = 1; round <= ROUNDS; round++) {
   }
   if (end === start) fixedBy = new Map()
   rows.forEach(r => ledger.push({ ...r, outcome:
-    fixedBy.get(r) ? `fixed in ${fixedBy.get(r)}` : notFixed.get(r) ? `not fixed: ${notFixed.get(r)}`
+    fixedBy.get(r) ? `fixed in ${fixedBy.get(r)}${r.new_corner ? ' (the smallest fix of a new corner: file its proper design with tools/codereview/file_issue.py)' : ''}` : notFixed.get(r) ? `not fixed: ${notFixed.get(r)}`
       : r.toFix && end === start ? 'not fixed: no commit on the branch' : settled(r) }))
 
   // AGENTS.md: a fix made for a review gets this review. (Astra's later round is another rule:
