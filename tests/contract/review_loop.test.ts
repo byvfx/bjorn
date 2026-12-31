@@ -176,14 +176,6 @@ describe("review-loop workflow", () => {
     expect(ledger[0]?.outcome).toMatch(/^fixed in bbbb, not confirmed .*new corner.*file_issue\.py/);
   });
 
-  it("leaves a Major from main that turns a new corner to a pull request of its own", async () => {
-    const prompts = new Map<string, string>();
-    const result = await cornerRun("Major", prompts, { origin: "main" });
-    expect([...prompts.keys()].some((l) => l.startsWith("fix"))).toBe(false);
-    const ledger = result.ledger as Array<{ outcome: string }>;
-    expect(ledger[0]?.outcome).toMatch(/pull request of its own/);
-  });
-
   it("asks the verify step whether a finding turns a new corner", async () => {
     const prompts = new Map<string, string>();
     await cornerRun("Minor", prompts);

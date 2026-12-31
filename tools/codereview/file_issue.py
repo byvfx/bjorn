@@ -248,12 +248,11 @@ def main(argv: Sequence[str] | None = None, run: Runner = gh) -> int:
 
 
 def utf8_streams() -> None:
-    """Piped on Windows, stdout is cp1252, and an issue's text may hold any character.
-
-    Each stream keeps its error handler: stderr's escapes an argument that is not valid text.
-    """
-    for stream in (sys.stdout, sys.stderr):
-        stream.reconfigure(encoding="utf-8", errors=stream.errors)
+    """Piped on Windows, stdout is cp1252, and an issue's text may hold any character. An
+    argument that is not valid text (a lone surrogate) prints as `?` on stdout, escaped on
+    stderr: never as raw bytes, never as a traceback."""
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
 
 
 if __name__ == "__main__":

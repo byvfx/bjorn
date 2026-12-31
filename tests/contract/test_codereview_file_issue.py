@@ -266,13 +266,17 @@ def test_a_minor_in_the_diff_whose_fix_is_not_small_has_a_true_reason(
     assert "(`fix-is-not-small`)" in capsys.readouterr().out
 
 
-def test_utf8_streams_keep_their_error_handler(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Made UTF-8, stderr still prints a lone surrogate (an argument not valid text) escaped."""
-    err = io.BytesIO()
-    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(io.BytesIO(), encoding="cp1252"))
-    monkeypatch.setattr(sys, "stderr", io.TextIOWrapper(err, encoding="cp1252", newline="\n",
-                                                        errors="backslashreplace"))
+def test_utf8_streams_never_write_a_lone_surrogate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Made UTF-8, a lone surrogate (an argument not valid text) is `?` on stdout and escaped on
+    stderr, whatever handler the streams had (Windows gives stdout surrogateescape)."""
+    out, err = io.BytesIO(), io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(out, encoding="cp1252", newline="\n",
+                                                        errors="surrogateescape"))
+    monkeypatch.setattr(sys, "stderr", io.TextIOWrapper(err, encoding="cp1252", newline="\n"))
     file_issue.utf8_streams()
+    print("x\udcff \u2192")
     print("x\udcff \u2192", file=sys.stderr)
+    sys.stdout.flush()
     sys.stderr.flush()
+    assert out.getvalue() == "x? \u2192\n".encode()
     assert err.getvalue() == "x\\udcff \u2192\n".encode()

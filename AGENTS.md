@@ -328,8 +328,8 @@ first, agreed with the user, then the schema, then the code.
     fix needs a new loop, retry, stored state, contract change or file. Whatever its fix's
     size, it becomes an issue and the pull request moves on, unless it is a Blocker or a
     Major. Those get the smallest fix that closes the hole (refuse or guard, not redesign),
-    and the proper design becomes an issue; one from `main` that the pull request has no part
-    in gets a pull request of its own. A finding inside the diff whose fix is a few lines is
+    and the proper design becomes an issue. (A finding `main` has too is a Note by its tier,
+    and becomes an issue as one.) A finding inside the diff whose fix is a few lines is
     no new corner: fix it there.
   - **Filing:** `uv run python tools/codereview/file_issue.py` (`--help`; `--dry-run` files
     nothing). It labels the issue `found-in-review` and `area:<name>`, the area from

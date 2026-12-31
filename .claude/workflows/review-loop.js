@@ -90,9 +90,6 @@ let since = BASE // round 1 reviews the branch; a later round the fixes' commits
 let fixHeavy = 0
 let unreviewed = [] // fix commits no review has seen yet
 const noSkill = [] // rounds, with their range, whose code-review agent got no report from the skill
-// AGENTS.md, Checks: a Blocker or a Major from main that turns a new corner gets a pull request
-// of its own, not a fix on this branch.
-const ownPr = r => r.origin === 'main' && r.new_corner && (r.tier === 'Blocker' || r.tier === 'Major')
 // What a fixed new corner's row adds: its proper design is still an issue to file.
 const cornerNote = r => r.new_corner ? ' (the smallest fix of a new corner: file its proper design with tools/codereview/file_issue.py)' : ''
 // What became of a row that the fix step did not fix, whether the loop goes on or stops.
@@ -102,7 +99,6 @@ const settled = (r, stopped) =>
     : stopped && r.toFix ? `not fixed: the loop stopped (${stopped})`
     : r.toFix ? 'not fixed: the fix step did not say'
     : r.tier === 'none' ? 'real, with no tier: give it one'
-    : ownPr(r) ? 'from main, a new corner: not fixed on this branch, it needs a pull request of its own'
     : r.tier === 'Note' && r.origin !== 'main' ? 'a Note: no issue'
     : `${r.new_corner ? 'a new corner: ' : ''}to become an issue: file it with tools/codereview/file_issue.py (the loop files none)`
 const result = more => ({
@@ -184,7 +180,7 @@ for (let round = 1; round <= ROUNDS; round++) {
   // no verdict, which is judged again when reported again.
   rows.filter(r => r.unverified).forEach(r => seen.delete(key(r)))
   const real = rows.filter(r => r.real && r.tier !== 'none')
-  const toFix = real.filter(r => ((r.tier === 'Blocker' || r.tier === 'Major') && !ownPr(r)) || (r.tier === 'Minor' && r.small_fix && !r.new_corner))
+  const toFix = real.filter(r => r.tier === 'Blocker' || r.tier === 'Major' || (r.tier === 'Minor' && r.small_fix && !r.new_corner))
   toFix.forEach(r => { r.toFix = true })
   const big = real.filter(r => r.tier === 'Blocker' || r.tier === 'Major')
   const missing = rows.filter(r => r.unverified).length
