@@ -8,6 +8,8 @@ const FILE = "recipe.v1.json";
 
 export const Token = z.string().regex(patternOf(FILE, "Token"));
 
+export const OneLine = z.string().regex(patternOf(FILE, "OneLine"));
+
 export const ParameterType = z.enum(["string", "int_pair"]);
 export type ParameterType = z.infer<typeof ParameterType>;
 
@@ -17,7 +19,7 @@ export const RecipeParameter = z
     required: z.boolean().optional(),
     default: z.union([z.string(), FrameRange]).optional(),
     /** One line for whoever fills it in, a person or a model (ADR-050). */
-    description: NonEmptyString.optional(),
+    description: OneLine.optional(),
   })
   .superRefine((parameter, ctx) => {
     if (parameter.default === undefined) return;
