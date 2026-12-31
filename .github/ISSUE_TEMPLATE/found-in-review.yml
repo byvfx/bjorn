@@ -67,6 +67,7 @@ body:
     attributes:
       label: Why the pull request leaves it
       options:
+        - fix-is-not-small
         - outside-diff
         - not-its-purpose
         - fix-is-new-machinery

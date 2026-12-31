@@ -254,3 +254,12 @@ def test_a_failed_count_after_filing_still_says_filed(capsys: pytest.CaptureFixt
 def test_due_says_why_gh_failed(capsys: pytest.CaptureFixture[str]) -> None:
     assert file_issue.main(["--due"], run=FailingListGh()) == 1
     assert "gh failed: API rate limit exceeded" in capsys.readouterr().err
+
+
+def test_a_minor_in_the_diff_whose_fix_is_not_small_has_a_true_reason(
+        capsys: pytest.CaptureFixture[str]) -> None:
+    """AGENTS.md sends any Minor whose fix is not small to an issue, new corner or not."""
+    args = list(ARGS)
+    args[args.index("--corner") + 1] = "fix-is-not-small"
+    assert file_issue.main([*args, "--dry-run"], run=FakeGh()) == 0
+    assert "(`fix-is-not-small`)" in capsys.readouterr().out

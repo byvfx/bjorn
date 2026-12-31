@@ -38,8 +38,10 @@ AREA_PREFIX = "area:"
 AREA_COLOUR = "c5def5"
 DUE_AT = 3  # open issues in one area that make it due before its phase ends
 TIERS = ("Blocker", "Major", "Minor", "Note")
-# Why the pull request leaves it (AGENTS.md, Checks: a new corner). The issue form has the same.
+# Why the pull request leaves it (AGENTS.md, Checks: a new corner, or a Minor whose fix is not
+# small). The issue form has the same.
 CORNERS = {
+    "fix-is-not-small": "a Minor whose fix is not small or does not stay where the finding is",
     "outside-diff": "it is in code the pull request does not change",
     "not-its-purpose": "it is about behaviour the pull request is not for",
     "fix-is-new-machinery": "its fix needs a new loop, retry, stored state, contract change or file",
