@@ -15,6 +15,7 @@ import type { requestSummary } from "./approve.ts";
  * - `waiting_for_approval`: a call is held until a person decides
  * - `approval_expired`: nobody decided in time, so the held call will not run
  * - `finished`: every event was answered. Not that it went well: `artifacts` and the lines say that
+ * - `skipped`: no event of it was run: the schedule's overlap policy dropped it behind work in flight
  * - `failed`: an event was given up
  * - `unknown`: the session's ledger cannot tell (no store here, or the event is older than it)
  * - `not_seen`: no line that was read names it: not taken up yet, or older than what was read
@@ -26,6 +27,7 @@ export type RunState =
   | "waiting_for_approval"
   | "approval_expired"
   | "finished"
+  | "skipped"
   | "failed"
   | "unknown"
   | "not_seen";
@@ -253,13 +255,13 @@ interface Seen {
   last: "received" | "failed" | "given_up";
 }
 
-type Standing = "processed" | "failed" | "retrying" | "interrupted" | "working" | "unknown";
+type Standing = "processed" | "skipped" | "failed" | "retrying" | "interrupted" | "working" | "unknown";
 
 function standing(event: Seen, state: PiDccAppState | null, now: Date): Standing {
   if (event.last === "given_up") return "failed";
   if (state === null) return "unknown";
   const entry = Object.hasOwn(state.processed_keys, event.key) ? state.processed_keys[event.key] : undefined;
-  if (entry !== undefined) return entry.status === "failed" ? "failed" : "processed";
+  if (entry !== undefined) return entry.status === "completed" ? "processed" : entry.status;
   // The ledger holds the last keys only: one older than all of them was dropped, not left open.
   const kept = Object.values(state.processed_keys);
   if (kept.length >= MAX_PROCESSED_KEYS && kept.every((other) => Date.parse(other.completed_at) >= Date.parse(event.ts))) return "unknown";
@@ -307,11 +309,11 @@ export function runOf(
   const states = events.map((event) => sessions.get(event.session) ?? null);
   const standings = new Set(events.map((event, at) => standing(event, states[at]!, now)));
   const held = states.some((state) => state?.in_flight.some((task) => task.trace_id === traceId && task.status === "awaiting_approval"));
-  const first = (...wanted: Standing[]) => wanted.find((one) => standings.has(one)) as Exclude<Standing, "processed"> | undefined;
+  const first = (...wanted: Exclude<Standing, "processed">[]) => wanted.find((one) => standings.has(one));
   const state: RunState =
     first("working", "retrying", "interrupted") ??
     (held && !ranOut(entries, now) ? "waiting_for_approval" : first("failed", "unknown")) ??
-    (ranOut(entries, now) ? "approval_expired" : "finished");
+    (ranOut(entries, now) ? "approval_expired" : standings.has("processed") ? "finished" : "skipped");
   const artifacts = events.flatMap(({ key }, at) => {
     const ledger = states[at]?.processed_keys ?? {};
     const uri = Object.hasOwn(ledger, key) ? ledger[key]!.artifact_uri : undefined;
@@ -371,6 +373,7 @@ const STATES: Record<RunState, string> = {
   waiting_for_approval: "waiting for approval",
   approval_expired: "its approval expired undecided: the held call will not run",
   finished: "finished",
+  skipped: "skipped, nothing was run: its session had work in flight",
   failed: "failed: given up",
   unknown: "not known: its session's ledger does not say",
   not_seen: "not seen: not taken up yet, or older than the log that was read",

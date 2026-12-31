@@ -69,9 +69,13 @@ describe("how a run stands", () => {
 
   test("answered is finished; given up is failed, in the ledger or only in the log", () => {
     expect(stands([received()], state({ processed_keys: { k1: done() } }))).toBe("finished");
-    expect(stands([received()], state({ processed_keys: { k1: done("skipped") } }))).toBe("finished");
     expect(stands([received()], state({ processed_keys: { k1: done("failed") } }))).toBe("failed");
     expect(stands([received(), line({ kind: "dlq_routed", idempotency_key: "k1" })], state())).toBe("failed");
+  });
+
+  test("skipped is a run whose every event was dropped unrun: a scheduled one behind work in flight", () => {
+    expect(stands([received()], state({ processed_keys: { k1: done("skipped") } }))).toBe("skipped");
+    expect(stands([received(), received("k2")], state({ processed_keys: { k1: done(), k2: done("skipped") } }))).toBe("finished");
   });
 
   test("one event of several still open keeps the run open, in whichever session it is", () => {
