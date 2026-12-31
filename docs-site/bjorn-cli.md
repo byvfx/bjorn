@@ -436,9 +436,10 @@ SYNTH/s000/sh010  frames 1001-1024  24 fps  640x360  content flags: none
 
 - What came in is listed by its folder under `in/` (`plate`, `element` and so on). What was made is
   a `vNNN` folder under `render/` or `publish/`, at most four folders down.
-- The newest version is the highest number with a file in it. A version still empty is passed over,
-  and so are links, names that start with a dot (a sidecar's files before they are moved into
-  place) and `.json` files (how a picture was made).
+- The newest version is the highest number with a file in it, with every file of that number: a
+  sequence and its movie are both listed. A version still empty is passed over, and so are links,
+  names that start with a dot (a sidecar's files before they are moved into place) and `.json`
+  files (how a picture was made).
 - Two or more files that differ only in their frame number are one sequence, with its first and
   last frame and how many between them are missing.
 - At most 8 files of one version and 80 in all are listed. The rest are counted.

@@ -190,13 +190,16 @@ function newest(root: string, prefix: string): Pick<ShotReport, "files" | "left_
   let leftOut = 0;
   const sorted = [...things.values()].sort(([a], [b]) => rank(a!.kind) - rank(b!.kind) || byName(a!.kind, b!.kind) || byName(a!.name, b!.name));
   for (const versions of sorted) {
+    const { kind, name } = versions[0]!;
     versions.sort((a, b) => numberOf(b.version) - numberOf(a.version));
-    for (const [at, { kind, name, version, files: read }] of versions.entries()) {
-      const groups = read();
+    // By number: one version can have come as several things (a sequence and its movie, a folder and a file).
+    for (const number of new Set(versions.map((one) => numberOf(one.version)))) {
+      const same = versions.filter((one) => numberOf(one.version) === number);
+      const groups = same.flatMap(({ version, files: read }) => read().map((group) => ({ ...group, version })));
       if (groups.length === 0) continue;
-      const older = versions.slice(at + 1).flatMap((other) => (other.version === undefined ? [] : [other.version]));
+      const older = versions.flatMap(({ version }) => (version === undefined || numberOf(version) >= number ? [] : [version]));
       let taken = 0;
-      for (const { file, ...sequence } of groups) {
+      for (const { file, version, ...sequence } of groups) {
         const uri = `${prefix}/${file}`;
         if (taken === MAX_OF_VERSION || files.length === MAX_FILES || !LogicalUri.safeParse(uri).success) {
           leftOut += 1;

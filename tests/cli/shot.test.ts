@@ -95,6 +95,33 @@ describe("a shot's report", () => {
     expect((await read()).files).toEqual([{ kind: "render", name: "lighting", version: "v001", uri: `${AT}/render/lighting/v001/a.exr` }]);
   });
 
+  test("one version that came as several files lists them all, and is not the version before itself", async () => {
+    put(
+      ...frames("in/plate/sh010_pl01_v002.####.exr", 1001, 1003),
+      "in/plate/sh010_pl01_v002.mov",
+      "in/plate/sh010_pl01_v001.mov",
+      "in/element/roto_v001/a.exr",
+      "in/element/roto_v001.nk",
+      "in/ref/board.jpg",
+      "in/ref/board.png",
+      "render/lighting/v001/a.exr",
+      "render/lighting/v1/b.exr",
+    );
+    const report = await read();
+    expect(report.left_out).toBe(0);
+    expect(report.files).toEqual([
+      { kind: "plate", name: "sh010_pl01", version: "v002", uri: `${AT}/in/plate/sh010_pl01_v002.####.exr`, frames: [1001, 1003], older: ["v001"] },
+      { kind: "plate", name: "sh010_pl01", version: "v002", uri: `${AT}/in/plate/sh010_pl01_v002.mov`, older: ["v001"] },
+      { kind: "element", name: "roto", version: "v001", uri: `${AT}/in/element/roto_v001/a.exr` },
+      { kind: "element", name: "roto", version: "v001", uri: `${AT}/in/element/roto_v001.nk` },
+      { kind: "ref", name: "board", uri: `${AT}/in/ref/board.jpg` },
+      { kind: "ref", name: "board", uri: `${AT}/in/ref/board.png` },
+      // One number written in two ways is one version, each file under the name it has.
+      { kind: "render", name: "lighting", version: "v001", uri: `${AT}/render/lighting/v001/a.exr` },
+      { kind: "render", name: "lighting", version: "v1", uri: `${AT}/render/lighting/v1/b.exr` },
+    ]);
+  });
+
   test("a link is not followed: it can lead out of the shot", async () => {
     const outside = join(dir, "elsewhere", "v001");
     mkdirSync(outside, { recursive: true });
