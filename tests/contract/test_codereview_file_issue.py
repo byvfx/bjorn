@@ -22,9 +22,10 @@ FORM = REPO / ".github" / "ISSUE_TEMPLATE" / "found-in-review.yml"
 
 
 def tracked() -> list[str]:
-    out = subprocess.run(["git", "ls-files"], cwd=REPO, check=True, capture_output=True,
+    # -z: without it git quotes a path with a character outside ASCII ("caf\\303\\251.md").
+    out = subprocess.run(["git", "ls-files", "-z"], cwd=REPO, check=True, capture_output=True,
                          text=True, encoding="utf-8").stdout
-    return [line for line in out.splitlines() if line]
+    return [line for line in out.split("\0") if line]
 
 
 @pytest.mark.parametrize(("glob", "path", "matches"), [
@@ -131,6 +132,9 @@ class FakeGh:
             return ""
         if args[:2] == ["issue", "create"]:
             labels = [args[i + 1] for i, a in enumerate(args) if a == "--label"]
+            if unknown := [n for n in labels if n not in self.labels]:
+                # As gh does: a label the repository lacks fails the create.
+                raise subprocess.CalledProcessError(1, "gh", stderr=f"'{unknown[0]}' not found")
             self.issues.append({"number": 900 + len(self.issues), "title": args[3],
                                 "labels": [{"name": n} for n in labels], "milestone": None})
             return "https://github.com/o/r/issues/900\n"
@@ -152,8 +156,9 @@ ARGS = ["--title", "The loop knows a finding by its wording",
 def test_files_with_area_label_and_milestone() -> None:
     gh = FakeGh()
     assert file_issue.main(ARGS, run=gh) == 0
-    label_create, issue_create = gh.made()
-    assert label_create[:3] == ["label", "create", "area:review-tooling"]
+    review_label, area_label, issue_create = gh.made()
+    assert review_label[:3] == ["label", "create", "found-in-review"]
+    assert area_label[:3] == ["label", "create", "area:review-tooling"]
     assert issue_create[issue_create.index("--milestone") + 1] == "Phase 4"
     assert [issue_create[i + 1] for i, a in enumerate(issue_create) if a == "--label"] == [
         "found-in-review", "area:review-tooling"]
@@ -280,3 +285,32 @@ def test_utf8_streams_never_write_a_lone_surrogate(monkeypatch: pytest.MonkeyPat
     sys.stderr.flush()
     assert out.getvalue() == "x? \u2192\n".encode()
     assert err.getvalue() == "x\\udcff \u2192\n".encode()
+
+
+def test_a_path_through_dot_dot_gets_the_area_of_where_it_lands() -> None:
+    assert file_issue.area_of("tools/shot/../codereview/file_issue.py", AREAS) == "review-tooling"
+    with pytest.raises(ValueError):
+        file_issue.area_of("../elsewhere/x.py", AREAS)
+
+
+@pytest.mark.parametrize("what", ["", "  \n"])
+def test_an_empty_what_happens_files_nothing(what: str) -> None:
+    gh = FakeGh()
+    args = list(ARGS)
+    args[args.index("--what") + 1] = what
+    assert file_issue.main(args, run=gh) == 2
+    assert gh.calls == []
+
+
+def test_a_list_cut_at_the_limit_says_so(capsys: pytest.CaptureFixture[str]) -> None:
+    many = [{"number": n, "title": "t", "milestone": None, "labels": []}
+            for n in range(file_issue.LIST_LIMIT)]
+    assert len(file_issue.open_issues(FakeGh(open_issues=many))) == file_issue.LIST_LIMIT
+    assert "the counts may be short" in capsys.readouterr().err
+
+
+def test_due_report_says_every_area_is_due_at_a_phase_end() -> None:
+    issue = {"number": 1, "title": "t", "milestone": None,
+             "labels": [{"name": "found-in-review"}, {"name": "area:cli"}]}
+    assert file_issue.due_report([issue]).endswith(
+        "At the end of a phase every area listed is due, whatever its count.")

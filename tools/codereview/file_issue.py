@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import posixpath
 import re
 import subprocess
 import sys
@@ -86,7 +87,9 @@ def load_areas(path: Path = AREAS) -> list[Area]:
 
 def area_of(file: str, areas: Sequence[Area]) -> str:
     """The first area with a glob that matches the repository path `file`."""
-    file = file.replace("\\", "/").removeprefix("./")
+    file = posixpath.normpath(file.replace("\\", "/"))
+    if file.startswith(("../", "/")) or file == "..":
+        raise ValueError(f"{file} is not a path inside the repository")
     for area in areas:
         if any(glob_regex(g).match(file) for g in area.globs):
             return area.name
@@ -124,17 +127,29 @@ def open_milestones(run: Runner) -> list[str]:
     return [line for line in out.splitlines() if line]
 
 
-def ensure_area_label(area: Area, run: Runner) -> None:
+def ensure_labels(area: Area, run: Runner) -> None:
+    """Both labels the issue gets: `gh issue create` refuses a label the repository lacks."""
     out = run(["label", "list", "--limit", "500", "--json", "name", "--jq", ".[].name"], None)
-    if AREA_PREFIX + area.name not in out.splitlines():
-        run(["label", "create", AREA_PREFIX + area.name, "--color", AREA_COLOUR,
-             "--description", f"Review findings about {area.about}"[:100]], None)
+    have = out.splitlines()
+    wanted = [(LABEL, "Found in a code review and left by its pull request (AGENTS.md, Checks)"),
+              (AREA_PREFIX + area.name, f"Review findings about {area.about}")]
+    for name, description in wanted:
+        if name not in have:
+            run(["label", "create", name, "--color", AREA_COLOUR,
+                 "--description", description[:100]], None)
+
+
+LIST_LIMIT = 500
 
 
 def open_issues(run: Runner) -> list[dict]:
-    out = run(["issue", "list", "--label", LABEL, "--state", "open", "--limit", "500",
+    out = run(["issue", "list", "--label", LABEL, "--state", "open", "--limit", str(LIST_LIMIT),
                "--json", "number,title,labels,milestone"], None)
-    return json.loads(out or "[]")
+    issues = json.loads(out or "[]")
+    if len(issues) >= LIST_LIMIT:
+        print(f"file_issue: the list stopped at {LIST_LIMIT} open issues: the counts may be short",
+              file=sys.stderr)
+    return issues
 
 
 def by_area(issues: Sequence[dict]) -> dict[str, list[dict]]:
@@ -156,7 +171,11 @@ def due_report(issues: Sequence[dict]) -> str:
         for i in items:
             milestone = (i.get("milestone") or {}).get("title") or "no milestone"
             lines.append(f"  #{i['number']} [{milestone}] {i['title']}")
-    return "\n".join(lines) or "no open found-in-review issues"
+    if not lines:
+        return "no open found-in-review issues"
+    # The end of a phase is the user's word, not anything on GitHub (AGENTS.md, Checks).
+    lines.append("\nAt the end of a phase every area listed is due, whatever its count.")
+    return "\n".join(lines)
 
 
 def file_issue(args: argparse.Namespace, run: Runner, areas: Sequence[Area]) -> int:
@@ -171,6 +190,10 @@ def file_issue(args: argparse.Namespace, run: Runner, areas: Sequence[Area]) -> 
         print(f"file_issue: no area {name} in areas.json", file=sys.stderr)
         return 2
     what = args.what if args.what is not None else Path(args.what_file).read_text(encoding="utf-8")
+    if not what.strip():
+        print("file_issue: what happens is empty: give the inputs and the wrong result",
+              file=sys.stderr)
+        return 2
     text = body(where=args.where, tier=args.tier, why=args.why, origin=args.origin,
                 corner=args.corner, found_by=args.found_by, needs=args.needs, what=what)
     labels = [LABEL, AREA_PREFIX + area.name]
@@ -184,7 +207,7 @@ def file_issue(args: argparse.Namespace, run: Runner, areas: Sequence[Area]) -> 
         print(f"file_issue: no open milestone {args.milestone!r} (open: {known}). "
               "A phase's milestone is made by hand, once.", file=sys.stderr)
         return 2
-    ensure_area_label(area, run)
+    ensure_labels(area, run)
     command = ["issue", "create", "--title", args.title, "--body-file", "-",
                "--milestone", args.milestone]
     for label in labels:
