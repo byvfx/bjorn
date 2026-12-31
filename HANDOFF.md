@@ -127,6 +127,12 @@ What the user decided and a session has to know:
 - **The review loop gets the `code-review` skill's report back** (#119; its first run with the change,
   `wf_7ec58e07-f13` on 12-30, had no `no_skill_review` and no `code_review_text`). Where the skill
   gives none, the result's `no_skill_review` names the round and the range to run the skill on.
+- **A finding at a new corner is left to an issue, and issues are fixed by area** (user, 12-30,
+  #131, not merged): AGENTS.md, Checks. File with `tools/codereview/file_issue.py`, which adds
+  `area:<name>` (`areas.json`) and the phase's milestone (`Phase 4` exists; a new phase's is made by
+  hand). `--due` lists the open issues by area: `review-tooling` (#111, #112, #113) is due, and is
+  the pilot for the sweep workflow, `.claude/workflows/area-sweep.js`, the next pull request (not
+  built).
 - **A pull request with no code gets no review** (12-28: "No code should get no review"), a decision
   in the spec among them.
 - **Code mode (ADR-049)** is a draft the user parked ("much later", if at all), not in the repo.
