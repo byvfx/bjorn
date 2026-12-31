@@ -30,7 +30,11 @@ the plan and has each piece's detail: a client's delivery to a comped shot.
    background `publish/plates/comfyui/v002` (`v001` is a wrong picture: do not comp with it), and
    `publish/comp/v001`, by Haiku 5.5 with `recipes/nuke_shot_comp_roto.yaml`. Its
    `roto_channel=forward.v` must be the script's `--roto`: the recipe does not compare them, #120.
-4. **Next: the MCP front**, not started. Then rehearsing and recording the demo (`docs/DEMO.md`, 5).
+4. **Next: the MCP front**, decided (ADR-050, spec 5.16, accepted 12-30), no code yet. Two pull
+   requests: first a `description` on a recipe's parameter (`recipe.v1`, a contract change),
+   `bjorn shot` and `bjorn activity`; then `bjorn mcp`. The demo also needs a render started by a
+   `bjorn` command and a BjornIO scan started by BjornIO's own MCP server: neither is in ADR-050,
+   neither is designed. Then rehearsing and recording it (`docs/DEMO.md`, 5).
 
 After the demo, Phase 4's order: `houdini-worker` (ADR-043), ADR-045's two keys, the acceptance
 test, then Resolve (ADR-035). For `houdini-worker`:

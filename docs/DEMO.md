@@ -32,7 +32,10 @@ frame of them goes to a cloud model.
 flowchart LR
   you([You, in an MCP client]) --> front[MCP over the bjorn command]
   client[Client's folder and email] --> bio[BjornIO]
-  front --> bio
+  you --> bio
+  front --> layout
+  front --> comfy
+  front --> nuke
   bio --> ok1{{You approve what came in}}
   ok1 --> create[Shot made from the show's template]
   create --> track[Track: Blender solves the camera, lines it up with the set]
@@ -49,12 +52,12 @@ flowchart LR
 
 | # | What people see | What does it | Today |
 | :-- | :-- | :-- | :-- |
-| 1 | You type "a delivery came in for SYNTH, bring it in" | MCP front, then `bjornio.py scan` with Gemma on this machine | Scan works. **No MCP front** |
+| 1 | You type "a delivery came in for SYNTH, bring it in" | BjornIO's own MCP server, then `bjornio.py scan` with Gemma on this machine | Scan works, typed. **BjornIO has no MCP server** |
 | 2 | Messy names beside ours, with the evidence and the pictures. You fix one, tick the rest | BjornIO's review page | Works for plates and mattes. A track (when a client sends one) is its own kind (byvfx/bjornio#7, merged 12-22) |
 | 3 | The shot's folders and scenes appear, the camera is solved from the plate, and it sits in the scene with the plate behind it | `shot_create.py`, `track_shot.py`, `import_track.py` in `tools/shot` | Built 12-22 on `sh010`, no model in it. Tracking needs the plate alone; a roto, where one came, checks the line-up |
 | 4 | You open the scene, place the hero, save. You leave a scale unapplied, on purpose | Your own Blender, with the cockpit panel | Works |
 | 5 | You send it. It is refused, nothing is published. You ask why, apply the scale, save, send again | Blender agent, then the USD agent stages the new version | Works, seen live on 12-11. **The audit log does not say which object failed** |
-| 6 | "Render it" | `C:\BjornLive\tools\render_shot.ps1`: renders the saved scene to the next `render/lighting/<version>` | Works, by hand (12-21). The Blender worker refuses to render |
+| 6 | "Render it" | `C:\BjornLive\tools\render_shot.ps1`: renders the saved scene to the next `render/lighting/<version>` | Works, by hand (12-21). The Blender worker refuses to render. **No `bjorn` command starts it,** so a chat cannot |
 | 7 | "Misty forest at dawn" becomes a background picture | ComfyUI agent | Works, one frame only |
 | 8 | Plate, render and background come together in Nuke, checked for missing files and layers | Nuke agent, `recipes/nuke_shot_comp.yaml` | Works on `sh000` (#75). Approved and published 12-21: Gemma 4 12B's (`publish/comp/v001`) and Haiku 5.5's (`v002`). `sh010`'s script, keyed by the client's roto, has its own recipe, `nuke_shot_comp_roto`: Haiku 5.5's comp with it was approved and published 12-30 (`publish/comp/v001`) |
 | 9 | The run stops and waits. You look at the preview and approve | `bjorn approve`, typed by you | Works. The request names the preview, and the cockpit opens it (#77, #79) |
@@ -169,12 +172,19 @@ Renew before rehearsing if it has come round.
    - *Done when* the track's camera lines up with the plate in Blender and in the render: in the
      render, yes; in Blender, `sh010_layout.blend` opens with the camera and the plate behind it
      (looking through it is the user's).
-4. **The MCP front,** a thin layer over commands that exist: list recipes, run one, where is
-   this file, worker status, recent activity, plus start a scan and start a render.
+4. **The MCP front.** Decided 12-30 (ADR-050, spec 5.16), not built: `bjorn mcp`, with five tools
+   (list recipes, look at a shot, send a recipe, worker status, recent activity).
    - **No tool to approve,** in BjornIO or Bjorn. A person does that outside the chat.
-   - The scan tool answers with counts and the review page's address, never client names or the
-     email. Your rule is that BjornIO's model is local, and an MCP client on a cloud model would
-     send out whatever the tool returns.
+   - It answers only for a shot whose `shot.json` has `content_flags: []`, as `sh010`'s has.
+   - *Done when* a chat takes "comp `sh010` with the newest background" to a held export, with
+     every file right in 5 of 5 tries.
+
+   Two more parts are needed to run the demo from a chat. ADR-050 leaves them out, and neither is
+   designed:
+   - **Start a render** (step 6): next, as a `bjorn` command.
+   - **Start a scan** (step 1): an MCP server of BjornIO's own. It answers with counts and the
+     review page's address, never client names or the email. Your rule is that BjornIO's model is
+     local, and an MCP client on a cloud model would send out whatever the tool returns.
    - *Done when* the whole demo runs from the chat but for the approvals and Blender.
 5. **Rehearse, time it, record it.** Three clean runs in a row before anyone is shown it.
 
@@ -184,6 +194,7 @@ Pieces 1 and 2 already make a shorter demo: adjust, render, comp, approve.
 
 - Start the bus, Ollama, ComfyUI's variables and `sh010`'s orchestrator beforehand. Nothing
   starts an orchestrator by itself yet.
+- Use a chat client that has no shell. One that has (Claude Code) could type `bjorn approve` itself.
 - Run Gemma, ComfyUI and the render one after the other: the laptop's GPU has 12 GB, and Gemma
   and the image model do not fit together.
 - Use Haiku 5.5 for the agents (six requests, under a cent, for the ComfyUI run) and Gemma for
@@ -196,7 +207,7 @@ Pieces 1 and 2 already make a shorter demo: adjust, render, comp, approve.
 
 | Idea | In the demo |
 | :-- | :-- |
-| MCP on top, a chat over `bjorn` (ask and send) | Yes, steps 1, 5 and 6 |
+| MCP on top, a chat over `bjorn` (ask and send) | Yes, steps 5, 7 and 8. Steps 1 and 6 once the scan and the render can be started from a chat |
 | AI ingest | Yes, steps 1 and 2. Comparing two cuts is left out: the local models got 0 of 5 right |
 | Local models | BjornIO yes. The agents as a second take |
 | Pictures early | Partly: BjornIO's review page has them, the approval does not |
