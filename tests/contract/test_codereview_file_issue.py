@@ -230,3 +230,27 @@ def test_dry_run_prints_any_character_to_a_narrow_stdout() -> None:
                            *args, "--dry-run"], cwd=REPO, env=env, capture_output=True)
     assert done.returncode == 0, done.stderr.decode("utf-8", "replace")
     assert "a \u2192 b" in done.stdout.decode("utf-8")
+
+
+class FailingListGh(FakeGh):
+    """gh that fails on `issue list`, as a rate limit or a dropped connection does."""
+
+    def __call__(self, args: Sequence[str], stdin: str | None) -> str:
+        if list(args[:2]) == ["issue", "list"]:
+            raise subprocess.CalledProcessError(1, ["gh", *args], stderr="API rate limit exceeded")
+        return super().__call__(args, stdin)
+
+
+def test_a_failed_count_after_filing_still_says_filed(capsys: pytest.CaptureFixture[str]) -> None:
+    """The issue exists: an exit code of failure would have it filed again."""
+    gh = FailingListGh(labels=["area:review-tooling"])
+    assert file_issue.main(ARGS, run=gh) == 0
+    out, err = capsys.readouterr()
+    assert "issues/900" in out
+    assert "API rate limit exceeded" in err
+    assert len(gh.issues) == 1
+
+
+def test_due_says_why_gh_failed(capsys: pytest.CaptureFixture[str]) -> None:
+    assert file_issue.main(["--due"], run=FailingListGh()) == 1
+    assert "gh failed: API rate limit exceeded" in capsys.readouterr().err

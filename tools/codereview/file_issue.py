@@ -188,7 +188,13 @@ def file_issue(args: argparse.Namespace, run: Runner, areas: Sequence[Area]) -> 
     for label in labels:
         command += ["--label", label]
     print(run(command, text).strip())
-    in_area = by_area(open_issues(run)).get(area.name, [])
+    try:
+        in_area = by_area(open_issues(run)).get(area.name, [])
+    except subprocess.CalledProcessError as e:
+        # Filed: a failure now must not read as one, or the finding is filed again.
+        print(f"file_issue: filed, but the area's count failed: {(e.stderr or '').strip()}",
+              file=sys.stderr)
+        return 0
     if len(in_area) >= DUE_AT:
         print(f"area:{area.name} has {len(in_area)} open issues: it is due for its pass "
               "(AGENTS.md, Checks)")
@@ -222,15 +228,15 @@ REQUIRED = ("title", "where", "tier", "why", "origin", "corner", "found_by", "mi
 def main(argv: Sequence[str] | None = None, run: Runner = gh) -> int:
     p = parser()
     args = p.parse_args(argv)
-    if args.due:
-        print(due_report(open_issues(run)))
-        return 0
     missing = [f"--{n.replace('_', '-')}" for n in REQUIRED if not getattr(args, n)]
     if args.what is None and args.what_file is None:
         missing.append("--what or --what-file")
-    if missing:
+    if missing and not args.due:
         p.error("needs " + ", ".join(missing))
     try:
+        if args.due:
+            print(due_report(open_issues(run)))
+            return 0
         return file_issue(args, run, load_areas())
     except ValueError as e:
         p.error(str(e))
