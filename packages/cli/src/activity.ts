@@ -262,7 +262,7 @@ function standing(event: Seen, state: PiDccAppState | null, now: Date): Standing
   if (entry !== undefined) return entry.status === "failed" ? "failed" : "processed";
   // The ledger holds the last keys only: one older than all of them was dropped, not left open.
   const kept = Object.values(state.processed_keys);
-  if (kept.length >= MAX_PROCESSED_KEYS && kept.every((other) => Date.parse(other.completed_at) > Date.parse(event.ts))) return "unknown";
+  if (kept.length >= MAX_PROCESSED_KEYS && kept.every((other) => Date.parse(other.completed_at) >= Date.parse(event.ts))) return "unknown";
   if (leaseExpired(state.lease, now)) return "interrupted";
   return event.last === "failed" ? "retrying" : "working";
 }

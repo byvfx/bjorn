@@ -88,6 +88,8 @@ describe("how a run stands", () => {
     const full = Object.fromEntries(Array.from({ length: MAX_PROCESSED_KEYS }, (_, at) => [`other_${at}`, done()]));
     expect(stands([received()], state({ processed_keys: full }))).toBe("unknown");
     expect(stands([received("k1", { ts: "2026-12-30T11:30:00Z" })], state({ processed_keys: full }))).toBe("working");
+    // Times are whole seconds: the oldest key kept can be of the second the dropped one was written in.
+    expect(stands([received("k1", { ts: done().completed_at })], state({ processed_keys: full }))).toBe("unknown");
     expect(stands([], state())).toBe("not_seen");
   });
 });
