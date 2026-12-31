@@ -121,15 +121,21 @@ describe("review-loop workflow", () => {
   });
   // AGENTS.md, Checks: a new corner is left. A Minor there is filed whatever its fix's size;
   // a Blocker or a Major there gets the smallest fix, and its proper design an issue.
-  function cornerRun(tier: string, prompts: Map<string, string>): Promise<Record<string, unknown>> {
+  type Corner = { origin?: string; newCorner?: boolean; fixed?: string; heads?: Array<string | null> };
+  function cornerRun(tier: string, prompts: Map<string, string>, c: Corner = {}): Promise<Record<string, unknown>> {
+    const heads = c.heads ? [...c.heads] : null;
     return run(async (prompt, { label }) => {
       prompts.set(label, prompt);
-      if (label === "head") return { sha: "aaaa" };
+      if (label === "head") {
+        if (!heads) return { sha: "aaaa" };
+        const sha = heads.length > 1 ? heads.shift() : heads[0];
+        return sha ? { sha } : null;
+      }
       if (label.startsWith("checks")) return { green: true, failures: "" };
       if (label.startsWith("verify")) {
-        return { verdicts: [{ index: 1, real: true, evidence: "ran it", tier, origin: "change", small_fix: true, new_corner: true }] };
+        return { verdicts: [{ index: 1, real: true, evidence: "ran it", tier, origin: c.origin ?? "change", small_fix: true, new_corner: c.newCorner ?? true }] };
       }
-      if (label.startsWith("fix")) return null;
+      if (label.startsWith("fix")) return c.fixed ? { fixed: [{ index: 1, commit: c.fixed }], not_fixed: [] } : null;
       return review(label, [BUG]);
     });
   }
@@ -146,8 +152,36 @@ describe("review-loop workflow", () => {
   it("asks only the smallest fix of a Major that turns a new corner", async () => {
     const prompts = new Map<string, string>();
     await cornerRun("Major", prompts);
-    expect(prompts.get("fix:1")).toMatch(/new corner/);
     expect(prompts.get("fix:1")).toMatch(/smallest fix that closes the hole/);
+    expect(prompts.get("fix:1")).toContain("1. [Major, a new corner] a.ts:1: a bug");
+  });
+
+  it("does not mark a Major that turns no new corner", async () => {
+    const prompts = new Map<string, string>();
+    await cornerRun("Major", prompts, { newCorner: false });
+    expect(prompts.get("fix:1")).toContain("1. [Major] a.ts:1: a bug");
+  });
+
+  it("asks for the proper design's issue on the row of a new corner's fixed Major", async () => {
+    const prompts = new Map<string, string>();
+    const result = await cornerRun("Major", prompts, { fixed: "bbbb", heads: ["aaaa", "bbbb"] });
+    const ledger = result.ledger as Array<{ outcome: string }>;
+    expect(ledger[0]?.outcome).toMatch(/^fixed in bbbb \(the smallest fix of a new corner: .*file_issue\.py\)/);
+  });
+
+  it("keeps that ask on the row when no head is read after the fix step", async () => {
+    const prompts = new Map<string, string>();
+    const result = await cornerRun("Major", prompts, { fixed: "bbbb", heads: ["aaaa", null] });
+    const ledger = result.ledger as Array<{ outcome: string }>;
+    expect(ledger[0]?.outcome).toMatch(/^fixed in bbbb, not confirmed .*new corner.*file_issue\.py/);
+  });
+
+  it("leaves a Major from main that turns a new corner to a pull request of its own", async () => {
+    const prompts = new Map<string, string>();
+    const result = await cornerRun("Major", prompts, { origin: "main" });
+    expect([...prompts.keys()].some((l) => l.startsWith("fix"))).toBe(false);
+    const ledger = result.ledger as Array<{ outcome: string }>;
+    expect(ledger[0]?.outcome).toMatch(/pull request of its own/);
   });
 
   it("asks the verify step whether a finding turns a new corner", async () => {
