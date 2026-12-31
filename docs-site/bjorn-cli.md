@@ -29,6 +29,8 @@ folder the command was typed in: the CLI resolves paths against pnpm's `INIT_CWD
 | `bjorn workers status`, `ping` and `restart` | Asks the running orchestrators about their sidecars, or restarts one | Yes |
 | `bjorn where` | Says which agent's workfile of which shot a file is | No |
 | `bjorn recipes` | Lists the recipes of a folder | No |
+| `bjorn shot` | Gives a shot's facts and the newest version of each of its files | No |
+| `bjorn activity` | Says what happened on a shot and how its runs stand | For the open approvals |
 
 Only `bjorn workers` needs a running orchestrator, started with
 `pnpm orchestrator --target show/sequence/shot`: see
@@ -44,9 +46,9 @@ These apply to every command that uses the file or service in question.
 | `--agents <path>` | `BJORN_AGENTS` | `packages/orchestrator/config/agents.json` | The agents file, used to find the DCC of a recipe's `target_agent` |
 | `--schedules <path>` | `BJORN_SCHEDULES` | `packages/cron-bridge/schedules.json` | The schedules file |
 | `--sessions <dir>` | `BJORN_SESSIONS` | `data/sessions` | The folder of the orchestrator's session stores |
-| `--path-map <path>` | `BJORN_PATH_MAP` | `packages/orchestrator/config/path_map.json` | The path map, for `bjorn where`, for the preview `bjorn approve` lists, and for a tool's preview and shot record |
+| `--path-map <path>` | `BJORN_PATH_MAP` | `packages/orchestrator/config/path_map.json` | The path map, for `bjorn where` and `bjorn shot`, for the files and previews `bjorn activity` and `bjorn approve` list, and for a tool's preview and shot record |
 | `--dir <folder>` | `BJORN_RECIPES` | `recipes` | The folder `bjorn recipes` lists |
-| `--logs <dir>` | `BJORN_LOGS` | `logs` | The audit log folder that gets the lines of a tool's request: see [bjorn approval](#bjorn-approval) |
+| `--logs <dir>` | `BJORN_LOGS` | `logs` | The audit log folder that [bjorn activity](#bjorn-activity) reads, and that gets the lines of a tool's request: see [bjorn approval](#bjorn-approval) |
 | `--json` | | | One JSON document on stdout in place of the lines: see [Output for a program](#output-for-a-program) |
 | `--via <name>` | | `cli` | What you act through, when it is not the command typed by hand: see [Output for a program](#output-for-a-program) |
 | | `NATS_URL` | `nats://127.0.0.1:<NATS_PORT>` | Where the bus is |
@@ -61,7 +63,7 @@ A flag wins over its environment variable. The command was `harness` before ADR-
 | Code | When |
 | :--- | :--- |
 | `0` | The command did what was asked. |
-| `1` | `bjorn workers`: no orchestrator answered, one answered with an error, an answer was not a valid reply, or a ping failed. `bjorn where`: the file is no agent's workfile of a shot. `bjorn recipes`: a file of the folder is not a recipe. `bjorn approval wait`: the request was rejected. |
+| `1` | `bjorn workers`: no orchestrator answered, one answered with an error, an answer was not a valid reply, or a ping failed. `bjorn where`: the file is no agent's workfile of a shot. `bjorn recipes`: a file of the folder is not a recipe. `bjorn shot`: the shot has no folder. `bjorn activity`: the log, a session or the open approvals could not be read, and the rest is still printed. `bjorn approval wait`: the request was rejected. |
 | `2` | An error a person can act on, printed as one line starting `bjorn:`. That covers a usage error (followed by the usage text), a recipe, schedules or agents file that does not load, an approval or session that cannot be found, a bus that cannot be reached, and a bus that refuses the request. `bjorn approval wait` also exits 2 when the request expired, the wait timed out, or there is no such request. |
 
 Any other failure is a bug: it is thrown, not caught. A NATS URL that carries a password is
@@ -72,8 +74,8 @@ printed with the credentials replaced by `***`.
 A program that runs the command (the panel in a DCC is the one it was made for, ADR-040) passes
 `--json` and reads one JSON document, on one line of stdout, in place of the lines a person
 reads. The exit code means the same, and an error is still a line starting `bjorn:` on
-stderr. `--json` is taken by `run`, `approve`, `reject`, `approval`, `workers`, `where` and
-`recipes`; with another command it is a usage error.
+stderr. `--json` is taken by `run`, `approve`, `reject`, `approval`, `workers`, `where`,
+`recipes`, `shot` and `activity`; with another command it is a usage error.
 
 | Command | The document |
 | :--- | :--- |
@@ -84,6 +86,8 @@ stderr. `--json` is taken by `run`, `approve`, `reject`, `approval`, `workers`, 
 | `workers` | `replies`: the [`WorkersReply`](contracts.md) of each orchestrator as it came, and `malformed`: how many answers were not one (of a restart that went no further than asking who serves the shot, the answers to that asking). Both are there when no orchestrator answered (`replies` is then empty and the exit code 1) |
 | `where` | `file` and `matches`: see [bjorn where](#bjorn-where) |
 | `recipes` | `recipes` and `unreadable`: see [bjorn recipes](#bjorn-recipes) |
+| `shot` | See [bjorn shot](#bjorn-shot) |
+| `activity` | See [bjorn activity](#bjorn-activity) |
 
 These documents are the command's own output, not a contract of the wire: no schema in
 `packages/contracts` describes them.
@@ -399,14 +403,86 @@ pnpm bjorn recipes [--dir <folder>] [--agent <name>] [--json]
 
 Lists the `.yaml` and `.yml` files of a folder (not of the folders inside it) that are [recipes](recipes.md), by file name:
 each with the agent it is for, whether a run of it waits for approval, and the parameters a
-run must give besides the shot's. `--agent` keeps the recipes for one agent.
+run must give besides the shot's. A line under it has each parameter's own `description`, where
+the recipe gives one. `--agent` keeps the recipes for one agent.
 
 ```text
 usd_stage_layout  for usd_agent, needs artifact_uri: Stage a published layout layer in the shot's USD stage, ...
+    artifact_uri: The published layout layer to stage: a .usda of publish/layout
 ```
 
 With `--json`, `recipes` is a list of `name`, `path`, `target_agent`, `topic`, `description`,
-`requires_approval` and `parameters` (each `name`, `type` and `required`, without `show`,
-`sequence` and `shot`), and `unreadable` a list of `path` and `message` for the files that did
+`requires_approval` and `parameters` (each `name`, `type`, `required` and, where it has one,
+`description`, without `show`, `sequence` and `shot`), and `unreadable` a list of `path` and `message` for the files that did
 not load. Such a file is also one line on stderr, and the command then exits 1: the recipes
 that did load are still listed.
+
+## bjorn shot
+
+```sh
+pnpm bjorn shot show/sequence/shot [--path-map <path>] [--json]
+```
+
+Gives what a recipe's parameters need: the shot's frames, rate, size and content flags from its
+`shot.json`, and the newest version of each of its files as a `shows://` address. It reads folders
+and that one record, and opens no other file.
+
+```text
+SYNTH/s000/sh010  frames 1001-1024  24 fps  640x360  content flags: none
+  plate  sh010_pl01 v001  shows://SYNTH/s000/sh010/in/plate/sh010_pl01_v001/sh010_pl01_v001.####.exr  1001-1024
+  render  lighting v002  shows://SYNTH/s000/sh010/render/lighting/v002/sh010_lighting_v002.####.exr  1001-1024  (before it: v001)
+  publish  comp v001  shows://SYNTH/s000/sh010/publish/comp/v001/sh010_comp.mov
+```
+
+- What came in is listed by its folder under `in/` (`plate`, `element` and so on). What was made is
+  a `vNNN` folder under `render/` or `publish/`, at most four folders down.
+- The newest version is the highest number with a file in it. A version still empty is passed over,
+  and so are links, names that start with a dot (a sidecar's files before they are moved into
+  place) and `.json` files (how a picture was made).
+- Two or more files that differ only in their frame number are one sequence, with its first and
+  last frame and how many between them are missing.
+- At most 8 files of one version and 80 in all are listed. The rest are counted.
+- With no valid `shot.json`, or one that does not say its content flags, a line says why, and that
+  such a shot [runs on local models only](routing-and-content-flags.md).
+
+With `--json`, the document has `show`, `sequence`, `shot`, `files` and `left_out`; `record`
+(`frames`, `handles` where it has them, `fps`, `size`) where the shot has a valid one;
+`content_flags`, `[]` for none and left out where nobody has said; and `record_problem` with the
+reason. A file is `kind`, `name`, `version`, `uri`, and for a sequence `frames` and `missing`;
+`older` names the versions before it.
+
+## bjorn activity
+
+```sh
+pnpm bjorn activity show/sequence/shot [--trace <trace_id>] [--logs <dir>] [--sessions <dir>] [--json]
+```
+
+Says how the shot's runs stand and what happened on it, the latest first, and lists its open
+approval requests as [`bjorn approve`](#bjorn-approve-and-bjorn-reject) does. `--trace` keeps one
+run. Give it the `--logs` and `--sessions` folders of the orchestrator that serves the shot.
+
+| State | Meaning |
+| :--- | :--- |
+| `working` | An event of the run is not answered yet, or waits behind another in its session. |
+| `retrying` | Its last try failed and another is to come. |
+| `interrupted` | It is not answered, and no orchestrator holds its session. |
+| `waiting_for_approval` | A call is held until a person decides. |
+| `approval_expired` | Nobody decided in time, so the held call will not run. |
+| `finished` | Every event was answered. It does not say that all went well: the lines and the published files do. |
+| `failed` | An event was given up. |
+| `unknown` | The session's ledger cannot tell: its store is not in the sessions folder, or the event is older than the last 200 it keeps. |
+| `not_seen` | No line that was read names the trace: no orchestrator has taken it up yet, or it is older than what was read. |
+
+- The lines come from the end of the audit log, the last 8 MB of it over all its days. A call that
+  failed has the worker's reason. The host's own calls around each step (`worker.ping`,
+  `scene.checkpoint`, `scene.inspect`) are left out when they went well.
+- At most 30 lines and 10 runs are listed. The rest are counted.
+- A tool's request ([bjorn approval](#bjorn-approval)) is listed while it is open, and has no lines
+  here: its session id does not tell for certain which shot it is of.
+- What cannot be read is a line on stderr and exit code 1, with everything else still printed.
+  Without the bus, that is the open approvals.
+
+With `--json`, the document has `show`, `sequence`, `shot`; `runs` (`trace_id`, `state`, `topic`,
+`started_at`, and `artifacts`, the files it published); `lines` (`ts`, `level`, `session_id`,
+`trace_id`, `text`); `left_out` (`runs`, `lines`); and `approvals`, as `open` of `bjorn approve`,
+left out when the bus could not be asked.

@@ -50,7 +50,11 @@
       "properties": {
         "type": { "$ref": "#/$defs/ParameterType" },
         "required": { "type": "boolean" },
-        "default": { "anyOf": [{ "type": "string" }, { "$ref": "#/$defs/FrameRange" }] }
+        "default": { "anyOf": [{ "type": "string" }, { "$ref": "#/$defs/FrameRange" }] },
+        "description": {
+          "description": "One line for whoever fills it in, a person or a model: what it takes, and how it is written (ADR-050).",
+          "$ref": "#/$defs/NonEmptyString"
+        }
       },
       "required": ["type"],
       "additionalProperties": false,

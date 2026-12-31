@@ -3,6 +3,7 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Recipe } from "@vfx-harness/contracts";
 import { PIPELINE_PARAMETERS, RecipeError, loadRecipe } from "@vfx-harness/cron-bridge";
+import { flat } from "@vfx-harness/orchestrator";
 
 /** One recipe as the list shows it. */
 export interface RecipeSummary {
@@ -13,7 +14,7 @@ export interface RecipeSummary {
   description: string;
   requires_approval: boolean;
   /** The parameters besides show, sequence and shot, each with whether a run must give it. */
-  parameters: { name: string; type: string; required: boolean }[];
+  parameters: { name: string; type: string; required: boolean; description?: string }[];
 }
 
 export interface RecipeList {
@@ -38,6 +39,7 @@ function summary(recipe: Recipe, path: string): RecipeSummary {
         name,
         type: parameter.type,
         required: parameter.required === true && parameter.default === undefined,
+        ...(parameter.description === undefined ? {} : { description: parameter.description }),
       })),
   };
 }
@@ -72,4 +74,11 @@ export function recipeLine(recipe: RecipeSummary): string {
   const gate = recipe.requires_approval ? ", waits for approval" : "";
   const more = needs.length > 0 ? `, needs ${needs.join(", ")}` : "";
   return `${recipe.name}  for ${recipe.target_agent}${gate}${more}: ${recipe.description}`;
+}
+
+/** The lines under it: each parameter that says what it takes (ADR-050). */
+export function parameterLines(recipe: RecipeSummary): string[] {
+  return recipe.parameters.flatMap(({ name, required, description }) =>
+    description === undefined ? [] : [flat(`    ${name}${required ? "" : " (optional)"}: ${description}`)],
+  );
 }

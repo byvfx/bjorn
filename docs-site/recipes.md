@@ -76,7 +76,10 @@ Every top-level key is required, and no other key is allowed.
 
 ## Parameters
 
-A parameter is `{ type, required?, default? }`.
+A parameter is `{ type, required?, default?, description? }`. The `description` is one line for
+whoever fills it in, a person or a model: what it takes and how it is written.
+[`bjorn recipes`](bjorn-cli.md#bjorn-recipes) prints it, and it is not sent with a run. Every
+parameter of the shipped recipes but `show`, `sequence` and `shot` has one.
 
 | Type | Value | On the command line |
 | :--- | :--- | :--- |

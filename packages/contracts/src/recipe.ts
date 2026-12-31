@@ -16,6 +16,8 @@ export const RecipeParameter = z
     type: ParameterType,
     required: z.boolean().optional(),
     default: z.union([z.string(), FrameRange]).optional(),
+    /** One line for whoever fills it in, a person or a model (ADR-050). */
+    description: NonEmptyString.optional(),
   })
   .superRefine((parameter, ctx) => {
     if (parameter.default === undefined) return;

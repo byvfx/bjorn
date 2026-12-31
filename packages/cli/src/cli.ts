@@ -24,7 +24,7 @@ import {
   printableNatsUrl,
   resolveParameters,
 } from "@vfx-harness/cron-bridge";
-import { ContentFlags, DccKind, type EventEnvelope, LogicalUri, Verb, type WorkersReply } from "@vfx-harness/contracts";
+import { ContentFlags, type ControlTarget, DccKind, type EventEnvelope, LogicalUri, Verb, type WorkersReply } from "@vfx-harness/contracts";
 import {
   APPROVAL_TTL_SEC,
   Agents,
@@ -39,6 +39,7 @@ import {
   parseTarget,
   targetText,
 } from "@vfx-harness/orchestrator";
+import { activityLines, activityReport, readAuditLog, sessionsOf } from "./activity.ts";
 import {
   ApprovalError,
   askedById,
@@ -51,10 +52,11 @@ import {
   readApprovals,
   requestSummary,
 } from "./approve.ts";
-import { listRecipes, recipeLine } from "./recipes.ts";
+import { listRecipes, parameterLines, recipeLine } from "./recipes.ts";
 import { parseParams, recipeEnvelope } from "./run.ts";
 import { addSchedule, entryFor, fireNow, scheduleLine } from "./schedule.ts";
 import { SessionError, listSessionIds, readSession, sessionDetail, sessionLine } from "./sessions.ts";
+import { ShotError, shotLines, shotReport, shotTarget } from "./shot.ts";
 import {
   MAX_TTL_SEC,
   TOKEN,
@@ -89,9 +91,11 @@ export const USAGE = `usage:
   bjorn workers restart <dcc> --target show/sequence/shot [--session <id>]
   bjorn where <file> [--path-map <path>]
   bjorn recipes [--dir <folder>] [--agent <name>]
+  bjorn shot show/sequence/shot [--path-map <path>]
+  bjorn activity show/sequence/shot [--trace <trace_id>]
 
   --json              one JSON document on stdout in place of the lines (run, approve, reject, approval,
-                      workers, where, recipes): what a panel or a script reads
+                      workers, where, recipes, shot, activity): what a panel or a script reads
   --via <name>        what you act through, when it is not this command typed by hand: a run, a
                       decision or a request is then <name>:<user>'s (default cli)
   --agents <path>     agents.json (default packages/orchestrator/config/agents.json, or BJORN_AGENTS)
@@ -99,13 +103,15 @@ export const USAGE = `usage:
   --sessions <dir>    the orchestrator's session stores (default data/sessions, or BJORN_SESSIONS)
   --path-map <path>   path_map.json (default packages/orchestrator/config/path_map.json, or BJORN_PATH_MAP)
   --dir <folder>      the recipes \`bjorn recipes\` lists (default recipes, or BJORN_RECIPES)
-  --logs <dir>        the audit log a tool's request and its decision are written to (default logs,
-                      or BJORN_LOGS)
+  --logs <dir>        the audit log \`activity\` reads, and a tool's request and its decision are written
+                      to (default logs, or BJORN_LOGS)
   NATS_URL or NATS_PORT say where the bus is; BJORN_USER names you (default: your login).
   Exit 2 is a command to fix; \`workers\` exits 1 when no orchestrator answers, one answers with an
   error, or a ping fails; \`where\` exits 1 for a file that is no agent's workfile of a shot, and
-  \`recipes\` when a file of the folder is not a recipe. \`approval wait\` exits 0 when the request
-  was approved, 1 when it was rejected, and 2 when it expired, the wait timed out, or there is none.`;
+  \`recipes\` when a file of the folder is not a recipe; \`shot\` when the shot has no folder;
+  \`activity\` when the log, a session or the open approvals could not be read. \`approval wait\`
+  exits 0 when the request was approved, 1 when it was rejected, and 2 when it expired, the wait
+  timed out, or there is none.`;
 
 /** Where the CLI writes; a test passes its own. */
 export interface Io {
@@ -127,10 +133,10 @@ class UsageError extends Error {
 }
 
 /** The errors a person can act on: one line, exit 2. Anything else is a bug and is thrown. */
-const KNOWN = [UsageError, RecipeError, ScheduleConfigError, AgentsConfigError, ApprovalError, SessionError, PathMapError];
+const KNOWN = [UsageError, RecipeError, ScheduleConfigError, AgentsConfigError, ApprovalError, SessionError, PathMapError, ShotError];
 
 /** The commands whose answer `--json` gives as one document. */
-const JSON_COMMANDS = ["run", "approve", "reject", "approval", "workers", "where", "recipes"];
+const JSON_COMMANDS = ["run", "approve", "reject", "approval", "workers", "where", "recipes", "shot", "activity"];
 /** How often `approval wait` reads VFX_APPROVALS again. */
 const WAIT_POLL_MS = 3000;
 /** The variables `harness` read before ADR-047 renamed them `BJORN_*`. */
@@ -162,6 +168,7 @@ const OPTIONS = {
   overlap: { type: "string" },
   id: { type: "string" },
   approval: { type: "string" },
+  trace: { type: "string" },
   reason: { type: "string" },
   agents: { type: "string" },
   schedules: { type: "string" },
@@ -372,20 +379,10 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
           const open = openRequests(envelopes, io.now());
           // A preview named as a logical URI is shown as this machine's path, where the path map
           // has one: read only then, and a map that does not load leaves the URI as it is.
-          let resolver: PathResolver | undefined;
-          if (open.some(previewIsLogical)) {
-            try {
-              resolver = PathResolver.load(mapPath);
-            } catch (error) {
-              io.err(`bjorn: cannot read ${mapPath} (${(error as Error).message.split("\n")[0]}): a preview is listed as its request names it`);
-            }
-          }
+          const resolver = open.some(previewIsLogical) ? pathMapFor(io, mapPath, "a preview is listed as its request names it") : undefined;
           say({ open: open.map((request) => requestSummary(request, resolver)) }, [
             open.length === 0 ? "no open approval requests" : "open approval requests (bjorn approve <trace_id>):",
-            ...open.flatMap((request) => {
-              const preview = previewLine(request, resolver);
-              return [`  ${describeRequest(request)}`, ...(preview === undefined ? [] : [`      ${preview}`])];
-            }),
+            ...open.flatMap((request) => requestLines(request, resolver)),
           ]);
           return 0;
         }
@@ -646,12 +643,89 @@ async function dispatch(argv: readonly string[], io: Io): Promise<number> {
     case "recipes": {
       if (verb !== undefined) throw new UsageError(`recipes takes no ${verb}: name a folder with --dir`);
       const list = listRecipes(given("dir", "BJORN_RECIPES") ?? repo("recipes"), option("agent"));
-      say(list, list.recipes.map(recipeLine));
+      say(list, list.recipes.flatMap((recipe) => [recipeLine(recipe), ...parameterLines(recipe)]));
       for (const file of list.unreadable) io.err(`bjorn: ${file.message}`);
       return list.unreadable.length > 0 ? 1 : 0;
     }
+    case "shot": {
+      const target = shotTarget(verb);
+      if (target === null || argument !== undefined) throw new UsageError("shot needs one shot, as show/sequence/shot");
+      const report = await shotReport(loadPathMap(mapPath), target);
+      if (report === null) {
+        io.err(`bjorn: no folder for ${flat(targetText(target))} (shows://, by ${mapPath})`);
+        return 1;
+      }
+      say(report, shotLines(report));
+      return 0;
+    }
+    case "activity": {
+      const target = shotTarget(verb);
+      if (target === null || argument !== undefined) throw new UsageError("activity needs one shot, as show/sequence/shot");
+      return activity(io, { target, trace: option("trace"), logsDir: given("logs", "BJORN_LOGS") ?? repo("logs"), sessionsDir, mapPath, say });
+    }
     default:
       throw new UsageError(`unknown command ${command}`);
+  }
+}
+
+interface ActivityOptions {
+  target: ControlTarget;
+  trace: string | undefined;
+  logsDir: string;
+  sessionsDir: string;
+  mapPath: string;
+  say(document: unknown, lines: readonly string[]): void;
+}
+
+/** `bjorn activity`: what can be read is told, and what could not is a line on stderr and exit 1. */
+async function activity(io: Io, { target, trace, logsDir, sessionsDir, mapPath, say }: ActivityOptions): Promise<number> {
+  let code = 0;
+  const lacks = (what: string) => {
+    io.err(`bjorn: ${what}`);
+    code = 1;
+  };
+  const entries = readAuditLog(logsDir);
+  if (entries === null) lacks(`no audit log in ${logsDir}: name the orchestrator's with --logs`);
+  const sessions = await sessionsOf(target, entries ?? [], async (id, hadEvent) => {
+    try {
+      return await readSession(sessionsDir, id);
+    } catch (error) {
+      if (hadEvent) lacks(`${(error as Error).message.split("\n")[0]}: how its runs stand is not known (name the orchestrator's folder with --sessions)`);
+      return null;
+    }
+  });
+  const resolver = pathMapFor(io, mapPath, "files and previews are listed as they were recorded");
+  const report = activityReport(target, entries ?? [], sessions, io.now(), { trace, named: (file) => resolver?.toLogical(file) ?? file });
+  let open: EventEnvelope[] | undefined;
+  const asked = await withBus(io, async ({ js, jsm }) => {
+    open = openRequests(await readApprovals(js, jsm), io.now(), trace).filter(({ pipeline }) => targetText(pipeline) === targetText(target));
+    return 0;
+  });
+  if (asked !== 0 || open === undefined) {
+    lacks("the open approvals are not known without the bus");
+    say(report, activityLines(report));
+    return code;
+  }
+  say({ ...report, approvals: open.map((request) => requestSummary(request, resolver)) }, [
+    ...activityLines(report),
+    ...(open.length === 0 ? ["no open approval requests"] : ["open approval requests (bjorn approve <trace_id>):", ...open.flatMap((request) => requestLines(request, resolver))]),
+  ]);
+  return code;
+}
+
+/** An open request as it is listed, with its preview under it. */
+function requestLines(request: EventEnvelope, resolver: PathResolver | undefined): string[] {
+  const preview = previewLine(request, resolver);
+  return [`  ${describeRequest(request)}`, ...(preview === undefined ? [] : [`      ${preview}`])];
+}
+
+/** The path map for what a list names; one that does not load is said, with what is listed `instead`. */
+function pathMapFor(io: Io, mapPath: string, instead: string): PathResolver | undefined {
+  try {
+    return PathResolver.load(mapPath);
+  } catch (error) {
+    io.err(`bjorn: cannot read ${mapPath} (${(error as Error).message.split("\n")[0]}): ${instead}`);
+    return undefined;
   }
 }
 

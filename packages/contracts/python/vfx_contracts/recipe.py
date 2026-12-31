@@ -32,6 +32,8 @@ class RecipeParameter(ContractModel):
     type: ParameterType
     required: bool | None = None
     default: str | FrameRange | None = None
+    #: One line for whoever fills it in, a person or a model (ADR-050).
+    description: NonEmptyString | None = None
 
     @model_validator(mode="after")
     def _default_is_of_the_type(self) -> RecipeParameter:

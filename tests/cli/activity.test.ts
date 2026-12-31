@@ -1,0 +1,222 @@
+// `bjorn activity` without a bus (spec 5.16, ADR-050): the end of the audit log, whose session a
+// line is, how a run stands by its session's ledger, and the words of a line. The open approvals
+// need the bus: tests/cli/bus.test.ts.
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type AuditEntry, MAX_PROCESSED_KEYS, PiDccAppState } from "@vfx-harness/contracts";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { activityLines, activityReport, activityText, readAuditLog, runOf, sessionsOf } from "../../packages/cli/src/activity.ts";
+import { bjorn } from "../../packages/cli/src/cli.ts";
+
+const NOW = new Date("2026-12-30T12:00:00Z");
+const SHOT = { show: "SYNTH", sequence: "s000", shot: "sh010" };
+const SESSION = "pi_sess_nuke_SYNTH_s000_sh010";
+const TRACE = "trc_run";
+
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "bjorn-activity-"));
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+const line = (change: Partial<AuditEntry> = {}): AuditEntry => ({ ts: "2026-12-30T11:00:00Z", level: "info", kind: "event_received", session_id: SESSION, trace_id: TRACE, ...change });
+const received = (key = "k1", change: Partial<AuditEntry> = {}) => line({ idempotency_key: key, data: { topic: "schedule.nuke.shot_comp", attempt: 1 }, outcome: "ok", ...change });
+const asked = (expires_at: string) => line({ kind: "approval_decision", data: { decision: "requested", approval_id: "apr_1", action: "export out", expires_at } });
+
+function state(change: Partial<PiDccAppState> = {}): PiDccAppState {
+  const fixture = JSON.parse(readFileSync(new URL("../contract/fixtures/valid/app_state.PiDccAppState.nuke.json", import.meta.url), "utf8")) as { data: PiDccAppState };
+  return PiDccAppState.parse({
+    ...fixture.data,
+    pipeline_target: { ...fixture.data.pipeline_target, ...SHOT },
+    lease: { ...fixture.data.lease, heartbeat_at: "2026-12-30T11:59:59Z", ttl_sec: 60 },
+    in_flight: [],
+    processed_keys: {},
+    ...change,
+  });
+}
+const done = (status: "completed" | "failed" | "skipped" = "completed", artifact_uri?: string) => ({
+  status,
+  completed_at: "2026-12-30T11:05:00Z",
+  ...(artifact_uri === undefined ? {} : { artifact_uri }),
+});
+const held = (): PiDccAppState["in_flight"] => [
+  { task_id: "tsk_1", trace_id: TRACE, kind: "export", started_at: "2026-12-30T11:00:00Z", timeout_sec: 900, status: "awaiting_approval" },
+];
+const stands = (entries: AuditEntry[], of: PiDccAppState | null) => runOf(TRACE, entries, new Map([[SESSION, of]]), NOW).state;
+
+describe("how a run stands", () => {
+  test("not answered yet: working, retrying after a failed try, interrupted with nobody on the session", () => {
+    expect(stands([received()], state())).toBe("working");
+    const failed = received("k1", { outcome: "error", level: "error", data: { topic: "t", attempt: 1, retry_in_ms: 5000, error: "no answer" } });
+    expect(stands([received(), failed], state())).toBe("retrying");
+    expect(stands([received(), failed, received()], state())).toBe("working");
+    const dead = { ...state().lease, heartbeat_at: "2026-12-30T10:00:00Z" };
+    expect(stands([received()], state({ lease: dead }))).toBe("interrupted");
+  });
+
+  test("a held call's event is answered already: the run waits for the approval, until that expires", () => {
+    const waiting = state({ processed_keys: { k1: done() }, in_flight: held() });
+    expect(stands([received(), asked("2026-12-30T13:00:00Z")], waiting)).toBe("waiting_for_approval");
+    expect(stands([received(), asked("2026-12-30T11:30:00Z")], waiting)).toBe("approval_expired");
+    // The host drops the held call at its session's next event, and a decision that comes late runs nothing.
+    const dropped = state({ processed_keys: { k1: done() } });
+    const decided = (data: Record<string, string | boolean>) => line({ kind: "approval_decision", data: { approval_id: "apr_1", ...data } });
+    expect(stands([received(), asked("2026-12-30T11:30:00Z"), decided({ decision: "expired" })], dropped)).toBe("approval_expired");
+    expect(stands([received(), asked("2026-12-30T11:30:00Z"), decided({ decision: "approved", expired: true })], dropped)).toBe("approval_expired");
+    expect(stands([received(), asked("2026-12-30T11:30:00Z"), decided({ decision: "rejected" })], dropped)).toBe("finished");
+  });
+
+  test("answered is finished; given up is failed, in the ledger or only in the log", () => {
+    expect(stands([received()], state({ processed_keys: { k1: done() } }))).toBe("finished");
+    expect(stands([received()], state({ processed_keys: { k1: done("skipped") } }))).toBe("finished");
+    expect(stands([received()], state({ processed_keys: { k1: done("failed") } }))).toBe("failed");
+    expect(stands([received(), line({ kind: "dlq_routed", idempotency_key: "k1" })], state())).toBe("failed");
+  });
+
+  test("one event of several still open keeps the run open, in whichever session it is", () => {
+    const usd = "pi_sess_usd_SYNTH_s000_sh010";
+    const sessions = new Map([
+      [SESSION, state({ processed_keys: { k1: done("completed", "a.mov") } })],
+      [usd, state()],
+    ]);
+    expect(runOf(TRACE, [received(), received("k2", { session_id: usd })], sessions, NOW)).toMatchObject({ state: "working", artifacts: ["a.mov"] });
+  });
+
+  test("what the ledger cannot say is unknown: no store, or a key older than all it holds", () => {
+    expect(stands([received()], null)).toBe("unknown");
+    const full = Object.fromEntries(Array.from({ length: MAX_PROCESSED_KEYS }, (_, at) => [`other_${at}`, done()]));
+    expect(stands([received()], state({ processed_keys: full }))).toBe("unknown");
+    expect(stands([received("k1", { ts: "2026-12-30T11:30:00Z" })], state({ processed_keys: full }))).toBe("working");
+    expect(stands([], state())).toBe("not_seen");
+  });
+});
+
+describe("whose session a line is", () => {
+  const from = (id: string) => line({ session_id: id });
+
+  test("the agents' own by id, others by their store; another shot's own is not opened, a tool's is left out", async () => {
+    const opened: string[] = [];
+    const other = state({ pipeline_target: { ...state().pipeline_target, shot: "sh020" } });
+    const stores: Record<string, PiDccAppState> = { mine: state(), theirs: other };
+    const found = await sessionsOf(
+      SHOT,
+      [from(SESSION), from("mine"), from("theirs"), from("unknown"), from("pi_sess_nuke_SYNTH_s000_sh020"), from("tool_sess_track_SYNTH_s000_sh010")],
+      async (id) => (opened.push(id), stores[id] ?? null),
+    );
+    expect([...found.keys()]).toEqual([SESSION, "mine"]);
+    expect(opened).toEqual([SESSION, "mine", "theirs", "unknown"]);
+  });
+
+  test("a store settles an id that two shots spell alike", async () => {
+    const id = "pi_sess_nuke_a_b_c_d";
+    const its = state({ pipeline_target: { ...state().pipeline_target, show: "a", sequence: "b_c", shot: "d" } });
+    const names = async (show: string, sequence: string) => [...(await sessionsOf({ show, sequence, shot: "d" }, [from(id)], async () => its)).keys()];
+    expect(await names("a", "b_c")).toEqual([id]);
+    expect(await names("a_b", "c")).toEqual([]);
+  });
+});
+
+describe("the report", () => {
+  const sessions = new Map([[SESSION, state({ processed_keys: { k1: done("completed", "C:/x/a.mov"), k2: done() } })]]);
+
+  test("the latest first, one trace on request, routine calls left out, a file under its address", () => {
+    const entries = [
+      received("k1"),
+      line({ kind: "rpc_call", method: "worker.ping", outcome: "ok" }),
+      line({ kind: "rpc_call", method: "scene.inspect", outcome: "error", error_code: -32004, level: "error", data: { error: "x", detail: "NODE_NOT_FOUND", reason: "no Read1" } }),
+      received("k2", { trace_id: "trc_later", ts: "2026-12-30T11:10:00Z" }),
+      received("k3", { session_id: "pi_sess_nuke_SYNTH_s000_sh020", trace_id: "trc_other_shot" }),
+    ];
+    const report = activityReport(SHOT, entries, sessions, NOW, { named: () => "shows://a.mov" });
+    expect(report.runs.map((run) => [run.trace_id, run.state, run.artifacts])).toEqual([
+      ["trc_later", "finished", []],
+      [TRACE, "finished", ["shows://a.mov"]],
+    ]);
+    expect(report.lines.map((one) => one.text)).toEqual([
+      "event received: schedule.nuke.shot_comp",
+      "scene.inspect failed: NODE_NOT_FOUND no Read1",
+      "event received: schedule.nuke.shot_comp",
+    ]);
+    expect(activityReport(SHOT, entries, sessions, NOW, { trace: TRACE }).lines).toHaveLength(2);
+    expect(activityReport(SHOT, entries, sessions, NOW, { trace: "nope" })).toMatchObject({ runs: [{ trace_id: "nope", state: "not_seen" }], lines: [] });
+  });
+
+  test("what is left out is counted", () => {
+    const entries = Array.from({ length: 45 }, (_, at) => received(`k${at}`, { trace_id: `trc_${at}` }));
+    const report = activityReport(SHOT, entries, sessions, NOW);
+    expect(report.left_out).toEqual({ runs: 35, lines: 15 });
+    expect(report.runs[0]!.trace_id).toBe("trc_44");
+    expect(activityLines(report)).toContain("  and 35 older");
+    expect(activityLines(report).at(-1)).toBe("  and 15 older");
+  });
+
+  test("a line's words are one line, cut to a length", () => {
+    const words = activityText(line({ kind: "rpc_call", method: "scene.mutate", outcome: "error", level: "error", dcc: "nuke", data: { reason: `a\nb\u2028${"c".repeat(900)}` } }));
+    expect(words).toMatch(/^nuke: scene\.mutate failed: a\\nb\\u2028c+…$/);
+    expect(words).toHaveLength(400);
+  });
+
+  test("a decision says who, why and what became of the call", () => {
+    const said = (data: Record<string, string | boolean>) => activityText(line({ kind: "approval_decision", data }));
+    expect(said({ decision: "requested", action: "export" })).toBe("approval requested: export");
+    expect(said({ decision: "rejected", decision_by: "cli:b", reason: "too dark", action: "export" })).toBe("approval rejected by cli:b (too dark): export");
+    expect(said({ decision: "approved", action: "export", ran: false })).toBe("approval approved, but it failed: export");
+    expect(said({ decision: "approved", action: "export", expired: true })).toContain("too late");
+    expect(said({ decision: "approved", held: false })).toContain("nothing was waiting for it");
+  });
+});
+
+describe("the end of the audit log", () => {
+  const write = (name: string, ...entries: (AuditEntry | string)[]) =>
+    writeFileSync(join(dir, name), entries.map((entry) => `${typeof entry === "string" ? entry : JSON.stringify(entry)}\n`).join(""));
+  const keys = (entries: AuditEntry[] | null) => entries?.map((entry) => entry.idempotency_key);
+
+  test("the days in order, other files and broken lines passed over, null for no log", () => {
+    expect(readAuditLog(dir)).toBeNull();
+    expect(readAuditLog(join(dir, "nope"))).toBeNull();
+    write("audit-2026-12-28.jsonl", received("a"));
+    write("audit-2026-12-29.jsonl", received("b"));
+    write("audit.jsonl", received("c"), '{"half', received("d"));
+    write("other.jsonl", received("x"));
+    expect(keys(readAuditLog(dir))).toEqual(["a", "b", "c", "d"]);
+  });
+
+  test("a bound in bytes keeps the end, from the start of a line", () => {
+    const one = JSON.stringify(received("a")).length + 1;
+    write("audit-2026-12-29.jsonl", received("a"), received("b"));
+    write("audit.jsonl", received("c"), received("d"));
+    expect(keys(readAuditLog(dir, one))).toEqual(["d"]);
+    expect(keys(readAuditLog(dir, one + 5))).toEqual(["d"]);
+    expect(keys(readAuditLog(dir, one * 3))).toEqual(["b", "c", "d"]);
+  });
+});
+
+describe("bjorn activity", () => {
+  const run = async (...argv: string[]) => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const io = { out: (one: string) => out.push(one), err: (one: string) => err.push(one), env: { NATS_URL: "nats://127.0.0.1:1" }, now: () => NOW };
+    return { code: await bjorn(["activity", ...argv, "--logs", dir, "--sessions", join(dir, "sessions")], io), out, err };
+  };
+
+  test("without the bus and the session's store it tells what the log has, says what is missing, and exits 1", async () => {
+    mkdirSync(join(dir, "sessions"));
+    writeFileSync(join(dir, "audit.jsonl"), `${JSON.stringify(received())}\n`);
+    const { code, out, err } = await run("SYNTH/s000/sh010", "--json");
+    expect(code).toBe(1);
+    const document = JSON.parse(out[0]!) as Record<string, unknown>;
+    expect(document).toMatchObject({ ...SHOT, runs: [{ trace_id: TRACE, state: "unknown" }], lines: [{ text: "event received: schedule.nuke.shot_comp" }] });
+    expect(document).not.toHaveProperty("approvals");
+    expect(err.join("\n")).toContain(`no session ${SESSION}`);
+    expect(err.at(-1)).toBe("bjorn: the open approvals are not known without the bus");
+  });
+
+  test("a session with no event in the log is not missed, no log is said, and a usage error is 2", async () => {
+    writeFileSync(join(dir, "audit.jsonl"), `${JSON.stringify(line({ kind: "rpc_call", method: "worker.ping", outcome: "ok" }))}\n`);
+    expect((await run("SYNTH/s000/sh010")).err.join("\n")).not.toContain("no session");
+    rmSync(join(dir, "audit.jsonl"));
+    expect((await run("SYNTH/s000/sh010")).err.join("\n")).toContain("no audit log in");
+    for (const argv of [[], ["SYNTH/s000"], ["SYNTH/s000/sh010", "extra"]]) expect((await run(...argv)).code).toBe(2);
+  });
+});

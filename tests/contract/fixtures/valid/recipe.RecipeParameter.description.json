@@ -1,0 +1,10 @@
+{
+  "schema": "recipe.v1.json",
+  "definition": "RecipeParameter",
+  "why": "A parameter may say what it takes, for whoever fills it in (ADR-050).",
+  "data": {
+    "type": "string",
+    "required": true,
+    "description": "The client's plate, in in/plate: its address with #### for the frame number"
+  }
+}

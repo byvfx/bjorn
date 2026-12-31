@@ -230,6 +230,21 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the bjorn CLI on a live bu
     expect(listed.out[line + 1]).toBe(`      preview: ${preview}`);
     expect(listed.err).toEqual([]);
 
+    // `bjorn activity` lists it for its shot, by its trace, and for no other shot (ADR-050).
+    const logs = join(dir, "activity_logs");
+    mkdirSync(logs, { recursive: true });
+    writeFileSync(join(logs, "audit.jsonl"), "");
+    const activity = async (shot: string) => {
+      const { out, io } = streams();
+      expect(await bjorn(["activity", shot, "--trace", trace, "--logs", logs, "--json"], io)).toBe(0);
+      return JSON.parse(out[0]!) as { runs: unknown[]; approvals: unknown[] };
+    };
+    expect(await activity("TEST_SHOW/sq010/sh010")).toMatchObject({
+      runs: [{ trace_id: trace, state: "not_seen" }],
+      approvals: [{ approval_id: approval, preview_uri: preview }],
+    });
+    expect((await activity("TEST_SHOW/sq010/sh020")).approvals).toEqual([]);
+
     const document = streams();
     expect(await bjorn(["approve", "--json"], document.io)).toBe(0);
     expect(document.out).toHaveLength(1);
