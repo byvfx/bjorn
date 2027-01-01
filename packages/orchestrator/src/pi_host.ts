@@ -1140,13 +1140,17 @@ export class PiHost implements SessionHost {
     throw new TurnFailedError(`the turn for ${key} ended unanswered: ${settled.reason ?? "unknown"}`);
   }
 
-  /** The event's run ended with no answer: its next try goes out under a request id of its own, and not to the one that settled. */
+  /**
+   * The event's run, or its redo, ended with no answer: the next try has a request id of its own,
+   * so that it is not judged by what settled before it. In one commit, for a host that dies here.
+   */
   async #unanswered(session: OpenSession, key: string, pending: PendingEvent, settled: SettledSubmissionRecord): Promise<void> {
     const placed = settled.type === "input" ? settled.entry !== undefined : pending.placed === true;
     await session.root.commit(async (tx) => {
       const entry = (await tx.doc(TurnDoc)).pending[key];
       if (entry === undefined) return;
       entry.tries = pending.tries + 1;
+      delete entry.redo;
       if (placed) {
         entry.placed = true;
         delete entry.again; // said, in the transcript
@@ -1353,6 +1357,7 @@ export class PiHost implements SessionHost {
         context,
       );
       settled = (await submission.wait(context)) as unknown as T;
+      if (settled.status !== "done") return settled; // still owed, until #unanswered counts the try
       await session.root.commit(async (tx) => {
         const entry = (await tx.doc(TurnDoc)).pending[key];
         if (entry !== undefined) delete entry.redo;
