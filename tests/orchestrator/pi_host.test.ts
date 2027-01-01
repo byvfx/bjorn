@@ -38,6 +38,7 @@ import {
   currentPlatform,
   shotSessionId,
 } from "../../packages/orchestrator/src/index.ts";
+import { openRequests } from "../../packages/cli/src/approve.ts";
 import { listSessionIds, readSession, sessionDetail, sessionLine } from "../../packages/cli/src/sessions.ts";
 import { approvalDecision, webhookMessage } from "../../packages/orchestrator/src/approvals.ts";
 import { type EnvelopeOverrides, SHOT, bytes, envelope, shotRecord, writeShotRecord } from "./envelopes.ts";
@@ -2660,13 +2661,16 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
       step(run, () => fauxAssistantMessage(fauxText("fx1 exported"))),
     ]);
     const held = envelope({ requires_approval: true });
-    expect(await crashes(run, paths, held, when)).toHaveLength(when.filter((asks) => asks === "asked").length);
+    const sent = await crashes(run, paths, held, when);
+    expect(sent).toHaveLength(when.filter((asks) => asks === "asked").length);
     const now = later((when.length - 1) * 120 + 190); // the last stored call ran out after 100 s
     const { host, requests, dispatcher } = gated(run, { paths, ownerId: "host-b:2", approvalTtlSec: 100, now, decisionsWaiting: async () => true });
     expect(await dispatcher.handle(new Message_(held, when.length + 1))).toBe("completed");
     expect(requests).toHaveLength(1);
     const until = Date.parse(String(requests[0]!.payload.expires_at));
     expect(until).toBeGreaterThan(now().getTime());
+    expect(openRequests([...sent, requests[0]!], now())).toEqual(requests); // what `bjorn approve` offers
+    expect(run.lines().findLast((line) => line.kind === "approval_decision")?.data).toMatchObject({ decision: "requested", expires_at: requests[0]!.payload.expires_at });
     const [task, ...others] = (await host.state(SESSION))!.in_flight;
     expect(others).toEqual([]);
     expect(Date.parse(task!.started_at) + task!.timeout_sec * 1000).toBe(until);

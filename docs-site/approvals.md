@@ -215,9 +215,8 @@ a busy host late still counts.
 A request nobody decides is dropped at the session's next event after `expires_at`, once no
 decision is still on its way to the orchestrator: the stored call and its `in_flight` entry go,
 and the call never runs. `bjorn approve` no longer lists it. A turn replayed after a crash that
-finds its call still stored past `expires_at` asks for it again with a new one. Known gap:
-`bjorn approve` goes by the first request with an id, so where that one went out before the
-crash and has expired, the new request is not listed and cannot be approved.
+finds its call still stored past `expires_at` asks for it again with a new one, and `bjorn approve` lists that
+request in place of the one that ran out.
 
 ## The audit trail
 

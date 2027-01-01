@@ -58,9 +58,16 @@ export interface Asked {
   decision: EventEnvelope | null;
 }
 
+const asksAnew = (request: EventEnvelope, before: EventEnvelope): boolean => {
+  const ranOut = Date.parse(payloadOf(before).expires_at);
+  return Date.parse(request.timestamp) >= ranOut && Date.parse(payloadOf(request).expires_at) > ranOut;
+};
+
 /**
  * Each approval id's request and decision among the stream's envelopes, oldest first. The request
- * is the first one with the id; the same request again is a replay. A decision counts when it
+ * is the first one with the id; the same request again is a replay. One made with a new expiry
+ * once the first had run out, undecided, is the host asking anew (5.10), and takes its place.
+ * A decision counts when it
  * comes after its request on the stream, by order and not by any clock, and answers that request
  * by name (`trace.parent_event_id`) and by the expiry it repeats: one whose request aged off the
  * stream answers no request asked with the id since, even one with the same event id (ADR-046).
@@ -71,7 +78,7 @@ export function askedById(envelopes: readonly EventEnvelope[]): Map<string, Aske
     const id = payloadOf(envelope).approval_id;
     const known = byId.get(id);
     if (envelope.topic === "workflow.approval_requested") {
-      if (known === undefined) byId.set(id, { request: envelope, decision: null });
+      if (known === undefined || (known.decision === null && asksAnew(envelope, known.request))) byId.set(id, { request: envelope, decision: null });
     } else if (
       (envelope.topic === "workflow.approved" || envelope.topic === "workflow.rejected") &&
       known !== undefined &&

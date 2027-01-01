@@ -1847,16 +1847,25 @@ export class PiHost implements SessionHost {
           action_summary: summary,
           // A replayed turn asks with the preview the event has by then, which counts only if
           // this is the request's first send: one sent before stands as it was (the bus drops a
-          // second within its duplicate window, and `bjorn approve` lists an approval id's first).
+          // second within its duplicate window, and `bjorn approve` lists an approval id's first that is open).
           preview_uri: this.#previewOf(session, event) ?? null,
           expires_at: expiresAt,
         },
         now,
       );
     };
+    const requested = () =>
+      this.#write(session, event.trace_id, {
+        level: "info",
+        kind: "approval_decision",
+        event_id: event.event_id,
+        idempotency_key: event.idempotency_key,
+        data: { approval_id: id, decision: "requested", action: summary, expires_at: expiresAt },
+      });
     if (stored !== undefined && stored.asked !== null) {
       try {
         await publisher.publish(await request());
+        if (ranOut) requested(); // a request of its own, with its own expiry
       } catch (error) {
         // It may have been sent before the replay: the call stays held, as asked. One that ran out
         // has only a decision made in time to wait for: it is open no longer than it was.
@@ -1915,13 +1924,7 @@ export class PiHost implements SessionHost {
       }, context);
       return errorResult(`scene.mutate needs approval (${summary}), and the request could not be sent: ${(error as Error).message}`);
     }
-    this.#write(session, event.trace_id, {
-      level: "info",
-      kind: "approval_decision",
-      event_id: event.event_id,
-      idempotency_key: event.idempotency_key,
-      data: { approval_id: id, decision: "requested", action: summary, expires_at: expiresAt },
-    });
+    requested();
     return answer();
   }
 
