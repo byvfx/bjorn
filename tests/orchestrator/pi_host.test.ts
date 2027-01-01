@@ -2988,6 +2988,25 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
       expect(run.seen).toHaveLength(1); // the answer it had is the one that counts
     });
 
+    test("of an approval is told to carry on with the event it approved a call of, and nothing against it", async () => {
+      const run = await setup();
+      const { requests, dispatcher } = gated(run, { paths: recorded(run) });
+      run.ollama.setResponses([step(run, () => exportFx(run)), step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval")))]);
+      expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true })))).toBe("completed");
+      const approval = decide(requests[0]!, "approved");
+      run.ollama.setResponses([down]);
+      expect(await dispatcher.handle(approval)).toBe("retry");
+      run.ollama.setResponses([down]);
+      expect(await dispatcher.handle(new Message_(b()))).toBe("retry");
+      run.ollama.setResponses([obeys(run)]);
+      expect(await dispatcher.handle(approval)).toBe("completed");
+      const told = lastUserText(run.seen.at(-1));
+      expect(told).toContain("This event is asked again");
+      expect(told).toContain("Carry on with event");
+      expect(told).toContain("Do only what this message asks");
+      expect(told).not.toContain("what another event asked for is not part of it");
+    });
+
     test("asks its own prompt again after prompts an earlier build sent, which do not say whose they are", async () => {
       const run = await setup();
       const paths = recorded(run);
