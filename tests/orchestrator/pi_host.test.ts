@@ -2821,6 +2821,42 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(await dispatcher.handle(new Message_(held, 2))).toBe("duplicate");
   });
 
+  test("a crashed turn with a summary of the session's earlier messages waiting behind it is gone on with, not taken for one whose event was given up", async () => {
+    const run = await setup();
+    const paths = recorded(run);
+    // Every request has a compaction beside it, and none waits for one: the scripted models have a window of 128000.
+    const settings: PiHostOptions["settings"] = { compaction: { enabled: true, reserveTokens: 1000, keepRecentTokens: 1, backgroundTokens: 126_900 } };
+    const first = run.host({ paths, settings, ownerId: "host-a:1", leaseTtlSec: 60, approvals: { publish: async () => {} } });
+    run.ollama.setResponses([
+      step(run, () => fauxAssistantMessage(fauxText(`the event before ${"x ".repeat(3000)}`))),
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+    ]);
+    let asking = () => {};
+    const reached = new Promise<void>((done) => (asking = done));
+    let queued: string[] = [];
+    const undo = beforeAsking(async (harness) => {
+      // The summary waits for the end of the round, which the held call is in.
+      const look = async () => void (queued = (await harness.inspect(BACKGROUND_CONTEXT)).submissions.map((s) => `${s.type} ${s.status}`));
+      await vi.waitFor(async () => (await look(), expect(queued).toContain("write queued")), { timeout: 5000 }).catch(() => {});
+      const closed = sealed(harness);
+      asking();
+      return closed;
+    });
+    expect(await run.dispatcher(first).handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" })))).toBe("completed");
+    const held = envelope({ requires_approval: true });
+    const dying = run.dispatcher(first).handle(new Message_(held));
+    await reached;
+    await first.close();
+    await dying.catch(() => {});
+    undo();
+    expect(queued).toEqual(["input placed", "write queued"]);
+
+    const { requests, dispatcher } = gated(run, { paths, ownerId: "host-b:2", now: later(70) });
+    expect(await dispatcher.handle(new Message_(held, 2))).toBe("completed");
+    expect(requests).toHaveLength(1);
+  });
+
   test("a flag set while what a request carries waits to be recorded is in it, and is none of its approval's own", async () => {
     const run = await setup();
     const { requests, dispatcher } = gated(run, { paths: recorded(run, shotRecord({ content_flags: ["gore"] })) });
