@@ -146,8 +146,11 @@ What the user decided and a session has to know:
 
 ## Open, not started
 
-- **#139's fix is in a pull request on top of #140** (log, 2027-01-01): #140 is merged first. Left of
-  the orchestrator area's pass, which is due: #105, #136, #137, #141.
+- **#139's fix is #142, on top of #140** (log, 2027-01-01): #140 is merged first.
+- **An export that needs approval can still run with none** (#143; `main` has it, seen in a run): two events
+  of a session fail one after the other, as when the model is down, and the first one's retry does
+  the second one's work, under its own gate. No crash is needed. The next to fix; then the rest of
+  the orchestrator area's pass, which is due: #105, #136, #137, #141, #144.
 - **A bug in the approval gate** (log, 12-20): an event keeps the workfile it was admitted in, so one
   that is retried after another event moved its session works and previews in the new workfile, and
   its approved export then runs in the old one (`PendingEvent.workfile`, `pi_host.ts`): #124.
