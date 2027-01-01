@@ -2720,6 +2720,72 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(await run.nodes()).toContain("/obj/fx1");
   });
 
+  test("a call that waited for approval when its event crashed and was given up does not run under the next event, which needs none", async () => {
+    const run = await setup();
+    const paths = recorded(run);
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("the other event is done"))),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 exported"))),
+    ]);
+    const held = envelope({ requires_approval: true, max_attempts: 2 });
+    const [request] = await crashes(run, paths, held, ["asked"]);
+    // Its sidecar does not come up again: no try gets to its turn, and it is dead-lettered.
+    const attach = () => Promise.reject(new Error("the sidecar did not start"));
+    const down = gated(run, { paths, ownerId: "host-b:2", now: later(70), sidecars: { client: (id) => run.supervisor.client(id), get: (id) => run.supervisor.get(id), attach } });
+    expect(await down.dispatcher.handle(new Message_(held, 2))).toBe("retry");
+    expect(await down.dispatcher.handle(new Message_(held, 3))).toBe("dead_lettered");
+    await down.host.close();
+
+    const { requests, dispatcher } = gated(run, { paths, ownerId: "host-b:2", approvalTtlSec: 100, now: later(70) });
+    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" })))).toBe("completed");
+    expect(await run.nodes()).not.toContain("/obj/fx1");
+    expect(run.lines().filter((line) => line.method === "scene.mutate")).toEqual([]);
+    // The next event's own turn is the only one that ran, and nobody was asked again.
+    expect(run.seen).toHaveLength(2);
+    expect(lastUser(run.seen[1])).toContain("evt_test_0002");
+    expect(requests).toEqual([]);
+    // The request that went out still holds: a person may approve it.
+    expect(await dispatcher.handle(decide(request!, "approved"))).toBe("completed");
+    expect(await run.nodes()).toContain("/obj/fx1");
+  });
+
+  test("a call made while an event redid its changes waits for approval still when the host died and another event, which needs none, comes first", async () => {
+    const run = await setup();
+    const paths = recorded(run);
+    let asking = () => {};
+    let gone = () => {};
+    const reached = new Promise<void>((done) => (asking = done));
+    const down = new Promise<void>((done) => (gone = done));
+    const first = run.host({ paths, ownerId: "host-a:1", leaseTtlSec: 60, approvals: { publish: () => (asking(), down) } });
+    const closing = reached.then(() => first.close());
+    run.ollama.setResponses([
+      step(run, create("fx2")),
+      async (context, _options, _state, model: Model<string>) => {
+        await run.supervisor.restart(SESSION);
+        run.seen.push({ model: `${model.provider}/${model.id}`, messages: [...context.messages] });
+        return fauxAssistantMessage(fauxText("staged fx2"));
+      },
+      step(run, () => exportFx(run)), // told of the restart
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+      step(run, () => fauxAssistantMessage(fauxText("the other event is done"))),
+    ]);
+    const held = envelope({ requires_approval: true });
+    const dying = run.dispatcher(first).handle(new Message_(held));
+    await reached;
+    gone();
+    await closing;
+    await dying.catch(() => {});
+
+    const { host, requests, dispatcher } = gated(run, { paths, ownerId: "host-b:2", now: later(70) });
+    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" })))).toBe("completed");
+    expect(await run.nodes()).not.toContain("/obj/fx1");
+    expect((await host.state(SESSION))?.in_flight.map((task) => task.status)).toEqual(["awaiting_approval"]);
+    expect(requests).toHaveLength(1);
+    // The crashed event was finished first, under its own gate.
+    expect(await dispatcher.handle(new Message_(held, 2))).toBe("duplicate");
+  });
+
   test("a flag set while what a request carries waits to be recorded is in it, and is none of its approval's own", async () => {
     const run = await setup();
     const { requests, dispatcher } = gated(run, { paths: recorded(run, shotRecord({ content_flags: ["gore"] })) });
