@@ -1,4 +1,4 @@
-# Bjorn handoff (current state, 2026-12-30)
+# Bjorn handoff (current state, 2027-01-01)
 
 This file is the **current state** between sessions: what is next, what is waiting on the user,
 what is open, gotchas. A thing that is done leaves this file: its story is in
@@ -31,9 +31,8 @@ the plan and has each piece's detail: a client's delivery to a comped shot.
    `publish/comp/v001`, by Haiku 5.5 with `recipes/nuke_shot_comp_roto.yaml`. Its
    `roto_channel=forward.v` must be the script's `--roto`: the recipe does not compare them, #120.
 4. **Next: the MCP front**, decided (ADR-050, spec 5.16, accepted 12-30). Two pull requests. The
-   first is up from `feature/shot-and-activity`, reviewed by the loop (log, 12-30): a `description`
-   on a recipe's parameter (`recipe.v1`), `bjorn shot`, `bjorn activity`. It is #134, merged on the user's
-   word: both reviews are handled. The second is `bjorn mcp`,
+   first is merged (#134): a `description` on a recipe's parameter (`recipe.v1`), `bjorn shot`,
+   `bjorn activity`. The second is `bjorn mcp`,
    which calls `shotReport` and `activityReport` in process; the gate on the shot's record and
    leaving out sessions restricted for good are its own to add. The demo also needs a render started by a
    `bjorn` command and a BjornIO scan started by BjornIO's own MCP server: neither is in ADR-050,
@@ -133,7 +132,7 @@ What the user decided and a session has to know:
   `wf_7ec58e07-f13` on 12-30, had no `no_skill_review` and no `code_review_text`). Where the skill
   gives none, the result's `no_skill_review` names the round and the range to run the skill on.
 - **A finding at a new corner is left to an issue, and issues are fixed by area** (user, 12-30,
-  #131, not merged): AGENTS.md, Checks. File with `tools/codereview/file_issue.py`, which adds
+  #131): AGENTS.md, Checks. File with `tools/codereview/file_issue.py`, which adds
   `area:<name>` (`areas.json`) and the phase's milestone (`Phase 4` exists; a new phase's is made by
   hand). `--due` lists the open issues by area: `review-tooling` (#111, #112, #113) is due, and is
   the pilot for the sweep workflow, `.claude/workflows/area-sweep.js`, the next pull request (not
@@ -147,6 +146,10 @@ What the user decided and a session has to know:
 
 ## Open, not started
 
+- **An export that needs approval can run with none** (log, 2027-01-01; `main` has it, seen in a run):
+  its event crashes with the call held and is dead-lettered, and the session's next event, which
+  needs no approval, resumes the turn under its own gate. By what it does a Major, the one to take
+  first in the orchestrator area's pass, which is due (with #105, #136, #137).
 - **A bug in the approval gate** (log, 12-20): an event keeps the workfile it was admitted in, so one
   that is retried after another event moved its session works and previews in the new workfile, and
   its approved export then runs in the old one (`PendingEvent.workfile`, `pi_host.ts`): #124.
