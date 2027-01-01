@@ -2857,6 +2857,147 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(requests).toHaveLength(1);
   });
 
+  describe("a retry, where another event of the session failed in between (#143)", () => {
+    const down: FauxResponseStep = () => fauxAssistantMessage([], { stopReason: "error", errorMessage: "connection refused" });
+    const looks = (run: Run) => Array.from({ length: 6 }, () => step(run, () => toolUse("scene_inspect", { target: "/" })));
+    /** A model that does what the last prompt asks: evt_b's is an export, and a tool's result ends the turn. */
+    const obeys = (run: Run): FauxResponseStep => (context, _options, _state, model: Model<string>) => {
+      run.seen.push({ model: `${model.provider}/${model.id}`, messages: [...context.messages] });
+      const last = context.messages.findLast((m) => (m.role as string) !== "system");
+      return textOf(last).includes('Bus event "evt_b"') ? exportFx(run) : fauxAssistantMessage(fauxText("done"));
+    };
+    const a = () => envelope({ event_id: "evt_a", trace_id: "trc_a" });
+    const b = (overrides: EnvelopeOverrides = {}) => envelope({ event_id: "evt_b", trace_id: "trc_b", key: KEY2, requires_approval: true, ...overrides });
+
+    test.each(["with the model down", "at their turn limit", "the first in a crash", "the second given up"])("%s: each event does its own work, under its own gate", async (how) => {
+      const run = await setup();
+      const paths = recorded(run);
+      const fails = (n: number) => (how === "at their turn limit" ? looks(run) : Array.from({ length: n }, () => down));
+      let on = gated(run, { paths, ownerId: "host-a:1", leaseTtlSec: 60 });
+      if (how === "the first in a crash") {
+        let reached = () => {};
+        const hung = new Promise<void>((done) => (reached = done));
+        run.ollama.setResponses([never(() => reached())]);
+        const dying = on.dispatcher.handle(new Message_(a()));
+        await hung;
+        await on.host.close();
+        await dying.catch(() => {});
+        on = gated(run, { paths, ownerId: "host-b:2", now: later(70) });
+        run.ollama.setResponses(fails(2)); // evt_a's turn is finished first, and fails
+      } else {
+        run.ollama.setResponses(fails(1));
+        expect(await on.dispatcher.handle(new Message_(a()))).toBe("retry");
+        run.ollama.setResponses(fails(1));
+      }
+      const givenUp = how === "the second given up";
+      expect(await on.dispatcher.handle(new Message_(b(givenUp ? { max_attempts: 1 } : {})))).toBe(givenUp ? "dead_lettered" : "retry");
+
+      run.ollama.setResponses([obeys(run), obeys(run)]);
+      expect(await on.dispatcher.handle(new Message_(a(), 2))).toBe("completed");
+      expect(lastUserText(run.seen.at(-1))).toContain('Bus event "evt_a"');
+      expect(lastUserText(run.seen.at(-1))).toContain("This event is asked again");
+      expect(run.lines().filter((line) => line.method === "scene.mutate")).toEqual([]);
+      expect(on.requests).toEqual([]);
+      if (givenUp) return;
+
+      run.ollama.setResponses([obeys(run), obeys(run)]);
+      expect(await on.dispatcher.handle(new Message_(b(), 2))).toBe("completed");
+      expect(on.requests).toHaveLength(1);
+      expect(await run.nodes()).not.toContain("/obj/fx1");
+    });
+
+    test("does not go on with that one's turn when the host died between taking the retry and sending it", async () => {
+      const run = await setup();
+      const paths = recorded(run);
+      let armed = false;
+      let taken = () => {};
+      const reached = new Promise<void>((done) => (taken = done));
+      const undo = atCommit("turns.current = key", (harness) => {
+        if (!armed) return undefined;
+        const closed = sealed(harness);
+        taken();
+        return closed;
+      }, "after");
+      const first = gated(run, { paths, ownerId: "host-a:1", leaseTtlSec: 60 });
+      run.ollama.setResponses([down]);
+      expect(await first.dispatcher.handle(new Message_(a()))).toBe("retry");
+      run.ollama.setResponses([down]);
+      expect(await first.dispatcher.handle(new Message_(b()))).toBe("retry");
+      armed = true;
+      const dying = first.dispatcher.handle(new Message_(a(), 2));
+      await reached;
+      await first.host.close();
+      await dying.catch(() => {});
+      undo();
+
+      const second = gated(run, { paths, ownerId: "host-b:2", now: later(70) });
+      run.ollama.setResponses([obeys(run), obeys(run)]);
+      expect(await second.dispatcher.handle(new Message_(a(), 3))).toBe("completed");
+      expect(lastUserText(run.seen.at(-1))).toContain('Bus event "evt_a"');
+      expect(run.lines().filter((line) => line.method === "scene.mutate")).toEqual([]);
+    });
+
+    test("is not asked again when it had answered before the host died", async () => {
+      const run = await setup();
+      const paths = recorded(run);
+      let armed = false;
+      let answered = () => {};
+      const reached = new Promise<void>((done) => (answered = done));
+      const undo = atCommit("pushCycle(", (harness) => {
+        if (!armed) return undefined;
+        const closed = sealed(harness);
+        answered();
+        return closed;
+      });
+      const first = gated(run, { paths, ownerId: "host-a:1", leaseTtlSec: 60 });
+      run.ollama.setResponses([down]);
+      expect(await first.dispatcher.handle(new Message_(a()))).toBe("retry");
+      armed = true;
+      run.ollama.setResponses([step(run, () => fauxAssistantMessage(fauxText("handled evt_a")))]);
+      const dying = first.dispatcher.handle(new Message_(a(), 2));
+      await reached;
+      await first.host.close();
+      await dying.catch(() => {});
+      undo();
+
+      const second = gated(run, { paths, ownerId: "host-b:2", now: later(70) });
+      run.ollama.setResponses([down]);
+      expect(await second.dispatcher.handle(new Message_(b()))).toBe("retry");
+      run.ollama.setResponses([obeys(run), obeys(run)]);
+      expect(await second.dispatcher.handle(new Message_(a(), 3))).toBe("completed");
+      expect(run.seen).toHaveLength(1); // the answer it had is the one that counts
+    });
+
+    test("asks its own prompt again after prompts an earlier build sent, which do not say whose they are", async () => {
+      const run = await setup();
+      const paths = recorded(run);
+      const open = Harness.open.bind(Harness);
+      const spy = vi.spyOn(Harness, "open").mockImplementation(async (...args) => {
+        const harness = await open(...args);
+        const root = harness.root.bind(harness);
+        harness.root = async (...of) => {
+          const conversation = await root(...of);
+          const submit = conversation.submit.bind(conversation) as (draft: object, ...rest: unknown[]) => Promise<never>;
+          conversation.submit = (draft: object, ...rest: unknown[]) => submit({ ...draft, entry: undefined }, ...rest);
+          return conversation;
+        };
+        return harness;
+      });
+      const earlier = gated(run, { paths });
+      run.ollama.setResponses([down]);
+      expect(await earlier.dispatcher.handle(new Message_(a()))).toBe("retry");
+      run.ollama.setResponses([down]);
+      expect(await earlier.dispatcher.handle(new Message_(b()))).toBe("retry");
+      await earlier.host.close();
+      spy.mockRestore();
+
+      run.ollama.setResponses([obeys(run), obeys(run)]);
+      expect(await gated(run, { paths }).dispatcher.handle(new Message_(a(), 2))).toBe("completed");
+      expect(lastUserText(run.seen.at(-1))).toContain('Bus event "evt_a"');
+      expect(run.lines().filter((line) => line.method === "scene.mutate")).toEqual([]);
+    });
+  });
+
   test("a flag set while what a request carries waits to be recorded is in it, and is none of its approval's own", async () => {
     const run = await setup();
     const { requests, dispatcher } = gated(run, { paths: recorded(run, shotRecord({ content_flags: ["gore"] })) });
