@@ -241,10 +241,11 @@ the host continues the run from where it stopped, such as the tool results a tur
 It does so only while the event's own prompt is the newest in the conversation. When another
 event of the session had its turn since, whether that one was answered or failed too, continuing
 would go on with the other event's work under this event's approval gate. The host then sends the
-event's own prompt again, with a note that it is asked again and is to do only what it asks. An event that had changed the scene is told what the host knows of its changes:
-no rollback has dropped them, so it inspects the scene and makes only what is missing (a later
-event may have changed them), or a respawn or a reopened workfile rolled them back, so it makes
-them again (see [Crash recovery](#crash-recovery)).
+event's own prompt again, with a note that it is asked again, and that the model is to do only
+what this message asks. An event that had changed the scene is told what the host knows of its
+changes: no rollback has dropped them, so it inspects the scene and makes only what is missing
+(a later event may have changed them), or a respawn or a reopened workfile rolled them back, so
+it makes them again (see [Crash recovery](#crash-recovery)).
 
 Dead letters are described in [Event bus](event-bus.md#dead-letters).
 

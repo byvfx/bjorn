@@ -486,11 +486,12 @@ const PromptEntry = defineEntry<{ key: string }>("bjorn.prompt");
  * Put before an event's prompt when it is sent again: its run ended unanswered, and by its retry
  * the transcript ended with another event's turn or an answer, so a continue would not have gone
  * on with it. An event that had changed the scene is told whether its changes are still there, as
- * after a restart.
+ * after a restart. It goes by the message and not by the event: an approval's message is to carry
+ * on with another event, the one its call was held for.
  */
 const ASKED_AGAIN = [
   "This event is asked again: your earlier run for it ended before the event was finished.",
-  "Do only what this event asks: what another event asked for is not part of it, finished or not.",
+  "Do only what this message asks, and leave any other unfinished work in this conversation alone.",
 ].join(" ");
 const AGAIN_NOTICE: Readonly<Record<AskedAgain, string>> = {
   plain: ASKED_AGAIN,
