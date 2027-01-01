@@ -146,10 +146,8 @@ What the user decided and a session has to know:
 
 ## Open, not started
 
-- **An export that needs approval can run with none** (#139; log, 2027-01-01; `main` has it, seen in a run):
-  its event crashes with the call held and is dead-lettered, and the session's next event, which
-  needs no approval, resumes the turn under its own gate. By what it does a Major, the one to take
-  first in the orchestrator area's pass, which is due (with #105, #136, #137).
+- **#139's fix is in a pull request on top of #140** (log, 2027-01-01): #140 is merged first. Left of
+  the orchestrator area's pass, which is due: #105, #136, #137, #141.
 - **A bug in the approval gate** (log, 12-20): an event keeps the workfile it was admitted in, so one
   that is retried after another event moved its session works and previews in the new workfile, and
   its approved export then runs in the old one (`PendingEvent.workfile`, `pi_host.ts`): #124.
