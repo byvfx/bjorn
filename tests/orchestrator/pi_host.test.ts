@@ -2645,10 +2645,12 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(restricted).toBeNull();
   });
 
-  test.each<[string, "unasked"[]]>([
-    ["once", ["unasked"]],
-    ["twice", ["unasked", "unasked"]],
-  ])("a call that ran out %s with no request ever made is held anew, though an unrelated decision waits", async (_label, when) => {
+  test.each<[string, ("asked" | "unasked")[]]>([
+    ["with no request made", ["unasked"]],
+    ["twice with no request made", ["unasked", "unasked"]],
+    ["as its request was on its way", ["asked"]],
+    ["with no request made since it was made again", ["asked", "unasked"]],
+  ])("a call that ran out %s is asked for with a fresh expiry by the replay, though an unrelated decision waits", async (_label, when) => {
     const run = await setup();
     const paths = recorded(run);
     run.ollama.setResponses([
@@ -2657,12 +2659,16 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
       step(run, () => fauxAssistantMessage(fauxText("fx1 exported"))),
     ]);
     const held = envelope({ requires_approval: true });
-    expect(await crashes(run, paths, held, when)).toEqual([]);
+    expect(await crashes(run, paths, held, when)).toHaveLength(when.filter((asks) => asks === "asked").length);
     const now = later((when.length - 1) * 120 + 190); // the last stored call ran out after 100 s
-    const { requests, dispatcher } = gated(run, { paths, ownerId: "host-b:2", approvalTtlSec: 100, now, decisionsWaiting: async () => true });
+    const { host, requests, dispatcher } = gated(run, { paths, ownerId: "host-b:2", approvalTtlSec: 100, now, decisionsWaiting: async () => true });
     expect(await dispatcher.handle(new Message_(held, when.length + 1))).toBe("completed");
     expect(requests).toHaveLength(1);
-    expect(Date.parse(String(requests[0]!.payload.expires_at))).toBeGreaterThan(now().getTime());
+    const until = Date.parse(String(requests[0]!.payload.expires_at));
+    expect(until).toBeGreaterThan(now().getTime());
+    const [task, ...others] = (await host.state(SESSION))!.in_flight;
+    expect(others).toEqual([]);
+    expect(Date.parse(task!.started_at) + task!.timeout_sec * 1000).toBe(until);
     expect(await dispatcher.handle(decide(requests[0]!, "approved", null, now()))).toBe("completed");
     expect(await run.nodes()).toContain("/obj/fx1");
   });
