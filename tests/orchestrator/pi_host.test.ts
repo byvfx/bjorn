@@ -3558,6 +3558,31 @@ describe("handoffs (6.9, ADR-029)", { timeout: 120_000 }, () => {
     expect(published).toHaveLength(1);
   });
 
+  test("an approved export whose resume turn waits for its retry is handed on, though another event is handled after the expiry", async () => {
+    const run = await setup();
+    let now = new Date("2026-12-08T10:00:00Z");
+    const requests: EventEnvelope[] = [];
+    const approvals = { publish: async (request: EventEnvelope) => void requests.push(request) };
+    const { published, dispatcher } = handing(run, { approvals, approvalTtlSec: 60, now: () => now, decisionsWaiting: async () => true });
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, said("fx waits for approval")),
+      () => fauxAssistantMessage([], { stopReason: "error", errorMessage: "no such model" }),
+      step(run, said("the next event")),
+      step(run, said("fx exported")),
+    ]);
+    await dispatcher.handle(new Message_(envelope({ requires_approval: true })));
+    const decision = approvalDecision(requests[0]!, "approved", "cli:tester", null, now);
+    expect(await dispatcher.handle(new Message_(decision))).toBe("retry");
+    expect(published).toEqual([]);
+
+    now = new Date("2026-12-08T10:05:00Z");
+    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" })))).toBe("completed");
+    expect(await dispatcher.handle(new Message_(decision, 2))).toBe("completed");
+    expect(published.map((handoff) => handoff.payload.parameters)).toMatchObject([{ artifact_uri: exported(run) }]);
+    expect(run.lines().filter((line) => line.method === "scene.mutate")).toHaveLength(1);
+  });
+
   test("a crashed event that the next owner finishes hands its file on as its own event, not the new one's", async () => {
     const run = await setup();
     let reached = () => {};
