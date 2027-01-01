@@ -244,6 +244,7 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("one shot's orchestrator on
       vi.unstubAllGlobals();
     }
     const order = lines().filter((line) => line.kind === "event_received" && line.data?.waits !== true).map((line) => line.idempotency_key);
+    expect(order).toContain(next.durability.idempotency_key); // else the decision came first, and this shows nothing
     expect(order.lastIndexOf(next.durability.idempotency_key)).toBeLessThan(order.lastIndexOf(`${id}:approved`));
     const decisions = lines().filter((line) => line.kind === "approval_decision" && line.data?.approval_id === id).map(({ data }) => [data?.decision, data?.ran]);
     expect(decisions).toEqual([["approved", true]]); // the log turned over with the day: its "requested" is in the one before
