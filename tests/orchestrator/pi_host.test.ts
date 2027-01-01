@@ -1201,6 +1201,26 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(fx(await run.nodes())).toEqual(["/obj/fx1"]);
   });
 
+  test("an event whose redo fails, with no other event in between, goes on from the redo's own prompt", async () => {
+    const run = await setup();
+    const dispatcher = run.dispatcher(run.host());
+    run.ollama.setResponses([
+      step(run, createFx),
+      async () => {
+        await run.supervisor.restart(SESSION);
+        return fauxAssistantMessage(fauxText("staged fx1"));
+      },
+      () => fauxAssistantMessage([], { stopReason: "error", errorMessage: "connection refused" }), // told of the restart
+    ]);
+    const a = envelope({ event_id: "evt_a", trace_id: "trc_a" });
+    expect(await dispatcher.handle(new Message_(a))).toBe("retry");
+    run.ollama.setResponses([step(run, createFx), step(run, () => fauxAssistantMessage(fauxText("staged fx1 again")))]);
+    expect(await dispatcher.handle(new Message_(a, 2))).toBe("completed");
+    expect(lastUser(run.seen.at(-1))).toContain("are gone");
+    expect(lastUser(run.seen.at(-1))).not.toContain("This event is asked again");
+    expect(fx(await run.nodes())).toEqual(["/obj/fx1"]);
+  });
+
   test("an event asked again is not promised changes a later event may have undone", async () => {
     const run = await setup();
     const dispatcher = run.dispatcher(run.host());
