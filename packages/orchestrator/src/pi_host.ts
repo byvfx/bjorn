@@ -1286,7 +1286,9 @@ export class PiHost implements SessionHost {
     const turns = await session.harness.snapshot(TurnDoc, context);
     const inspection = await session.harness.inspect(context);
     const known = [key, ...Object.keys(turns?.pending ?? {})];
-    if (!inspection.submissions.every((s) => known.includes(eventOf(s.requestId)))) await session.root.abort(context);
+    // A write is Pi Durable's own (a compaction's summary, queued behind a run): no event's, and it runs nothing.
+    const givenUp = inspection.submissions.some((s) => s.type !== "write" && !known.includes(eventOf(s.requestId)));
+    if (givenUp) await session.root.abort(context);
     let moved = false;
     for (const [other, pending] of Object.entries(turns?.pending ?? {})) {
       if (other === key) continue;
