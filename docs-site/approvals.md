@@ -67,8 +67,9 @@ the orchestrator always gives its host one, on `VFX_APPROVALS`.
 
 The approval id is `apr_` and 26 hex digits of a hash of the event's idempotency key and the
 call's task id. A replayed turn therefore asks with the same id, and the bus drops the repeat
-inside its duplicate window, unless it has a new expiry. If the repeat cannot be published the call stays held, since the
-first may have reached somebody; it is taken back when no request had been made before.
+inside its duplicate window, unless it has a new expiry. If the repeat cannot be published the
+call stays held, since the first may have reached somebody; it is taken back when no request had
+been made before.
 
 A held call is not treated as work in flight by the dispatcher's overlap policy: it may wait
 for a day, and the next scheduled run of the shot must not queue or skip behind it.
