@@ -562,12 +562,18 @@ function askedBy(call: HeldCall): Readonly<OwnGovernance> {
   return call.asked ?? call.asked_before ?? NOTHING_ASKED;
 }
 
-/** Held call `id` goes. What its requests asked with stays on the event that made it, while that is unfinished. */
+/** No request of a held call was ever made, nor of the same call before it was made again. */
+const neverAsked = (call: HeldCall) => call.asked === null && call.asked_before === undefined;
+
+/**
+ * Held call `id` goes. What its requests asked with stays on the event that made it, while that is
+ * unfinished; where there were none nothing does, so the call made again is still `neverAsked`.
+ */
 function dropHeld(turns: TurnState, id: string): void {
   const call = turns.held?.[id];
   if (call === undefined) return;
   const event = turns.pending[call.key];
-  if (event !== undefined) event.asked = { ...event.asked, [id]: askedWith(NOTHING_ASKED, askedBy(call)) };
+  if (event !== undefined && !neverAsked(call)) event.asked = { ...event.asked, [id]: askedWith(NOTHING_ASKED, askedBy(call)) };
   delete turns.held?.[id];
 }
 
@@ -783,9 +789,9 @@ export class PiHost implements SessionHost {
     const deciding = decidedCall(envelope);
     const due = (held: HeldCall) => Date.parse(held.expires_at) <= now.getTime() && held.approval_id !== deciding;
     // No decision can wait for one that was never asked for. Kept, a replay would ask with the expiry it had.
-    const neverAsked = (held: HeldCall) => due(held) && held.asked === null && held.asked_before === undefined;
+    const dueUnasked = (held: HeldCall) => due(held) && neverAsked(held);
     const calls = Object.values(turns?.held ?? {});
-    const drop = calls.some(due) && !(await this.#decisionsWaiting()) ? due : neverAsked;
+    const drop = calls.some(due) && !(await this.#decisionsWaiting()) ? due : dueUnasked;
     if (calls.some(drop)) {
       await this.#dropExpired(session, drop);
       state = (await session.harness.snapshot(AppStateDoc, context))?.state ?? state;
