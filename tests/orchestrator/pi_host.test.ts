@@ -2190,6 +2190,7 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     ["runs its call, made in time", "2026-12-08T10:00:59Z", async () => true, { ran: true }],
     ["runs nothing, made too late", "2026-12-08T10:01:30Z", async () => true, { ran: false, expired: true }],
     ["runs its call, made in time, though the bus could not say that it waits", "2026-12-08T10:00:59Z", () => Promise.reject(new Error("no responders")), { ran: true }],
+    ["runs its call, made in time, though the bus did not even say why not", "2026-12-08T10:00:59Z", () => Promise.reject(), { ran: true }],
   ])("a decision that waits while another event of its session is handled after the expiry %s", async (_what, decided, decisionsWaiting, said) => {
     const run = await setup();
     let now = new Date("2026-12-08T10:00:00Z");
@@ -2671,6 +2672,29 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(Date.parse(task!.started_at) + task!.timeout_sec * 1000).toBe(until);
     expect(await dispatcher.handle(decide(requests[0]!, "approved", null, now()))).toBe("completed");
     expect(await run.nodes()).toContain("/obj/fx1");
+  });
+
+  test("a call that ran out, whose replay cannot ask for it again, is dropped once no decision waits", async () => {
+    const run = await setup();
+    const paths = recorded(run);
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+      step(run, () => fauxAssistantMessage(fauxText("the other event is done"))),
+    ]);
+    const held = envelope({ requires_approval: true });
+    const [first] = await crashes(run, paths, held, ["asked"]);
+    let waiting = true;
+    const publish = () => Promise.reject(new Error("no responders"));
+    const last = run.host({ paths, ownerId: "host-b:2", approvalTtlSec: 100, now: later(190), decisionsWaiting: async () => waiting, approvals: { publish } });
+    expect(await run.dispatcher(last).handle(new Message_(held, 2))).toBe("completed");
+    const [task, ...others] = (await last.state(SESSION))!.in_flight; // a decision made in time may still come
+    expect(others).toEqual([]);
+    expect(Date.parse(task!.started_at) + task!.timeout_sec * 1000).toBe(Date.parse(String(first!.payload.expires_at)));
+    waiting = false;
+    expect(await run.dispatcher(last).handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" })))).toBe("completed");
+    expect((await last.state(SESSION))?.in_flight).toEqual([]);
+    expect(decisions(run).at(-1)).toBe("expired");
   });
 
   test("a call made again that ran out unasked is kept while a decision waits: it may be the one on its first request", async () => {

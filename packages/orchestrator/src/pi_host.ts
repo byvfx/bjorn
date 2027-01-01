@@ -801,7 +801,7 @@ export class PiHost implements SessionHost {
     try {
       return (await this.#options.decisionsWaiting?.()) ?? false;
     } catch (error) {
-      process.emitWarning(`could not find out whether a decision is waiting, so no expired call is dropped: ${(error as Error).message}`);
+      process.emitWarning(`could not find out whether a decision is waiting, so no expired call is dropped: ${String(error)}`);
       return true;
     }
   }
@@ -1811,14 +1811,14 @@ export class PiHost implements SessionHost {
     // it had, no approval could run it: it is open as long as a new one. One that ran has had its approval.
     const ranOut = stored !== undefined && stored.ran === undefined && Date.parse(stored.expires_at) <= now.getTime();
     const expiresAt = stored !== undefined && !ranOut ? stored.expires_at : utcTimestamp(new Date(now.getTime() + ttl * 1000));
-    if (ranOut) {
-      await session.root.commit(async (tx) => {
+    const openUntil = (until: string) =>
+      session.root.commit(async (tx) => {
         const call = (await tx.doc(TurnDoc)).held?.[id];
-        if (call !== undefined) call.expires_at = expiresAt;
+        if (call !== undefined) call.expires_at = until;
         const task = (await tx.doc(AppStateDoc)).state?.in_flight.find((entry) => entry.task_id === taskId);
-        if (task !== undefined) Object.assign(task, { started_at: utcTimestamp(now), timeout_sec: ttl });
+        if (task !== undefined) Object.assign(task, { started_at: utcTimestamp(new Date(Date.parse(until) - ttl * 1000)), timeout_sec: ttl });
       }, context);
-    }
+    if (ranOut) await openUntil(expiresAt);
     // Made as it is sent: a person may set a flag, or the sidecar restart, while the call is stored.
     const request = async () => {
       const { routing_policy, content_flags } = await this.#ask(session, id, event);
@@ -1858,7 +1858,9 @@ export class PiHost implements SessionHost {
       try {
         await publisher.publish(await request());
       } catch (error) {
-        // It may have been sent before the replay: the call stays held, as asked.
+        // It may have been sent before the replay: the call stays held, as asked. One that ran out
+        // has only a decision made in time to wait for: it is open no longer than it was.
+        if (ranOut) await openUntil(stored.expires_at);
         process.emitWarning(`the approval request ${id} could not be sent again: ${(error as Error).message}`);
       }
       return answer();
