@@ -1165,7 +1165,11 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(fx(await run.nodes())).toEqual(["/obj/fx1"]);
   });
 
-  test.each(["its turn", "its redo"])("an event that crashed in %s, whose next redo fails while a later event has it finished, is not taken for done: its changes are made again", async (crashed) => {
+  test.each([
+    ["its turn, and the redo fails", []],
+    ["its redo, and the next one fails", ["redo"]],
+    ["its redo, and that one fails", ["redo", "itself"]],
+  ])("an event that crashed in %s while a later event has it finished, has its changes made again at its next try", async (_label, [redo, itself]) => {
     const run = await setup();
     const first = run.host({ ownerId: "host-a:1", leaseTtlSec: 60 });
     let reached = () => {};
@@ -1174,7 +1178,7 @@ describe("PiHost", { timeout: 120_000 }, () => {
       await run.supervisor.restart(SESSION);
       return fauxAssistantMessage(fauxText("staged fx1"));
     };
-    run.ollama.setResponses([step(run, createFx), ...(crashed === "its redo" ? [restarted, step(run, createFx)] : []), never(() => reached())]);
+    run.ollama.setResponses([step(run, createFx), ...(redo ? [restarted, step(run, createFx)] : []), never(() => reached())]);
     const a = envelope({ event_id: "evt_a", trace_id: "trc_a" });
     const dying = run.dispatcher(first).handle(new Message_(a));
     await hung;
@@ -1184,8 +1188,8 @@ describe("PiHost", { timeout: 120_000 }, () => {
 
     const dispatcher = run.dispatcher(run.host({ ownerId: "host-b:2", now: () => new Date(Date.now() + 70_000) }));
     run.ollama.setResponses([
-      step(run, () => fauxAssistantMessage(fauxText("staged fx1"))),
-      () => fauxAssistantMessage([], { stopReason: "error", errorMessage: "no such model" }), // told of the rollback
+      ...(itself ? [] : [step(run, () => fauxAssistantMessage(fauxText("staged fx1")))]), // and is told of the rollback
+      () => fauxAssistantMessage([], { stopReason: "error", errorMessage: "no such model" }),
       step(run, () => fauxAssistantMessage(fauxText("the other event is done"))),
     ]);
     expect(await dispatcher.handle(new Message_(envelope({ event_id: "evt_b", trace_id: "trc_b", key: KEY2 })))).toBe("completed");
