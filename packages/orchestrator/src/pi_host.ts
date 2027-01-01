@@ -22,6 +22,7 @@ import {
   defineTool,
   hook,
   section,
+  type SettledSubmissionRecord,
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import {
@@ -1135,10 +1136,15 @@ export class PiHost implements SessionHost {
       await this.#finish(session, key, "completed");
       return;
     }
+    await this.#unanswered(session, key, pending, settled);
+    throw new TurnFailedError(`the turn for ${key} ended unanswered: ${settled.reason ?? "unknown"}`);
+  }
+
+  /** The event's run ended with no answer: its next try goes out under a request id of its own, and not to the one that settled. */
+  async #unanswered(session: OpenSession, key: string, pending: PendingEvent, settled: SettledSubmissionRecord): Promise<void> {
     const placed = settled.type === "input" ? settled.entry !== undefined : pending.placed === true;
     await session.root.commit(async (tx) => {
-      const turns = await tx.doc(TurnDoc);
-      const entry = turns.pending[key];
+      const entry = (await tx.doc(TurnDoc)).pending[key];
       if (entry === undefined) return;
       entry.tries = pending.tries + 1;
       if (placed) {
@@ -1146,7 +1152,6 @@ export class PiHost implements SessionHost {
         delete entry.again; // said, in the transcript
       }
     }, context);
-    throw new TurnFailedError(`the turn for ${key} ended unanswered: ${settled.reason ?? "unknown"}`);
   }
 
   /**
@@ -1296,7 +1301,11 @@ export class PiHost implements SessionHost {
       const submission = await session.harness.submission(record.id, context);
       const waited = await submission?.wait(context);
       const settled = waited === undefined ? undefined : await this.#redoAfterRestarts(session, other, waited);
-      if (settled?.status !== "done") continue;
+      if (settled === undefined) continue;
+      if (settled.status !== "done") {
+        await this.#unanswered(session, other, pending, settled);
+        continue;
+      }
       try {
         await this.#finish(session, other, "completed");
       } catch (error) {
