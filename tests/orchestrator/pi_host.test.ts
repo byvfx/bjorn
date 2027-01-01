@@ -2135,7 +2135,8 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
   test("a request nobody decides expires: the call is dropped and a late approval runs nothing", async () => {
     const run = await setup();
     let now = new Date("2026-12-08T10:00:00Z");
-    const { host, requests, dispatcher } = gated(run, { approvalTtlSec: 60, now: () => now });
+    let waiting = true;
+    const { host, requests, dispatcher } = gated(run, { approvalTtlSec: 60, now: () => now, decisionsWaiting: async () => waiting });
     run.ollama.setResponses([
       step(run, () => exportFx(run)),
       step(run, () => fauxAssistantMessage(fauxText("waiting"))),
@@ -2144,8 +2145,12 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     await dispatcher.handle(new Message_(envelope({ requires_approval: true })));
     expect(requests[0]?.payload.expires_at).toBe("2026-12-08T10:01:00Z");
     now = new Date("2026-12-08T10:02:00Z");
-    // Whatever comes next for the session drops it: a replay of the event, though it runs nothing.
+    // Some decision is still on its way, which may be this call's: nothing is dropped until it has come.
     expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true }), 2))).toBe("duplicate");
+    expect(decisions(run)).toEqual(["requested"]);
+    waiting = false;
+    // Whatever comes next for the session drops it: a replay of the event, though it runs nothing.
+    expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true }), 3))).toBe("duplicate");
     expect(decisions(run)).toEqual(["requested", "expired"]);
     expect((await host.state(SESSION))?.in_flight).toEqual([]);
     expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" })))).toBe("completed");
@@ -2179,6 +2184,33 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
       expect(approved?.data).toMatchObject(runs ? { ran: true } : { ran: false, expired: true });
       expect(decisions(run)).toEqual(["requested", "approved"]);
     }
+  });
+
+  test.each([
+    ["runs its call, made in time", "2026-12-08T10:00:59Z", async () => true, { ran: true }],
+    ["runs nothing, made too late", "2026-12-08T10:01:30Z", async () => true, { ran: false, expired: true }],
+    ["runs its call, made in time, though the bus could not say that it waits", "2026-12-08T10:00:59Z", () => Promise.reject(new Error("no responders")), { ran: true }],
+  ])("a decision that waits while another event of its session is handled after the expiry %s", async (_what, decided, decisionsWaiting, said) => {
+    const run = await setup();
+    let now = new Date("2026-12-08T10:00:00Z");
+    const { host, requests, dispatcher } = gated(run, { approvalTtlSec: 60, now: () => now, decisionsWaiting });
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("waiting"))),
+      step(run, () => fauxAssistantMessage(fauxText("the next event"))),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 exported"))),
+    ]);
+    await dispatcher.handle(new Message_(envelope({ requires_approval: true })));
+    now = new Date("2026-12-08T10:05:00Z");
+    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" })))).toBe("completed");
+    expect(await run.nodes()).not.toContain("/obj/fx1");
+    expect((await host.state(SESSION))?.in_flight).toMatchObject([{ status: "awaiting_approval" }]);
+
+    expect(await dispatcher.handle(decide(requests[0]!, "approved", null, new Date(decided)))).toBe("completed");
+    expect((await run.nodes()).includes("/obj/fx1")).toBe(said.ran);
+    expect((await host.state(SESSION))?.in_flight).toEqual([]);
+    expect(decisions(run)).toEqual(["requested", "approved"]);
+    expect(run.lines().findLast((line) => line.kind === "approval_decision")?.data).toMatchObject(said);
   });
 
   test("a decision that does not say who decided is dead-lettered, runs nothing, and leaves its key to the real one", async () => {

@@ -373,6 +373,12 @@ export interface PiHostOptions {
    * `requires_approval` makes that needs approval is refused, never run.
    */
   approvals?: ApprovalPublisher;
+  /**
+   * Whether a decision is still on its way to this host: not delivered yet, or handed back for
+   * later. While one is, no held call is dropped for having expired, since a decision made in
+   * time counts however late it comes. Without it, expiry goes by the clock alone.
+   */
+  decisionsWaiting?: () => Promise<boolean>;
   /** How long a request stays open: `expires_at`. Default 24 hours. */
   approvalTtlSec?: number;
   /** agents.json's handoffs, their recipes read (`Handoffs.load`). Needs `events`. */
@@ -776,7 +782,7 @@ export class PiHost implements SessionHost {
     // The decision being handled is left for #runDecision, which judges it by when it was made.
     const deciding = decidedCall(envelope);
     const due = (held: HeldCall) => Date.parse(held.expires_at) <= now.getTime() && held.approval_id !== deciding;
-    if (Object.values(turns?.held ?? {}).some(due)) {
+    if (Object.values(turns?.held ?? {}).some(due) && !(await this.#decisionsWaiting())) {
       await this.#dropExpired(session, due);
       state = (await session.harness.snapshot(AppStateDoc, context))?.state ?? state;
     }
@@ -784,6 +790,20 @@ export class PiHost implements SessionHost {
     if (owed === undefined || !recover) return state; // not recovered now: still owed, to the next event
     await this.#recover(session, state, envelope, owed);
     return (await session.harness.snapshot(AppStateDoc, context))?.state ?? null;
+  }
+
+  /**
+   * Whether a decision may still be on its way: it may be one made in time, on a call that is due.
+   * Where that cannot be found out the answer is yes: a call kept until the session's next event
+   * costs less than an approved one that never runs.
+   */
+  async #decisionsWaiting(): Promise<boolean> {
+    try {
+      return (await this.#options.decisionsWaiting?.()) ?? false;
+    } catch (error) {
+      process.emitWarning(`could not find out whether a decision is waiting, so no expired call is dropped: ${(error as Error).message}`);
+      return true;
+    }
   }
 
   /** Requests nobody decided in time: the call never runs, and its in_flight entry goes. */

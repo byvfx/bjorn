@@ -212,9 +212,9 @@ A request stays open for 24 hours by default; `expires_at` is set when the call 
 stored. Expiry is judged by the decision's own `timestamp`, so a timely decision that reaches
 a busy host late still counts.
 
-A request nobody decides is dropped at the session's next event after `expires_at`: the stored
-call and its `in_flight` entry go, and the call never runs. `bjorn approve` no longer lists
-it.
+A request nobody decides is dropped at the session's next event after `expires_at`, once no
+decision is still on its way to the orchestrator: the stored call and its `in_flight` entry go,
+and the call never runs. `bjorn approve` no longer lists it.
 
 ## The audit trail
 
