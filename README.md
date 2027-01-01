@@ -143,6 +143,13 @@ Issues are open. Pull requests are limited to collaborators. A change to the wir
 spec first, then the schema, then the code:
 [Developing](https://byvfx.github.io/bjorn/developing/) has the rest.
 
+## Related projects
+
+- [BIF](https://github.com/byvfx/bif) — Compose USD layers and render scenes in Rust.
+- [Comfyless](https://github.com/byvfx/comfyless) — Switch ComfyUI workflows between local and cloud GPUs.
+
+[More experiments and software](https://byvfx.github.io/)
+
 ## License
 
 Copyright (C) Brandon Young.
