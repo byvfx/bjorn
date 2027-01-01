@@ -1165,6 +1165,38 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(fx(await run.nodes())).toEqual(["/obj/fx1"]);
   });
 
+  test.each(["its turn", "its redo"])("an event that crashed in %s, whose next redo fails while a later event has it finished, is not taken for done: its changes are made again", async (crashed) => {
+    const run = await setup();
+    const first = run.host({ ownerId: "host-a:1", leaseTtlSec: 60 });
+    let reached = () => {};
+    const hung = new Promise<void>((done) => (reached = done));
+    const restarted: FauxResponseStep = async () => {
+      await run.supervisor.restart(SESSION);
+      return fauxAssistantMessage(fauxText("staged fx1"));
+    };
+    run.ollama.setResponses([step(run, createFx), ...(crashed === "its redo" ? [restarted, step(run, createFx)] : []), never(() => reached())]);
+    const a = envelope({ event_id: "evt_a", trace_id: "trc_a" });
+    const dying = run.dispatcher(first).handle(new Message_(a));
+    await hung;
+    await first.close();
+    await dying.catch(() => {});
+    await run.supervisor.restart(SESSION); // the next orchestrator's sidecar: fx1 is rolled back
+
+    const dispatcher = run.dispatcher(run.host({ ownerId: "host-b:2", now: () => new Date(Date.now() + 70_000) }));
+    run.ollama.setResponses([
+      step(run, () => fauxAssistantMessage(fauxText("staged fx1"))),
+      () => fauxAssistantMessage([], { stopReason: "error", errorMessage: "no such model" }), // told of the rollback
+      step(run, () => fauxAssistantMessage(fauxText("the other event is done"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ event_id: "evt_b", trace_id: "trc_b", key: KEY2 })))).toBe("completed");
+    expect(fx(await run.nodes())).toEqual([]);
+
+    run.ollama.setResponses([step(run, createFx), step(run, () => fauxAssistantMessage(fauxText("staged fx1 again")))]);
+    expect(await dispatcher.handle(new Message_(a, 2))).toBe("completed");
+    expect(lastUser(run.seen.at(-1))).toContain("are gone");
+    expect(fx(await run.nodes())).toEqual(["/obj/fx1"]);
+  });
+
   test("an event asked again is not promised changes a later event may have undone", async () => {
     const run = await setup();
     const dispatcher = run.dispatcher(run.host());
