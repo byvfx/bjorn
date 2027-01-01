@@ -376,7 +376,7 @@ Note: Individual entries in `targets[]` may optionally specify `"routing_policy"
 | Failure Mode | Recovery Behavior |
 | :---- | :---- |
 | **Cron bridge restarts** | Evaluates missed ticks within a 5-minute lookback window using `fire_time`; bus dedup header \+ `processed_keys` silently drop duplicates. |
-| **Pi Durable host crashes mid-turn** | Unacked bus message redelivers after ack timeout; host detects expired `lease`, calls `scene.inspect` / `worker.ping` to reconcile `in_flight` work, and either resumes or rolls back to latest verified `checkpoint_ref`. |
+| **Pi Durable host crashes mid-turn** | Unacked bus message redelivers after ack timeout; host detects expired `lease`, calls `scene.inspect` / `worker.ping` to reconcile `in_flight` work, and either resumes or rolls back to latest verified `checkpoint_ref`. Whichever event of the session comes first, a turn the crash left unfinished never goes on under it: the host first finishes the turn as its own event's, a redo of rolled-back changes too, with that event's approval gate, or aborts it where its event was dead-lettered. A call held for approval stays held either way. |
 | **DCC sidecar hangs or crashes** | RPC timeout triggers `worker.cancel`; if unresponsive, supervisor kills/respawns sidecar, reloads latest verified `checkpoint_ref`, and lets bus retry with backoff. |
 | **ComfyUI GPU OOM (`-32007`)** | Sidecar calls `POST /free` to flush VRAM, logs OOM details, and either retries with reduced batch/tile size or escalates to remote serverless endpoint / TD. |
 

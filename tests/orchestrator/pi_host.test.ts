@@ -2706,7 +2706,6 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     const paths = recorded(run);
     run.ollama.setResponses([
       step(run, () => exportFx(run)),
-      step(run, () => fauxAssistantMessage(fauxText("the crashed turn is done"))),
       step(run, () => fauxAssistantMessage(fauxText("the other event is done"))),
       step(run, () => fauxAssistantMessage(fauxText("fx1 exported"))),
     ]);

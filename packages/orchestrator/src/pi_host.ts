@@ -571,6 +571,9 @@ function dropHeld(turns: TurnState, id: string): void {
   delete turns.held?.[id];
 }
 
+/** The key of the event a submission is of: one goes out as `<key>#<tries>`, or `<key>#redo<n>`. */
+const eventOf = (requestId = ""): string => requestId.slice(0, Math.max(requestId.lastIndexOf("#"), 0));
+
 /** The events an earlier build left unfinished, of which it wrote no restriction down. */
 const unkept = (turns: Readonly<TurnState> | undefined) => Object.values(turns?.pending ?? {}).filter((event) => event.restriction_kept !== true);
 
@@ -1265,15 +1268,20 @@ export class PiHost implements SessionHost {
     }, context);
   }
 
-  /** Events of an earlier process still pending (a crash): let each settle first, in order. */
+  /**
+   * What an earlier process left unfinished (a crash), before this event's turn: the next submit
+   * goes on with all of it, and its calls would be this event's, with this event's gate. Each
+   * event still pending settles first, in order. A turn whose event was given up is aborted.
+   */
   async #drainOthers(session: OpenSession, key: string, workfile: string, traceId: string): Promise<void> {
     const turns = await session.harness.snapshot(TurnDoc, context);
     const inspection = await session.harness.inspect(context);
+    const known = [key, ...Object.keys(turns?.pending ?? {})];
+    if (!inspection.submissions.every((s) => known.includes(eventOf(s.requestId)))) await session.root.abort(context);
     let moved = false;
     for (const [other, pending] of Object.entries(turns?.pending ?? {})) {
       if (other === key) continue;
-      const requestId = `${other}#${pending.tries}`;
-      const record = inspection.submissions.find((s) => s.requestId === requestId);
+      const record = inspection.submissions.find((s) => eventOf(s.requestId) === other);
       if (record === undefined) continue; // never admitted, or settled: its own redelivery handles it
       // Its turn goes on in the workfile it was given, not in the one this event names.
       // (Opening it again drops its changes, which no checkpoint holds: #markReopened.) Opened
