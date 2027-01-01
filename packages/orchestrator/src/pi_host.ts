@@ -782,8 +782,12 @@ export class PiHost implements SessionHost {
     // The decision being handled is left for #runDecision, which judges it by when it was made.
     const deciding = decidedCall(envelope);
     const due = (held: HeldCall) => Date.parse(held.expires_at) <= now.getTime() && held.approval_id !== deciding;
-    if (Object.values(turns?.held ?? {}).some(due) && !(await this.#decisionsWaiting())) {
-      await this.#dropExpired(session, due);
+    // No decision can wait for one that was never asked for. Kept, a replay would ask with the expiry it had.
+    const neverAsked = (held: HeldCall) => due(held) && held.asked === null && held.asked_before === undefined;
+    const calls = Object.values(turns?.held ?? {});
+    const drop = calls.some(due) && !(await this.#decisionsWaiting()) ? due : neverAsked;
+    if (calls.some(drop)) {
+      await this.#dropExpired(session, drop);
       state = (await session.harness.snapshot(AppStateDoc, context))?.state ?? state;
     }
     const owed = turns?.recover_from;

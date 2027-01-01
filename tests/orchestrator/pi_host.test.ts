@@ -2645,6 +2645,44 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(restricted).toBeNull();
   });
 
+  test("a call that ran out with no request ever made is held anew, though an unrelated decision waits", async () => {
+    const run = await setup();
+    const paths = recorded(run);
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 exported"))),
+    ]);
+    const held = envelope({ requires_approval: true });
+    expect(await crashes(run, paths, held, ["unasked"])).toEqual([]);
+    const now = later(190); // the stored call ran out after 100 s
+    const { requests, dispatcher } = gated(run, { paths, ownerId: "host-b:2", approvalTtlSec: 100, now, decisionsWaiting: async () => true });
+    expect(await dispatcher.handle(new Message_(held, 2))).toBe("completed");
+    expect(requests).toHaveLength(1);
+    expect(Date.parse(String(requests[0]!.payload.expires_at))).toBeGreaterThan(now().getTime());
+    expect(await dispatcher.handle(decide(requests[0]!, "approved", null, now()))).toBe("completed");
+    expect(await run.nodes()).toContain("/obj/fx1");
+  });
+
+  test("a call made again that ran out unasked is kept while a decision waits: it may be the one on its first request", async () => {
+    const run = await setup();
+    const paths = recorded(run);
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("the crashed turn is done"))),
+      step(run, () => fauxAssistantMessage(fauxText("the other event is done"))),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 exported"))),
+    ]);
+    const held = envelope({ requires_approval: true });
+    const [first] = await crashes(run, paths, held, ["asked", "unasked"]);
+    const { host, dispatcher } = gated(run, { paths, ownerId: "host-b:2", approvalTtlSec: 100, now: later(310), decisionsWaiting: async () => true });
+    await host.recordKey(held, "failed"); // dead-lettered: no turn makes the call again
+    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002", requires_approval: true })))).toBe("completed");
+    expect(await run.nodes()).not.toContain("/obj/fx1");
+    expect(await dispatcher.handle(decide(first!, "approved"))).toBe("completed");
+    expect(await run.nodes()).toContain("/obj/fx1");
+  });
+
   test("a flag set while what a request carries waits to be recorded is in it, and is none of its approval's own", async () => {
     const run = await setup();
     const { requests, dispatcher } = gated(run, { paths: recorded(run, shotRecord({ content_flags: ["gore"] })) });
