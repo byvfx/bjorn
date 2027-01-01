@@ -100,7 +100,10 @@ export interface ApprovalSource {
 
 /** `workflow.approval_requested` for a held call (3.2: no decision yet). */
 export function approvalRequest(source: ApprovalSource, now: Date): EventEnvelope {
-  const key = `${source.approval_id}:requested`;
+  // A held call asked for anew has a new expiry, and is no repeat to the bus. A tool's request has
+  // an id of its own when it is asked anew, and two asking at once, a second apart, are one (5.13).
+  const held = source.parent_event_id !== undefined;
+  const key = `${source.approval_id}:requested${held ? `:${source.expires_at}` : ""}`;
   const payload: ApprovalGatePayload = {
     approval_id: source.approval_id,
     trace_id: source.trace_id,

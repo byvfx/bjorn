@@ -200,6 +200,44 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("the bjorn CLI on a live bu
     });
   });
 
+  test("a held call asked for with a new expiry reaches the bus and is the one offered; the same request again is dropped", async () => {
+    const trace = `trc_cli_test_${run}_anew`;
+    const at = (seconds: number) => new Date(Date.now() + seconds * 1000);
+    const asked = (made: Date, until: Date) =>
+      approvalRequest(
+        {
+          approval_id: `apr_${run}${"a".repeat(14)}`,
+          agent: "nuke_agent",
+          parent_event_id: `evt_${run}_anew`,
+          trace_id: trace,
+          hop_count: 0,
+          max_hops: 5,
+          session_id: "pi_sess_nuke_sh010",
+          max_attempts: 3,
+          backoff_ms: 5000,
+          ttl_sec: 3600,
+          pipeline: { show: "TEST_SHOW", sequence: "sq010", shot: "sh010" },
+          governance: { initiator: "cli:tester", auth_scope: [], requires_approval: true, routing_policy: "allow_cloud_escalation", content_flags: [] },
+          action_summary: "render /Anew (1001-1010)",
+          preview_uri: null,
+          expires_at: until.toISOString().replace(/\.[0-9]{3}Z$/, "Z"),
+        },
+        made,
+      );
+    // All within the bus's duplicate window: sent again just before it ran out, then asked for anew.
+    const ranOut = at(-60);
+    const first = asked(at(-120), ranOut);
+    const anew = asked(at(0), at(60));
+    expect(await publishRequest(first)).toEqual({ duplicate: false });
+    expect(await publishRequest(asked(at(-90), ranOut))).toEqual({ duplicate: true });
+    expect(await publishRequest(anew)).toEqual({ duplicate: false });
+    expect(await publishRequest(anew)).toEqual({ duplicate: true });
+    const listed = streams();
+    expect(await bjorn(["approve", "--json"], listed.io)).toBe(0);
+    const open = (JSON.parse(listed.out[0]!) as { open: { trace_id: string; expires_at: string }[] }).open;
+    expect(open.filter((item) => item.trace_id === trace).map((item) => item.expires_at)).toEqual([anew.payload.expires_at]);
+  });
+
   test("bjorn approve lists the open request, answers it, and the orchestrator's consumer gets the answer", async () => {
     const trace = `trc_cli_test_${run}`;
     const approval = `apr_${run}${"0".repeat(14)}`;
