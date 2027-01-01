@@ -213,6 +213,7 @@ export const MODEL_REGISTRY: Record<SchemaFile, Record<string, z.ZodType>> = {
   "recipe.v1.json": {
     NonEmptyString,
     Token: recipe.Token,
+    OneLine: recipe.OneLine,
     Subject: eventEnvelope.Subject,
     FrameRange,
     RoutingPolicy: eventEnvelope.RoutingPolicy,

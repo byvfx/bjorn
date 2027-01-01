@@ -7,7 +7,7 @@ parameters:
   show: { type: "string", required: true }
   sequence: { type: "string", required: true }
   shot: { type: "string", required: true }
-  frame_range: { type: "int_pair", default: [1001, 1120] }
+  frame_range: { type: "int_pair", default: [1001, 1120], description: "The shot's first and last frame, such as 1001-1024" }
 instructions: |
   Inspect current Read nodes for {{show}}/{{sequence}}/{{shot}}, update paths to the latest published plates without overwriting /publish/, validate expected AOVs, and render a preview slapcomp.
 validation_rules:

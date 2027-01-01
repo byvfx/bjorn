@@ -13,6 +13,7 @@ from .schemas import pattern_of
 
 __all__ = [
     "ContentFlags",
+    "OneLine",
     "ParameterType",
     "Recipe",
     "RecipeGovernance",
@@ -25,6 +26,7 @@ __all__ = [
 _FILE = "recipe.v1.json"
 
 Token = Annotated[str, StringConstraints(pattern=pattern_of(_FILE, "Token"))]
+OneLine = Annotated[str, StringConstraints(pattern=pattern_of(_FILE, "OneLine"))]
 ParameterType = Literal["string", "int_pair"]
 
 
@@ -32,6 +34,8 @@ class RecipeParameter(ContractModel):
     type: ParameterType
     required: bool | None = None
     default: str | FrameRange | None = None
+    #: One line for whoever fills it in, a person or a model (ADR-050).
+    description: OneLine | None = None
 
     @model_validator(mode="after")
     def _default_is_of_the_type(self) -> RecipeParameter:

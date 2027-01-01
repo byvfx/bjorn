@@ -668,6 +668,8 @@ def _activity_text(entry: dict) -> str:
             retry = data.get("retry_in_ms")
             wait = f", retry in {retry / 1000:g} s" if isinstance(retry, (int, float)) and not isinstance(retry, bool) else ""
             return f"{who}event failed{f' (attempt {attempt})' if isinstance(attempt, int) else ''}{wait}: {_text(data.get('error')) or topic}"
+        if data.get("waits") is True:
+            return f"{who}event waits, its session is busy: {topic}"
         return f"{who}event received{f' again (attempt {attempt})' if again else ''}: {topic}"
     if kind == "rpc_call":
         method = _text(entry.get("method")) or "call"

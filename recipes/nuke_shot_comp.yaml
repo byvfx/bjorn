@@ -7,11 +7,11 @@ parameters:
   show: { type: "string", required: true }
   sequence: { type: "string", required: true }
   shot: { type: "string", required: true }
-  background_uri: { type: "string", required: true }
-  plate_uri: { type: "string", required: true }
-  render_uri: { type: "string", required: true }
-  frame_range: { type: "int_pair", required: true }
-  expected_aovs: { type: "string", default: '["ViewLayer_Combined", "ViewLayer_CryptoObject00"]' }
+  background_uri: { type: "string", required: true, description: "The new background: a published picture (publish/plates), not the client's plate" }
+  plate_uri: { type: "string", required: true, description: "The client's plate, from in/plate: never a published picture, as a sequence with #### for the frame number" }
+  render_uri: { type: "string", required: true, description: "The render to comp over the plate, from render/, as a sequence with #### for the frame number" }
+  frame_range: { type: "int_pair", required: true, description: "The shot's first and last frame, such as 1001-1024" }
+  expected_aovs: { type: "string", default: '["ViewLayer_Combined", "ViewLayer_CryptoObject00"]', description: "The layers the render must have, as a list in text; leave it out unless the render names them otherwise" }
 instructions: |
   Comp {{show}}/{{sequence}}/{{shot}} over the frames {{frame_range}} in the shot's Nuke script (the workfile that is open). The script is made for this: three Read nodes named background, plate and render, which read no file yet, and the Write node out, which writes the comp as a movie. Below, [first, last] is the frame range as a list of two numbers: the two numbers of {{frame_range}}. Do these steps in order, each once.
   1. Inspect the target / once: it lists the nodes.

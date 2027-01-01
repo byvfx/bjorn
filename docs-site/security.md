@@ -204,7 +204,7 @@ left out when it does not apply. What is specific to one kind goes in an open `d
 
 | `kind` | Written by | Records |
 | :--- | :--- | :--- |
-| `event_received` | dispatcher | An event taken up, with its topic and attempt; again at `warn` when a turn fails and is retried. |
+| `event_received` | dispatcher | An event taken up, with its topic and attempt; one that has to wait behind another of its session, once, with `waits`; again at `warn` when a turn fails and is retried. |
 | `rpc_call` | sidecar client | Every sidecar call: method, key, duration, outcome, and on failure the error code, the detail and the worker's reason. A replay is marked `replayed`. |
 | `checkpoint_rollback` | supervisor, host | A rollback after a sidecar start or respawn, or after a lease takeover. |
 | `llm_escalation` | model router | A turn moved to the escalation model, with the trigger. |

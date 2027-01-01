@@ -18,7 +18,7 @@ import {
   requestSummary,
 } from "../../packages/cli/src/approve.ts";
 import { type Io, USAGE, bjorn } from "../../packages/cli/src/cli.ts";
-import { listRecipes, recipeLine } from "../../packages/cli/src/recipes.ts";
+import { listRecipes, parameterLines, recipeLine } from "../../packages/cli/src/recipes.ts";
 import { parseParams, recipeEnvelope } from "../../packages/cli/src/run.ts";
 import { whereIs } from "../../packages/cli/src/where.ts";
 import { replyLines, workersRequest } from "../../packages/cli/src/workers.ts";
@@ -810,7 +810,7 @@ describe("bjorn recipes: the recipes of a folder (ADR-040)", () => {
       requires_approval: false,
       path: join(REPO, "recipes", "blender_layout_sweep.yaml"),
       // show, sequence and shot are the shot's: not listed. A parameter with a default is not required.
-      parameters: [{ name: "collection", type: "string", required: false }],
+      parameters: [{ name: "collection", type: "string", required: false, description: expect.stringContaining("collection") }],
     });
     expect(recipeLine(sweep)).toMatch(/^blender_layout_sweep  for blender_agent: Check the shot's layout scene/);
     expect(recipeLine(list.recipes[1]!)).toContain("for comfyui_agent, needs plate_uri, prompt, resolution");
@@ -822,6 +822,16 @@ describe("bjorn recipes: the recipes of a folder (ADR-040)", () => {
     expect(recipeLine(list.recipes[6]!)).toContain("needs artifact_uri");
     expect(listRecipes(join(REPO, "recipes"), "usd_agent").recipes.map((recipe) => recipe.name)).toEqual(["usd_stage_layout"]);
     expect(listRecipes(join(REPO, "recipes"), "nobody").recipes).toEqual([]);
+  });
+
+  test("each shipped parameter says what it takes, on a line under its recipe (ADR-050)", () => {
+    for (const recipe of listRecipes(join(REPO, "recipes")).recipes) {
+      for (const parameter of recipe.parameters) expect(parameter.description, `${recipe.name}: ${parameter.name}`).toBeDefined();
+      expect(parameterLines(recipe)).toHaveLength(recipe.parameters.length);
+    }
+    const [sweep, plate] = listRecipes(join(REPO, "recipes")).recipes;
+    expect(parameterLines(sweep!)[0]).toMatch(/^ {4}collection \(optional\): /);
+    expect(parameterLines(plate!)[0]).toMatch(/^ {4}plate_uri: /);
   });
 
   test("a file that is not a recipe is listed apart with why, and the command exits 1; a folder that is not there, 2", async () => {
@@ -861,7 +871,7 @@ describe("--json and --via (ADR-040)", () => {
     for (const argv of [["sessions", "list", "--json"], ["schedule", "list", "--json"]]) {
       const refused = await run(argv);
       expect(refused.code).toBe(2);
-      expect(refused.err[0]).toBe("bjorn: --json is for run, approve, reject, approval, workers, where, recipes");
+      expect(refused.err[0]).toBe("bjorn: --json is for run, approve, reject, approval, workers, where, recipes, shot, activity");
     }
   });
 

@@ -145,7 +145,14 @@ export class Dispatcher {
       message.nak(this.#handBackDelay(message, envelope));
       return "busy";
     }
-    if (running !== undefined) return this.#handBack(message, envelope, "busy");
+    if (running !== undefined) {
+      const outcome = await this.#handBack(message, envelope, "busy");
+      // Said once, at the first delivery: without a line nothing tells that the event is still to come.
+      if (outcome === "busy" && message.deliveryCount === 1) {
+        this.#write(envelope, { level: "info", kind: "event_received", data: { topic: envelope.topic, delivery: 1, waits: true } });
+      }
+      return outcome;
+    }
     this.#busy.set(session, { key: durability.idempotency_key, deliveries: message.deliveryCount });
     try {
       return await this.#process(message, envelope);

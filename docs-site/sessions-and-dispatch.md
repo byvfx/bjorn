@@ -217,7 +217,8 @@ events and anything that is not a valid envelope. In order:
 1. **Parse.** A message that is not a valid envelope is dead-lettered as `invalid_envelope`.
 2. **Hop ceiling.** `hop_count > max_hops` is dead-lettered as `max_hops_exceeded`.
 3. **One message per session.** If the session already has a message in progress, this one is
-   [handed back](#handed-back-is-not-failed). Other sessions are never held up.
+   [handed back](#handed-back-is-not-failed). The first time, an `event_received` audit line
+   with `waits` says so. Other sessions are never held up.
 4. **Prepare.** An `event_received` audit line is written, then the host opens the session and
    takes its lease.
 5. **Duplicate check.** If the event's key is in `processed_keys`, the message is acknowledged

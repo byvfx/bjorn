@@ -7,7 +7,7 @@ parameters:
   show: { type: "string", required: true }
   sequence: { type: "string", required: true }
   shot: { type: "string", required: true }
-  artifact_uri: { type: "string", required: true }
+  artifact_uri: { type: "string", required: true, description: "The plate the ComfyUI agent published: an .exr of publish/plates" }
 instructions: |
   A plate of {{show}}/{{sequence}}/{{shot}} was published as {{artifact_uri}}, with the snapshot of how it was made beside it. Read it into the shot's Nuke script and check it against the script's format and frame range. Phase 4 writes what follows.
 validation_rules: []

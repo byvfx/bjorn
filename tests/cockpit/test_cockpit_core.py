@@ -640,7 +640,8 @@ class TestActivity:
         logs = audit(
             tmp_path,
             [
-                # An event as it arrives, as it arrives again, and a turn that failed and will be tried again.
+                # An event behind another of its session, as it is taken up, as it arrives again, and a turn that failed and will be tried again.
+                {**line, "level": "info", "kind": "event_received", "data": {"topic": "schedule.blender.layout_sweep", "delivery": 1, "waits": True}},
                 {**line, "level": "info", "kind": "event_received", "data": {"topic": "schedule.blender.layout_sweep", "attempt": 1, "delivery": 1}},
                 {**line, "level": "info", "kind": "event_received", "data": {"topic": "schedule.blender.layout_sweep", "attempt": 2, "delivery": 2}},
                 {**line, "level": "warn", "kind": "event_received", "outcome": "error", "data": {"topic": "schedule.blender.layout_sweep", "attempt": 2, "retry_in_ms": 10000, "error": "the turn limit\nwas reached"}},
@@ -656,6 +657,7 @@ class TestActivity:
             ],
         )
         assert [entry.text for entry in reversed(core.read_activity(logs, SHOT))] == [
+            "blender: event waits, its session is busy: schedule.blender.layout_sweep",
             "blender: event received: schedule.blender.layout_sweep",
             "blender: event received again (attempt 2): schedule.blender.layout_sweep",
             "blender: event failed (attempt 2), retry in 10 s: the turn limit was reached",

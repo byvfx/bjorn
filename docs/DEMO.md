@@ -172,7 +172,8 @@ Renew before rehearsing if it has come round.
    - *Done when* the track's camera lines up with the plate in Blender and in the render: in the
      render, yes; in Blender, `sh010_layout.blend` opens with the camera and the plate behind it
      (looking through it is the user's).
-4. **The MCP front.** Decided 12-30 (ADR-050, spec 5.16), not built: `bjorn mcp`, with five tools
+4. **The MCP front.** Decided 12-30 (ADR-050, spec 5.16). Its two commands and the help on a
+   recipe's parameters are built; `bjorn mcp`, the server with five tools, is not
    (list recipes, look at a shot, send a recipe, worker status, recent activity).
    - **No tool to approve,** in BjornIO or Bjorn. A person does that outside the chat.
    - It answers only for a shot whose `shot.json` has `content_flags: []`, as `sh010`'s has.
