@@ -2998,7 +2998,10 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
       expect(requestedBy(run, "evt_open").map((line) => line.data?.gated_by)).toEqual([by]);
     });
 
-    test("a turn an earlier build left unfinished beside one that needed approval has its export refused", async () => {
+    test.each([
+      ["asks for its export with what was kept of its envelope", true],
+      ["has its export refused where that build kept nothing of its envelope", false],
+    ])("a turn an earlier build left unfinished beside one that needed approval %s", async (_how, kept) => {
       const run = await setup();
       const before = gated(run, { ownerId: "host-a:1", leaseTtlSec: 60 });
       run.ollama.setResponses([down]);
@@ -3010,15 +3013,30 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
       await hung;
       await before.host.close();
       await dying.catch(() => {});
-      await leftByAnEarlierBuild(run, unmarked);
+      await leftByAnEarlierBuild(run, (turns) => {
+        unmarked(turns);
+        if (!kept) delete turns.pending[KEY]!.origin;
+      });
 
-      // Its turn is finished before the next event's, without its envelope: nothing to ask with.
+      // Its turn is finished before the next event's, without its envelope.
       const after = gated(run, { ownerId: "host-b:2", now: later(70) });
-      run.ollama.setResponses([step(run, () => exportLate(run)), says(run, "could not export"), says(run, "third")]);
+      run.ollama.setResponses([step(run, () => exportLate(run)), says(run, "did not export"), says(run, "third")]);
       expect(await after.dispatcher.handle(new Message_(envelope({ key: KEY3, event_id: "evt_third" })))).toBe("completed");
-      expect(JSON.stringify(run.seen.at(-2)?.messages)).toContain("this event cannot ask for it");
-      expect(after.requests).toEqual([]);
       expect(await run.nodes()).not.toContain("/obj/fx9");
+      if (!kept) {
+        expect(JSON.stringify(run.seen.at(-2)?.messages)).toContain("this event cannot ask for it");
+        expect(after.requests).toEqual([]);
+        return;
+      }
+      // The event is recorded as completed, so its redelivery asks for nothing: the request is all that is left of its export.
+      expect(await after.dispatcher.handle(new Message_(open(), 2))).toBe("duplicate");
+      expect(after.requests).toHaveLength(1);
+      const { initiator } = open().governance;
+      expect(after.requests[0]).toMatchObject({ trace: { parent_event_id: "evt_open" }, governance: { initiator, requires_approval: true } });
+      expect(requestedBy(run, "evt_open").map((line) => line.data?.gated_by)).toEqual(["evt_flagged"]);
+      run.ollama.setResponses([says(run, "done")]);
+      expect(await after.dispatcher.handle(decide(after.requests[0]!, "approved"))).toBe("completed");
+      expect(await run.nodes()).toContain("/obj/fx9");
     });
   });
 

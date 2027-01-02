@@ -52,6 +52,7 @@ import {
   ERROR_CODES,
   errorCodeName,
 } from "@vfx-harness/contracts";
+import { ENVELOPE_DEFAULTS } from "@vfx-harness/cron-bridge";
 import type { z } from "zod";
 import { type Agents, type NamedAgent, agentWorkfile } from "./agents.ts";
 import {
@@ -166,7 +167,8 @@ export type PendingEvent = {
   artifact_failed?: boolean;
   /**
    * What a handoff's event takes from this one's envelope (6.9), kept since a crashed turn is
-   * finished without it. It names the shot whose record `#governance` reads.
+   * finished without it. It names the shot whose record `#governance` reads, and is what a request
+   * is built from where an earlier build kept no `gate` (`gateKept`).
    */
   origin?: HandoffOrigin;
   /** Set for an event taken up in a session that is `gated_by` one: what a request for one of its calls is built from. */
@@ -640,6 +642,23 @@ const gateOf = (envelope: EventEnvelope, gatedBy: string): GateContext => ({
   ttl_sec: envelope.durability.ttl_sec,
   ...(envelope.governance.requires_approval ? {} : { gated_by: gatedBy }),
 });
+
+/**
+ * The same for an event whose turn an earlier build left and the host finishes without its envelope:
+ * from what that build kept of it, with the retry settings `bjorn run` gives. Refused instead, its
+ * export would be lost, since the event is then recorded as completed.
+ */
+const gateKept = ({ origin }: PendingEvent, gatedBy: string): GateContext | undefined =>
+  origin && {
+    initiator: origin.initiator,
+    pipeline: { show: origin.show, sequence: origin.sequence, shot: origin.shot },
+    hop_count: origin.hop_count,
+    max_hops: origin.max_hops,
+    max_attempts: ENVELOPE_DEFAULTS.maxAttempts,
+    backoff_ms: ENVELOPE_DEFAULTS.backoffMs,
+    ttl_sec: ENVELOPE_DEFAULTS.ttlSec,
+    gated_by: gatedBy,
+  };
 
 const LONG_OPS: Readonly<Record<string, InFlightKind>> = {
   cook_or_render: "cook",
@@ -1869,8 +1888,9 @@ export class PiHost implements SessionHost {
     if (method === "scene.mutate" && turns?.gated_by !== undefined) {
       const mutate = params as unknown as ParamsOf<"scene.mutate">;
       const held = gatedOps(mutate);
-      if (held.length > 0 && event.gate !== undefined) return this.#hold(session, event, event.gate, mutate, held, taskId);
-      // A turn an earlier build left, finished without its envelope: nothing to make a request from.
+      const gate = event.gate ?? gateKept(event, turns.gated_by);
+      if (held.length > 0 && gate !== undefined) return this.#hold(session, event, gate, mutate, held, taskId);
+      // Left by a build that kept nothing of its envelope: there is nothing to make a request from.
       if (held.length > 0) return errorResult(`scene.mutate needs approval (${actionSummary(held)}), and this event cannot ask for it: it was not sent`);
     }
     // Stable when a crashed turn replays the call, so the sidecar answers -32006 instead of applying
