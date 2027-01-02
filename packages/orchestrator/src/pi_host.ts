@@ -18,11 +18,13 @@ import {
   type HarnessSettings,
   createRegistry,
   defineDoc,
+  defineEntry,
   defineExtension,
   defineTool,
   hook,
   section,
   type SettledSubmissionRecord,
+  UserEntry,
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import {
@@ -130,11 +132,12 @@ export type PendingEvent = {
   content_flags: string[];
   /** 1, then one more for each failed run: it names the submission (`<key>#<tries>`). */
   tries: number;
-  /** The event's prompt is in the transcript: a retry continues the run instead of sending it again. */
+  /** The event's prompt is in the transcript: a retry continues the run, unless another event's prompt came after it (`#goesOn`). */
   placed?: boolean;
   /**
-   * A retry found nothing to continue (the transcript ended with an answer, a later event's): the
-   * prompt is sent again, and says this of the changes the event had made. Until it is placed.
+   * A retry had nothing of its own to continue (another event's prompt came after the event's, or
+   * the transcript ended with an answer): the prompt is sent again, and says this of the changes
+   * the event had made. Until it is placed.
    */
   again?: AskedAgain;
   /** A scene.mutate went through: the event ends on a checkpoint of its own. */
@@ -476,13 +479,20 @@ const RESTART_NOTICE = [
   "The changes you made earlier in this event are gone. Inspect the scene, make them again, then answer with what you did.",
 ].join(" ");
 
+/** A prompt the host sent, and the event it is for. Stored with the prompt, so no crash parts the two. */
+const PromptEntry = defineEntry<{ key: string }>("bjorn.prompt");
+
 /**
  * Put before an event's prompt when it is sent again: its run ended unanswered, and by its retry
- * the transcript ended with an answer (a later event's, as a rule), so a continue had nothing to
- * answer. An event that had changed the scene is told whether its changes are still there, as
- * after a restart.
+ * the transcript ended with another event's turn or an answer, so a continue would not have gone
+ * on with it. An event that had changed the scene is told whether its changes are still there, as
+ * after a restart. It goes by the message and not by the event: an approval's message is to carry
+ * on with another event, the one its call was held for.
  */
-const ASKED_AGAIN = "This event is asked again: your earlier run for it ended before the event was finished.";
+const ASKED_AGAIN = [
+  "This event is asked again: your earlier run for it ended before the event was finished.",
+  "Do only what this message asks, and leave any other unfinished work in this conversation alone.",
+].join(" ");
 const AGAIN_NOTICE: Readonly<Record<AskedAgain, string>> = {
   plain: ASKED_AGAIN,
   // Only what the host knows: no rollback. What a later event did to the scene, it does not.
@@ -1112,24 +1122,37 @@ export class PiHost implements SessionHost {
             body,
           ),
           requestId: `${key}#${entry.tries}`,
+          entry: { kind: PromptEntry.kind, data: { key } },
         },
         context,
       );
       return submission.wait(context);
     };
+    if (pending.placed === true && !(await this.#goesOn(session, key, `${key}#${pending.tries}`))) {
+      pending = await this.#askAgain(session, key, pending);
+    }
     let waited: Awaited<ReturnType<typeof ask>>;
     if (pending.placed === true) {
       const continued = await session.root.submit({ type: "continue", requestId: `${key}#${pending.tries}` }, context);
       waited = await continued.wait(context);
-      // Nothing to continue: the transcript ends with an answer, as a rule a later event's (it
-      // completed while this one waited for its retry). The event is asked anew, under its next
-      // request id.
+      // Nothing to continue: the transcript ends with an answer (the event's own, cut off). The
+      // event is asked anew, under its next request id.
       if (waited.status === "unanswered" && waited.reason === "nothing_to_answer") {
         pending = await this.#askAgain(session, key, pending);
         waited = await ask(pending);
       }
     } else {
       waited = await ask(pending);
+    }
+    // Its answer stands, and its changes do not (a restart). A redo's notice names no event, so it
+    // is sent only where the event's own prompt is the last; otherwise the event is asked again.
+    const owed = waited.status === "done" ? (await session.harness.snapshot(TurnDoc, context))?.pending[key] : undefined;
+    if (owed !== undefined && (owed.redo !== undefined || this.#rolledBack(session, owed))) {
+      const redo = owed.redo ?? (owed.restarts ?? 0) + 1;
+      if (!(await this.#goesOn(session, key, `${key}#redo${redo}`))) {
+        pending = await this.#askAgain(session, key, owed);
+        waited = await ask(pending);
+      }
     }
     const settled = await this.#redoAfterRestarts(session, key, waited);
     if (settled.status === "done") {
@@ -1138,6 +1161,25 @@ export class PiHost implements SessionHost {
     }
     await this.#unanswered(session, key, pending, settled);
     throw new TurnFailedError(`the turn for ${key} ended unanswered: ${settled.reason ?? "unknown"}`);
+  }
+
+  /**
+   * A continue, or a redo's notice, would go on with this event's own turn. It is read after
+   * whatever the transcript ends with, under the gate of the event that sends it, so the newest
+   * prompt has to be this event's.
+   * One that went out before the host died has its own outcome, whatever came after it.
+   */
+  async #goesOn(session: OpenSession, key: string, requestId: string): Promise<boolean> {
+    const { root } = session;
+    if (await root.commit(async (tx) => (await tx.submissionByRequest(root.id, requestId)) !== undefined, context)) return true;
+    let page = await root.entries({}, 50, undefined, context); // newest first
+    for (;;) {
+      // A plain user entry is a prompt of an earlier build, which does not say whose it is.
+      const prompt = page.items.find((entry) => PromptEntry.is(entry) || UserEntry.is(entry));
+      if (prompt !== undefined) return PromptEntry.is(prompt) && prompt.data.key === key;
+      if (page.next === undefined) return false;
+      page = await root.entries({}, 50, page.next, context);
+    }
   }
 
   /**
@@ -1180,6 +1222,7 @@ export class PiHost implements SessionHost {
       entry.tries = pending.tries + 1;
       entry.again = again;
       delete entry.placed;
+      delete entry.redo; // this prompt is the redo
       if (rolledBack) {
         entry.restarts = restarts;
         delete entry.mutated;
@@ -1355,7 +1398,12 @@ export class PiHost implements SessionHost {
         }, context);
       }
       const submission = await session.root.submit(
-        { type: "input", content: withProvenance(HOST_NOTICE, RESTART_NOTICE), requestId: `${key}#redo${redo}` },
+        {
+          type: "input",
+          content: withProvenance(HOST_NOTICE, RESTART_NOTICE),
+          requestId: `${key}#redo${redo}`,
+          entry: { kind: PromptEntry.kind, data: { key } },
+        },
         context,
       );
       settled = (await submission.wait(context)) as unknown as T;
