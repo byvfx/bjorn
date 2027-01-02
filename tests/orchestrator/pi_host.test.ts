@@ -2899,19 +2899,21 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     const requestedBy = (run: Run, event: string) =>
       run.lines().filter((line) => line.kind === "approval_decision" && line.data?.decision === "requested" && line.event_id === event);
 
-    test.each<[string, boolean, EnvelopeOverrides, "approved" | "rejected" | null]>([
-      ["failed and waits for its retry", false, {}, null],
-      ["was given up", false, { max_attempts: 1 }, null],
-      ["answered with its export held", true, {}, null],
-      ["had its export rejected", true, {}, "rejected"],
-      ["had its export approved and run", true, {}, "approved"],
-    ])("an export in a later event's turn waits too, where the one that needed it %s", async (_how, exports, overrides, decision) => {
+    test.each<[string, string, EnvelopeOverrides, "approved" | "rejected" | null]>([
+      ["failed and waits for its retry", "retry", {}, null],
+      ["was given up", "dead_lettered", { max_attempts: 1 }, null],
+      ["answered with its export held", "completed", {}, null],
+      ["had its export rejected", "completed", {}, "rejected"],
+      ["had its export approved and run", "completed", {}, "approved"],
+    ])("an export in a later event's turn waits too, where the one that needed it %s", async (_how, ended, overrides, decision) => {
+      const exports = ended === "completed";
       const run = await setup();
       const { requests, dispatcher } = gated(run);
       run.ollama.setResponses(exports ? [step(run, () => exportFx(run)), says(run, "fx1 waits")] : [down]);
-      await dispatcher.handle(new Message_(flagged(overrides)));
+      expect(await dispatcher.handle(new Message_(flagged(overrides)))).toBe(ended);
       run.ollama.setResponses([says(run, "done")]);
-      if (decision !== null) await dispatcher.handle(decide(requests[0]!, decision));
+      if (decision !== null) expect(await dispatcher.handle(decide(requests[0]!, decision))).toBe("completed");
+      expect((await run.nodes()).includes("/obj/fx1")).toBe(decision === "approved");
       const asked = requests.length;
       expect(asked).toBe(exports ? 1 : 0);
 
@@ -2968,6 +2970,48 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
       expect(await run.nodes()).toContain("/obj/fx1");
       expect(await run.nodes()).not.toContain("/obj/fx9");
       expect(JSON.stringify(run.seen.at(-1)?.messages)).toContain("this host has no approval gate");
+    });
+
+    const layout = (run: Run, version: string) => join(run.root, "shows", "TEST_SHOW", `sh010_layout_${version}.usda`);
+    /** An event that names no workfile: it works in the session's. */
+    const bare = (event: EventEnvelope) => {
+      delete event.pipeline.workfile;
+      return event;
+    };
+
+    test.each([
+      ["waits for its retry", "retry", {}],
+      ["was given up", "dead_lettered", { max_attempts: 1 }],
+    ])("an export waits in the workfile of one whose sidecar never started, and that %s", async (_how, ended, overrides) => {
+      const run = await setup();
+      let broken = true;
+      const sidecars: PiHostOptions["sidecars"] = {
+        ...counting(run).sidecars,
+        get: (id) => (broken ? undefined : run.supervisor.get(id)),
+        ensure: (spec) => (broken ? Promise.reject(new Error("the DCC did not start")) : run.supervisor.ensure(spec)),
+      };
+      const { host, requests, dispatcher } = gated(run, { sidecars });
+      expect(await dispatcher.handle(new Message_(flagged({ workfile: layout(run, "v002"), ...overrides })))).toBe(ended);
+      broken = false;
+      run.ollama.setResponses([step(run, () => exportLate(run)), says(run, "fx9 waits")]);
+      expect(await dispatcher.handle(new Message_(bare(open())))).toBe("completed");
+      expect((await host.state(SESSION))?.pipeline_target.workfile).toBe(layout(run, "v002"));
+      expect(requests).toHaveLength(1);
+      expect(await run.nodes()).not.toContain("/obj/fx9");
+    });
+
+    test("an event tried again in another workfile than its first try's asks for its export there", async () => {
+      const run = await setup();
+      const { requests, dispatcher } = gated(run, { sidecars: run.supervisor });
+      run.ollama.setResponses([says(run, "on v001"), down]);
+      expect(await dispatcher.handle(new Message_(envelope({ key: KEY3, event_id: "evt_first", workfile: layout(run, "v001") })))).toBe("completed");
+      expect(await dispatcher.handle(new Message_(bare(open())))).toBe("retry");
+      run.ollama.setResponses([down]);
+      expect(await dispatcher.handle(new Message_(flagged({ workfile: layout(run, "v002") })))).toBe("retry");
+      run.ollama.setResponses([step(run, () => exportLate(run)), says(run, "fx9 waits")]);
+      expect(await dispatcher.handle(new Message_(bare(open()), 2))).toBe("completed");
+      expect(run.supervisor.get(SESSION)?.workfile).toBe(layout(run, "v002"));
+      expect(requests.map((request) => request.pipeline.workfile)).toEqual([layout(run, "v002")]);
     });
 
     /** What an earlier build kept: no mark on the session, and an approval only for the events that needed one. */

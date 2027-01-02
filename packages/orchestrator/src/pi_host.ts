@@ -145,7 +145,7 @@ export type PendingEvent = {
   mutated?: boolean;
   /** The sidecar process the event's changes were made in (`<pid>@<endpoint>`). */
   sidecar?: string;
-  /** The session's workfile when the event was admitted: a crashed turn goes on in it. */
+  /** The session's workfile when the event's latest try was admitted: a crashed turn goes on in it, and its held call runs there. */
   workfile?: string;
   /** Its workfile was opened again after its changes, which rolled them back: the model redoes them. */
   reopened?: boolean;
@@ -568,14 +568,17 @@ function askedOf(turns: Readonly<TurnState>, envelope: EventEnvelope): Readonly<
 }
 
 /**
- * Keep what the envelope's own governance leaves on the session (6.14). In the commit that takes
- * anything of the event into the session, its cycle record too, so no state of it has the one
- * without the other.
+ * Keep what the envelope's own governance leaves on the session: its restriction (6.14), and that
+ * it needed approval (5.10), which a request or a decision only repeats. In the commit that takes
+ * anything of the event into the session, its workfile and its cycle record too, so no state of it
+ * has the one without the other.
  */
 function restrictSession(turns: TurnState, envelope: EventEnvelope): void {
   const had = turns.restricted;
   const now = restrictedBy(had, envelope.event_id, envelope.governance, askedOf(turns, envelope));
   if (now !== undefined && now !== had) turns.restricted = now;
+  const own = !(APPROVAL_TOPICS as readonly string[]).includes(envelope.topic);
+  if (own && envelope.governance.requires_approval) turns.gated_by ??= envelope.event_id;
 }
 
 /** What the requests of a held call have asked with so far, those before it was made again too. */
@@ -1097,12 +1100,13 @@ export class PiHost implements SessionHost {
       // new or not: an event after it is not told of an open made before this one's work.
       const changed = turns.workfile_changed === true;
       delete turns.workfile_changed;
-      // In the commit before its prompt goes out, so none is in the transcript of a session not marked.
-      if (envelope.governance.requires_approval) turns.gated_by ??= envelope.event_id;
       const gate = turns.gated_by === undefined ? undefined : gateOf(envelope, turns.gated_by);
       const known = turns.pending[key];
       if (known !== undefined && changed) known.workfile_changed = true;
       if (known !== undefined && gate !== undefined) known.gate ??= gate; // taken up before the session was gated
+      // A new try runs in the session's workfile, which another event may have changed since the last one.
+      const workfile = (await tx.doc(AppStateDoc)).state?.pipeline_target.workfile;
+      if (known !== undefined && workfile !== undefined && workfile !== "unset") known.workfile = workfile;
       // A deep copy: the draft and everything in it are only valid inside the commit.
       if (known !== undefined) return JSON.parse(JSON.stringify(known)) as PendingEvent;
       // An approval goes on with the chain its held call belongs to: what the call exports is
@@ -1129,7 +1133,6 @@ export class PiHost implements SessionHost {
         },
         restriction_kept: true,
       };
-      const workfile = (await tx.doc(AppStateDoc)).state?.pipeline_target.workfile;
       if (workfile !== undefined && workfile !== "unset") fresh.workfile = workfile;
       if (changed) fresh.workfile_changed = true;
       if (gate !== undefined) fresh.gate = gate;
