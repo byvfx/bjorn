@@ -3007,6 +3007,41 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
       expect(told).not.toContain("what another event asked for is not part of it");
     });
 
+    test.each(["failed", "was answered"])("to make changes again that a restart dropped asks its own prompt, where the other event %s", async (how) => {
+      const run = await setup();
+      let up = true;
+      const sidecars: PiHostOptions["sidecars"] = {
+        client: (id) => run.supervisor.client(id),
+        get: (id) => {
+          const sidecar = run.supervisor.get(id);
+          if (up || sidecar === undefined) return sidecar;
+          return { ...sidecar, state: () => ({ ...sidecar.state(), status: "starting" }) } as typeof sidecar;
+        },
+      };
+      const { requests, dispatcher } = gated(run, { sidecars });
+      run.ollama.setResponses([
+        step(run, createFx),
+        async () => {
+          await run.supervisor.restart(SESSION);
+          up = false; // the worker that takes its place is not up yet when the event ends
+          return fauxAssistantMessage(fauxText("staged fx1"));
+        },
+      ]);
+      expect(await dispatcher.handle(new Message_(a()))).toBe("retry");
+      up = true;
+      run.ollama.setResponses([how === "failed" ? down : step(run, () => fauxAssistantMessage(fauxText("handled evt_b")))]);
+      expect(await dispatcher.handle(new Message_(b()))).toBe(how === "failed" ? "retry" : "completed");
+
+      run.ollama.setResponses([step(run, createFx), step(run, () => fauxAssistantMessage(fauxText("staged fx1 again")))]);
+      expect(await dispatcher.handle(new Message_(a(), 2))).toBe("completed");
+      const told = lastUserText(run.seen.at(-1));
+      expect(told).toContain('Bus event "evt_a"');
+      expect(told).toContain("are gone");
+      expect(run.ollama.getPendingResponseCount()).toBe(0); // made again once
+      expect(await run.nodes()).toContain("/obj/fx1");
+      expect(requests).toEqual([]);
+    });
+
     test("asks its own prompt again after prompts an earlier build sent, which do not say whose they are", async () => {
       const run = await setup();
       const paths = recorded(run);
