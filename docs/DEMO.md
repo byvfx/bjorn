@@ -204,7 +204,7 @@ Pieces 1 and 2 already make a shorter demo: adjust, render, comp, approve.
 - Keep the camera move small: the background is one still picture, and a big move will show it
   sliding. If it shows, put the picture on a far card in the Blender scene.
 
-## The ideas in `IDEAS.md`, and where they land
+## The ideas kept for later, and where they land
 
 | Idea | In the demo |
 | :-- | :-- |
