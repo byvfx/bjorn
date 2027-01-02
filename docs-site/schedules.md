@@ -56,7 +56,7 @@ the five shipped entries (a second, `nightly_blender_layout_check`, runs
 | `session_template` | Yes | Template of the session id. |
 | `idempotency_template` | Yes | Template of the idempotency key. |
 | `auth_scope` | Yes | List of scope strings for the envelope's governance. |
-| `requires_approval` | Yes | Whether gated calls in the run wait for a person. |
+| `requires_approval` | Yes | `true` makes gated calls in the run wait for a person, and those of [every later run in its session](approvals.md#once-gated-a-session-stays-gated) too. `false` holds nothing unless an earlier run gated the session. |
 | `targets` | Yes | One or more shots: `show`, `sequence`, `shot`, and the optional overrides below. |
 | `recipe` | No | A recipe to run: `path` and optional `parameters`. |
 
