@@ -50,8 +50,9 @@ test, then Resolve (ADR-035). For `houdini-worker`:
   inside Houdini's Python.
 
 **The course (user, 12-12):** "ship Bjorn to a good production testing point then we can branch off
-from there to do all these ideas". The ideas are in `docs/IDEAS.md`; none is to be built before the
-user says so; which run counts as that point is not named yet (#130). ADR-024 (BIF and Floki) waits for Phase 5; ADR-036's ingest, shot creation and show
+from there to do all these ideas". The ideas are kept in Hindsight, not in this repository (user,
+2027-01-01): a document each, titled "Idea: ...", and the page "Ideas for later". None is to be built
+before the user says so; which run counts as that point is not named yet (#130). ADR-024 (BIF and Floki) waits for Phase 5; ADR-036's ingest, shot creation and show
 setup is a direction, each part put to the user again when it is built.
 
 ## Waiting on the user
