@@ -34,9 +34,10 @@ the plan and has each piece's detail: a client's delivery to a comped shot.
    first is merged (#134): a `description` on a recipe's parameter (`recipe.v1`), `bjorn shot`,
    `bjorn activity`. The second is `bjorn mcp`,
    which calls `shotReport` and `activityReport` in process; the gate on the shot's record and
-   leaving out sessions restricted for good are its own to add. The demo also needs a render started by a
-   `bjorn` command and a BjornIO scan started by BjornIO's own MCP server: neither is in ADR-050,
-   neither is designed. Then rehearsing and recording it (`docs/DEMO.md`, 5).
+   leaving out sessions restricted for good are its own to add. Look at #133, #136 and #137 first:
+   they are what `bjorn activity` gets wrong, and `bjorn mcp` would say the same. The demo also
+   needs a render started by a `bjorn` command and a BjornIO scan started by BjornIO's own MCP
+   server: neither is in ADR-050, neither is designed. Then rehearsing and recording it (`docs/DEMO.md`, 5).
 
 After the demo, Phase 4's order: `houdini-worker` (ADR-043), ADR-045's two keys, the acceptance
 test, then Resolve (ADR-035). For `houdini-worker`:
@@ -134,7 +135,7 @@ What the user decided and a session has to know:
 - **A finding at a new corner is left to an issue, and issues are fixed by area** (user, 12-30,
   #131): AGENTS.md, Checks. File with `tools/codereview/file_issue.py`, which adds
   `area:<name>` (`areas.json`) and the phase's milestone (`Phase 4` exists; a new phase's is made by
-  hand). `--due` lists the open issues by area: `review-tooling` (#111, #112, #113) is due, and is
+  hand). `--due` lists the open issues by area: `review-tooling` (#111, #112, #113, #138) is due, and is
   the pilot for the sweep workflow, `.claude/workflows/area-sweep.js`, the next pull request (not
   built).
 - **A pull request with no code gets no review** (12-28: "No code should get no review"), a decision
@@ -146,11 +147,14 @@ What the user decided and a session has to know:
 
 ## Open, not started
 
-- **#139's fix is #142, on top of #140** (log, 2027-01-01): #140 is merged first.
-- **#143's fix is the pull request of `fix/retry-own-turn`, on top of #142** (log, 2027-01-01). Until it is merged an
-  export that needs approval can run with none: two events of a session fail one after the other,
-  as when the model is down, and the first one's retry does the second one's work. Then the rest of
-  the orchestrator area's pass, which is due: #105, #136, #137, #141, #144, #145.
+- **An export that needs approval can still run with none, where the model strays (#145).** A failed
+  event's prompt stays in the session's transcript, and a call has the gate of the event whose turn
+  runs. The host's own ways into this are closed (#140, #142, #146; log, 2027-01-01). The issue has
+  two directions, neither tried: put a plan to the user before code. How often a real model does it
+  is not measured.
+- **The orchestrator area's pass is due:** #105, #136, #137, #141, #144, and #145 above. Of #144,
+  what is left is that the next event runs on a scene without the changes; a redo that was recorded
+  and not sent is asked for by its own event's prompt since #146.
 - **A bug in the approval gate** (log, 12-20): an event keeps the workfile it was admitted in, so one
   that is retried after another event moved its session works and previews in the new workfile, and
   its approved export then runs in the old one (`PendingEvent.workfile`, `pi_host.ts`): #124.
@@ -191,8 +195,8 @@ What the user decided and a session has to know:
   given the delivered focal, COLMAP has no answer for a camera that does not travel, a rotation-only
   solve does (`nodal_solve.py`): the gate's camera move picks the solver. The numbers are in the log,
   12-22 to 12-24.
-- **`pi_host.ts` is the largest file of the source** (2,379 lines, changed 17 times on `main` from
-  12-08 to 12-27). The complexity limit does not see its length.
+- **`pi_host.ts` is the largest file of the source** (2,487 lines on 2027-01-01; changed 17 times on
+  `main` from 12-08 to 12-27). The complexity limit does not see its length.
 
 ## What is on this machine
 
@@ -246,7 +250,9 @@ Each was found by running it.
   the wire's 2^53 − 1; a model name is unique only within its category.
 - **Pi Durable:** a document type is a `type` alias, not an interface; the draft `tx.doc()` returns
   is dead after its commit (copy out with JSON); a faux tool call needs `stopReason: "toolUse"`;
-  opening a store to write recovers its tasks, so look at a lease with `readOnly: true` first.
+  opening a store to write recovers its tasks, so look at a lease with `readOnly: true` first. A
+  `continue` answers whatever the transcript ends with, another event's prompt too, so the host's
+  prompts carry their event's key (`bjorn.prompt`) and `#goesOn` looks before one is sent.
 - **pydantic** rejects `None` for an optional field: leave the keyword out. A `-32602` carries its
   message only for the types in `_INPUT_FREE_ERRORS` (`server.py`), because it quotes the input in
   others: a validator in `vfx_contracts` never quotes a value in its `ValueError`.
@@ -261,7 +267,11 @@ Each was found by running it.
   `test_dcc_thread.py::test_the_process_ends_itself_after_answering_a_cancelled_call_it_cannot_stop`
   timed out once on Windows (12-27) and passed on a rerun.
 - **Pull requests:** retarget a stacked one to `main` as soon as its base merges (#9 was merged into
-  a dead base).
+  a dead base). `run.py` takes a stacked one's base as `--base origin/<its base>`, and posts its
+  review on every issue the pull request's body names, not only the one it closes.
+- **`pi_host.test.ts` alone takes many minutes** in one go. Run it in parts side by side, by
+  `-t` patterns, and the other files after them: the supervisor's shutdown test failed once when all
+  ran together (log, 2027-01-01).
 - **What is built is said in many places:** when a worker or its recipes land, search all of
   `docs-site/`, `overrides/home.html` and `README.md`, and keep the Architecture page's diagram in
   step (#73 had to correct fifteen files).
