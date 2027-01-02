@@ -413,7 +413,8 @@ started for one shot.
 | Failure | What happens |
 | :--- | :--- |
 | The cron bridge restarts | It publishes the last five minutes of fires again. The bus drops the duplicates, and `processed_keys` drops any that arrive after the bus's window. |
-| The host dies mid-turn | The unacknowledged message is redelivered. The next host waits for the lease to expire, takes it, and settles any event the old process left pending before the new one. Replayed tool calls answer from the sidecar's cache. |
+| The host dies mid-turn | The unacknowledged message is redelivered. The next host waits for the lease to expire, takes it, and settles any event the old process left pending before the new one, under that event's own approval gate. Replayed tool calls answer from the sidecar's cache. |
+| The host dies mid-turn and the event is then dead-lettered | The next event of the session has the unfinished turn aborted before its own starts, so none of its calls run. A call already held for approval stays held, and can still be approved. |
 | The host dies with work in flight | The new owner pings the sidecar. If it is still `busy`, the work is left to finish. Otherwise the scene is rolled back to the latest verified checkpoint (when there is one), `in_flight` is cleared (calls awaiting approval stay), and a `checkpoint_rollback` line with reason `lease_expired` is written. |
 | A sidecar hangs or crashes | The supervisor kills and respawns it and restores the latest verified checkpoint. If that undid changes the current event had made, the host tells the model so and asks it to redo them, up to twice. |
 

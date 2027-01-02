@@ -22,6 +22,7 @@ import {
   defineTool,
   hook,
   section,
+  type SettledSubmissionRecord,
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import {
@@ -570,6 +571,9 @@ function dropHeld(turns: TurnState, id: string): void {
   if (event !== undefined) event.asked = { ...event.asked, [id]: askedWith(NOTHING_ASKED, askedBy(call)) };
   delete turns.held?.[id];
 }
+
+/** The key of the event a submission is of: one goes out as `<key>#<tries>`, or `<key>#redo<n>`. */
+const eventOf = (requestId = ""): string => requestId.slice(0, Math.max(requestId.lastIndexOf("#"), 0));
 
 /** The events an earlier build left unfinished, of which it wrote no restriction down. */
 const unkept = (turns: Readonly<TurnState> | undefined) => Object.values(turns?.pending ?? {}).filter((event) => event.restriction_kept !== true);
@@ -1132,18 +1136,26 @@ export class PiHost implements SessionHost {
       await this.#finish(session, key, "completed");
       return;
     }
+    await this.#unanswered(session, key, pending, settled);
+    throw new TurnFailedError(`the turn for ${key} ended unanswered: ${settled.reason ?? "unknown"}`);
+  }
+
+  /**
+   * The event's run, or its redo, ended with no answer: the next try has a request id of its own,
+   * so that it is not judged by what settled before it. In one commit, for a host that dies here.
+   */
+  async #unanswered(session: OpenSession, key: string, pending: PendingEvent, settled: SettledSubmissionRecord): Promise<void> {
     const placed = settled.type === "input" ? settled.entry !== undefined : pending.placed === true;
     await session.root.commit(async (tx) => {
-      const turns = await tx.doc(TurnDoc);
-      const entry = turns.pending[key];
+      const entry = (await tx.doc(TurnDoc)).pending[key];
       if (entry === undefined) return;
       entry.tries = pending.tries + 1;
+      delete entry.redo;
       if (placed) {
         entry.placed = true;
         delete entry.again; // said, in the transcript
       }
     }, context);
-    throw new TurnFailedError(`the turn for ${key} ended unanswered: ${settled.reason ?? "unknown"}`);
   }
 
   /**
@@ -1265,15 +1277,22 @@ export class PiHost implements SessionHost {
     }, context);
   }
 
-  /** Events of an earlier process still pending (a crash): let each settle first, in order. */
+  /**
+   * What an earlier process left unfinished (a crash), before this event's turn: the next submit
+   * goes on with all of it, and its calls would be this event's, with this event's gate. Each
+   * event still pending settles first, in order. A turn whose event was given up is aborted.
+   */
   async #drainOthers(session: OpenSession, key: string, workfile: string, traceId: string): Promise<void> {
     const turns = await session.harness.snapshot(TurnDoc, context);
     const inspection = await session.harness.inspect(context);
+    const known = [key, ...Object.keys(turns?.pending ?? {})];
+    // A write is Pi Durable's own (a compaction's summary, queued behind a run): no event's, and it runs nothing.
+    const givenUp = inspection.submissions.some((s) => s.type !== "write" && !known.includes(eventOf(s.requestId)));
+    if (givenUp) await session.root.abort(context);
     let moved = false;
     for (const [other, pending] of Object.entries(turns?.pending ?? {})) {
       if (other === key) continue;
-      const requestId = `${other}#${pending.tries}`;
-      const record = inspection.submissions.find((s) => s.requestId === requestId);
+      const record = inspection.submissions.find((s) => eventOf(s.requestId) === other);
       if (record === undefined) continue; // never admitted, or settled: its own redelivery handles it
       // Its turn goes on in the workfile it was given, not in the one this event names.
       // (Opening it again drops its changes, which no checkpoint holds: #markReopened.) Opened
@@ -1288,7 +1307,11 @@ export class PiHost implements SessionHost {
       const submission = await session.harness.submission(record.id, context);
       const waited = await submission?.wait(context);
       const settled = waited === undefined ? undefined : await this.#redoAfterRestarts(session, other, waited);
-      if (settled?.status !== "done") continue;
+      if (settled === undefined) continue;
+      if (settled.status !== "done") {
+        await this.#unanswered(session, other, pending, settled);
+        continue;
+      }
       try {
         await this.#finish(session, other, "completed");
       } catch (error) {
@@ -1336,6 +1359,7 @@ export class PiHost implements SessionHost {
         context,
       );
       settled = (await submission.wait(context)) as unknown as T;
+      if (settled.status !== "done") return settled; // still owed, until #unanswered counts the try
       await session.root.commit(async (tx) => {
         const entry = (await tx.doc(TurnDoc)).pending[key];
         if (entry !== undefined) delete entry.redo;

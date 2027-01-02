@@ -1165,6 +1165,42 @@ describe("PiHost", { timeout: 120_000 }, () => {
     expect(fx(await run.nodes())).toEqual(["/obj/fx1"]);
   });
 
+  test.each([
+    ["its turn, and the redo fails", []],
+    ["its redo, and the next one fails", ["redo"]],
+    ["its redo, and that one fails", ["redo", "itself"]],
+  ])("an event that crashed in %s while a later event has it finished, has its changes made again at its next try", async (_label, [redo, itself]) => {
+    const run = await setup();
+    const first = run.host({ ownerId: "host-a:1", leaseTtlSec: 60 });
+    let reached = () => {};
+    const hung = new Promise<void>((done) => (reached = done));
+    const restarted: FauxResponseStep = async () => {
+      await run.supervisor.restart(SESSION);
+      return fauxAssistantMessage(fauxText("staged fx1"));
+    };
+    run.ollama.setResponses([step(run, createFx), ...(redo ? [restarted, step(run, createFx)] : []), never(() => reached())]);
+    const a = envelope({ event_id: "evt_a", trace_id: "trc_a" });
+    const dying = run.dispatcher(first).handle(new Message_(a));
+    await hung;
+    await first.close();
+    await dying.catch(() => {});
+    await run.supervisor.restart(SESSION); // the next orchestrator's sidecar: fx1 is rolled back
+
+    const dispatcher = run.dispatcher(run.host({ ownerId: "host-b:2", now: () => new Date(Date.now() + 70_000) }));
+    run.ollama.setResponses([
+      ...(itself ? [] : [step(run, () => fauxAssistantMessage(fauxText("staged fx1")))]), // and is told of the rollback
+      () => fauxAssistantMessage([], { stopReason: "error", errorMessage: "no such model" }),
+      step(run, () => fauxAssistantMessage(fauxText("the other event is done"))),
+    ]);
+    expect(await dispatcher.handle(new Message_(envelope({ event_id: "evt_b", trace_id: "trc_b", key: KEY2 })))).toBe("completed");
+    expect(fx(await run.nodes())).toEqual([]);
+
+    run.ollama.setResponses([step(run, createFx), step(run, () => fauxAssistantMessage(fauxText("staged fx1 again")))]);
+    expect(await dispatcher.handle(new Message_(a, 2))).toBe("completed");
+    expect(lastUser(run.seen.at(-1))).toContain("are gone");
+    expect(fx(await run.nodes())).toEqual(["/obj/fx1"]);
+  });
+
   test("an event asked again is not promised changes a later event may have undone", async () => {
     const run = await setup();
     const dispatcher = run.dispatcher(run.host());
@@ -2706,7 +2742,6 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     const paths = recorded(run);
     run.ollama.setResponses([
       step(run, () => exportFx(run)),
-      step(run, () => fauxAssistantMessage(fauxText("the crashed turn is done"))),
       step(run, () => fauxAssistantMessage(fauxText("the other event is done"))),
       step(run, () => fauxAssistantMessage(fauxText("fx1 exported"))),
     ]);
@@ -2718,6 +2753,108 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(await run.nodes()).not.toContain("/obj/fx1");
     expect(await dispatcher.handle(decide(first!, "approved"))).toBe("completed");
     expect(await run.nodes()).toContain("/obj/fx1");
+  });
+
+  test("a call that waited for approval when its event crashed and was given up does not run under the next event, which needs none", async () => {
+    const run = await setup();
+    const paths = recorded(run);
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("the other event is done"))),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 exported"))),
+    ]);
+    const held = envelope({ requires_approval: true, max_attempts: 2 });
+    const [request] = await crashes(run, paths, held, ["asked"]);
+    // Its sidecar does not come up again: no try gets to its turn, and it is dead-lettered.
+    const attach = () => Promise.reject(new Error("the sidecar did not start"));
+    const down = gated(run, { paths, ownerId: "host-b:2", now: later(70), sidecars: { client: (id) => run.supervisor.client(id), get: (id) => run.supervisor.get(id), attach } });
+    expect(await down.dispatcher.handle(new Message_(held, 2))).toBe("retry");
+    expect(await down.dispatcher.handle(new Message_(held, 3))).toBe("dead_lettered");
+    await down.host.close();
+
+    const { requests, dispatcher } = gated(run, { paths, ownerId: "host-b:2", approvalTtlSec: 100, now: later(70) });
+    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" })))).toBe("completed");
+    expect(await run.nodes()).not.toContain("/obj/fx1");
+    expect(run.lines().filter((line) => line.method === "scene.mutate")).toEqual([]);
+    // The next event's own turn is the only one that ran, and nobody was asked again.
+    expect(run.seen).toHaveLength(2);
+    expect(lastUser(run.seen[1])).toContain("evt_test_0002");
+    expect(requests).toEqual([]);
+    // The request that went out still holds: a person may approve it.
+    expect(await dispatcher.handle(decide(request!, "approved"))).toBe("completed");
+    expect(await run.nodes()).toContain("/obj/fx1");
+  });
+
+  test("a call made while an event redid its changes waits for approval still when the host died and another event, which needs none, comes first", async () => {
+    const run = await setup();
+    const paths = recorded(run);
+    let asking = () => {};
+    let gone = () => {};
+    const reached = new Promise<void>((done) => (asking = done));
+    const down = new Promise<void>((done) => (gone = done));
+    const first = run.host({ paths, ownerId: "host-a:1", leaseTtlSec: 60, approvals: { publish: () => (asking(), down) } });
+    const closing = reached.then(() => first.close());
+    run.ollama.setResponses([
+      step(run, create("fx2")),
+      async (context, _options, _state, model: Model<string>) => {
+        await run.supervisor.restart(SESSION);
+        run.seen.push({ model: `${model.provider}/${model.id}`, messages: [...context.messages] });
+        return fauxAssistantMessage(fauxText("staged fx2"));
+      },
+      step(run, () => exportFx(run)), // told of the restart
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+      step(run, () => fauxAssistantMessage(fauxText("the other event is done"))),
+    ]);
+    const held = envelope({ requires_approval: true });
+    const dying = run.dispatcher(first).handle(new Message_(held));
+    await reached;
+    gone();
+    await closing;
+    await dying.catch(() => {});
+
+    const { host, requests, dispatcher } = gated(run, { paths, ownerId: "host-b:2", now: later(70) });
+    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" })))).toBe("completed");
+    expect(await run.nodes()).not.toContain("/obj/fx1");
+    expect((await host.state(SESSION))?.in_flight.map((task) => task.status)).toEqual(["awaiting_approval"]);
+    expect(requests).toHaveLength(1);
+    // The crashed event was finished first, under its own gate.
+    expect(await dispatcher.handle(new Message_(held, 2))).toBe("duplicate");
+  });
+
+  test("a crashed turn with a summary of the session's earlier messages waiting behind it is gone on with, not taken for one whose event was given up", async () => {
+    const run = await setup();
+    const paths = recorded(run);
+    // Every request has a compaction beside it, and none waits for one: the scripted models have a window of 128000.
+    const settings: PiHostOptions["settings"] = { compaction: { enabled: true, reserveTokens: 1000, keepRecentTokens: 1, backgroundTokens: 126_900 } };
+    const first = run.host({ paths, settings, ownerId: "host-a:1", leaseTtlSec: 60, approvals: { publish: async () => {} } });
+    run.ollama.setResponses([
+      step(run, () => fauxAssistantMessage(fauxText(`the event before ${"x ".repeat(3000)}`))),
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+    ]);
+    let asking = () => {};
+    const reached = new Promise<void>((done) => (asking = done));
+    let queued: string[] = [];
+    const undo = beforeAsking(async (harness) => {
+      // The summary waits for the end of the round, which the held call is in.
+      const look = async () => void (queued = (await harness.inspect(BACKGROUND_CONTEXT)).submissions.map((s) => `${s.type} ${s.status}`));
+      await vi.waitFor(async () => (await look(), expect(queued).toContain("write queued")), { timeout: 5000 }).catch(() => {});
+      const closed = sealed(harness);
+      asking();
+      return closed;
+    });
+    expect(await run.dispatcher(first).handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" })))).toBe("completed");
+    const held = envelope({ requires_approval: true });
+    const dying = run.dispatcher(first).handle(new Message_(held));
+    await reached;
+    await first.close();
+    await dying.catch(() => {});
+    undo();
+    expect(queued).toEqual(["input placed", "write queued"]);
+
+    const { requests, dispatcher } = gated(run, { paths, ownerId: "host-b:2", now: later(70) });
+    expect(await dispatcher.handle(new Message_(held, 2))).toBe("completed");
+    expect(requests).toHaveLength(1);
   });
 
   test("a flag set while what a request carries waits to be recorded is in it, and is none of its approval's own", async () => {
