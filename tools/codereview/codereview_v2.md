@@ -72,7 +72,10 @@ Also check the project's own rules, where the change breaks one:
   the session's restriction, never from the pending event's own two fields; whatever takes
   something of an event into a session writes that restriction in the same commit, and nothing
   lifts it; a session takes events of one shot only, the shot of its first event
-  (`refuseOtherShot`), since the record read is the one of the event's own shot; a check that
+  (`refuseOtherShot`), since the record read is the one of the event's own shot; once a session
+  has taken up an event with `requires_approval`, the gated calls of every later event in it
+  wait for approval too, whatever that event's own envelope says, and nothing lifts that
+  (`gated_by`, ADR-051); a check that
   must stop a model request is in
   `guardedModels`, since Pi Durable reports a hook that throws, skips it and sends the request;
 - the cockpit holds no API key and changes no scene. Its `core.py` imports no `bpy`; it runs
