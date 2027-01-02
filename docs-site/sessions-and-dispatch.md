@@ -245,7 +245,8 @@ event's own prompt again, with a note that it is asked again, and that the model
 what this message asks. An event that had changed the scene is told what the host knows of its
 changes: no rollback has dropped them, so it inspects the scene and makes only what is missing
 (a later event may have changed them), or a respawn or a reopened workfile rolled them back, so
-it makes them again (see [Crash recovery](#crash-recovery)).
+it makes them again (see [Crash recovery](#crash-recovery)). An event that had already answered
+when its changes were rolled back is asked again the same way, if another event had its turn since.
 
 Dead letters are described in [Event bus](event-bus.md#dead-letters).
 

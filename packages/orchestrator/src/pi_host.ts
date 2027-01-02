@@ -1144,6 +1144,16 @@ export class PiHost implements SessionHost {
     } else {
       waited = await ask(pending);
     }
+    // Its answer stands, and its changes do not (a restart). A redo's notice names no event, so it
+    // is sent only where the event's own prompt is the last; otherwise the event is asked again.
+    const owed = waited.status === "done" ? (await session.harness.snapshot(TurnDoc, context))?.pending[key] : undefined;
+    if (owed !== undefined && (owed.redo !== undefined || this.#rolledBack(session, owed))) {
+      const redo = owed.redo ?? (owed.restarts ?? 0) + 1;
+      if (!(await this.#goesOn(session, key, `${key}#redo${redo}`))) {
+        pending = await this.#askAgain(session, key, owed);
+        waited = await ask(pending);
+      }
+    }
     const settled = await this.#redoAfterRestarts(session, key, waited);
     if (settled.status === "done") {
       await this.#finish(session, key, "completed");
@@ -1154,8 +1164,9 @@ export class PiHost implements SessionHost {
   }
 
   /**
-   * A continue would go on with this event's own turn. It answers whatever the transcript ends
-   * with, under the gate of the event that sends it, so the newest prompt has to be this event's.
+   * A continue, or a redo's notice, would go on with this event's own turn. It is read after
+   * whatever the transcript ends with, under the gate of the event that sends it, so the newest
+   * prompt has to be this event's.
    * One that went out before the host died has its own outcome, whatever came after it.
    */
   async #goesOn(session: OpenSession, key: string, requestId: string): Promise<boolean> {
@@ -1211,6 +1222,7 @@ export class PiHost implements SessionHost {
       entry.tries = pending.tries + 1;
       entry.again = again;
       delete entry.placed;
+      delete entry.redo; // this prompt is the redo
       if (rolledBack) {
         entry.restarts = restarts;
         delete entry.mutated;

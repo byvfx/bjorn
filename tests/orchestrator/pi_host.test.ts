@@ -3015,7 +3015,7 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
         get: (id) => {
           const sidecar = run.supervisor.get(id);
           if (up || sidecar === undefined) return sidecar;
-          return { ...sidecar, state: () => ({ ...sidecar.state(), status: "starting" }) } as typeof sidecar;
+          return { ...sidecar, state: () => ({ ...sidecar.state(), status: "starting" }) } as unknown as typeof sidecar;
         },
       };
       const { requests, dispatcher } = gated(run, { sidecars });
@@ -3040,6 +3040,42 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
       expect(run.ollama.getPendingResponseCount()).toBe(0); // made again once
       expect(await run.nodes()).toContain("/obj/fx1");
       expect(requests).toEqual([]);
+    });
+
+    test("to make changes again asks its own prompt where the host died before it sent the redo it had recorded", async () => {
+      const run = await setup();
+      const paths = recorded(run);
+      let noted = () => {};
+      const reached = new Promise<void>((done) => (noted = done));
+      const undo = atCommit("entry.redo = next", (harness) => {
+        const closed = sealed(harness);
+        noted();
+        return closed;
+      }, "after");
+      const first = gated(run, { paths, ownerId: "host-a:1", leaseTtlSec: 60 });
+      run.ollama.setResponses([
+        step(run, createFx),
+        async () => {
+          await run.supervisor.restart(SESSION);
+          return fauxAssistantMessage(fauxText("staged fx1"));
+        },
+      ]);
+      const dying = first.dispatcher.handle(new Message_(a()));
+      await reached;
+      await first.host.close();
+      await dying.catch(() => {});
+      undo();
+
+      const second = gated(run, { paths, ownerId: "host-b:2", now: later(70) });
+      run.ollama.setResponses([down]);
+      expect(await second.dispatcher.handle(new Message_(b()))).toBe("retry");
+      run.ollama.setResponses([step(run, createFx), step(run, () => fauxAssistantMessage(fauxText("staged fx1 again")))]);
+      expect(await second.dispatcher.handle(new Message_(a(), 2))).toBe("completed");
+      const told = lastUserText(run.seen.at(-1));
+      expect(told).toContain('Bus event "evt_a"');
+      expect(told).toContain("are gone");
+      expect(run.ollama.getPendingResponseCount()).toBe(0);
+      expect(await run.nodes()).toContain("/obj/fx1");
     });
 
     test("asks its own prompt again after prompts an earlier build sent, which do not say whose they are", async () => {
