@@ -16,7 +16,8 @@ and the CLI's
 The gate holds at the mutation, not at the event. An event with
 `governance.requires_approval: true` runs like any other: the agent inspects, validates and
 renders previews freely. The host stops it only when the agent calls `scene_mutate` with an op
-that cannot be undone cheaply. On an event without the flag nothing is held. With it:
+that cannot be undone cheaply. In a session where no event has had the flag, nothing is held.
+With it:
 
 | Op | Held |
 | :--- | :--- |
@@ -73,6 +74,26 @@ been made before.
 
 A held call is not treated as work in flight by the dispatcher's overlap policy: it may wait
 for a day, and the next scheduled run of the shot must not queue or skip behind it.
+
+## Once gated, a session stays gated
+
+From the first event with the flag that a session takes up, the calls in the table wait for a
+person in every later event of that session, with the flag or without it. This holds for good:
+no command lifts it, and a restart does not end it.
+
+A session keeps one transcript. The first event's prompt stays in it however that event ended,
+so a later event's model may do the export it asks for, and the host cannot tell which prompt
+a call is for.
+
+An agent has one session per shot unless you name another. Of the shipped recipes this concerns
+Nuke's: after `nuke_shot_comp` has run for a shot, an export in a `nuke_plate_comp` run on that shot
+waits too, although that recipe asks for no approval. To run a recipe outside a gated session,
+give it a session of its own with [`bjorn run --session <id>`](bjorn-cli.md#bjorn-run).
+
+!!! note "Sessions from before this rule"
+    A session last used by an older version is gated when it is next opened if an event with the
+    flag is unfinished in it or a call is held. Where neither is left, it is gated from its next
+    event with the flag.
 
 ## The three subjects
 
@@ -231,7 +252,10 @@ approval id and one of four values in `data.decision`:
 | `rejected` | A rejection was handled. |
 | `expired` | An undecided request was dropped. |
 
-Decision lines also carry `decision_by` and the reason.
+Decision lines also carry `decision_by` and the reason. A `requested` line has `data.gated_by`
+when the event itself asked for no approval: the id of the earlier event that
+[gated the session](#once-gated-a-session-stays-gated). In a session an older version left with
+only a held call, it is the idempotency key of the event that made the call.
 
 The host writes these lines for an agent's held call. For [a tool's request](#a-tools-own-request)
 the CLI writes them, to the audit log of the machine it runs on: `bjorn approval request`

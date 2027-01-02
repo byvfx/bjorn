@@ -120,7 +120,7 @@ The `governance` block holds the four fields a recipe can set. All four are requ
 | Field | Meaning |
 | :--- | :--- |
 | `auth_scope` | List of scope strings copied to the envelope. |
-| `requires_approval` | `true` makes the run stop at the [approval gate](approvals.md) before an export, a workflow queue, or a cook or render that is not a preview. |
+| `requires_approval` | `true` makes the run stop at the [approval gate](approvals.md) before an export, a workflow queue, or a cook or render that is not a preview, and [every later run in its session](approvals.md#once-gated-a-session-stays-gated) with it. `false` holds nothing unless an earlier run gated the session. |
 | `routing_policy` | `local_only` or `allow_cloud_escalation`. `local_only` blocks cloud model escalation. |
 | `content_flags` | List of lowercase tokens such as `nudity`, `gore` or `talent_nda`. Any flag forces local-only routing. The flags in the [shot's record](routing-and-content-flags.md#the-shots-record) are added to these. |
 
