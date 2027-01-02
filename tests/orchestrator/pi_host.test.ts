@@ -38,6 +38,7 @@ import {
   currentPlatform,
   shotSessionId,
 } from "../../packages/orchestrator/src/index.ts";
+import { openRequests } from "../../packages/cli/src/approve.ts";
 import { listSessionIds, readSession, sessionDetail, sessionLine } from "../../packages/cli/src/sessions.ts";
 import { approvalDecision, webhookMessage } from "../../packages/orchestrator/src/approvals.ts";
 import { type EnvelopeOverrides, SHOT, bytes, envelope, shotRecord, writeShotRecord } from "./envelopes.ts";
@@ -2135,7 +2136,8 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
   test("a request nobody decides expires: the call is dropped and a late approval runs nothing", async () => {
     const run = await setup();
     let now = new Date("2026-12-08T10:00:00Z");
-    const { host, requests, dispatcher } = gated(run, { approvalTtlSec: 60, now: () => now });
+    let waiting = true;
+    const { host, requests, dispatcher } = gated(run, { approvalTtlSec: 60, now: () => now, decisionsWaiting: async () => waiting });
     run.ollama.setResponses([
       step(run, () => exportFx(run)),
       step(run, () => fauxAssistantMessage(fauxText("waiting"))),
@@ -2144,8 +2146,12 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     await dispatcher.handle(new Message_(envelope({ requires_approval: true })));
     expect(requests[0]?.payload.expires_at).toBe("2026-12-08T10:01:00Z");
     now = new Date("2026-12-08T10:02:00Z");
-    // Whatever comes next for the session drops it: a replay of the event, though it runs nothing.
+    // Some decision is still on its way, which may be this call's: nothing is dropped until it has come.
     expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true }), 2))).toBe("duplicate");
+    expect(decisions(run)).toEqual(["requested"]);
+    waiting = false;
+    // Whatever comes next for the session drops it: a replay of the event, though it runs nothing.
+    expect(await dispatcher.handle(new Message_(envelope({ requires_approval: true }), 3))).toBe("duplicate");
     expect(decisions(run)).toEqual(["requested", "expired"]);
     expect((await host.state(SESSION))?.in_flight).toEqual([]);
     expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" })))).toBe("completed");
@@ -2179,6 +2185,34 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
       expect(approved?.data).toMatchObject(runs ? { ran: true } : { ran: false, expired: true });
       expect(decisions(run)).toEqual(["requested", "approved"]);
     }
+  });
+
+  test.each([
+    ["runs its call, made in time", "2026-12-08T10:00:59Z", async () => true, { ran: true }],
+    ["runs nothing, made too late", "2026-12-08T10:01:30Z", async () => true, { ran: false, expired: true }],
+    ["runs its call, made in time, though the bus could not say that it waits", "2026-12-08T10:00:59Z", () => Promise.reject(new Error("no responders")), { ran: true }],
+    ["runs its call, made in time, though the bus did not even say why not", "2026-12-08T10:00:59Z", () => Promise.reject(), { ran: true }],
+  ])("a decision that waits while another event of its session is handled after the expiry %s", async (_what, decided, decisionsWaiting, said) => {
+    const run = await setup();
+    let now = new Date("2026-12-08T10:00:00Z");
+    const { host, requests, dispatcher } = gated(run, { approvalTtlSec: 60, now: () => now, decisionsWaiting });
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("waiting"))),
+      step(run, () => fauxAssistantMessage(fauxText("the next event"))),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 exported"))),
+    ]);
+    await dispatcher.handle(new Message_(envelope({ requires_approval: true })));
+    now = new Date("2026-12-08T10:05:00Z");
+    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" })))).toBe("completed");
+    expect(await run.nodes()).not.toContain("/obj/fx1");
+    expect((await host.state(SESSION))?.in_flight).toMatchObject([{ status: "awaiting_approval" }]);
+
+    expect(await dispatcher.handle(decide(requests[0]!, "approved", null, new Date(decided)))).toBe("completed");
+    expect((await run.nodes()).includes("/obj/fx1")).toBe(said.ran);
+    expect((await host.state(SESSION))?.in_flight).toEqual([]);
+    expect(decisions(run)).toEqual(["requested", "approved"]);
+    expect(run.lines().findLast((line) => line.kind === "approval_decision")?.data).toMatchObject(said);
   });
 
   test("a decision that does not say who decided is dead-lettered, runs nothing, and leaves its key to the real one", async () => {
@@ -2611,6 +2645,79 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     await host.close();
     await leftByAnEarlierBuild(run, (turns) => (restricted = JSON.parse(JSON.stringify(turns.restricted ?? null))));
     expect(restricted).toBeNull();
+  });
+
+  test.each<[string, ("asked" | "unasked")[]]>([
+    ["with no request made", ["unasked"]],
+    ["twice with no request made", ["unasked", "unasked"]],
+    ["as its request was on its way", ["asked"]],
+    ["with no request made since it was made again", ["asked", "unasked"]],
+  ])("a call that ran out %s is asked for with a fresh expiry by the replay, though an unrelated decision waits", async (_label, when) => {
+    const run = await setup();
+    const paths = recorded(run);
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 exported"))),
+    ]);
+    const held = envelope({ requires_approval: true });
+    const sent = await crashes(run, paths, held, when);
+    expect(sent).toHaveLength(when.filter((asks) => asks === "asked").length);
+    const now = later((when.length - 1) * 120 + 190); // the last stored call ran out after 100 s
+    const { host, requests, dispatcher } = gated(run, { paths, ownerId: "host-b:2", approvalTtlSec: 100, now, decisionsWaiting: async () => true });
+    expect(await dispatcher.handle(new Message_(held, when.length + 1))).toBe("completed");
+    expect(requests).toHaveLength(1);
+    const until = Date.parse(String(requests[0]!.payload.expires_at));
+    expect(until).toBeGreaterThan(now().getTime());
+    expect(openRequests([...sent, requests[0]!], now())).toEqual(requests); // what `bjorn approve` offers
+    expect(run.lines().findLast((line) => line.kind === "approval_decision")?.data).toMatchObject({ decision: "requested", expires_at: requests[0]!.payload.expires_at });
+    const [task, ...others] = (await host.state(SESSION))!.in_flight;
+    expect(others).toEqual([]);
+    expect(Date.parse(task!.started_at) + task!.timeout_sec * 1000).toBe(until);
+    expect(await dispatcher.handle(decide(requests[0]!, "approved", null, now()))).toBe("completed");
+    expect(await run.nodes()).toContain("/obj/fx1");
+  });
+
+  test("a call that ran out, whose replay cannot ask for it again, is dropped once no decision waits", async () => {
+    const run = await setup();
+    const paths = recorded(run);
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 waits for approval"))),
+      step(run, () => fauxAssistantMessage(fauxText("the other event is done"))),
+    ]);
+    const held = envelope({ requires_approval: true });
+    const [first] = await crashes(run, paths, held, ["asked"]);
+    let waiting = true;
+    const publish = () => Promise.reject(new Error("no responders"));
+    const last = run.host({ paths, ownerId: "host-b:2", approvalTtlSec: 100, now: later(190), decisionsWaiting: async () => waiting, approvals: { publish } });
+    expect(await run.dispatcher(last).handle(new Message_(held, 2))).toBe("completed");
+    const [task, ...others] = (await last.state(SESSION))!.in_flight; // a decision made in time may still come
+    expect(others).toEqual([]);
+    expect(Date.parse(task!.started_at) + task!.timeout_sec * 1000).toBe(Date.parse(String(first!.payload.expires_at)));
+    waiting = false;
+    expect(await run.dispatcher(last).handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" })))).toBe("completed");
+    expect((await last.state(SESSION))?.in_flight).toEqual([]);
+    expect(decisions(run).at(-1)).toBe("expired");
+  });
+
+  test("a call made again that ran out unasked is kept while a decision waits: it may be the one on its first request", async () => {
+    const run = await setup();
+    const paths = recorded(run);
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, () => fauxAssistantMessage(fauxText("the crashed turn is done"))),
+      step(run, () => fauxAssistantMessage(fauxText("the other event is done"))),
+      step(run, () => fauxAssistantMessage(fauxText("fx1 exported"))),
+    ]);
+    const held = envelope({ requires_approval: true });
+    const [first] = await crashes(run, paths, held, ["asked", "unasked"]);
+    const { host, dispatcher } = gated(run, { paths, ownerId: "host-b:2", approvalTtlSec: 100, now: later(310), decisionsWaiting: async () => true });
+    await host.recordKey(held, "failed"); // dead-lettered: no turn makes the call again
+    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002", requires_approval: true })))).toBe("completed");
+    expect(await run.nodes()).not.toContain("/obj/fx1");
+    expect(await dispatcher.handle(decide(first!, "approved"))).toBe("completed");
+    expect(await run.nodes()).toContain("/obj/fx1");
   });
 
   test("a flag set while what a request carries waits to be recorded is in it, and is none of its approval's own", async () => {
@@ -3524,6 +3631,31 @@ describe("handoffs (6.9, ADR-029)", { timeout: 120_000 }, () => {
     expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002", requires_approval: true })))).toBe("completed");
     expect(await dispatcher.handle(new Message_(approvalDecision(requests[1]!, "rejected", "cli:tester", "not yet", new Date())))).toBe("completed");
     expect(published).toHaveLength(1);
+  });
+
+  test("an approved export whose resume turn waits for its retry is handed on, though another event is handled after the expiry", async () => {
+    const run = await setup();
+    let now = new Date("2026-12-08T10:00:00Z");
+    const requests: EventEnvelope[] = [];
+    const approvals = { publish: async (request: EventEnvelope) => void requests.push(request) };
+    const { published, dispatcher } = handing(run, { approvals, approvalTtlSec: 60, now: () => now, decisionsWaiting: async () => true });
+    run.ollama.setResponses([
+      step(run, () => exportFx(run)),
+      step(run, said("fx waits for approval")),
+      () => fauxAssistantMessage([], { stopReason: "error", errorMessage: "no such model" }),
+      step(run, said("the next event")),
+      step(run, said("fx exported")),
+    ]);
+    await dispatcher.handle(new Message_(envelope({ requires_approval: true })));
+    const decision = approvalDecision(requests[0]!, "approved", "cli:tester", null, now);
+    expect(await dispatcher.handle(new Message_(decision))).toBe("retry");
+    expect(published).toEqual([]);
+
+    now = new Date("2026-12-08T10:05:00Z");
+    expect(await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" })))).toBe("completed");
+    expect(await dispatcher.handle(new Message_(decision, 2))).toBe("completed");
+    expect(published.map((handoff) => handoff.payload.parameters)).toMatchObject([{ artifact_uri: exported(run) }]);
+    expect(run.lines().filter((line) => line.method === "scene.mutate")).toHaveLength(1);
   });
 
   test("a crashed event that the next owner finishes hands its file on as its own event, not the new one's", async () => {

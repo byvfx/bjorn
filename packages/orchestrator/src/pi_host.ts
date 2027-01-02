@@ -373,6 +373,12 @@ export interface PiHostOptions {
    * `requires_approval` makes that needs approval is refused, never run.
    */
   approvals?: ApprovalPublisher;
+  /**
+   * Whether a decision is still on its way to this host: not delivered yet, or handed back for
+   * later. While one is, no held call is dropped for having expired, since a decision made in
+   * time counts however late it comes. Without it, expiry goes by the clock alone.
+   */
+  decisionsWaiting?: () => Promise<boolean>;
   /** How long a request stays open: `expires_at`. Default 24 hours. */
   approvalTtlSec?: number;
   /** agents.json's handoffs, their recipes read (`Handoffs.load`). Needs `events`. */
@@ -776,7 +782,7 @@ export class PiHost implements SessionHost {
     // The decision being handled is left for #runDecision, which judges it by when it was made.
     const deciding = decidedCall(envelope);
     const due = (held: HeldCall) => Date.parse(held.expires_at) <= now.getTime() && held.approval_id !== deciding;
-    if (Object.values(turns?.held ?? {}).some(due)) {
+    if (Object.values(turns?.held ?? {}).some(due) && !(await this.#decisionsWaiting())) {
       await this.#dropExpired(session, due);
       state = (await session.harness.snapshot(AppStateDoc, context))?.state ?? state;
     }
@@ -784,6 +790,20 @@ export class PiHost implements SessionHost {
     if (owed === undefined || !recover) return state; // not recovered now: still owed, to the next event
     await this.#recover(session, state, envelope, owed);
     return (await session.harness.snapshot(AppStateDoc, context))?.state ?? null;
+  }
+
+  /**
+   * Whether a decision may still be on its way: it may be one made in time, on a call that is due.
+   * Where that cannot be found out the answer is yes: a call kept until the session's next event
+   * costs less than an approved one that never runs.
+   */
+  async #decisionsWaiting(): Promise<boolean> {
+    try {
+      return (await this.#options.decisionsWaiting?.()) ?? false;
+    } catch (error) {
+      process.emitWarning(`could not find out whether a decision is waiting, so no expired call is dropped: ${String(error)}`);
+      return true;
+    }
   }
 
   /** Requests nobody decided in time: the call never runs, and its in_flight entry goes. */
@@ -1787,7 +1807,18 @@ export class PiHost implements SessionHost {
     }
     const now = this.#now();
     const ttl = this.#options.approvalTtlSec ?? APPROVAL_TTL_SEC;
-    const expiresAt = stored?.expires_at ?? utcTimestamp(new Date(now.getTime() + ttl * 1000));
+    // One that ran out is still held where a decision waits (#settleOwed). Asked for with the expiry
+    // it had, no approval could run it: it is open as long as a new one. One that ran has had its approval.
+    const ranOut = stored !== undefined && stored.ran === undefined && Date.parse(stored.expires_at) <= now.getTime();
+    const expiresAt = stored !== undefined && !ranOut ? stored.expires_at : utcTimestamp(new Date(now.getTime() + ttl * 1000));
+    const openUntil = (until: string) =>
+      session.root.commit(async (tx) => {
+        const call = (await tx.doc(TurnDoc)).held?.[id];
+        if (call !== undefined) call.expires_at = until;
+        const task = (await tx.doc(AppStateDoc)).state?.in_flight.find((entry) => entry.task_id === taskId);
+        if (task !== undefined) Object.assign(task, { started_at: utcTimestamp(new Date(Date.parse(until) - ttl * 1000)), timeout_sec: ttl });
+      }, context);
+    if (ranOut) await openUntil(expiresAt);
     // Made as it is sent: a person may set a flag, or the sidecar restart, while the call is stored.
     const request = async () => {
       const { routing_policy, content_flags } = await this.#ask(session, id, event);
@@ -1816,18 +1847,29 @@ export class PiHost implements SessionHost {
           action_summary: summary,
           // A replayed turn asks with the preview the event has by then, which counts only if
           // this is the request's first send: one sent before stands as it was (the bus drops a
-          // second within its duplicate window, and `bjorn approve` lists an approval id's first).
+          // second within its duplicate window, and `bjorn approve` lists an approval id's first that is open).
           preview_uri: this.#previewOf(session, event) ?? null,
           expires_at: expiresAt,
         },
         now,
       );
     };
+    const requested = () =>
+      this.#write(session, event.trace_id, {
+        level: "info",
+        kind: "approval_decision",
+        event_id: event.event_id,
+        idempotency_key: event.idempotency_key,
+        data: { approval_id: id, decision: "requested", action: summary, expires_at: expiresAt },
+      });
     if (stored !== undefined && stored.asked !== null) {
       try {
         await publisher.publish(await request());
+        if (ranOut) requested(); // a request of its own, with its own expiry
       } catch (error) {
-        // It may have been sent before the replay: the call stays held, as asked.
+        // It may have been sent before the replay: the call stays held, as asked. One that ran out
+        // has only a decision made in time to wait for: it is open no longer than it was.
+        if (ranOut) await openUntil(stored.expires_at);
         process.emitWarning(`the approval request ${id} could not be sent again: ${(error as Error).message}`);
       }
       return answer();
@@ -1882,13 +1924,7 @@ export class PiHost implements SessionHost {
       }, context);
       return errorResult(`scene.mutate needs approval (${summary}), and the request could not be sent: ${(error as Error).message}`);
     }
-    this.#write(session, event.trace_id, {
-      level: "info",
-      kind: "approval_decision",
-      event_id: event.event_id,
-      idempotency_key: event.idempotency_key,
-      data: { approval_id: id, decision: "requested", action: summary, expires_at: expiresAt },
-    });
+    requested();
     return answer();
   }
 

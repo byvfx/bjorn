@@ -67,8 +67,9 @@ the orchestrator always gives its host one, on `VFX_APPROVALS`.
 
 The approval id is `apr_` and 26 hex digits of a hash of the event's idempotency key and the
 call's task id. A replayed turn therefore asks with the same id, and the bus drops the repeat
-inside its duplicate window. If the repeat cannot be published the call stays held, since the
-first may have reached somebody; it is taken back when no request had been made before.
+inside its duplicate window, unless it has a new expiry. If the repeat cannot be published the
+call stays held, since the first may have reached somebody; it is taken back when no request had
+been made before.
 
 A held call is not treated as work in flight by the dispatcher's overlap policy: it may wait
 for a day, and the next scheduled run of the shot must not queue or skip behind it.
@@ -115,7 +116,7 @@ event rendered before the hold, or `null` when it rendered none (see
 [its session's](routing-and-content-flags.md#a-restricted-event-restricts-its-session). The request's envelope
 keeps the event's trace, session, pipeline and governance, with those flags joined in,
 names the event as
-`parent_event_id`, and uses `<approval_id>:requested` as its idempotency key.
+`parent_event_id`, and uses `<approval_id>:requested:<expires_at>` as its idempotency key.
 
 ## The preview
 
@@ -212,9 +213,11 @@ A request stays open for 24 hours by default; `expires_at` is set when the call 
 stored. Expiry is judged by the decision's own `timestamp`, so a timely decision that reaches
 a busy host late still counts.
 
-A request nobody decides is dropped at the session's next event after `expires_at`: the stored
-call and its `in_flight` entry go, and the call never runs. `bjorn approve` no longer lists
-it.
+A request nobody decides is dropped at the session's next event after `expires_at`, once no
+decision is still on its way to the orchestrator: the stored call and its `in_flight` entry go,
+and the call never runs. `bjorn approve` no longer lists it. A turn replayed after a crash that
+finds its call still stored past `expires_at` asks for it again with a new one, and
+`bjorn approve` lists that request in place of the one that ran out.
 
 ## The audit trail
 

@@ -1,7 +1,8 @@
 // One shot's orchestrator on a live JetStream (spec 5.10, ADR-026): it runs its shot's events and
 // acks another shot's unrun and unrecorded, as it does a tool's decision (ADR-046), and `bjorn
 // workers` reaches it over core NATS request/reply: status, ping and restart, with silence for a
-// shot it does not serve.
+// shot it does not serve. A call approved in time runs though another event of its session comes
+// first after the expiry.
 //
 // Needs `pnpm bus:up`; SKIP_NATS_TESTS=1 skips it (see tests/contract/jetstream.test.ts).
 import { randomUUID } from "node:crypto";
@@ -9,7 +10,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createModels } from "@earendil-works/pi-ai/models";
-import { fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi-ai/providers/faux";
+import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { type ConsumerConfig, type JetStreamClient, type JetStreamManager, jetstream, jetstreamManager } from "@nats-io/jetstream";
 import { type NatsConnection, NoRespondersError, connect } from "@nats-io/transport-node";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
@@ -176,6 +177,77 @@ describe.skipIf(process.env.SKIP_NATS_TESTS === "1")("one shot's orchestrator on
     expect(listSessionIds(join(dir, "sessions"))).toEqual(sessions);
     // The tool reads its decision off the stream all the same.
     expect(await bjorn(["approval", "wait", id], streams().io)).toBe(0);
+  });
+
+  test("a call approved in time runs, though another event of its session is handled first after the expiry", async () => {
+    const session = `pi_sess_usd_${target.show}_sq010_sh010`;
+    const trace = `trc_${run}_held`;
+    const event = (name: string, overrides: Partial<Parameters<typeof envelope>[0]> = {}) =>
+      envelope({ event_id: `evt_${run}_${name}`, topic, key: `sh010:layout:usd:${run}:${name}`, session, shot: target, workfile: join(dir, "shows", "sh010_layout_v001.usda"), ...overrides });
+    const publish = (sent: ReturnType<typeof envelope>) => js.publish(topic, bytes(sent), { msgID: sent.durability.idempotency_key });
+    const processed = async (key: string) => expect((await orchestrator.host.state(session))?.processed_keys[key]?.status).toBe("completed");
+    const lines = () => readFileSync(join(dir, "logs", "audit.jsonl"), "utf8").split("\n").filter(Boolean).map((text) => JSON.parse(text) as { kind: string; idempotency_key?: string; trace_id?: string; data?: Record<string, unknown> });
+    const waits = (key: string) => lines().some((line) => line.idempotency_key === key && line.data?.waits === true);
+    let finishLong = () => {};
+    const long = new Promise<void>((done) => (finishLong = done));
+    const calls = ollama.state.callCount;
+    ollama.setResponses([
+      fauxAssistantMessage(
+        fauxToolCall("scene_mutate", {
+          ops: [
+            { op: "create_node", parent: "/obj", node_type: "null", name: "approved_fx" },
+            { op: "export", target: "/obj/approved_fx", output_uri: join(dir, "shows", "exports", "sh010_fx_v001.usd"), frame_range: [1001, 1002] },
+          ],
+        }),
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage(fauxText("fx waits for approval")),
+      async () => {
+        await long;
+        return fauxAssistantMessage(fauxText("the long event is done"));
+      },
+      fauxAssistantMessage(fauxText("the other event is done")),
+      fauxAssistantMessage(fauxText("fx exported")),
+    ]);
+
+    // The decision repeats its event's backoff: handed back as busy, it comes again after the other event does.
+    const held = event("held", { trace_id: trace, requires_approval: true, backoff_ms: 6_000 });
+    const next = event("next", { backoff_ms: 1_000 });
+    await publish(held);
+    await vi.waitFor(() => processed(held.durability.idempotency_key), { timeout: 30_000, interval: 100 });
+    const id = String(lines().find((line) => line.trace_id === trace && line.data?.decision === "requested")?.data?.approval_id);
+    toolIds.add(id);
+
+    const RealDate = Date;
+    try {
+      await publish(event("long"));
+      await vi.waitFor(() => expect(ollama.state.callCount).toBe(calls + 3), { timeout: 30_000, interval: 50 });
+      expect(await bjorn(["approve", trace], streams().io)).toBe(0);
+      await vi.waitFor(() => expect(waits(`${id}:approved`)).toBe(true), { timeout: 15_000, interval: 50 });
+      await publish(next);
+      await vi.waitFor(() => expect(waits(next.durability.idempotency_key)).toBe(true), { timeout: 15_000, interval: 50 });
+      // The request runs out (24 hours) while its decision waits for the session.
+      const day = 25 * 3600_000;
+      vi.stubGlobal(
+        "Date",
+        class extends RealDate {
+          constructor(...args: [] | [number | string | Date]) {
+            super(...((args.length === 0 ? [RealDate.now() + day] : args) as [number]));
+          }
+          static override now = () => RealDate.now() + day;
+        },
+      );
+      finishLong();
+      await vi.waitFor(() => processed(`${id}:approved`), { timeout: 40_000, interval: 100 });
+    } finally {
+      finishLong();
+      vi.unstubAllGlobals();
+    }
+    const order = lines().filter((line) => line.kind === "event_received" && line.data?.waits !== true).map((line) => line.idempotency_key);
+    expect(order).toContain(next.durability.idempotency_key); // else the decision came first, and this shows nothing
+    expect(order.lastIndexOf(next.durability.idempotency_key)).toBeLessThan(order.lastIndexOf(`${id}:approved`));
+    const decisions = lines().filter((line) => line.kind === "approval_decision" && line.data?.approval_id === id).map(({ data }) => [data?.decision, data?.ran]);
+    expect(decisions).toEqual([["approved", true]]); // the log turned over with the day: its "requested" is in the one before
   });
 
   test("bjorn workers status, ping and restart reach it; a shot it does not serve gets silence", async () => {

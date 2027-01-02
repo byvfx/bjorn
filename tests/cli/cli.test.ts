@@ -10,7 +10,9 @@ import { EventEnvelope, type Recipe } from "@vfx-harness/contracts";
 import { afterEach, describe, expect, test } from "vitest";
 import {
   ApprovalError,
+  askedById,
   chooseRequest,
+  decidedInTime,
   describeRequest,
   openRequests,
   previewLine,
@@ -413,6 +415,20 @@ describe("bjorn approve / reject: which request a decision answers", () => {
     const again = request("apr_again", "trc_a");
     expect(openRequests([answeredOff, again], NOW)).toEqual([again]);
     expect(chooseRequest([answeredOff, again], "trc_a", NOW)).toBe(again);
+  });
+
+  test("a request asked again with a new expiry once the first ran out undecided is the open one", () => {
+    const first = request("apr_again", "trc_a", "2026-12-08T10:00:00Z");
+    const renewed = approvalRequest(source("apr_again", "trc_a", "2026-12-09T12:00:00Z"), new Date("2026-12-08T12:00:00Z"));
+    const now = new Date("2026-12-08T13:00:00Z");
+    expect(openRequests([first, renewed], now)).toEqual([renewed]);
+    const answer = approvalDecision(chooseRequest([first, renewed], "trc_a", now, "apr_again"), "approved", "cli:u", null, now);
+    expect(askedById([first, renewed, answer]).get("apr_again")).toEqual({ request: renewed, decision: answer });
+    expect(openRequests([first, renewed, answer], now)).toEqual([]);
+    // One decided in time stands, though the host asked again before it had the decision.
+    const intime = approvalDecision(first, "approved", "cli:u", null, new Date("2026-12-08T09:00:00Z"));
+    expect(openRequests([first, intime, renewed], now)).toEqual([]);
+    expect([...decidedInTime([first, intime, renewed])]).toEqual(["apr_again"]);
   });
 
   test("a trace with two open requests needs --approval", () => {

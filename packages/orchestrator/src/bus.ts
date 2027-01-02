@@ -77,6 +77,15 @@ export function forShot(dispatcher: MessageHandler, target: { show: string; sequ
   };
 }
 
+/**
+ * Whether a durable consumer has messages it has not handled: not delivered yet, or delivered and
+ * not answered, one handed back for later among them. It throws where there is no such consumer.
+ */
+export async function hasUnhandled(jsm: JetStreamManager, stream: string, durable: string): Promise<boolean> {
+  const { num_pending, num_ack_pending } = await jsm.consumers.info(stream, durable);
+  return num_pending + num_ack_pending > 0;
+}
+
 export interface ConsumeOptions {
   js: JetStreamClient;
   jsm: JetStreamManager;

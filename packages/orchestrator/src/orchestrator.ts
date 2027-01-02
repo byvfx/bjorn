@@ -11,7 +11,7 @@ import { processOwnerId } from "./app_state.ts";
 import { APPROVALS_STREAM, jetStreamApprovals } from "./approvals.ts";
 import { type Handoffs, jetStreamEvents } from "./handoffs.ts";
 import type { AuditLog } from "./audit_log.ts";
-import { JetStreamDeadLetters, consumeEvents, forShot } from "./bus.ts";
+import { JetStreamDeadLetters, consumeEvents, forShot, hasUnhandled } from "./bus.ts";
 import { WorkerControl, serveWorkerControl, targetText } from "./control.ts";
 import { Dispatcher, type DispatcherOptions } from "./dispatcher.ts";
 import type { PathResolver } from "./path_map.ts";
@@ -131,6 +131,7 @@ export async function startOrchestrator(options: OrchestratorOptions): Promise<R
   }
 
   const js = jetstream(nc);
+  const durables = durableNames(target);
   let jsm: JetStreamManager;
   let host: PiHost | undefined;
   let control: Subscription;
@@ -157,6 +158,7 @@ export async function startOrchestrator(options: OrchestratorOptions): Promise<R
       dataDir: options.dataDir,
       ownerId: id,
       approvals: jetStreamApprovals(js),
+      decisionsWaiting: () => hasUnhandled(jsm, APPROVALS_STREAM, durables.decisions),
       events: jetStreamEvents(js),
       ...(options.handoffs === undefined ? {} : { handoffs: options.handoffs }),
       ...(options.leaseTtlSec === undefined ? {} : { leaseTtlSec: options.leaseTtlSec }),
@@ -184,7 +186,6 @@ export async function startOrchestrator(options: OrchestratorOptions): Promise<R
     }),
     target,
   );
-  const durables = durableNames(target);
   const abort = new AbortController();
   const consuming = [
     consumeEvents({ js, jsm, dispatcher, durable: durables.events, consumerConfig: options.consumerConfig, signal: abort.signal }),
