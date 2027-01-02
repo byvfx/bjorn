@@ -3000,18 +3000,25 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
       expect(await run.nodes()).not.toContain("/obj/fx9");
     });
 
-    test("an event tried again in another workfile than its first try's asks for its export there", async () => {
+    test.each([
+      ["an event", false],
+      ["an event that needs approval itself (#124)", true],
+    ])("%s tried again in another workfile than its first try's asks for its export there, and has it run there", async (_which, requires_approval) => {
       const run = await setup();
       const { requests, dispatcher } = gated(run, { sidecars: run.supervisor });
       run.ollama.setResponses([says(run, "on v001"), down]);
       expect(await dispatcher.handle(new Message_(envelope({ key: KEY3, event_id: "evt_first", workfile: layout(run, "v001") })))).toBe("completed");
-      expect(await dispatcher.handle(new Message_(bare(open())))).toBe("retry");
+      expect(await dispatcher.handle(new Message_(bare(open({ requires_approval }))))).toBe("retry");
       run.ollama.setResponses([down]);
       expect(await dispatcher.handle(new Message_(flagged({ workfile: layout(run, "v002") })))).toBe("retry");
       run.ollama.setResponses([step(run, () => exportLate(run)), says(run, "fx9 waits")]);
-      expect(await dispatcher.handle(new Message_(bare(open()), 2))).toBe("completed");
+      expect(await dispatcher.handle(new Message_(bare(open({ requires_approval })), 2))).toBe("completed");
       expect(run.supervisor.get(SESSION)?.workfile).toBe(layout(run, "v002"));
       expect(requests.map((request) => request.pipeline.workfile)).toEqual([layout(run, "v002")]);
+      run.ollama.setResponses([says(run, "done")]);
+      expect(await dispatcher.handle(decide(requests[0]!, "approved"))).toBe("completed");
+      expect(run.supervisor.get(SESSION)?.workfile).toBe(layout(run, "v002"));
+      expect(await run.nodes()).toContain("/obj/fx9");
     });
 
     /** What an earlier build kept: no mark on the session, and an approval only for the events that needed one. */

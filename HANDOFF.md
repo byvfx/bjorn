@@ -105,6 +105,10 @@ What the user decided and a session has to know:
   `qwen3:14b`, is not installed in Ollama. A handoff made meanwhile is `local_only` and restricts
   the next agent's session for good ("For good, no lift"), so write the record before a shot's
   first run. A warning from `bjorn run` where it is missing is proposed in #126.
+- **Once an event of a session needed approval, every later export, final render and queued workflow
+  in it waits for a person, for good** (ADR-051, 2027-01-01, #145). Of the shipped recipes it touches
+  only Nuke's session; `--session` gives a recipe one of its own. `bjorn run` says an export will wait
+  by the recipe alone, so `bjorn_run` of `bjorn mcp` has to read the session's `gated_by` to say it.
 - `frames` includes the handles, `handles` says how many. `content_flags` left out means nobody has
   said, and is read as flagged. A tool's `suggested` sits beside `gate`, never in it: a gate is a
   person's.
@@ -148,17 +152,11 @@ What the user decided and a session has to know:
 
 ## Open, not started
 
-- **An export that needs approval can still run with none, where the model strays (#145).** A failed
-  event's prompt stays in the session's transcript, and a call has the gate of the event whose turn
-  runs. The host's own ways into this are closed (#140, #142, #146; log, 2027-01-01). The issue has
-  two directions, neither tried: put a plan to the user before code. How often a real model does it
-  is not measured.
-- **The orchestrator area's pass is due:** #105, #136, #137, #141, #144, and #145 above. Of #144,
+- **The orchestrator area's pass is due:** #105, #136, #137, #141, #144, #150, #151, #152, #153. Of #144,
   what is left is that the next event runs on a scene without the changes; a redo that was recorded
-  and not sent is asked for by its own event's prompt since #146.
-- **A bug in the approval gate** (log, 12-20): an event keeps the workfile it was admitted in, so one
-  that is retried after another event moved its session works and previews in the new workfile, and
-  its approved export then runs in the old one (`PendingEvent.workfile`, `pi_host.ts`): #124.
+  and not sent is asked for by its own event's prompt since #146. #151 is what #145's fix leaves: a
+  session whose event that needed approval had finished before the upgrade is not gated until its
+  next one. #141 and #153 are one rule written twice, which a decision's expiry is judged by.
 - **A docs page that follows `sh010`'s comp run end to end**, for learning the harness: #129.
 - **Known gaps:** a session's lease has no cross-process lock, so two orchestrators on one sessions
   folder could both take an expired one. A message whose last delivery (the 250th) ends with the
