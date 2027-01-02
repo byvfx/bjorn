@@ -52,6 +52,7 @@ import {
   ERROR_CODES,
   errorCodeName,
 } from "@vfx-harness/contracts";
+import { ENVELOPE_DEFAULTS } from "@vfx-harness/cron-bridge";
 import type { z } from "zod";
 import { type Agents, type NamedAgent, agentWorkfile } from "./agents.ts";
 import {
@@ -144,7 +145,7 @@ export type PendingEvent = {
   mutated?: boolean;
   /** The sidecar process the event's changes were made in (`<pid>@<endpoint>`). */
   sidecar?: string;
-  /** The session's workfile when the event was admitted: a crashed turn goes on in it. */
+  /** The session's workfile when the event's latest try was admitted: a crashed turn goes on in it, and its held call runs there. */
   workfile?: string;
   /** Its workfile was opened again after its changes, which rolled them back: the model redoes them. */
   reopened?: boolean;
@@ -166,10 +167,11 @@ export type PendingEvent = {
   artifact_failed?: boolean;
   /**
    * What a handoff's event takes from this one's envelope (6.9), kept since a crashed turn is
-   * finished without it. It names the shot whose record `#governance` reads.
+   * finished without it. It names the shot whose record `#governance` reads, and is what a request
+   * is built from where an earlier build kept no `gate` (`gateKept`).
    */
   origin?: HandoffOrigin;
-  /** Set for an event with `requires_approval`: what a request for one of its calls is built from. */
+  /** Set for an event taken up in a session that is `gated_by` one: what a request for one of its calls is built from. */
   gate?: GateContext;
   /**
    * What the event says of itself is on the session (6.14). Not set by an earlier build, which
@@ -209,6 +211,8 @@ type GateContext = {
   max_attempts: number;
   backoff_ms: number;
   ttl_sec: number;
+  /** The event the session is `gated_by`, where this one's own envelope asks for no approval: why its calls wait. */
+  gated_by?: string;
 };
 
 /** A scene.mutate held for approval (guardrail 4): it runs on `workflow.approved`, or never. */
@@ -255,6 +259,13 @@ type TurnState = {
   workfile_changed?: boolean;
   /** An event with a content flag, or a `local_only` one, was taken up: so is every later one, for good (6.14). */
   restricted?: SessionRestriction;
+  /**
+   * The first event that needed approval: the gated calls of every event from then on wait for a
+   * person, for good (5.10). Its prompt stays in the transcript however it ended, so a later
+   * event's model may do its work, and nothing in a call says which event it is for. The event's
+   * id, or its key where an earlier build left only its held call (`gateByUnfinished`).
+   */
+  gated_by?: string;
 };
 
 /** What tells a file written again from the one that was opened: where it is, when it was last written, how long it is. */
@@ -373,8 +384,8 @@ export interface PiHostOptions {
   settings?: HarnessSettings;
   now?: () => Date;
   /**
-   * Where `workflow.approval_requested` goes (VFX_APPROVALS). Without it, a call an event with
-   * `requires_approval` makes that needs approval is refused, never run.
+   * Where `workflow.approval_requested` goes (VFX_APPROVALS). Without it, a call that needs
+   * approval is refused, never run.
    */
   approvals?: ApprovalPublisher;
   /**
@@ -557,14 +568,17 @@ function askedOf(turns: Readonly<TurnState>, envelope: EventEnvelope): Readonly<
 }
 
 /**
- * Keep what the envelope's own governance leaves on the session (6.14). In the commit that takes
- * anything of the event into the session, its cycle record too, so no state of it has the one
- * without the other.
+ * Keep what the envelope's own governance leaves on the session: its restriction (6.14), and that
+ * it needed approval (5.10), which a request or a decision only repeats. In the commit that takes
+ * anything of the event into the session, its workfile and its cycle record too, so no state of it
+ * has the one without the other.
  */
 function restrictSession(turns: TurnState, envelope: EventEnvelope): void {
   const had = turns.restricted;
   const now = restrictedBy(had, envelope.event_id, envelope.governance, askedOf(turns, envelope));
   if (now !== undefined && now !== had) turns.restricted = now;
+  const own = !(APPROVAL_TOPICS as readonly string[]).includes(envelope.topic);
+  if (own && envelope.governance.requires_approval) turns.gated_by ??= envelope.event_id;
 }
 
 /** What the requests of a held call have asked with so far, those before it was made again too. */
@@ -607,6 +621,47 @@ function restrictByUnfinished(turns: TurnState): void {
     event.restriction_kept = true;
   }
 }
+
+/** The event an earlier build left that needed approval, where it is still to be found: unfinished, or with its call held. */
+const unmarkedGate = (turns: Readonly<TurnState> | undefined): string | undefined =>
+  turns === undefined || turns.gated_by !== undefined
+    ? undefined
+    : (Object.values(turns.pending).find((event) => event.gate !== undefined)?.event_id ?? Object.values(turns.held ?? {})[0]?.key);
+
+/** An earlier build kept no `gated_by`: written down as the session is opened, before the event or its call can go. */
+function gateByUnfinished(turns: TurnState): void {
+  const by = unmarkedGate(turns);
+  if (by !== undefined) turns.gated_by = by;
+}
+
+/** What a request for one of the event's calls is built from, in a session `gated_by` that event. */
+const gateOf = (envelope: EventEnvelope, gatedBy: string): GateContext => ({
+  initiator: envelope.governance.initiator,
+  pipeline: envelope.pipeline,
+  hop_count: envelope.trace.hop_count,
+  max_hops: envelope.trace.max_hops,
+  max_attempts: envelope.durability.max_attempts,
+  backoff_ms: envelope.durability.backoff_ms,
+  ttl_sec: envelope.durability.ttl_sec,
+  ...(envelope.governance.requires_approval ? {} : { gated_by: gatedBy }),
+});
+
+/**
+ * The same for an event whose turn an earlier build left and the host finishes without its envelope:
+ * from what that build kept of it, with the retry settings `bjorn run` gives. Refused instead, its
+ * export would be lost, since the event is then recorded as completed.
+ */
+const gateKept = ({ origin }: PendingEvent, gatedBy: string): GateContext | undefined =>
+  origin && {
+    initiator: origin.initiator,
+    pipeline: { show: origin.show, sequence: origin.sequence, shot: origin.shot },
+    hop_count: origin.hop_count,
+    max_hops: origin.max_hops,
+    max_attempts: ENVELOPE_DEFAULTS.maxAttempts,
+    backoff_ms: ENVELOPE_DEFAULTS.backoffMs,
+    ttl_sec: ENVELOPE_DEFAULTS.ttlSec,
+    gated_by: gatedBy,
+  };
 
 const LONG_OPS: Readonly<Record<string, InFlightKind>> = {
   cook_or_render: "cook",
@@ -1045,8 +1100,13 @@ export class PiHost implements SessionHost {
       // new or not: an event after it is not told of an open made before this one's work.
       const changed = turns.workfile_changed === true;
       delete turns.workfile_changed;
+      const gate = turns.gated_by === undefined ? undefined : gateOf(envelope, turns.gated_by);
       const known = turns.pending[key];
       if (known !== undefined && changed) known.workfile_changed = true;
+      if (known !== undefined && gate !== undefined) known.gate ??= gate; // taken up before the session was gated
+      // A new try runs in the session's workfile, which another event may have changed since the last one.
+      const workfile = (await tx.doc(AppStateDoc)).state?.pipeline_target.workfile;
+      if (known !== undefined && workfile !== undefined && workfile !== "unset") known.workfile = workfile;
       // A deep copy: the draft and everything in it are only valid inside the commit.
       if (known !== undefined) return JSON.parse(JSON.stringify(known)) as PendingEvent;
       // An approval goes on with the chain its held call belongs to: what the call exports is
@@ -1073,20 +1133,9 @@ export class PiHost implements SessionHost {
         },
         restriction_kept: true,
       };
-      const workfile = (await tx.doc(AppStateDoc)).state?.pipeline_target.workfile;
       if (workfile !== undefined && workfile !== "unset") fresh.workfile = workfile;
       if (changed) fresh.workfile_changed = true;
-      if (envelope.governance.requires_approval) {
-        fresh.gate = {
-          initiator: envelope.governance.initiator,
-          pipeline: envelope.pipeline,
-          hop_count: envelope.trace.hop_count,
-          max_hops: envelope.trace.max_hops,
-          max_attempts: envelope.durability.max_attempts,
-          backoff_ms: envelope.durability.backoff_ms,
-          ttl_sec: envelope.durability.ttl_sec,
-        };
-      }
+      if (gate !== undefined) fresh.gate = gate;
       turns.pending[key] = structuredClone(fresh);
       return fresh;
     }, context);
@@ -1645,8 +1694,13 @@ export class PiHost implements SessionHost {
       session.root = await harness.root(context, {
         agent: { model: modelRef({ tier: "primary", llm: agent.primary_llm }), maxTurns: agent.max_turns_per_event },
       });
-      if (unkept(await harness.snapshot(TurnDoc, context)).length > 0) {
-        await session.root.commit(async (tx) => restrictByUnfinished(await tx.doc(TurnDoc)), context);
+      const left = await harness.snapshot(TurnDoc, context);
+      if (unkept(left).length > 0 || unmarkedGate(left) !== undefined) {
+        await session.root.commit(async (tx) => {
+          const turns = await tx.doc(TurnDoc);
+          restrictByUnfinished(turns);
+          gateByUnfinished(turns);
+        }, context);
       }
       if (this.#closed) throw new TurnFailedError("the Pi host is closed");
     } catch (error) {
@@ -1830,13 +1884,17 @@ export class PiHost implements SessionHost {
     taskId: string,
     signal: AbortSignal | undefined,
   ) {
-    const found = currentEvent(await session.harness.snapshot(TurnDoc, context));
+    const turns = await session.harness.snapshot(TurnDoc, context);
+    const found = currentEvent(turns);
     if (found === undefined) return errorResult(`${method}: no event is being handled`);
     const event = JSON.parse(JSON.stringify(found)) as PendingEvent;
-    if (method === "scene.mutate" && event.gate !== undefined) {
+    if (method === "scene.mutate" && turns?.gated_by !== undefined) {
       const mutate = params as unknown as ParamsOf<"scene.mutate">;
       const held = gatedOps(mutate);
-      if (held.length > 0) return this.#hold(session, event, event.gate, mutate, held, taskId);
+      const gate = event.gate ?? gateKept(event, turns.gated_by);
+      if (held.length > 0 && gate !== undefined) return this.#hold(session, event, gate, mutate, held, taskId);
+      // Left by a build that kept nothing of its envelope: there is nothing to make a request from.
+      if (held.length > 0) return errorResult(`scene.mutate needs approval (${actionSummary(held)}), and this event cannot ask for it: it was not sent`);
     }
     // Stable when a crashed turn replays the call, so the sidecar answers -32006 instead of applying
     // it twice; SidecarClient.request turns that answer into the cached result, never an error.
@@ -1862,7 +1920,7 @@ export class PiHost implements SessionHost {
         {
           type: "text" as const,
           text: [
-            `Held for approval ${id}: ${summary}. This event needs a person's approval before it publishes, renders or queues;`,
+            `Held for approval ${id}: ${summary}. In this session a person approves what publishes, renders for final or queues;`,
             "the call runs only once it is approved, so do not try it again. Finish the rest of the event,",
             "then answer with what you did and what waits for approval.",
           ].join(" "),
@@ -1932,7 +1990,13 @@ export class PiHost implements SessionHost {
         kind: "approval_decision",
         event_id: event.event_id,
         idempotency_key: event.idempotency_key,
-        data: { approval_id: id, decision: "requested", action: summary, expires_at: expiresAt },
+        data: {
+          approval_id: id,
+          decision: "requested",
+          action: summary,
+          expires_at: expiresAt,
+          ...(gate.gated_by === undefined ? {} : { gated_by: gate.gated_by }),
+        },
       });
     if (stored !== undefined && stored.asked !== null) {
       try {

@@ -2300,7 +2300,7 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     expect(decisions(run)).toEqual([]);
   });
 
-  test("a preview render and an event without requires_approval run at once; with no gate, a held call is refused", async () => {
+  test("a preview render, and an export where no event of the session needed approval, run at once; with no gate, a held call is refused", async () => {
     const run = await setup();
     const { dispatcher, requests } = gated(run);
     run.ollama.setResponses([
@@ -2313,13 +2313,17 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
         }),
       ),
       step(run, () => fauxAssistantMessage(fauxText("previewed"))),
-      step(run, () => exportFx(run)),
-      step(run, () => fauxAssistantMessage(fauxText("exported"))),
     ]);
     await dispatcher.handle(new Message_(envelope({ requires_approval: true })));
-    await dispatcher.handle(new Message_(envelope({ key: KEY2, event_id: "evt_test_0002" })));
     expect(requests).toEqual([]);
-    expect(run.lines().filter((line) => line.method === "scene.mutate")).toHaveLength(2);
+    expect(run.lines().filter((line) => line.method === "scene.mutate")).toHaveLength(1);
+
+    const open = await setup();
+    const ungated = gated(open);
+    open.ollama.setResponses([step(open, () => exportFx(open)), step(open, () => fauxAssistantMessage(fauxText("exported")))]);
+    await ungated.dispatcher.handle(new Message_(envelope()));
+    expect(ungated.requests).toEqual([]);
+    expect(await open.nodes()).toContain("/obj/fx1");
 
     const bare = await setup();
     const host = bare.host();
@@ -2875,6 +2879,216 @@ describe("the approval gate (guardrail 4, ADR-025)", { timeout: 120_000 }, () =>
     const { requests, dispatcher } = gated(run, { paths, ownerId: "host-b:2", now: later(70) });
     expect(await dispatcher.handle(new Message_(held, 2))).toBe("completed");
     expect(requests).toHaveLength(1);
+  });
+
+  describe("once an event of the session needed approval, every later one does (#145)", () => {
+    const down: FauxResponseStep = () => fauxAssistantMessage([], { stopReason: "error", errorMessage: "connection refused" });
+    const says = (run: Run, text: string) => step(run, () => fauxAssistantMessage(fauxText(text)));
+    const KEY3 = "sh010:layout:usd:v001:third";
+    const open = (overrides: EnvelopeOverrides = {}) => envelope({ event_id: "evt_open", trace_id: "trc_open", ...overrides });
+    const flagged = (overrides: EnvelopeOverrides = {}) =>
+      envelope({ event_id: "evt_flagged", trace_id: "trc_flagged", key: KEY2, requires_approval: true, ...overrides });
+    /** The flagged event's export, made by the model in another event's turn. */
+    const exportLate = (run: Run) =>
+      toolUse("scene_mutate", {
+        ops: [
+          { op: "create_node", parent: "/obj", node_type: "null", name: "fx9" },
+          { op: "export", target: "/obj/fx9", output_uri: join(run.root, "shows", "exports", "sh010_fx_v009.usd"), frame_range: [1001, 1120] },
+        ],
+      });
+    const requestedBy = (run: Run, event: string) =>
+      run.lines().filter((line) => line.kind === "approval_decision" && line.data?.decision === "requested" && line.event_id === event);
+
+    test.each<[string, string, EnvelopeOverrides, "approved" | "rejected" | null]>([
+      ["failed and waits for its retry", "retry", {}, null],
+      ["was given up", "dead_lettered", { max_attempts: 1 }, null],
+      ["answered with its export held", "completed", {}, null],
+      ["had its export rejected", "completed", {}, "rejected"],
+      ["had its export approved and run", "completed", {}, "approved"],
+    ])("an export in a later event's turn waits too, where the one that needed it %s", async (_how, ended, overrides, decision) => {
+      const exports = ended === "completed";
+      const run = await setup();
+      const { requests, dispatcher } = gated(run);
+      run.ollama.setResponses(exports ? [step(run, () => exportFx(run)), says(run, "fx1 waits")] : [down]);
+      expect(await dispatcher.handle(new Message_(flagged(overrides)))).toBe(ended);
+      run.ollama.setResponses([says(run, "done")]);
+      if (decision !== null) expect(await dispatcher.handle(decide(requests[0]!, decision))).toBe("completed");
+      expect((await run.nodes()).includes("/obj/fx1")).toBe(decision === "approved");
+      const asked = requests.length;
+      expect(asked).toBe(exports ? 1 : 0);
+
+      run.ollama.setResponses([step(run, () => exportLate(run)), says(run, "fx9 waits")]);
+      expect(await dispatcher.handle(new Message_(open()))).toBe("completed");
+      expect(await run.nodes()).not.toContain("/obj/fx9");
+      expect(requests).toHaveLength(asked + 1);
+      expect(requests.at(-1)).toMatchObject({ trace: { parent_event_id: "evt_open" }, governance: { requires_approval: true } });
+      // The audit log says whose need of approval holds it, which the event's own envelope does not.
+      expect(requestedBy(run, "evt_open").map((line) => line.data?.gated_by)).toEqual(["evt_flagged"]);
+
+      run.ollama.setResponses([says(run, "done")]);
+      expect(await dispatcher.handle(decide(requests.at(-1)!, "approved"))).toBe("completed");
+      expect(await run.nodes()).toContain("/obj/fx9");
+    });
+
+    test("an export waits after one that answered without exporting, and its own hold names no other event", async () => {
+      const run = await setup();
+      const { requests, dispatcher } = gated(run);
+      run.ollama.setResponses([says(run, "could not do it"), step(run, () => exportLate(run)), says(run, "fx9 waits")]);
+      await dispatcher.handle(new Message_(flagged()));
+      await dispatcher.handle(new Message_(open()));
+      expect(requests).toHaveLength(1);
+      expect(await run.nodes()).not.toContain("/obj/fx9");
+      run.ollama.setResponses([step(run, () => exportFx(run)), says(run, "fx1 waits")]);
+      await dispatcher.handle(new Message_(flagged({ key: KEY3, event_id: "evt_flagged_2" })));
+      expect(requests).toHaveLength(2);
+      expect(requestedBy(run, "evt_flagged_2").map((line) => Object.hasOwn(line.data ?? {}, "gated_by"))).toEqual([false]);
+    });
+
+    test("an event taken up before it, and tried again after it, waits too", async () => {
+      const run = await setup();
+      const { requests, dispatcher } = gated(run);
+      run.ollama.setResponses([down]);
+      expect(await dispatcher.handle(new Message_(open()))).toBe("retry");
+      run.ollama.setResponses([down]);
+      expect(await dispatcher.handle(new Message_(flagged()))).toBe("retry");
+      run.ollama.setResponses([step(run, () => exportLate(run)), says(run, "fx9 waits")]);
+      expect(await dispatcher.handle(new Message_(open(), 2))).toBe("completed");
+      expect(requests).toHaveLength(1);
+      expect(await run.nodes()).not.toContain("/obj/fx9");
+    });
+
+    test("a preview runs at once all the same, and a host with no approval gate refuses the export", async () => {
+      const run = await setup();
+      const host = run.host();
+      const dispatcher = run.dispatcher(host);
+      run.ollama.setResponses([says(run, "could not do it")]);
+      await dispatcher.handle(new Message_(flagged()));
+      const preview = { op: "cook_or_render", target: "/obj/fx1", preview: true };
+      const make = { op: "create_node", parent: "/obj", node_type: "null", name: "fx1" };
+      run.ollama.setResponses([step(run, () => toolUse("scene_mutate", { ops: [make, preview] })), step(run, () => exportLate(run)), says(run, "could not")]);
+      expect(await dispatcher.handle(new Message_(open()))).toBe("completed");
+      expect(await run.nodes()).toContain("/obj/fx1");
+      expect(await run.nodes()).not.toContain("/obj/fx9");
+      expect(JSON.stringify(run.seen.at(-1)?.messages)).toContain("this host has no approval gate");
+    });
+
+    const layout = (run: Run, version: string) => join(run.root, "shows", "TEST_SHOW", `sh010_layout_${version}.usda`);
+    /** An event that names no workfile: it works in the session's. */
+    const bare = (event: EventEnvelope) => {
+      delete event.pipeline.workfile;
+      return event;
+    };
+
+    test.each([
+      ["waits for its retry", "retry", {}],
+      ["was given up", "dead_lettered", { max_attempts: 1 }],
+    ])("an export waits in the workfile of one whose sidecar never started, and that %s", async (_how, ended, overrides) => {
+      const run = await setup();
+      let broken = true;
+      const sidecars: PiHostOptions["sidecars"] = {
+        ...counting(run).sidecars,
+        get: (id) => (broken ? undefined : run.supervisor.get(id)),
+        ensure: (spec) => (broken ? Promise.reject(new Error("the DCC did not start")) : run.supervisor.ensure(spec)),
+      };
+      const { host, requests, dispatcher } = gated(run, { sidecars });
+      expect(await dispatcher.handle(new Message_(flagged({ workfile: layout(run, "v002"), ...overrides })))).toBe(ended);
+      broken = false;
+      run.ollama.setResponses([step(run, () => exportLate(run)), says(run, "fx9 waits")]);
+      expect(await dispatcher.handle(new Message_(bare(open())))).toBe("completed");
+      expect((await host.state(SESSION))?.pipeline_target.workfile).toBe(layout(run, "v002"));
+      expect(requests).toHaveLength(1);
+      expect(await run.nodes()).not.toContain("/obj/fx9");
+    });
+
+    test.each([
+      ["an event", false],
+      ["an event that needs approval itself (#124)", true],
+    ])("%s tried again in another workfile than its first try's asks for its export there, and has it run there", async (_which, requires_approval) => {
+      const run = await setup();
+      const { requests, dispatcher } = gated(run, { sidecars: run.supervisor });
+      run.ollama.setResponses([says(run, "on v001"), down]);
+      expect(await dispatcher.handle(new Message_(envelope({ key: KEY3, event_id: "evt_first", workfile: layout(run, "v001") })))).toBe("completed");
+      expect(await dispatcher.handle(new Message_(bare(open({ requires_approval }))))).toBe("retry");
+      run.ollama.setResponses([down]);
+      expect(await dispatcher.handle(new Message_(flagged({ workfile: layout(run, "v002") })))).toBe("retry");
+      run.ollama.setResponses([step(run, () => exportLate(run)), says(run, "fx9 waits")]);
+      expect(await dispatcher.handle(new Message_(bare(open({ requires_approval })), 2))).toBe("completed");
+      expect(run.supervisor.get(SESSION)?.workfile).toBe(layout(run, "v002"));
+      expect(requests.map((request) => request.pipeline.workfile)).toEqual([layout(run, "v002")]);
+      run.ollama.setResponses([says(run, "done")]);
+      expect(await dispatcher.handle(decide(requests[0]!, "approved"))).toBe("completed");
+      expect(run.supervisor.get(SESSION)?.workfile).toBe(layout(run, "v002"));
+      expect(await run.nodes()).toContain("/obj/fx9");
+    });
+
+    /** What an earlier build kept: no mark on the session, and an approval only for the events that needed one. */
+    const unmarked = (turns: Turns) => {
+      delete turns.gated_by;
+      if (turns.pending[KEY] !== undefined) delete turns.pending[KEY].gate;
+    };
+
+    test.each([
+      ["an unfinished event", false, "evt_flagged"],
+      ["a held call", true, KEY2],
+    ])("%s an earlier build left that needed approval counts", async (_what, exports, by) => {
+      const run = await setup();
+      const before = gated(run, { ownerId: "host-a:1", leaseTtlSec: 60 });
+      run.ollama.setResponses(exports ? [step(run, () => exportFx(run)), says(run, "fx1 waits")] : [down]);
+      await before.dispatcher.handle(new Message_(flagged()));
+      await before.host.close();
+      await leftByAnEarlierBuild(run, unmarked);
+
+      const after = gated(run, { ownerId: "host-b:2", now: later(70) });
+      // Gone before the next event is taken up: given up, or rejected.
+      if (exports) await after.dispatcher.handle(decide(before.requests[0]!, "rejected"));
+      else await after.host.recordKey(flagged(), "failed");
+      run.ollama.setResponses([step(run, () => exportLate(run)), says(run, "fx9 waits")]);
+      expect(await after.dispatcher.handle(new Message_(open()))).toBe("completed");
+      expect(after.requests).toHaveLength(1);
+      expect(await run.nodes()).not.toContain("/obj/fx9");
+      expect(requestedBy(run, "evt_open").map((line) => line.data?.gated_by)).toEqual([by]);
+    });
+
+    test.each([
+      ["asks for its export with what was kept of its envelope", true],
+      ["has its export refused where that build kept nothing of its envelope", false],
+    ])("a turn an earlier build left unfinished beside one that needed approval %s", async (_how, kept) => {
+      const run = await setup();
+      const before = gated(run, { ownerId: "host-a:1", leaseTtlSec: 60 });
+      run.ollama.setResponses([down]);
+      expect(await before.dispatcher.handle(new Message_(flagged()))).toBe("retry");
+      let reached = () => {};
+      const hung = new Promise<void>((done) => (reached = done));
+      run.ollama.setResponses([never(() => reached())]);
+      const dying = before.dispatcher.handle(new Message_(open()));
+      await hung;
+      await before.host.close();
+      await dying.catch(() => {});
+      await leftByAnEarlierBuild(run, (turns) => {
+        unmarked(turns);
+        if (!kept) delete turns.pending[KEY]!.origin;
+      });
+
+      // Its turn is finished before the next event's, without its envelope.
+      const after = gated(run, { ownerId: "host-b:2", now: later(70) });
+      run.ollama.setResponses([step(run, () => exportLate(run)), says(run, "did not export"), says(run, "third")]);
+      expect(await after.dispatcher.handle(new Message_(envelope({ key: KEY3, event_id: "evt_third" })))).toBe("completed");
+      expect(await run.nodes()).not.toContain("/obj/fx9");
+      if (!kept) {
+        expect(JSON.stringify(run.seen.at(-2)?.messages)).toContain("this event cannot ask for it");
+        expect(after.requests).toEqual([]);
+        return;
+      }
+      // The event is recorded as completed, so its redelivery asks for nothing: the request is all that is left of its export.
+      expect(await after.dispatcher.handle(new Message_(open(), 2))).toBe("duplicate");
+      expect(after.requests).toHaveLength(1);
+      const { initiator } = open().governance;
+      expect(after.requests[0]).toMatchObject({ trace: { parent_event_id: "evt_open" }, governance: { initiator, requires_approval: true } });
+      expect(requestedBy(run, "evt_open").map((line) => line.data?.gated_by)).toEqual(["evt_flagged"]);
+      run.ollama.setResponses([says(run, "done")]);
+      expect(await after.dispatcher.handle(decide(after.requests[0]!, "approved"))).toBe("completed");
+      expect(await run.nodes()).toContain("/obj/fx9");
+    });
   });
 
   describe("a retry, where another event of the session failed in between (#143)", () => {

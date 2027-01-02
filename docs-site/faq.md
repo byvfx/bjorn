@@ -203,8 +203,9 @@ running twice, and a worker that dies is started again with its latest checkpoin
 
 That is the recipe's choice. On an event marked `requires_approval`, an export, a queued
 workflow and a final render [are held](approvals.md#when-a-call-is-held) until someone runs
-`bjorn approve`, and a request nobody decides expires. On an event without the mark nothing
-is held: validation, the path jail and write-once publish still apply. Of the shipped recipes,
+`bjorn approve`, and a request nobody decides expires. The same holds for
+[every later event of that session](approvals.md#once-gated-a-session-stays-gated). In a session
+that has had no event with the mark nothing is held: validation, the path jail and write-once publish still apply. Of the shipped recipes,
 `nightly_slapcomp`, `nuke_shot_comp` and `nuke_shot_comp_roto` ask for approval, and the layout
 and plate recipes do not.
 

@@ -124,7 +124,9 @@ retried publish of the same envelope is dropped by the bus.
 
 It prints `published <event_id> on <topic>`, then the trace id, session and key. When the
 recipe has `requires_approval: true` it adds the `bjorn approve <trace_id>` command to use
-later. It does not wait for the run, and it does not need a running orchestrator to publish.
+later. It goes by the recipe alone: in a session that
+[an earlier event gated](approvals.md#once-gated-a-session-stays-gated) an export waits too, and
+this is not said. It does not wait for the run, and it does not need a running orchestrator to publish.
 The orchestrator that serves the envelope's `show`, `sequence` and `shot` consumes it, also
 when that orchestrator starts later, as long as `VFX_EVENTS` still holds the event.
 

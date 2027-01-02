@@ -110,7 +110,7 @@ checkpoint, and the supervisor rolls a respawned sidecar back to the latest veri
 ### Approval gate
 
 The rule that an event marked `requires_approval` cannot export, queue a workflow or run a
-final render until a person says so. The host stores the call instead of sending it, publishes
+final render until a person says so, and neither can any later event of its session. The host stores the call instead of sending it, publishes
 a request, and runs the call once when the approval that `bjorn approve` publishes reaches
 it. See
 [Approvals](approvals.md).
